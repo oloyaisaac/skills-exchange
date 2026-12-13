@@ -450,17 +450,29 @@ The project backlog is organized into **15 Logical Implementation Phases**:
 
 **Status: FUTURE / PLANNED / NOT IMPLEMENTED**
 
-The following requirements are documented for future implementation. They are NOT yet implemented and should not be considered part of the current production-ready codebase.
+The requirements in this section were previously documented for future implementation. Section 13.1
+(PAY-005) is now **implemented** — see the note at its head — but is not claimed production-ready until the
+Android client sources its price from the server and a real payment lifecycle has been exercised
+(`VERIFICATION_PENDING`). Section 13.2 remains future work.
 
 ---
 
 ### 13.1 Job Payment Fees / Platform Deductions (PAY-005)
 
+**IMPLEMENTED (D-2026-11-24-48, owner-approved).** The model is WORKER-ONLY: the customer is charged no
+platform fee of any kind, and both charges are deducted from the worker's labour earnings.
+
 For every successfully completed job:
 
-- **Worker-side commission**: 5%
-- **App/platform fee**: 5%
-- **Total platform deductions**: 10% when both are charged from the same transaction.
+- **Worker-side commission**: 5% of the agreed LABOUR amount (500 bps)
+- **App/platform maintenance fee**: 5% of the agreed LABOUR amount (500 bps)
+- **Total platform deductions**: 10% of LABOUR when both are charged from the same transaction
+- **Customer platform fee**: 0%. The customer pays labour + materials and nothing more.
+- **Fee base**: labour only. Materials, parts, equipment, transport and reimbursable expenses are excluded.
+
+The two 5% charges remain conceptually distinct in the requirements, the database (`commissionUgx` and
+`maintenanceUgx` on every ledger entry), the ledger, reports and the admin dashboard. Rounding is
+half-up on the combined 10%, once, with the odd shilling to maintenance (`D-2026-11-19-3`, preserved).
 
 The two 5% charges must remain conceptually distinct in the requirements and future UI/business logic.
 

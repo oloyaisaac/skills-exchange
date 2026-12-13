@@ -459,7 +459,7 @@
 
     <string name="escrow_currencyregion_format_job_emergencyaddonamount_a">+${CurrencyRegion.format(job.emergencyAddonAmount, activeRegion)}</string>
     <string name="escrow_0_markup">0%% Markup</string>
-    <string name="escrow_10_total_deductions_5_platform_fee">10%% total deductions (5%% platform fee + 5%% worker commission)</string>
+    <string name="escrow_10_total_deductions_5_platform_fee">10%% total deductions (5%% platform commission + 5%% app maintenance), taken from your labour earnings</string>
     <string name="escrow_a_locked_status_is_recorded_payment">A locked status is recorded. Payment history may require reconciliation.</string>
     <string name="escrow_a_release_record_does_not_confirm">A release record does not confirm that the worker received payment.</string>
     <string name="escrow_approve">Approve</string>
@@ -502,7 +502,7 @@
     <string name="escrow_no_number_saved_on_your_profile">No number saved on your profile yet.</string>
     <string name="escrow_payment_options">PAYMENT OPTIONS</string>
     <string name="escrow_payment_information">Payment information</string>
-    <string name="escrow_platform_fee_5_commission_5">Platform Fee (5%%) &amp; Commission (5%%)</string>
+    <string name="escrow_platform_fee_5_commission_5">Platform commission (5%%) &amp; app maintenance fee (5%%)</string>
     <string name="escrow_region_currency">REGION / CURRENCY:</string>
     <string name="escrow_raise_dispute">Raise Dispute</string>
     <string name="escrow_reason">Reason</string>

@@ -30,25 +30,37 @@ class AcceptedQuotePricingTest {
     }
 
     @Test
-    fun `labour plus its fee cannot exceed the agreed total`() {
-        // 2h x 200,000 is 400,000 of labour, and the 10% fee pushes the parts past the 400,000 the
-        // resident agreed to. There is no non-negative materials term, so it is refused rather than
-        // charged at a total nobody agreed to.
-        assertNull(JobMoney.fromAcceptedQuote(400_000L, 200_000.0, 2.0))
+    fun `labour alone cannot exceed the agreed total`() {
+        // 2h x 200,000 is 400,000 of labour against a 400,000 agreed total: there is no non-negative
+        // materials term, so it is refused rather than charged at a total nobody agreed to.
+        //
+        // D-2026-11-24-48: this used to be refused because labour PLUS ITS FEE overflowed the agreed
+        // total. Under the approved policy the fee is not part of the customer's side at all, so
+        // 400,000 labour on a 400,000 total is now a legitimate zero-materials split. The assertion
+        // therefore moved to the case that is genuinely impossible.
+        assertNull(JobMoney.fromAcceptedQuote(400_000L, 200_000.0, 2.5))
+        assertNotNull(JobMoney.fromAcceptedQuote(400_000L, 200_000.0, 2.0))
     }
 
     @Test
     fun `the components sum back to the accepted total exactly`() {
-        // 2h x 150,000 = 300,000 labour, fee 30,000, so materials = 400,000 - 330,000 = 70,000.
+        // 2h x 150,000 = 300,000 labour, so materials = 400,000 - 300,000 = 100,000.
+        //
+        // The old expectation was 70,000, because it subtracted the 10% fee from the resident's agreed
+        // total -- which under the approved policy would silently take 30,000 out of the materials the
+        // resident agreed to pay.
         val split = JobMoney.fromAcceptedQuote(400_000L, 150_000.0, 2.0)!!
         assertEquals(300_000.0, split.laborTotal, 0.0)
+        assertEquals(100_000.0, split.materialsSubtotal, 0.0)
+        // The fee is still computed for the WORKER's breakdown, but it is not a component of the
+        // customer's total.
         assertEquals(30_000.0, split.platformFee, 0.0)
-        assertEquals(70_000.0, split.materialsSubtotal, 0.0)
         assertEquals(
             split.grandTotal,
-            split.laborTotal + split.materialsSubtotal + split.platformFee,
+            split.laborTotal + split.materialsSubtotal,
             0.0
         )
+        assertEquals(400_000.0, split.grandTotal, 0.0)
     }
 
     @Test
@@ -73,7 +85,8 @@ class AcceptedQuotePricingTest {
     fun `a quote that cannot be split consistently is refused, never silently repriced`() {
         // Labour alone exceeds the agreed total: there is no non-negative materials component.
         assertNull(JobMoney.fromAcceptedQuote(50_000L, 200_000.0, 2.0))
-        // A total below its own 10% fee.
+        // A total below its own 10% fee. (Still refused, but for a different reason than before: the
+        // labour term alone now exceeds the agreed total, which is the impossible case.)
         assertNull(JobMoney.fromAcceptedQuote(5L, 100.0, 1.0))
     }
 

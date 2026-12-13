@@ -845,7 +845,11 @@ fun QuickRequestDrawer(
                 )
                 if (priceSplit != null) {
                     ReviewRow("of which labour", CurrencyRegion.format(priceSplit.laborTotal))
-                    ReviewRow("platform fee", CurrencyRegion.format(priceSplit.platformFee))
+                    // D-2026-11-24-48: the resident is charged NO platform fee, so there is deliberately
+                    // no fee row here. This line used to read `ReviewRow("platform fee", ...)` and showed
+                    // the resident a surcharge the approved policy does not charge -- a number that was
+                    // on their screen, in their total, and (under the old model) in the MoMo request.
+                    // The worker's 5% + 5% deduction is disclosed on the WORKER's screens instead.
                 }
                 if (overBudget) {
                     Text(

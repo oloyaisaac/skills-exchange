@@ -4152,3 +4152,44 @@ test("GAP-026: a fee stamp cannot be forged onto a NEW job", async () => {
     platformFeeBps: 1000,
   })));
 });
+
+test("D-2026-11-24-48: only a policy this build can honour may be stamped on a job", async () => {
+  // The approved policy replaced the customer surcharge. The rules pin the stamp to a known set, so a
+  // client cannot mint `my-zero-fee-policy` and have the pricing code trust it. Both legitimate
+  // policies must pass (legacy jobs stay readable) and every invented one must fail.
+  const owner = as(OWNER, freshAuth());
+  await confirmAge(OWNER);
+  const requestShape = {
+    status: "REQUESTED",
+    escrowStatus: "QUOTE_PENDING",
+    assignedProviderUid: null,
+    assignedProviderId: null,
+  };
+
+  // CONTROL: the approved policy is accepted, so the refusals below are about the stamp value and not
+  // some unrelated precondition of the create rule.
+  await assertSucceeds(setDoc(doc(owner, "jobs", "job_stamp_approved"), baseJob({
+    ...requestShape,
+    platformFeePolicyVersion: "worker-deducted-v1",
+    platformFeeBps: 1000,
+  })));
+  // And the legacy policy stays valid: historical jobs must remain readable and reconcilable.
+  await assertSucceeds(setDoc(doc(owner, "jobs", "job_stamp_legacy"), baseJob({
+    ...requestShape,
+    platformFeePolicyVersion: "legacy-customer-surcharge-v1",
+    platformFeeBps: 1000,
+  })));
+
+  for (const [label, stamp] of [
+    ["invented policy", { platformFeePolicyVersion: "my-zero-fee-policy", platformFeeBps: 0 }],
+    ["approved version, zero rate", { platformFeePolicyVersion: "worker-deducted-v1", platformFeeBps: 0 }],
+    ["approved version, half rate", { platformFeePolicyVersion: "worker-deducted-v1", platformFeeBps: 500 }],
+    ["approved version, no rate", { platformFeePolicyVersion: "worker-deducted-v1" }],
+    ["rate only, no version", { platformFeeBps: 1000 }],
+  ]) {
+    await assertFails(setDoc(doc(owner, "jobs", `job_stamp_bad_${label.replace(/\W+/g, "_")}`), baseJob({
+      ...requestShape,
+      ...stamp,
+    })));
+  }
+});
