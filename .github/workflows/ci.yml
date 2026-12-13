@@ -118,6 +118,22 @@ jobs:
       # needs `lib/`, and the documentation job never builds.
       - name: Coverage figures in the documents match the tree
         run: node ../scripts/report_coverage_transparency.mjs --check-docs
+      # INT-006: `check_platform_fee_single_source` covers the TypeScript copies and never reads a
+      # .kt file, so JobMoney.kt -- the figure the CUSTOMER is shown -- was the one copy of the fee
+      # rule nothing compared against the server. This executes the Kotlin expression against the
+      # real COMPILED calculator, so it belongs here, next to the two guards above that also need
+      # `lib/`. It used to run in `documentation`, which installs only the root `yaml` package and
+      # never builds `functions/` -- there it could not resolve `functions/lib/platformFee.js` and
+      # failed on every run, including the runs where the fee rule was correct.
+      - run: node ../scripts/check_client_server_fee_parity.mjs --selftest
+      - run: node ../scripts/check_client_server_fee_parity.mjs
+      # GAP-009: the prohibited-services policy is implemented twice (compliance reference in
+      # TypeScript, enforcement in firestore.rules). This compares their BEHAVIOUR, executing both
+      # matchers over probe strings, because comparing the term lists passes on a wrong boundary.
+      # It reads the COMPILED `functions/lib/prohibitedServices.js`, so it belongs here with the
+      # other two guards that need `lib/` -- see the comment on the fee-parity guard above.
+      - run: node ../scripts/check_prohibited_services_parity.mjs --selftest
+      - run: node ../scripts/check_prohibited_services_parity.mjs
       - name: Callable regression suite (guarantor reuse, review queue, safety metrics)
         run: |
           set -o pipefail
@@ -908,12 +924,6 @@ jobs:
       # paths agree TODAY; this stops a fifth copy being added tomorrow.
       - run: node scripts/check_platform_fee_single_source.mjs --selftest
       - run: node scripts/check_platform_fee_single_source.mjs
-      # INT-006: `check_platform_fee_single_source` covers the TypeScript copies and never reads a
-      # .kt file, so JobMoney.kt -- the figure the CUSTOMER is shown -- was the one copy of the fee
-      # rule nothing compared against the server. This executes the Kotlin expression against the
-      # real compiled calculator.
-      - run: node scripts/check_client_server_fee_parity.mjs --selftest
-      - run: node scripts/check_client_server_fee_parity.mjs
       # DECISIONS.md is a citation target. Six ids were duplicated across 62 headings, and renumbering
       # them made a prd.json citation resolve to the wrong decisions -- silently, because a citation
       # to a duplicate id still contains a valid-looking id.
@@ -968,11 +978,6 @@ jobs:
       # see because its fixture seeded the impossible state.
       - run: node scripts/check_rules_status_vocabulary.mjs --selftest
       - run: node scripts/check_rules_status_vocabulary.mjs
-      # GAP-009: the prohibited-services policy is implemented twice (compliance reference in
-      # TypeScript, enforcement in firestore.rules). This compares their BEHAVIOUR, executing both
-      # matchers over probe strings, because comparing the term lists passes on a wrong boundary.
-      - run: node scripts/check_prohibited_services_parity.mjs --selftest
-      - run: node scripts/check_prohibited_services_parity.mjs
       # GAP-009: the moderation marker is what keeps a refused posting off the board. If the client
       # can write it, the poster clears the decision in one edit and the backstop is decoration.
       - run: node scripts/check_moderation_marker_is_server_owned.mjs --selftest

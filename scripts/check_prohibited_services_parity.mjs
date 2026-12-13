@@ -31,6 +31,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+// NEEDS-BUILD: functions/lib -- it imports the COMPILED `prohibitedServices.js`, so it may only run
+// in a job that has run `npm run build` in `functions/`. `check_guard_wiring` enforces that.
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const RULES = "firestore.rules";
 const MODULE = join(ROOT, "functions/lib/prohibitedServices.js");

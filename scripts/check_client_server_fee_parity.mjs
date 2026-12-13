@@ -25,6 +25,9 @@
  * `JobMoney.kt` and REFUSES anything else rather than guessing. A shape it does not recognise is a
  * change a human must look at, which is the only safe default for a money rule.
  *
+ * NEEDS-BUILD: functions/lib -- it imports the COMPILED `platformFee.js`, so it may only run in a job
+ * that has run `npm run build` in `functions/`. `check_guard_wiring` enforces that placement.
+ *
  * Usage: node scripts/check_client_server_fee_parity.mjs [--selftest]
  */
 
@@ -119,34 +122,33 @@ async function main() {
 
   const source = readFileSync(join(ROOT, KOTLIN), "utf8");
   const parsed = kotlinFeeExpressions(source);
-  // The comparison target is the COMPILED calculator, so this guard cannot run before
-  // `npm run build` in `functions/` -- and `functions/lib` is gitignored, so a fresh checkout has
-  // none. A bare `import` there throws ERR_MODULE_NOT_FOUND with a stack trace, which reads as a
-  // broken guard rather than a missing prerequisite (it failed the Documentation job exactly that
-  // way). Build when we can; otherwise say what to run.
+  // The comparison target is the COMPILED calculator, so this guard needs `lib/` to exist.
+  //
+  // WHERE IT MAY RUN is therefore part of the guard, not a detail of the caller. This check ran in
+  // the `documentation` job for two rounds of red CI: that job installs only the root `yaml` package
+  // and never builds `functions/`, so `lib/platformFee.js` was absent on every run and the guard
+  // failed whether or not the fee rule was correct. It now runs in the `functions` job, directly
+  // after `npm run build`, beside the two other guards that need `lib/` for the same reason.
+  //
+  // It deliberately does NOT try to build on demand: `npm run build` without `npm ci` cannot work
+  // in a job that never installed the dependencies, so a self-build would only replace a clear
+  // "this is in the wrong job" with a confusing tsc error from a missing `typescript`.
   let legacyPlatformFee;
   try {
     ({ legacyPlatformFee } = await import(SERVER));
   } catch (error) {
     if (error && error.code === "ERR_MODULE_NOT_FOUND") {
-      const { execFileSync } = await import("node:child_process");
-      try {
-        execFileSync("npm", ["run", "--silent", "build"], {
-          cwd: join(ROOT, "functions"),
-          stdio: "pipe",
-        });
-        ({ legacyPlatformFee } = await import(SERVER));
-      } catch {
-        console.error(
-          "check_client_server_fee_parity cannot run: functions/lib/platformFee.js is missing " +
-            "and building it failed. Run `npm ci && npm run build` in functions/ first -- this " +
-            "guard compares the Kotlin copy against the COMPILED server calculator, not the source."
-        );
-        process.exit(1);
-      }
-    } else {
-      throw error;
+      console.error(
+        "check_client_server_fee_parity cannot run here: functions/lib/platformFee.js does not " +
+          "exist, so the COMPILED server calculator this guard compares against is missing.\n" +
+          "  Run `npm ci && npm run build` in functions/ first.\n" +
+          "  In CI this guard belongs to the `functions` job (Backend build and tests), which " +
+          "builds `lib/`; it must not be added to a text-only job such as `documentation`, which " +
+          "installs no functions dependencies and would fail on every run."
+      );
+      process.exit(1);
     }
+    throw error;
   }
 
   if (parsed.problem) {
