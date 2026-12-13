@@ -13,13 +13,19 @@
  * rules list names a snapshot field the writer no longer produces (a stale entry that suggests coverage
  * that is gone).
  *
- * Executing the writer rather than parsing it matters: the field names live in an object literal that a
- * refactor can rename, and a grep-based check would keep passing against a name that no longer exists.
+ * It reads the writer's SOURCE rather than its compiled output, deliberately. The first version
+ * imported `functions/lib/pricingSnapshot.js` and passed locally -- where `lib/` exists -- and failed on
+ * every CI run, because `Documentation checks` checks out the repository and runs `npm ci` without ever
+ * building the functions. A guard that only works on a developer's machine is worse than no guard: it
+ * is green exactly where nobody is looking.
+ *
+ * Reading source means anchoring on a real structure rather than a grep. The body of
+ * `pricingSnapshotJobFields` is a single returned object literal, so its top-level `key:` names ARE the
+ * field set; a key that is renamed is a key this sees renamed.
  */
 import { readFileSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const RULES = join(repoRoot, "firestore.rules");
@@ -51,16 +57,28 @@ async function main() {
     [...listMatch[1].matchAll(/'([A-Za-z0-9_]+)'/g)].map((m) => m[1]),
   );
 
-  // Build a snapshot with the real writer, so the field set is the one production produces.
-  const functionsDir = join(repoRoot, "functions");
-  const require = createRequire(join(functionsDir, "package.json"));
-  let fields;
-  try {
-    // `lib/` is the compiled output the callables run from; the tests use the same.
-    const mod = await import(new URL("file://" + join(functionsDir, "lib", "pricingSnapshot.js")).href);
-    fields = Object.keys(mod.pricingSnapshotJobFields(mod.buildPricingSnapshot({ servicePrice: 100_000, materialsCost: 0 })));
-  } catch (error) {
-    fail([`could not execute the snapshot writer (is functions/ built? run \`npm run build\`): ${error.message}`]);
+  // The writer's own field set, read from source.
+  const writerPath = join(repoRoot, "functions", "src", "pricingSnapshot.ts");
+  if (!existsSync(writerPath)) {
+    fail([`${writerPath} not found -- the guard cannot verify the field set`]);
+    return;
+  }
+  const writer = readFileSync(writerPath, "utf8");
+  const fn = /export function pricingSnapshotJobFields\([\s\S]*?\n\}/.exec(writer);
+  if (!fn) {
+    fail(["could not find pricingSnapshotJobFields() in functions/src/pricingSnapshot.ts"]);
+    return;
+  }
+  const body = /return \{([\s\S]*?)\n  \};/.exec(fn[0]);
+  if (!body) {
+    fail(["pricingSnapshotJobFields() no longer returns a plain object literal -- the guard cannot read its keys"]);
+    return;
+  }
+  // Top-level `key:` at the literal's own indentation. Nested objects would be skipped, which is what
+  // makes this a check on the DOCUMENT's fields rather than on every string in the function.
+  const fields = [...body[1].matchAll(/^ {4}([A-Za-z0-9_]+):/gm)].map((m) => m[1]);
+  if (fields.length === 0) {
+    fail(["read zero fields from pricingSnapshotJobFields() -- the guard would pass vacuously"]);
     return;
   }
 

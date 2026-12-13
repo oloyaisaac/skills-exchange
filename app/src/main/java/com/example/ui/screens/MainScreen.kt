@@ -807,8 +807,8 @@ fun MainScreen(
                                     quoteComparisonJob = job
                                     isQuoteComparisonOpen = true
                                 },
-                                onCancelTask = { job, reason -> viewModel.cancelJob(job.id, reason) },
-                                viewerUid = viewerUid
+                                viewerUid = viewerUid,
+                                onCancelTask = { job, reason -> viewModel.cancelJob(job.id, reason) }
                             )
                                 }
                                 MobileTab.Providers, MobileTab.Map -> {
@@ -918,9 +918,9 @@ fun MainScreen(
                                     escrowJobTarget = it
                                     isEscrowSheetOpen = true
                                 },
+                                viewerUid = viewerUid,
                                 onCancelTask = { job, reason -> viewModel.cancelJob(job.id, reason) },
                                 onReportIncapacity = { job -> incapacityJob = job },
-                                viewerUid = viewerUid,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
