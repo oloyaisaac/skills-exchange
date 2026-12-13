@@ -35,10 +35,12 @@ import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.data.remote.DeletionStep
 import com.example.data.remote.FirebaseService
+import com.example.ui.viewmodel.MessageReportUiState
 import com.example.ui.viewmodel.ReportUiState
 import com.example.ui.viewmodel.SkillsExchangeViewModel
 import com.example.ui.viewmodel.IncidentUiState
 import com.example.ui.viewmodel.KycSubmissionUiState
+import com.example.ui.viewmodel.TradeLicenceUiState
 import com.example.util.LocationHelper
 import com.example.util.NetworkConnectivityObserver
 import com.example.util.NotificationRouting
@@ -230,6 +232,9 @@ fun MainScreen(
     // T43 / T44: the two Phase-12 doors. They were absent entirely -- see BugReportSheet's header for
     // why an unwired backend is worse than a missing one (it looks implemented on a dashboard).
     var isBugReportOpen by remember { mutableStateOf(false) }
+    // GAP-007 AC4: the user's own report history. Its own flag rather than a mode of the bug-report
+    // sheet: they answer different questions ("what did I report?" vs "something broke").
+    var isReportHistoryOpen by remember { mutableStateOf(false) }
     var isImprovementOpen by remember { mutableStateOf(false) }
     var isSavedWorkersOpen by remember { mutableStateOf(false) }
     // Scenario 3: the job whose worker cannot continue, or null when the sheet is closed. Holding the JOB
@@ -279,6 +284,8 @@ fun MainScreen(
     var isProfileSettingsSheetOpen by remember { mutableStateOf(false) }
     // AUDIT-A-CONSOLE: first operator surface for the admin verification queue.
     var isAdminQueueOpen by remember { mutableStateOf(false) }
+    // GAP-010: the licence review desk.
+    var isLicenceQueueOpen by remember { mutableStateOf(false) }
     // R10-P2-02: safety-desk (report triage) entry.
     var isSafetyDeskOpen by remember { mutableStateOf(false) }
     // Requirement 48: the operator's appeal queue. This is the screen that makes `decideSafetyAppeal`
@@ -317,6 +324,14 @@ fun MainScreen(
     val canReviewVerification = adminAccess.let {
         it is com.example.data.remote.AdminAccess.Granted &&
             it.has(com.example.data.remote.AdminCapability.VERIFICATION_REVIEW)
+    }
+    // GAP-010: `verification.licence` is a SEPARATE grant from `verification.review` in the role
+    // matrix -- an officer who may approve identity documents has not thereby been given the
+    // authority to certify a gas fitter. The drawer and the desk both read this, so an operator who
+    // holds one and not the other is told which one is missing instead of watching the callable refuse.
+    val canReviewLicences = adminAccess.let {
+        it is com.example.data.remote.AdminAccess.Granted &&
+            it.has(com.example.data.remote.AdminCapability.VERIFICATION_LICENCE)
     }
     val canSuspendUser = adminAccess.let {
         it is com.example.data.remote.AdminAccess.Granted &&
@@ -367,6 +382,8 @@ fun MainScreen(
     val incapacityQueueLoading by viewModel.incapacityQueueLoading.collectAsStateWithLifecycle()
     val incapacityQueueError by viewModel.incapacityQueueError.collectAsStateWithLifecycle()
     val adminQueue by viewModel.adminVerificationQueue.collectAsStateWithLifecycle()
+    // GAP-010: the reviewer's licence worklist, from the server.
+    val licenceQueue by viewModel.licenceQueue.collectAsStateWithLifecycle()
     val isAdminQueueLoading by viewModel.isAdminQueueLoading.collectAsStateWithLifecycle()
     val adminSosQueue by viewModel.adminSosQueue.collectAsStateWithLifecycle()
     val adminSosLoading by viewModel.adminSosLoading.collectAsStateWithLifecycle()
@@ -926,6 +943,9 @@ fun MainScreen(
         // REVIEW-MOD: a review report is a real server round-trip; the outcome is only honest if the
         // reporter sees it. Before this the state was set and rendered by nobody.
         val reviewReportState by viewModel.reviewReportState.collectAsStateWithLifecycle()
+        // GAP-007: the block outcome, collected here for the same reason as the report outcomes --
+        // it is a server round-trip and the state outlives a recomposition of the profile sheet.
+        val blockState by viewModel.blockState.collectAsStateWithLifecycle()
         val districtJobStats = remember(selectedProvider, jobs) {
             selectedProvider?.let { viewModel.getDistrictJobStatsForProvider(it.id) } ?: emptyMap()
         }
@@ -949,6 +969,17 @@ fun MainScreen(
             },
             reviewReportIsError = reviewReportState is com.example.ui.viewmodel.ReviewReportUiState.Failed,
             onDismissReviewReport = { viewModel.resetReviewReportState() },
+            // GAP-007: blocking, wired to the callables that have existed since the gap was closed
+            // server-side. Before this the client could not call either of them: neither name was in
+            // CallableContracts, so `payload()` would have thrown and no screen offered the action.
+            onBlockUser = { uid, reason -> viewModel.blockUser(uid, reason) },
+            blockOutcome = when (val bs = blockState) {
+                is com.example.ui.viewmodel.BlockUiState.Done -> bs.message
+                is com.example.ui.viewmodel.BlockUiState.Failed -> bs.message
+                else -> null
+            },
+            blockIsError = blockState is com.example.ui.viewmodel.BlockUiState.Failed,
+            onDismissBlockOutcome = { viewModel.resetBlockState() },
             districtJobStats = districtJobStats,
             performance = workerPerformance[selectedProvider!!.id],
             onEndorseSkill = { skill -> viewModel.endorseSkill(selectedProvider!!.id, skill) },
@@ -1227,11 +1258,41 @@ fun MainScreen(
 
     if (isChatOpen && selectedJob != null) {
         val chatMessages by viewModel.getChatMessagesForJob(selectedJob!!.id).collectAsStateWithLifecycle(initialValue = emptyList())
+        // REM-128: the message-report outcome is a real server round-trip, so the reporter has to
+        // see what the server said. Collected here rather than inside the sheet for the same reason
+        // the review report is: the state lives in the view model and outlives the drawer.
+        val messageReportState by viewModel.messageReportState.collectAsStateWithLifecycle()
         ChatDrawer(
             job = selectedJob!!,
             messages = chatMessages,
             onSendMessage = { msg -> viewModel.sendChatMessage(selectedJob!!.id, msg) },
-            onDismiss = { isChatOpen = false }
+            onDismiss = {
+                isChatOpen = false
+                viewModel.resetMessageReportState()
+            },
+            onReportMessage = { messageId, reason ->
+                // The author is resolved from the message the user tapped, not from the job: a
+                // conversation can have only two participants, but attributing a report to "the
+                // other party in this job" is a guess, and the server would correct it anyway.
+                // Sending the true author keeps the queue's grouping right on the first read.
+                val target = chatMessages.firstOrNull { it.id == messageId }
+                viewModel.reportMessageForModeration(
+                    jobId = selectedJob!!.id,
+                    messageId = messageId,
+                    authorUid = target?.senderId.orEmpty(),
+                    authorName = target?.senderName.orEmpty(),
+                    category = reason,
+                    details = ""
+                )
+            },
+            messageReportIsFiling = messageReportState is MessageReportUiState.Filing,
+            messageReportOutcome = when (val rs = messageReportState) {
+                is MessageReportUiState.Filed -> rs.message
+                is MessageReportUiState.Failed -> rs.message
+                else -> null
+            },
+            messageReportIsError = messageReportState is MessageReportUiState.Failed,
+            onDismissMessageReportOutcome = { viewModel.resetMessageReportState() }
         )
     }
 
@@ -1329,6 +1390,12 @@ fun MainScreen(
         adminAccess = adminAccess,
         adminPendingCount = adminQueue.size,
         onOpenAdminQueue = { isAdminQueueOpen = true },
+        onOpenLicenceQueue = {
+            isLicenceQueueOpen = true
+            viewModel.loadLicenceQueue()
+        },
+        canReviewLicences = canReviewLicences,
+        licenceQueueCount = licenceQueue.rows.size,
         // REM-040: SOS desk entry, action count included so a page is visible from the drawer.
         onOpenAdminSosDesk = { isAdminSosDeskOpen = true },
         adminActiveSosCount = adminSosQueue.size,
@@ -1388,6 +1455,12 @@ fun MainScreen(
             isBugReportOpen = true
         },
         onSuggestImprovement = { isImprovementOpen = true },
+        onOpenReportHistory = {
+            // Loaded on OPEN, not on every recomposition: the list is a read of the server, and the
+            // drawer can be composed while the sheet is closed.
+            viewModel.loadReportHistory()
+            isReportHistoryOpen = true
+        },
         onOpenPrivacyPolicy = { isPrivacyPolicyOpen = true },
         onOpenDeleteAccount = {
             viewModel.resetAccountDeletionState()
@@ -1421,6 +1494,29 @@ fun MainScreen(
             viewModel.setWorkerActivation(userId, activate, reason, onResult)
         },
         onDismiss = { isAdminQueueOpen = false }
+    )
+
+    // GAP-010: the licence desk. Every action here goes through `reviewTradeLicence`, which enforces
+    // `verification.licence` and writes a TRADE_LICENCE_DECIDE audit row; the sheet is a viewer.
+    TradeLicenceQueueSheet(
+        isOpen = isLicenceQueueOpen,
+        rows = licenceQueue.rows,
+        isLoading = licenceQueue.isLoading,
+        errorMessage = licenceQueue.errorMessage,
+        selected = licenceQueue.selected,
+        note = licenceQueue.note,
+        expiresAtInput = licenceQueue.expiresAtInput,
+        isDeciding = licenceQueue.isDeciding,
+        decisionMessage = licenceQueue.decisionMessage,
+        onRefresh = { viewModel.loadLicenceQueue() },
+        onSelect = { viewModel.selectLicenceForDecision(it) },
+        onNoteChange = { viewModel.setLicenceDecisionNote(it) },
+        onExpiryChange = { viewModel.setLicenceExpiryInput(it) },
+        onDecide = { viewModel.decideSelectedLicence(it) },
+        onDismiss = {
+            viewModel.selectLicenceForDecision(null)
+            isLicenceQueueOpen = false
+        }
     )
 
     // Scenario 8: the impersonation sheet. Deliberately reachable WITHOUT an operator: a targeted person
@@ -1547,6 +1643,7 @@ fun MainScreen(
     // can request more. The URI is uploaded then submitted by the view model, so a path in the
     // document always has bytes behind it.
     val kycSubmissionState by viewModel.kycSubmissionState.collectAsStateWithLifecycle()
+    val tradeLicenceState by viewModel.tradeLicenceState.collectAsStateWithLifecycle()
     // GAP-008: carried from the sheet's date-of-birth field to the picker callback, which fires
     // after the sheet lambda has returned. Empty/false until the worker supplies them, and the
     // server refuses an approval without them.
@@ -1587,6 +1684,17 @@ fun MainScreen(
         },
         submissionIsError = kycSubmissionState is KycSubmissionUiState.Failed,
         onDismissSubmissionMessage = { viewModel.resetKycSubmissionState() },
+        // GAP-010: the licence half of the same screen. Its own state, its own message, because a
+        // licence refusal must not render under the identity documents (or the reverse).
+        onSubmitLicence = { trade, reference -> viewModel.submitTradeLicence(trade, reference) },
+        isSubmittingLicence = tradeLicenceState is TradeLicenceUiState.Submitting,
+        licenceMessage = when (val l = tradeLicenceState) {
+            is TradeLicenceUiState.Submitted -> l.message
+            is TradeLicenceUiState.Failed -> l.message
+            else -> null
+        },
+        licenceIsError = tradeLicenceState is TradeLicenceUiState.Failed,
+        onDismissLicenceMessage = { viewModel.resetTradeLicenceState() },
         onDismiss = { isIdentitySheetOpen = false }
     )
 
@@ -1624,6 +1732,25 @@ fun MainScreen(
         onSubmit = { category, title, description, screen ->
             viewModel.submitBugReport(category, title, description, screen)
         }
+    )
+
+    // GAP-007 AC4: "my reports". Beside the bug sheet because both answer "what did I tell the
+    // platform, and did anyone act on it" -- the difference is that this one is about ABUSE, and it
+    // is the only place a person can see the fate of a report they filed.
+    val reportHistoryRows by viewModel.reportHistory.collectAsStateWithLifecycle()
+    val reportHistoryLoading by viewModel.reportHistoryLoading.collectAsStateWithLifecycle()
+    val reportHistoryMessage by viewModel.reportHistoryMessage.collectAsStateWithLifecycle()
+    ReportHistorySheet(
+        isOpen = isReportHistoryOpen,
+        items = reportHistoryRows,
+        isLoading = reportHistoryLoading,
+        message = reportHistoryMessage,
+        // Signed-out users are sent to auth by the drawer item, but the sheet can still be reached
+        // mid-sign-out; the empty state must say WHICH empty this is.
+        isSignedIn = viewModel.firebaseUser.collectAsStateWithLifecycle().value != null,
+        onRefresh = { viewModel.loadReportHistory() },
+        onDismissMessage = { viewModel.clearReportHistoryMessage() },
+        onDismiss = { isReportHistoryOpen = false }
     )
 
     // Scenario 3: worker incapacitation. Placed beside the bug sheet because both are "something is wrong

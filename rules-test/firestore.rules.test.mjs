@@ -172,6 +172,25 @@ test.beforeEach(async () => {
 });
 
 const as = (uid, token) => env.authenticatedContext(uid, token).firestore();
+
+/**
+ * GAP-008 AC3: give an account the server-stamped age confirmation that job creation now requires.
+ *
+ * `withSecurityRulesDisabled` because `confirmAgeEligibility` writes these fields through the Admin
+ * SDK -- the rules deliberately REFUSE a client write to any of the three, which the tests below
+ * assert separately. Seeding with rules disabled is therefore the same shape as the real write path,
+ * not a bypass invented for the test.
+ */
+const confirmAge = async (uid) => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(
+      doc(context.firestore(), "users", uid),
+      { adultConfirmed: true, ageConfirmedAt: Date.now() - 60_000, agePolicyVersion: "2026-11-24" },
+      { merge: true }
+    );
+  });
+};
+
 const anon = () => env.unauthenticatedContext().firestore();
 
 test("reconciliation cases require fresh admin reads and are client-immutable", async () => {
@@ -332,6 +351,9 @@ test("the owner cannot forge payment received: FUNDS_LOCKED_IN_ESCROW is denied"
 // and local/server state silently diverged.
 test("QUOTED can advance to ACCEPTED_FUNDED so hiring a selected worker is mirrored", async () => {
   const db = as(OWNER, freshAuth());
+  // GAP-008 AC3: job creation now needs a recorded age confirmation. Confirmed up front so a failure
+  // below is about the state transition this test is named for, not about an unrelated precondition.
+  await confirmAge(OWNER);
   // A job can only be CREATED as REQUESTED (the create rule says so), so reach QUOTED the way the
   // product does: create, then let the owner move it one edge.
   await setDoc(doc(db, "jobs", "job_quoted"), baseJob({
@@ -461,11 +483,18 @@ test("price cannot change after a payment prompt or funding even if job status i
 
 test("canonical new request with validated price shape satisfies the create rule", async () => {
   const owner = as(OWNER, freshAuth());
+  // GAP-008 AC3: this test's POINT is the price shape, so both accounts get past the age gate first.
+  // Confirming only one of them (as an earlier version did) makes the positive case fail for a reason
+  // that has nothing to do with what is being proven.
+  await confirmAge(OWNER);
   await assertSucceeds(setDoc(doc(owner, "jobs", "new_priced"), baseJob({
     status: "REQUESTED", escrowStatus: "QUOTE_PENDING", assignedProviderId: null,
     assignedProviderUid: null, budget: 27506, laborTotal: 25005, materialsSubtotal: 0,
     platformFee: 2501, grandTotal: 27506,
   })));
+  // GAP-008 AC3: the refusal below must be about the forged price, so the age precondition is met
+  // first -- otherwise this test would pass for the wrong reason.
+  await confirmAge(STRANGER);
   await assertFails(setDoc(doc(as(STRANGER, freshAuth()), "jobs", "forged_priced"), baseJob({
     status: "REQUESTED", escrowStatus: "QUOTE_PENDING",
   })));
@@ -473,6 +502,10 @@ test("canonical new request with validated price shape satisfies the create rule
 
 test("a client cannot create or change collection reservations or alter a reserved job", async () => {
   const owner = as(OWNER, freshAuth());
+  // GAP-008 AC3: the refusal below is about the forged reservation. Without a confirmation the job
+  // would be refused by the age gate instead, and this test would keep its name while no longer
+  // testing reservations at all.
+  await confirmAge(OWNER);
   await assertFails(setDoc(doc(owner, "jobs", "forged_lock"), baseJob({
     status: "REQUESTED", escrowStatus: "QUOTE_PENDING", activeCollectionId: "forged",
   })));
@@ -530,6 +563,8 @@ test("a client cannot write the cancellation money fields that decide what it is
 
 test("a recorded escrow lock allows normal transitions but not money or assignment changes", async () => {
   const owner = as(OWNER, freshAuth());
+  // GAP-008 AC3: as above -- the refusal must be about the forged lock marker, not about age.
+  await confirmAge(OWNER);
   await assertFails(setDoc(doc(owner, "jobs", "forged_locked_marker"), baseJob({
     status: "REQUESTED", escrowStatus: "QUOTE_PENDING", escrowLockedByTransactionId: "fake",
   })));
@@ -1547,6 +1582,11 @@ test("a job may carry its dispatch location, but never half of one", async () =>
     ...extra,
   });
 
+  // GAP-008 AC3: job creation now requires a recorded age confirmation, and this test is about the
+  // dispatch location. Confirming up front means a failure below is about the pin, not about a
+  // precondition that has nothing to do with what is being proven.
+  await confirmAge(OWNER);
+
   // Both present: allowed.
   await assertSucceeds(
     setDoc(doc(as(OWNER, freshAuth()), "jobs", "job_located"), draft({ latitude: 0.3476, longitude: 32.5825 }))
@@ -2184,6 +2224,241 @@ test("a worker the admin review approved can quote, because the rule reads the f
       workerId: "worker_kyc_pending",
     })
   );
+});
+
+/**
+ * GAP-009: a job the content moderator refused is not quotable.
+ *
+ * `onJobContentModeration` marks a refused job with `moderationStatus: 'REFUSED'` and
+ * `isVisible: false`. It deliberately does NOT rewrite `status`, which stays 'REQUESTED' -- so the
+ * quote rule's own `status in ['REQUESTED','QUOTED']` check was TRUE for exactly the postings the
+ * platform had screened out as prohibited services. A worker could take a financial stake in a job
+ * the platform had refused to carry, and the resident would be quoted for work nobody should do.
+ *
+ * These fixtures are written WITH RULES BYPASSED, because that is the only way to produce the state:
+ * the marker is server-owned by design, and a client that could set it could also clear it.
+ */
+test("a refused job cannot be quoted on, and an ordinary job still can", async () => {
+  const openJob = "job_open_for_quote_gap009";
+  const refusedJob = "job_refused_gap009";
+  const quoter = "worker_gap009";
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "jobs", openJob), baseJob({
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+      assignedProviderUid: null,
+      assignedProviderId: null,
+    }));
+    await setDoc(doc(db, "jobs", refusedJob), baseJob({
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+      assignedProviderUid: null,
+      assignedProviderId: null,
+      // Exactly what the trigger writes.
+      moderationStatus: "REFUSED",
+      moderationCategory: "WEAPONS",
+      moderationMatchedTerm: "pistol",
+      moderationReason: "This posting offers a prohibited service.",
+      moderationDecidedBy: "policy",
+      isVisible: false,
+    }));
+    await setDoc(doc(db, "worker_kyc", quoter), { status: "APPROVED" });
+  });
+
+  const quote = (jobId) => ({
+    jobId,
+    workerId: quoter,
+    workerName: "Worker",
+    proposedRate: 20000,
+    proposedHours: 2,
+    totalQuoteMinor: 40000,
+    status: "PENDING",
+  });
+
+  // CONTROL: the same request against an ordinary open job is accepted. Without this, a rule that
+  // denied every quote would pass the assertion below and the test would prove nothing.
+  await assertSucceeds(
+    setDoc(doc(as(quoter, freshAuth()), "job_quotes", "quote_gap009_control"), quote(openJob))
+  );
+
+  // THE GAP: the refused job has status 'REQUESTED' too, so only the marker stops this.
+  await assertFails(
+    setDoc(doc(as(quoter, freshAuth()), "job_quotes", "quote_gap009_refused"), quote(refusedJob))
+  );
+});
+
+test("a job hidden without the REFUSED marker is also not quotable", async () => {
+  // Two independent fields, and the rule must read both: an operator can hide a posting for a reason
+  // that is not content policy (a dispute, a duplicate), and `isVisible: false` alone must close the
+  // quote path. Reading only `moderationStatus` would leave that job open to quotes.
+  const hiddenJob = "job_hidden_gap009";
+  const quoter = "worker_gap009b";
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "jobs", hiddenJob), baseJob({
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+      assignedProviderUid: null,
+      assignedProviderId: null,
+      isVisible: false,
+    }));
+    await setDoc(doc(db, "worker_kyc", quoter), { status: "APPROVED" });
+  });
+  await assertFails(
+    setDoc(doc(as(quoter, freshAuth()), "job_quotes", "quote_gap009_hidden"), {
+      jobId: hiddenJob,
+      workerId: quoter,
+      workerName: "Worker",
+      proposedRate: 20000,
+      proposedHours: 2,
+      totalQuoteMinor: 40000,
+      status: "PENDING",
+    })
+  );
+});
+
+/**
+ * GAP-010: a regulated trade needs a licence before a worker may quote.
+ *
+ * The taxonomy has carried `qualExpected: "CERTIFICATE"` since SKILL-001 and NOTHING has ever read
+ * it -- the field was a comment with a type. This is the gate that reads a licence instead.
+ *
+ * The licence document is keyed `<uid>_<trade>`, which is what lets a rule answer "does this worker
+ * hold an APPROVED licence for THIS trade" in one get(): a rule cannot query by field.
+ */
+test("GAP-010: an unlicensed worker cannot quote for a regulated trade, and can for an unregulated one", async () => {
+  const licensed = "worker_licensed_gap010";
+  const unlicensed = "worker_unlicensed_gap010";
+  const electricalJob = "job_electrical_gap010";
+  const carpentryJob = "job_carpentry_gap010";
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const openJob = (category) => baseJob({
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+      assignedProviderUid: null,
+      assignedProviderId: null,
+      category,
+    });
+    await setDoc(doc(db, "jobs", electricalJob), openJob("Electrical"));
+    await setDoc(doc(db, "jobs", carpentryJob), openJob("Carpentry"));
+    await setDoc(doc(db, "worker_kyc", licensed), { status: "APPROVED" });
+    await setDoc(doc(db, "worker_kyc", unlicensed), { status: "APPROVED" });
+    // Only the licensed worker holds one, and only for Electrical.
+    await setDoc(doc(db, "trade_licences", `${licensed}_Electrical`), {
+      trade: "Electrical",
+      reference: "ERA/2019/44821",
+      status: "APPROVED",
+      expiresAt: 0,
+    });
+  });
+
+  const quote = (jobId, workerId) => ({
+    jobId,
+    workerId,
+    workerName: "Worker",
+    proposedRate: 20000,
+    proposedHours: 2,
+    totalQuoteMinor: 40000,
+    status: "PENDING",
+  });
+
+  // CONTROL: the same worker, same shape of quote, on an UNREGULATED trade is accepted. Without this,
+  // a rule that denied every quote would pass the assertions below.
+  await assertSucceeds(
+    setDoc(doc(as(unlicensed, freshAuth()), "job_quotes", "quote_gap010_carpentry"), quote(carpentryJob, unlicensed))
+  );
+
+  // THE GATE: no licence, regulated trade.
+  await assertFails(
+    setDoc(doc(as(unlicensed, freshAuth()), "job_quotes", "quote_gap010_unlicensed"), quote(electricalJob, unlicensed))
+  );
+
+  // ...and the licence the worker DOES hold opens exactly its own trade.
+  await assertSucceeds(
+    setDoc(doc(as(licensed, freshAuth()), "job_quotes", "quote_gap010_licensed"), quote(electricalJob, licensed))
+  );
+});
+
+test("GAP-010: a licence for the wrong trade, an unapproved licence and an expired one are all refused", async () => {
+  const plumber = "worker_plumber_gap010";
+  const pending = "worker_pending_gap010";
+  const expired = "worker_expired_gap010";
+  const electricalJob = "job_electrical_gap010b";
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "jobs", electricalJob), baseJob({
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+      assignedProviderUid: null,
+      assignedProviderId: null,
+      category: "Electrical",
+    }));
+    for (const uid of [plumber, pending, expired]) {
+      await setDoc(doc(db, "worker_kyc", uid), { status: "APPROVED" });
+    }
+    // A plumbing licence on an electrical job. A single "has a licence" boolean would let this through.
+    await setDoc(doc(db, "trade_licences", `${plumber}_Plumbing`), {
+      trade: "Plumbing", reference: "NWSC/1", status: "APPROVED", expiresAt: 0,
+    });
+    // An electrical licence nobody has approved yet.
+    await setDoc(doc(db, "trade_licences", `${pending}_Electrical`), {
+      trade: "Electrical", reference: "ERA/2", status: "PENDING", expiresAt: 0,
+    });
+    // APPROVED, but the date has passed. A reviewer wrote APPROVED and nothing sweeps it on expiry,
+    // so this is a real state and trusting the status alone would honour a lapsed licence forever.
+    await setDoc(doc(db, "trade_licences", `${expired}_Electrical`), {
+      trade: "Electrical", reference: "ERA/3", status: "APPROVED", expiresAt: 1,
+    });
+  });
+
+  const quote = (workerId) => ({
+    jobId: electricalJob,
+    workerId,
+    workerName: "Worker",
+    proposedRate: 20000,
+    proposedHours: 2,
+    totalQuoteMinor: 40000,
+    status: "PENDING",
+  });
+
+  await assertFails(setDoc(doc(as(plumber, freshAuth()), "job_quotes", "q_gap010_wrong_trade"), quote(plumber)));
+  await assertFails(setDoc(doc(as(pending, freshAuth()), "job_quotes", "q_gap010_pending"), quote(pending)));
+  await assertFails(setDoc(doc(as(expired, freshAuth()), "job_quotes", "q_gap010_expired"), quote(expired)));
+});
+
+test("GAP-010: a licence record is readable by its owner and writable by nobody", async () => {
+  const worker = "worker_own_licence_gap010";
+  const other = "worker_other_licence_gap010";
+  const licenceId = `${worker}_Electrical`;
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "trade_licences", licenceId), {
+      trade: "Electrical", reference: "ERA/9", status: "APPROVED", expiresAt: 0,
+    });
+  });
+
+  // The worker can see their own decision.
+  await assertSucceeds(getDoc(doc(as(worker, freshAuth()), "trade_licences", licenceId)));
+  // Another worker cannot: a licence reference is an identifying number issued by an authority.
+  await assertFails(getDoc(doc(as(other, freshAuth()), "trade_licences", licenceId)));
+  await assertFails(getDoc(doc(anon(), "trade_licences", licenceId)));
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "trade_licences", licenceId)));
+
+  // AND THE OWNER CANNOT APPROVE THEMSELVES. This is the assertion that makes the gate real: if a
+  // worker could write this document they would write status APPROVED and quote anything.
+  await assertFails(setDoc(doc(as(worker, freshAuth()), "trade_licences", licenceId), {
+    trade: "Electrical", reference: "SELF/1", status: "APPROVED", expiresAt: 0,
+  }));
+  await assertFails(updateDoc(doc(as(worker, freshAuth()), "trade_licences", licenceId), { status: "APPROVED" }));
+  // Nor may they fill in a trade they do not hold.
+  await assertFails(setDoc(doc(as(worker, freshAuth()), "trade_licences", `${worker}_Plumbing`), {
+    trade: "Plumbing", reference: "SELF/2", status: "APPROVED", expiresAt: 0,
+  }));
 });
 
 test("the owner attaches posting photos only while the job is open", async () => {
@@ -3231,6 +3506,9 @@ test("maintenance_windows: no client may read or write them", async () => {
 // Firestore -- no callable ever sees the write.
 test("Item C: a paused NEW_WORK capability refuses a new job and allows the existing ones", async () => {
   const owner = as("uid_owner", freshAuth());
+  // GAP-008 AC3: without this, the refusal below would pass because of the age gate rather than
+  // because NEW_WORK is paused -- the test would keep its name and stop testing what it names.
+  await confirmAge("uid_owner");
 
   await env.withSecurityRulesDisabled(async (context) => {
     await setDoc(doc(context.firestore(), "platform_config", "features"), {
@@ -3270,6 +3548,7 @@ test("Item C: a MISSING pausedCapabilities field means open, not closed", async 
     await setDoc(doc(context.firestore(), "platform_config", "features"), { flags: {} });
   });
 
+  await confirmAge("uid_owner");
   await assertSucceeds(
     setDoc(doc(as("uid_owner", freshAuth()), "jobs", "job_missing_field"), {
       postedByUid: "uid_owner",
@@ -3345,6 +3624,8 @@ test("Item C: with NO config document at all, the platform is OPEN (fail-open on
 
 test("Item C: reopening one capability does not reopen or close the others", async () => {
   const owner = as("uid_owner2", freshAuth());
+  // GAP-008 AC3: this test proves a job CAN still be posted while a different capability is paused.
+  await confirmAge("uid_owner2");
 
   await env.withSecurityRulesDisabled(async (context) => {
     // PAYMENTS still paused; MESSAGING reopened. A single shared boolean would get this wrong, which is
@@ -3605,4 +3886,111 @@ test("SEC-010/G: refusal counters are readable by administrators and writable by
   await assertFails(
     updateDoc(doc(superAdmin, "capability_refusal_counts", "op_role.assign_2026-11-24"), { count: 0 })
   );
+});
+
+/**
+ * GAP-008 AC3: a resident who never confirmed their age cannot post a job.
+ *
+ * THE DEFECT THIS CLOSES. `adultConfirmed` and `dateOfBirth` were written only on `worker_kyc`, which
+ * exists only once a WORKER applies for verification. So "unconfirmed" was the default state of every
+ * resident, and nothing objected: a resident account that never touched KYC could post a job, and no
+ * line in this codebase would have noticed. `firestore.rules` contained no reference to either field.
+ *
+ * Each assertion below is paired with a control. A rule that refused every job would pass the
+ * refusals and break the product, which is exactly the mistake the GAP-010 tests are shaped against.
+ */
+test("GAP-008: a job cannot be posted by an account with no age confirmation", async () => {
+  const unconfirmed = "uid_unconfirmed_gap008";
+  const confirmed = "uid_confirmed_gap008";
+  await confirmAge(confirmed);
+
+  const draft = (owner) => ({
+    postedByUid: owner,
+    postedByResident: "Resident",
+    status: "REQUESTED",
+    escrowStatus: "QUOTE_PENDING",
+    budget: 50000,
+  });
+
+  // THE GATE: no confirmation record at all.
+  await assertFails(
+    setDoc(doc(as(unconfirmed, freshAuth()), "jobs", "job_gap008_unconfirmed"), draft(unconfirmed))
+  );
+
+  // CONTROL: the same draft from an account that DID confirm is accepted. Without this, a rule that
+  // denied every job creation would satisfy the assertion above.
+  await assertSucceeds(
+    setDoc(doc(as(confirmed, freshAuth()), "jobs", "job_gap008_confirmed"), draft(confirmed))
+  );
+});
+
+test("GAP-008: an affirmation with no timestamp does not count as confirmed", async () => {
+  // The difference between "we have a record" and "somebody typed a boolean". A client that writes
+  // `adultConfirmed: true` on its own document produces exactly this shape, and it must not work.
+  const noStamp = "uid_agestamp_missing";
+  const future = "uid_agestamp_future";
+  const zero = "uid_agestamp_zero";
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users", noStamp), { adultConfirmed: true });
+    await setDoc(doc(db, "users", future), {
+      adultConfirmed: true,
+      ageConfirmedAt: Date.now() + 86_400_000,
+      agePolicyVersion: "2026-11-24",
+    });
+    await setDoc(doc(db, "users", zero), {
+      adultConfirmed: true,
+      ageConfirmedAt: 0,
+      agePolicyVersion: "2026-11-24",
+    });
+  });
+
+  const draft = (owner) => ({
+    postedByUid: owner,
+    postedByResident: "Resident",
+    status: "REQUESTED",
+    escrowStatus: "QUOTE_PENDING",
+  });
+
+  for (const uid of [noStamp, future, zero]) {
+    await assertFails(setDoc(doc(as(uid, freshAuth()), "jobs", `job_gap008_${uid}`), draft(uid)));
+  }
+});
+
+test("GAP-008: the age confirmation is not client-writable, on create or on update", async () => {
+  // The whole gate rests on `confirmAgeEligibility` stamping this with the SERVER's clock. If a client
+  // could write the three fields, it could stamp a confirmation dated before the policy it accepts --
+  // or simply set one on an account that never confirmed.
+  const uid = "uid_agefields_gap008";
+
+  // Cannot be BORN carrying them: the create-side twin of the update check, because a field refused
+  // on update was previously accepted on create (AUDIT-R19 records exactly that asymmetry).
+  await assertFails(
+    setDoc(doc(as(uid, freshAuth()), "users", uid), {
+      uid,
+      adultConfirmed: true,
+      ageConfirmedAt: Date.now(),
+      agePolicyVersion: "2026-11-24",
+    })
+  );
+
+  // Create the document WITHOUT them, which is what onboarding legitimately does...
+  await assertSucceeds(
+    setDoc(doc(as(uid, freshAuth()), "users", uid), { uid, fullName: "Resident", district: "Kira" })
+  );
+
+  // ...and then every one of the three is refused on update, including one at a time, because a
+  // partial write is enough to forge the shape in the test above.
+  for (const [field, value] of [
+    ["adultConfirmed", true],
+    ["ageConfirmedAt", Date.now()],
+    ["agePolicyVersion", "2026-11-24"],
+  ]) {
+    await assertFails(updateDoc(doc(as(uid, freshAuth()), "users", uid), { [field]: value }));
+  }
+
+  // CONTROL: an ordinary profile field is still freely editable, so this is a field-level restriction
+  // rather than a lock on the whole document.
+  await assertSucceeds(updateDoc(doc(as(uid, freshAuth()), "users", uid), { district: "Mukono" }));
 });

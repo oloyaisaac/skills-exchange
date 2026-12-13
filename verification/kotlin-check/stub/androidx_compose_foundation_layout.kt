@@ -36,3 +36,19 @@ fun Modifier.padding(
     start: Dp = 0.dp, top: Dp = 0.dp, end: Dp = 0.dp, bottom: Dp = 0.dp,
     horizontal: Dp = 0.dp, vertical: Dp = 0.dp
 ) = this
+
+/**
+ * GAP-007 AC4: a bounded list. `heightIn(max = ...)` is what keeps a LazyColumn from asking a
+ * ModalBottomSheet for infinite height, which is a render-time failure rather than a compile-time
+ * one -- so the only place to catch a wrong argument name is here.
+ */
+fun Modifier.heightIn(min: Dp = Dp(0f), max: Dp = Dp(Float.POSITIVE_INFINITY)) = this
+
+/**
+ * GAP-007 AC4: `Modifier.size(Dp)`.
+ *
+ * Declared with a Dp parameter rather than Int on purpose: the accessibility floor this repository
+ * enforces is expressed in dp (48dp), and a sheet whose dismiss button used `size(28)` would NOT
+ * compile here -- which is the shape of the mistake worth catching.
+ */
+fun Modifier.size(d: Dp) = this

@@ -111,6 +111,11 @@ const PAIRS = [
   ["canAcknowledgeIncidents", "acknowledgeSos"],
   ["canReadDisputes", "getDisputesQueue"],
   ["canDecideDisputes", "resolveDispute"],
+  // GAP-010: the licence desk. `verification.licence` is a distinct grant from `verification.review`,
+  // and a mismatch here would offer the desk to an officer the server refuses -- the exact defect
+  // this check was written for, twice.
+  ["canReviewLicences", "getTradeLicenceQueue"],
+  ["canReviewLicences", "reviewTradeLicence"],
 ];
 
 const problems = [];

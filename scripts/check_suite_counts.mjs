@@ -62,6 +62,11 @@ const SUITES = [
     // are counted separately here is that `pass` is only ever the executed number, and conflating
     // them is how a suite that silently skips everything would still look green.
     skippedSource: "rules-test/storage.rules.test.mjs",
+    // SEC-003: the denial-assertion self-test. It runs WITHOUT an emulator -- it only interprets
+    // error objects -- so it is executed in every rules job and counts toward the pin. Its source is
+    // listed alongside the skipped Storage suite so that deleting it fails here rather than quietly
+    // reducing the number of assertions the suite claims.
+    extraSources: ["rules-test/storage.denial.assert.test.mjs"],
     testPattern: /^\s*test\(/gm,
     // AUDIT-R39: this job pins the count TWICE -- `tests` and `pass` -- and they must agree with
     // each other and with the suite. This guard used to read only the `pass` line, so it went green
@@ -177,16 +182,23 @@ function resolveSource(root, entry) {
 
 /** Count test declarations for a suite, whether it is one file or a directory of them. */
 function countTests(suite) {
+  // `extraSources` are files that RUN in the same job and are neither the pinned source nor the
+  // skipped one -- e.g. a self-test for an assertion helper, which needs no emulator and therefore
+  // executes every time. They count toward `pass`, so omitting them would make the pin low.
+  const extras = (suite.extraSources ?? []).reduce(
+    (total, file) => total + (read(file).match(suite.testPattern) ?? []).length,
+    0
+  );
   if (suite.sources) {
     const files = suite.sources.flatMap((entry) => resolveSource(root, entry));
-    return files.reduce(
+    return extras + files.reduce(
       (total, file) => total + (readFileSync(join(root, file), "utf8").match(suite.testPattern) ?? []).length,
       0
     );
   }
   if (suite.source) {
     const source = readFileSync(join(root, suite.source), "utf8");
-    return (source.match(suite.testPattern) ?? []).length;
+    return extras + (source.match(suite.testPattern) ?? []).length;
   }
   let total = 0;
   for (const dir of suite.dirs ?? [suite.dir]) {
@@ -284,6 +296,10 @@ if (live === null) {
     }
     // Same for a multi-file suite: every listed file must be present. A typo in one path would
     // otherwise silently drop its tests from the sum and the pin would look low, not broken.
+    if ((suite.extraSources ?? []).some((file) => read(file) === "")) {
+      errors.push(`"${suite.name}": listed extraSource(s) not found: ${suite.extraSources.join(", ")}`);
+      continue;
+    }
     if (suite.sources) {
       const missing = suite.sources
         .flatMap((entry) => resolveSource(root, entry))
@@ -300,6 +316,8 @@ if (live === null) {
       continue;
     }
 
+    // `actual` already includes `extraSources` (they execute). `total` adds the SKIPPED file's
+    // declarations, because `node --test` prints `# tests` as executed + skipped.
     const total = suite.skippedSource
       ? actual + (read(suite.skippedSource).match(suite.testPattern) ?? []).length
       : actual;
@@ -416,6 +434,9 @@ function selftest() {
       // A gated suite contributes skipped tests from a second file; without it the fixture is not
       // faithful and the doc row (which quotes executed+skipped) cannot match.
       if (suite.skippedSource) copy(suite.skippedSource);
+      // `extraSources` execute in the same job and count toward the pin, so a faithful fixture must
+      // contain them or the selftest measures a tree the guard would refuse in reality.
+      if (suite.extraSources) suite.extraSources.forEach(copy);
       // A `sources` entry may be a glob: expand it against the REAL tree, then copy each file, or the
       // selftest tries to copy a literal `dir/*.ext` and fails with ENOENT instead of testing the guard.
       if (suite.sources) suite.sources.flatMap((entry) => resolveSource(repoRoot, entry)).forEach(copy);

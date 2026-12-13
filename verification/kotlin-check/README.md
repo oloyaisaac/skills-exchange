@@ -22,6 +22,14 @@ impossible **here** — it is not impossible in general, and `.github/workflows/
 
 ## What this does NOT prove
 
+**Third-party SDK types.** The stubs model Compose, not Firebase. A wrong Firebase import compiles
+here and fails `assembleDebug`, and that is not hypothetical: `FirebaseService` imported
+`com.google.firebase.firestore.Timestamp`, which is not KGP-visible in the firebase-firestore
+artifact this build resolves (the correct type is `com.google.firebase.Timestamp`, which the same
+file already uses elsewhere). Every guard in this repository passed; the Android job failed at the
+import line. If you touch a `com.google.*` type, treat CI's `Compile debug Kotlin` step as the only
+authority -- not this directory.
+
 - **No Android build.** AAPT2 resource linking, the manifest merge, D8/R8, the Compose compiler plugin
   and the Gradle dependency graph never run. A clean result here is not `:app:assembleDebug`.
 - **Stubs are not androidx.** They are hand-written declarations shaped like the real API. A stub that

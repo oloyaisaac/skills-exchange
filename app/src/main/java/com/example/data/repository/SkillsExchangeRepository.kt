@@ -10,6 +10,7 @@ import com.example.data.remote.DoorstepPinResult
 import com.example.data.remote.DoorstepPinRules
 import com.example.data.remote.ConsentVersions
 import com.example.data.remote.FirebaseService
+import com.example.data.remote.ReportHistoryItem
 import com.example.data.remote.GuarantorSubmissionOutcome
 import com.example.data.remote.IncidentSubmissionOutcome
 import com.example.data.remote.ReviewModerationOutcome
@@ -1198,6 +1199,17 @@ class SkillsExchangeRepository(
         val uid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid) ?: return false
         return message.senderId != null && message.senderId == uid
     }
+
+    /**
+     * GAP-007 AC4: the reports this account filed, live from the server.
+     *
+     * Deliberately not [getReportsForUser], which is the local Room query: a message report writes no
+     * local row (see [reportMessage]), so the Room list would omit exactly the reports filed inside a
+     * conversation. That list also dies with the install. The server collection is the record and the
+     * rules already scope it to `reportedBy == request.auth.uid`.
+     */
+    fun getMyReportHistory(reporterUid: String): Flow<List<ReportHistoryItem>> =
+        firebaseService.streamMyReports(reporterUid)
 
     fun getFirestoreChatMessages(jobId: String): Flow<List<Map<String, Any>>> {
         return firebaseService.streamChatMessages(jobId)
@@ -3540,6 +3552,50 @@ class SkillsExchangeRepository(
      */
     suspend fun reportReviewForModeration(reviewId: String, reason: String): ReviewReportOutcome =
         firebaseService.reportReview(reviewId = reviewId, reason = reason)
+
+    /**
+     * GAP-007: block a person, server-side.
+     *
+     * No local row. A device copy of "people I have blocked" would be a second authority: it would
+     * survive a reinstall, it would be absent on a second device, and it could disagree with the
+     * record the server actually enforces. `blocked_users` is readable by its owner through Firestore,
+     * so the list has one source and the UI reads it.
+     */
+    suspend fun blockUser(blockedUid: String, reason: String, note: String = ""): String? =
+        firebaseService.blockUser(blockedUid = blockedUid, reason = reason, note = note)
+
+    /** GAP-007: remove a block. Returns null on success, or a message to show. */
+    suspend fun unblockUser(blockedUid: String): String? =
+        firebaseService.unblockUser(blockedUid = blockedUid)
+
+    /**
+     * REM-128: report a specific message inside a job.
+     *
+     * Deliberately NOT routed through [reportUser]. That path writes a local `ReportEntity` row
+     * keyed to a person and defaults the job to empty; a message report is keyed to a message, and
+     * the whole point of the feature is that the server's copy of the message -- not a local
+     * retelling -- is the evidence. A device row would be a second, weaker record of the same event,
+     * and it would survive the app that filed it.
+     *
+     * The `subjectUid`/`subjectName` sent here are the AUTHOR of the message, which is what the
+     * moderation queue groups by. The server overrides `subjectUid` with the message's own
+     * `senderId`, so a caller that lies about the author cannot redirect the report.
+     */
+    suspend fun reportMessage(
+        jobId: String,
+        messageId: String,
+        authorUid: String,
+        authorName: String,
+        category: String,
+        details: String
+    ): ReportSubmissionOutcome = firebaseService.fileReport(
+        subjectUid = authorUid,
+        subjectName = authorName,
+        jobId = jobId,
+        category = ReportCategories.normalise(category),
+        details = details,
+        reportedMessage = FirebaseService.ReportedMessage(jobId = jobId, messageId = messageId)
+    )
 
     /**
      * REVIEW-MOD: decide a review report. Admin-only; the server refuses anyone else.

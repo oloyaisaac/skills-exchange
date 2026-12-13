@@ -409,6 +409,13 @@ fun PrivacyAndTermsSheet(
                 body = R.string.legal_body_location_privacy
             )
 
+            // GAP-008 AC5: the age policy, in the Terms a person accepts. The gate is server-side
+            // and enforced; a policy someone is bound by but cannot read is not a policy.
+            LegalSection(
+                title = R.string.legal_title_age_policy,
+                body = R.string.legal_body_age_policy
+            )
+
             LegalSection(
                 title = R.string.legal_title_your_rights,
                 body = R.string.legal_body_your_rights

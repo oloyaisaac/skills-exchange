@@ -89,6 +89,53 @@ fun main() {
         C.payload("setWorkerActivationStatus", "userId" to "u1", "activate" to false, "reason" to "safety hold") ==
             mapOf("userId" to "u1", "activate" to false, "reason" to "safety hold"))
 
+    println("CallableContracts — Area H (REM-128 message reports)")
+    // The regression this area exists for: `fileReport` did not declare a `message` field at all, so
+    // `payload()` threw on it and NO screen could file a report about a message. The server side was
+    // complete and tested; the client had no declared way to send one.
+    check("fileReport accepts a message reference",
+        C.payload(
+            "fileReport",
+            "subjectUid" to "u2",
+            "category" to "HARASSMENT",
+            "details" to "",
+            "jobId" to "j1",
+            "message" to mapOf("jobId" to "j1", "messageId" to "m1")
+        )["message"] == mapOf("jobId" to "j1", "messageId" to "m1"))
+    // A report about a person sends no message key at all rather than an empty map. The server treats
+    // "no message" and "a message with an empty id" differently: only the first is an account report.
+    check("fileReport without a message omits the key",
+        !C.payload("fileReport", "subjectUid" to "u2", "category" to "FRAUD", "details" to "scam")
+            .containsKey("message"))
+    // `details` is still required by the contract even for a message report -- the SERVER relaxes the
+    // length rule when a message is attached, but the field must be present so the two stay in step.
+    check("fileReport still requires details",
+        throws("x") { C.payload("fileReport", "subjectUid" to "u2", "category" to "HARASSMENT") })
+    // A message map with the wrong shape is not the server's `{jobId, messageId}`; sending one would
+    // produce a report the server refuses as invalid-argument, one round trip too late.
+    check("fileReport accepts only a MAP for message",
+        throws("x") {
+            C.payload("fileReport", "subjectUid" to "u2", "category" to "HARASSMENT",
+                "details" to "", "message" to "just-a-string")
+        })
+
+    println("CallableContracts — Area I (GAP-007 blocking)")
+    // The regression: neither name was in this file, so `payload()` threw on both and NO screen could
+    // block or unblock anyone. The callables have existed server-side for milestones.
+    check("blockUser accepts a uid and a reason",
+        C.payload("blockUser", "blockedUid" to "u2", "reason" to "harassment") ==
+            mapOf("blockedUid" to "u2", "reason" to "harassment"))
+    check("blockUser accepts an optional note",
+        C.payload("blockUser", "blockedUid" to "u2", "reason" to "safety", "note" to "followed me")["note"] == "followed me")
+    // A block with no reason is refused HERE, before the round trip: the server's vocabulary is not
+    // free text, and the reason is what a moderator reads when the pair later disagree.
+    check("blockUser requires a reason",
+        throws("x") { C.payload("blockUser", "blockedUid" to "u2") })
+    check("unblockUser accepts a uid",
+        C.payload("unblockUser", "blockedUid" to "u2") == mapOf("blockedUid" to "u2"))
+    check("unblockUser refuses extra fields",
+        throws("x") { C.payload("unblockUser", "blockedUid" to "u2", "note" to "why") })
+
     println("CallableContracts — invariants")
     // An unregistered name must fail loudly; otherwise a typo becomes a call to a callable that may exist.
     check("unknown callable is refused",

@@ -46,6 +46,9 @@ function allSourceText() {
 
 /** Admin-gated callables that CHANGE something, and so must leave an audit record. */
 const MUST_AUDIT = [
+  // GAP-010: a licence decision decides whether a person may earn in a trade. It writes
+  // `TRADE_LICENCE_DECIDE` through `recordAdminDecision` in the callable itself.
+  "reviewTradeLicence",
   // Item C: the maintenance switch changes what the whole market can do, immediately. Both halves are
   // audited -- entering is the outage, and exiting reopens a path that was closed for a reason.
   "enterMaintenanceMode",
@@ -194,6 +197,12 @@ const MUST_AUDIT_READ = [
   // Item C: the status read is public, but for an operator it discloses which windows are open and their
   // ids -- the handles that reopen the platform. Reading that is a decision worth attributing.
   "getMaintenanceStatus",
+  // GAP-010: a licence queue row names a person, their trade, and the reference number of a credential
+  // issued by a public authority. Deciding one decides whether that person may earn in their trade, so
+  // the read is recorded per operator -- the same standard as the safety queue below, and for the same
+  // reason: "who went looking" is the event an insider-threat review is about. This is a READ, not a
+  // decision: the decision is `reviewTradeLicence`, which is in MUST_AUDIT.
+  "getTradeLicenceQueue",
   // Requirement 48: the appeal queue discloses that specific people are under a safety restriction, and
   // the read is recorded per operator so "who looked at the safety queue" has an answer.
   "getSafetyAppealQueue",
@@ -668,7 +677,7 @@ for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\
 // adding `checkAdminCaller`: dropping that one line took the total from 22 to 19 and the guard still
 // printed OK. A pinned number forces a re-read whenever the detected set changes, in either direction.
 // REM-121: 28 after `appealDispute` (raise is party-authenticated, decide gates on `dispute.decide`).
-const EXPECTED_GATED_TOTAL = 42;
+const EXPECTED_GATED_TOTAL = 44;
 if (gated.size !== EXPECTED_GATED_TOTAL) {
   errors.push(
     `the guard detects ${gated.size} admin-gated callables, but ${EXPECTED_GATED_TOTAL} were expected. ` +

@@ -14,7 +14,7 @@
  * A Kotlin compiler will not warn about this. A public composable is public API, and an unused public
  * function is not an error in any language this project uses. So it is a guard.
  */
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -100,6 +100,98 @@ function check(root = process.cwd()) {
     }
   }
 
+  // GAP-008 AC5: every legal section defined in strings.xml must be RENDERED in the acceptance
+  // dialog, and in the order the numbering claims.
+  //
+  // The dialog builds its sections from a hand-written list, so a `legal_title_*` added to
+  // strings.xml alone is a policy the app never shows. That is not hypothetical: the age policy was
+  // added to `strings.xml` in this round and would have been invisible until someone noticed the list
+  // is separate from the resources. Worse, a section that IS listed but out of order makes the
+  // numbering lie -- "6." appearing above "4." -- which reads as an editing error in a document the
+  // user is legally accepting.
+  const legalProblems = checkLegalSections(root);
+  problems.push(...legalProblems);
+
+  return problems;
+}
+
+/**
+ * Every `legal_title_<name>` in `values/strings.xml` is rendered by `AccountComplianceDialog`, and the
+ * rendered order matches the numbers in the copy.
+ */
+export function checkLegalSections(root = process.cwd()) {
+  const problems = [];
+  const dialogPath = `${root}/app/src/main/java/com/example/ui/components/AccountComplianceDialog.kt`;
+  const stringsPath = `${root}/app/src/main/res/values/strings.xml`;
+
+  // A SYNTHETIC FIXTURE HAS NEITHER FILE, and that is not a finding. The selftest builds throwaway
+  // trees containing only the sources a case is about; treating their absence as a problem made the
+  // legal check crash the whole selftest the moment this function was wired into `check()`.
+  //
+  // The distinction is worth keeping sharp: a tree WITH the dialog but without the strings is a real
+  // defect (the dialog renders R.string ids that would not exist), so that is still reported.
+  const hasDialog = existsSync(dialogPath);
+  const hasStrings = existsSync(stringsPath);
+  if (!hasDialog && !hasStrings) return [];
+  if (!hasDialog) {
+    return ["AccountComplianceDialog.kt is missing — the acceptance dialog cannot be checked"];
+  }
+
+  let dialog;
+  let strings;
+  try {
+    dialog = readFileSync(dialogPath, "utf8");
+    strings = readFileSync(stringsPath, "utf8");
+  } catch {
+    return ["values/strings.xml is missing — the legal sections cannot be checked"];
+  }
+
+  // The sections, in the order the dialog renders them.
+  const rendered = [...dialog.matchAll(/title = R\.string\.(legal_title_\w+)/g)].map((m) => m[1]);
+  if (rendered.length === 0) {
+    problems.push(
+      "AccountComplianceDialog renders no legal_title_* section — the dialog's section list was " +
+        "restructured and this check can no longer see it"
+    );
+    return problems;
+  }
+
+  const declared = [...strings.matchAll(/<string name="(legal_title_\w+)"/g)].map((m) => m[1]);
+  for (const name of declared) {
+    if (!rendered.includes(name)) {
+      problems.push(
+        `${name} is defined in strings.xml but never rendered by AccountComplianceDialog — a policy ` +
+          `section the user is bound by and cannot read`
+      );
+    }
+  }
+  for (const name of rendered) {
+    if (!declared.includes(name)) {
+      problems.push(`${name} is rendered by AccountComplianceDialog but not defined in strings.xml`);
+    }
+  }
+
+  // The numbering must ascend in render order. Extracted from the ENGLISH copy, which is the
+  // instrument of the agreement; a locale may differ in wording but not in which section is which.
+  const numbers = [];
+  for (const name of rendered) {
+    const body = strings.match(new RegExp(`<string name="${name}">([^<]*)<`))?.[1] ?? "";
+    const n = body.match(/^(\d+)\./)?.[1];
+    if (n === undefined) {
+      problems.push(`${name} is rendered but its copy does not start with a section number`);
+      continue;
+    }
+    numbers.push({ name, n: Number(n) });
+  }
+  for (let i = 1; i < numbers.length; i += 1) {
+    if (numbers[i].n !== numbers[i - 1].n + 1) {
+      problems.push(
+        `the legal sections are numbered out of order where they are RENDERED: ` +
+          `${numbers[i - 1].name} is "${numbers[i - 1].n}." and ${numbers[i].name} is "${numbers[i].n}.". ` +
+          `The user reads these in order and accepts them as a numbered agreement.`
+      );
+    }
+  }
   return problems;
 }
 

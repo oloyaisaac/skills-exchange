@@ -209,7 +209,7 @@ run, because the service account does not exist yet.
 | 1, 2 (test verification) | No JDK in this environment |
 | 18 (payment E2E) | Needs an MTN MoMo sandbox credential |
 | 19 (Google sign-in) | Needs a device or emulator |
-| ~~17 (rules hardening)~~ | **Resolved** — CI runs the Firestore emulator, and the suite executes 175 tests on every PR (174 + a must-succeed regression test added in this milestone). |
+| ~~17 (rules hardening)~~ | **Resolved** — CI runs the Firestore emulator, and the suite executes 188 tests on every PR (174 + a must-succeed regression test + 5 SEC-003 assertions that prove a "denied" test can tell a rule denial from `storage/unknown` + GAP-009 and GAP-010 quote-gate and GAP-008 age-gate cases). |
 
 ### SEC-010 migration: blocked on owner authority, not on engineering
 

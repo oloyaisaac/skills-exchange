@@ -1794,6 +1794,228 @@ test("an unauthenticated caller cannot file a report", async () => {
   assert.equal((await db.collection("reports").get()).size, 0, "nothing is stored without a caller");
 });
 
+// ===========================================================================
+// REM-128: a report may be ABOUT A MESSAGE, executed against the real emulator.
+//
+// The pure decisions live in `reports.ts` and are unit-tested there. What cannot be tested there is
+// the part that only exists in the callable: that the message is READ FROM FIRESTORE rather than
+// taken from the reporter's payload, and that the author it records is the document's `senderId`
+// rather than the `subjectUid` the caller claimed. Those are the two properties that make a message
+// report evidence instead of a retelling, so they are asserted here.
+// ===========================================================================
+
+/** Seeds a job between resident_1 and worker_1 with one message from the worker. */
+async function seedMessageJob({ messageId = "msg_1", text = "You will regret finishing this job." } = {}) {
+  await db.collection("jobs").doc("job_msg").set({
+    postedByUid: "resident_1",
+    assignedProviderUid: "worker_1",
+    status: "IN_PROGRESS",
+  });
+  await db.collection("jobs").doc("job_msg").collection("messages").doc(messageId).set({
+    senderId: "worker_1",
+    text,
+    timestamp: Date.now(),
+  });
+  return messageId;
+}
+
+test("REM-128: a message report records the message the SERVER read, not one the caller described", async () => {
+  await reset();
+  const messageId = await seedMessageJob();
+
+  const result = await callable.fileReport(
+    {
+      // A caller that lies about who the message is from and what it says. The server must ignore
+      // both: `subjectUid` is replaced with the document's senderId, and the text recorded is the
+      // document's.
+      subjectUid: "resident_1",
+      subjectName: "Someone Else Entirely",
+      category: "HARASSMENT",
+      details: "",
+      jobId: "job_msg",
+      message: { jobId: "job_msg", messageId },
+    },
+    RESIDENT
+  );
+
+  const stored = (await db.collection("reports").doc(result.id).get()).data();
+  assert.equal(stored.subjectUid, "worker_1", "the AUTHOR comes from the message document, not the payload");
+  assert.equal(stored.messageRef.messageId, messageId);
+  assert.equal(stored.messageRef.senderId, "worker_1");
+  assert.equal(stored.messageRef.text, "You will regret finishing this job.");
+  assert.ok(stored.messageRef.sentAt > 0, "the message's own timestamp is kept as evidence");
+  assert.equal(stored.jobId, "job_msg", "the report is anchored to the job the message belongs to");
+});
+
+test("REM-128: an empty description is accepted when the message is the evidence", async () => {
+  await reset();
+  const messageId = await seedMessageJob();
+
+  // The same call with no message is refused for a too-short description (asserted further down);
+  // requiring a harassment victim to retype the harassment as the price of reporting it is the
+  // behaviour this exemption exists to prevent.
+  const result = await callable.fileReport(
+    { subjectUid: "worker_1", category: "HARASSMENT", details: "", jobId: "job_msg",
+      message: { jobId: "job_msg", messageId } },
+    RESIDENT
+  );
+  const stored = (await db.collection("reports").doc(result.id).get()).data();
+  assert.equal(stored.details, "", "no description is demanded when the message is attached");
+  assert.ok(stored.messageRef, "and the message itself is stored");
+});
+
+test("REM-128: a report about a message reaches the MODERATION queue, not the safety queue", async () => {
+  await reset();
+  const messageId = await seedMessageJob();
+
+  const result = await callable.fileReport(
+    { subjectUid: "worker_1", category: "HARASSMENT", details: "", jobId: "job_msg",
+      message: { jobId: "job_msg", messageId } },
+    RESIDENT
+  );
+
+  assert.equal(result.status, "OPEN", "it joins the operator queue");
+  assert.equal((await db.collection("reports").get()).size, 1);
+  // HARASSMENT is P1 on a first report, so the safety desk is NOT paged: a message report is a
+  // moderation matter, and paging the safety officer for it would train the desk to ignore the page.
+  assert.equal(result.priority, "P1", "harassment with one prior report is P1");
+  const paged = await db.collection("notifications").where("userId", "==", "safety_desk").get();
+  assert.equal(paged.size, 0, "the safety queue is not paged for a first harassment report");
+});
+
+test("REM-128: a non-participant cannot copy a stranger's message into a report", async () => {
+  await reset();
+  const messageId = await seedMessageJob();
+
+  // `jobs/{jobId}/messages` is participant-scoped in firestore.rules, but the Admin SDK bypasses
+  // rules -- so this check exists ONLY in the callable. Without it, any signed-in account could name
+  // a stranger's job and message id and have the server copy that message into a report it can read.
+  // STRANGER is in no part of this job. WORKER is the assigned provider AND the message's author, so
+  // WORKER is refused by the self-report rule further down -- an earlier draft of this test used
+  // WORKER and passed only because it asserted the code without asserting WHY, and that is how CI
+  // caught it: the participant gate it means to test never ran.
+  await assert.rejects(
+    callable.fileReport(
+      { subjectUid: "worker_1", category: "HARASSMENT", details: "", jobId: "job_msg",
+        message: { jobId: "job_msg", messageId } },
+      STRANGER
+    ),
+    (error) => {
+      assert.equal(error.code, "permission-denied");
+      return true;
+    }
+  );
+  assert.equal((await db.collection("reports").get()).size, 0, "nothing is written for a refused report");
+});
+
+test("REM-128: a stranger learns nothing about whether a message exists", async () => {
+  await reset();
+  await seedMessageJob();
+
+  // The order of the refusals is itself the control. If the message were read before the participant
+  // check, a stranger could distinguish "that message exists" (a later, different refusal) from "that
+  // message does not" (not-found) and use fileReport as an oracle for reading a private conversation.
+  // Both calls below must be refused identically -- same code, same message -- whatever the truth is.
+  const refusals = [];
+  for (const messageId of ["msg_1", "no_such_message"]) {
+    await assert.rejects(
+      callable.fileReport(
+        { subjectUid: "worker_1", category: "HARASSMENT", details: "", jobId: "job_msg",
+          message: { jobId: "job_msg", messageId } },
+        STRANGER
+      ),
+      (error) => {
+        assert.equal(error.code, "permission-denied");
+        refusals.push(error.message);
+        return true;
+      }
+    );
+  }
+  assert.equal(refusals[0], refusals[1], "an existing and a missing message are refused identically");
+  assert.ok(!/no longer exists/i.test(refusals[0]), "the refusal does not reveal whether the message exists");
+  assert.equal((await db.collection("reports").get()).size, 0, "nothing is written for a refused report");
+});
+
+test("REM-128: an account cannot report its own message", async () => {
+  await reset();
+  const messageId = await seedMessageJob();
+
+  await assert.rejects(
+    callable.fileReport(
+      { subjectUid: "worker_1", category: "HARASSMENT", details: "", jobId: "job_msg",
+        message: { jobId: "job_msg", messageId } },
+      WORKER
+    ),
+    (error) => {
+      // A report whose evidence the reporter wrote is not evidence, and it would let someone
+      // manufacture a moderation record against themselves.
+      assert.equal(error.code, "invalid-argument");
+      assert.match(error.message, /own message/i);
+      return true;
+    }
+  );
+  assert.equal((await db.collection("reports").get()).size, 0);
+});
+
+test("REM-128: a message that no longer exists is refused rather than stored without evidence", async () => {
+  await reset();
+  await seedMessageJob();
+
+  await assert.rejects(
+    callable.fileReport(
+      { subjectUid: "worker_1", category: "HARASSMENT", details: "", jobId: "job_msg",
+        message: { jobId: "job_msg", messageId: "msg_that_was_deleted" } },
+      RESIDENT
+    ),
+    (error) => {
+      assert.equal(error.code, "not-found");
+      assert.match(error.message, /no longer exists/i);
+      return true;
+    }
+  );
+  assert.equal((await db.collection("reports").get()).size, 0, "a report with no evidence is not filed");
+});
+
+test("REM-128: a message reference needs BOTH the job and the message id", async () => {
+  await reset();
+  await seedMessageJob();
+
+  await assert.rejects(
+    callable.fileReport(
+      { subjectUid: "worker_1", category: "HARASSMENT", details: "", jobId: "job_msg",
+        message: { jobId: "job_msg" } },
+      RESIDENT
+    ),
+    (error) => {
+      assert.equal(error.code, "invalid-argument");
+      assert.match(error.message, /both the job and the message/i);
+      return true;
+    }
+  );
+});
+
+test("REM-128: the evidence survives the message being deleted afterwards", async () => {
+  await reset();
+  const messageId = await seedMessageJob({ text: "Pay me off the app or I walk." });
+
+  const result = await callable.fileReport(
+    { subjectUid: "worker_1", category: "FRAUD", details: "", jobId: "job_msg",
+      message: { jobId: "job_msg", messageId } },
+    RESIDENT
+  );
+
+  // The author deletes the message, as a bad actor would on seeing they were reported.
+  await db.collection("jobs").doc("job_msg").collection("messages").doc(messageId).delete();
+
+  const stored = (await db.collection("reports").doc(result.id).get()).data();
+  assert.equal(
+    stored.messageRef.text,
+    "Pay me off the app or I walk.",
+    "the report keeps the text it read at filing time, so deleting the message destroys no evidence"
+  );
+  assert.equal(stored.messageRef.senderId, "worker_1", "and the attribution");
+});
+
 test("a SAFETY report is written with the server's priority and pages the safety desk", async () => {
   await reset();
   const result = await callable.fileReport(

@@ -154,3 +154,99 @@ export function decideAgeEligibility(input: AgeInput): AgeDecision {
 
   return { kind: "ALLOW", ageYears: age };
 }
+
+// ============================ the registration confirmation ============================
+
+/**
+ * GAP-008 AC2: the version of the age policy a person is agreeing to.
+ *
+ * Bumped when the wording in the Terms changes, so an old affirmation is visibly an old one. Stored
+ * WITH the timestamp for the same reason a consent record needs both: "they agreed" is not a claim
+ * the platform can make without saying what they agreed to and when.
+ */
+export const AGE_POLICY_VERSION = "2026-11-24";
+
+export type AgeRecordRefusal = "MISSING" | "MALFORMED" | "STALE_POLICY" | "UNDERAGE";
+
+export type AgeRecordDecision =
+  | { kind: "ALLOW"; ageYears: number; confirmedAt: number }
+  | { kind: "REFUSE"; reason: AgeRecordRefusal; message: string };
+
+/**
+ * Decide whether a person's REGISTRATION confirmation makes them old enough to use the marketplace.
+ *
+ * WHY THIS IS A SECOND FUNCTION AND NOT A CALL TO `decideAgeEligibility`. The KYC path has a date of
+ * birth on file and asks whether that DATE clears 18. At registration there is no date of birth and
+ * there must not be one -- AC4 forbids collecting identity documents for this purpose, and a date of
+ * birth is identity data. So registration records an AFFIRMATION with a timestamp and a policy
+ * version, and what can be checked is that the affirmation was made, when, and against what wording.
+ *
+ * Being explicit about the limit this creates: an affirmation is self-reported. A 16-year-old who
+ * ticks the box is admitted. That is a real weakness and it is why the KYC gate above exists as well
+ * -- a worker who wants to earn is checked against a date, not a box. Registration is the point where
+ * the platform stops being usable rather than the point where it is proven, and calling this
+ * "verified" would be exactly the false assurance this codebase keeps refusing to make.
+ *
+ * `confirmedAt` must be the SERVER's clock. A device clock would let somebody appear to have
+ * confirmed before the policy they are agreeing to existed.
+ */
+export function decideRegistrationAge(input: {
+  adultConfirmed: unknown;
+  confirmedAt: unknown;
+  policyVersion: unknown;
+  now: number;
+}): AgeRecordDecision {
+  if (input.adultConfirmed !== true) {
+    // Absence is a refusal, not an unknown: an account that never affirmed has not been asked, or
+    // has declined. Both mean the marketplace must not accept their work or money.
+    return {
+      kind: "REFUSE",
+      reason: "MISSING",
+      message: "Confirm that you are 18 or older before using the marketplace.",
+    };
+  }
+  const confirmedAt = typeof input.confirmedAt === "number" && Number.isFinite(input.confirmedAt)
+    ? input.confirmedAt
+    : 0;
+  if (confirmedAt <= 0) {
+    return {
+      kind: "REFUSE",
+      reason: "MISSING",
+      message: "The age confirmation has no recorded time, so it cannot be relied on. Confirm again.",
+    };
+  }
+  if (confirmedAt > input.now) {
+    // A future timestamp is a forged or skewed record. Accepting it would let a client stamp an
+    // affirmation into a policy era that has not started.
+    return {
+      kind: "REFUSE",
+      reason: "MALFORMED",
+      message: "The age confirmation is dated in the future, so it cannot be relied on.",
+    };
+  }
+  const version = typeof input.policyVersion === "string" ? input.policyVersion.trim() : "";
+  if (version !== AGE_POLICY_VERSION) {
+    return {
+      kind: "REFUSE",
+      reason: "STALE_POLICY",
+      message: "The age policy has changed since you confirmed. Please confirm again.",
+    };
+  }
+  // There is no date of birth here, so no age can be computed. `ageYears` is -1 rather than a
+  // fabricated number: a caller that needs an age must go to the KYC path, and returning 0 or 18
+  // would let a future caller believe this function measured something it did not.
+  return { kind: "ALLOW", ageYears: -1, confirmedAt };
+}
+
+/**
+ * What `requireAgeEligible` did, for the audit row.
+ *
+ * A refusal records WHICH reason, because "refused for age" and "refused because the policy changed"
+ * are different events: the first is somebody who must not transact, the second is somebody who needs
+ * to tick a box they may well tick tomorrow.
+ */
+export interface AgeEligibilityOutcome {
+  readonly eligible: boolean;
+  readonly reason: AgeRecordRefusal | "OK";
+  readonly policyVersion: string;
+}

@@ -31,8 +31,15 @@ const TRIGGER = "functions/src/jobContentModeration.ts";
 /**
  * Fields the trigger writes that the rules do NOT need to protect.
  *
- * `isVisible` is client-writable elsewhere in the app and is not what keeps a refused job off the
- * board -- `moderationStatus` is. Listed so the exemption is a decision rather than an oversight.
+ * `isVisible` is client-writable elsewhere in the app, and `moderationStatus` is the marker that
+ * declares a posting refused. Listed so the exemption is a decision rather than an oversight.
+ *
+ * CORRECTION (GAP-009): this used to say `isVisible` "is not what keeps a refused job off the board
+ * -- `moderationStatus` is". That was only half true, and the half it missed was the quote path:
+ * `job_quotes` create now reads BOTH fields, because either one alone is enough to hide a posting and
+ * a client that could set `isVisible: true` on a job an OPERATOR hid would reopen it to quotes. The
+ * exemption below is about PROTECTION FROM CLIENT WRITES, not about which field the enforcement
+ * reads; `check_moderation_is_enforced.mjs` is what pins the latter.
  */
 export const NOT_REQUIRED_SERVER_OWNED = new Set(["isVisible"]);
 

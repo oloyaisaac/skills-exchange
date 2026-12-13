@@ -79,9 +79,31 @@
     <string name="legal_body_escrow_payments">Malipo yanayoshikiliwa katika Escrow kupitia MTN MoMo hufungwa hadi idhini ya mkazi au kuachiliwa kwa pande zote. Mgogoro huzuia fedha wakati mwendeshaji anaukagua. Ukaguzi hufanyika ndani ya saa za dawati na unaweza kuchukua hadi muda unaolengwa kwa aina ya tatizo; hakuna simu ya usuluhishi inayofanya kazi usiku na mchana. Ikiwa pesa ziko hatarini na mtu yuko hatarini, piga simu polisi au gari la wagonjwa mwenyewe.</string>
     <string name="legal_title_location_privacy">3. Faragha ya Mahali Karibu Nafasi</string>
     <string name="legal_body_location_privacy">Akaunti ambazo hazijathibitishwa haziwezi kuona viwianishi sahihi vya GPS au namba za mtaa. Maeneo ya wilaya kwa ujumla huonyeshwa ili kulinda faragha ya mteja hadi nukuu ikubaliwe.</string>
-    <string name="legal_title_your_rights">4. Haki Zako, Kuhamisha Data na Kufuta Akaunti</string>
+    <!-- GAP-008 AC5: the age policy. Swahili, same caveat as the rest of this block: DRAFT, not
+         reviewed by a native speaker. The sentence that carries the legal shape ("the server checks
+         the date against its own clock") must be read by a translator before release. -->
+    <string name="licence_section_title">Leseni ya kitaaluma</string>
+    <string name="licence_section_body">Kwa taaluma zinazodhibitiwa (%1$s). Mhakiki husoma namba ya leseni unayotoa. Inarekodiwa, haikaguliwi na mamlaka inayotoa leseni.</string>
+    <string name="licence_reference_label">Namba ya leseni ya %1$s</string>
+    <string name="licence_submit">Wasilisha kwa uhakiki</string>
+    <string name="licence_submitting">Inawasilisha&#8230;</string>
+    <string name="licence_dismiss">Ondoa</string>
+    <string name="licence_queue_title">Foleni ya uhakiki wa leseni</string>
+    <string name="licence_queue_body">Wasilisho la zamani kwanza. Leseni hutolewa kwa kila taaluma, hivyo kuidhinisha taaluma moja hakuidhinishi nyingine.</string>
+    <string name="licence_queue_empty">Hakuna wasilisho la leseni linalosubiri uamuzi.</string>
+    <string name="licence_queue_reference">Namba: %1$s</string>
+    <string name="licence_queue_expired">Leseni hii imepita tarehe ya mwisho. Ikatae na umwambie mfanyakazi kuwasilisha tena.</string>
+    <string name="licence_queue_expiry_label">Tarehe ya mwisho (2027-03-31), acha wazi kwa maisha yote</string>
+    <string name="licence_queue_note_label">Sababu (inahitajika kukataa)</string>
+    <string name="licence_queue_approve">Idhinisha</string>
+    <string name="licence_queue_reject">Kataa</string>
+    <string name="licence_queue_loading">Inapakia foleni&#8230;</string>
+    <string name="licence_queue_refresh">Sasisha</string>
+    <string name="legal_title_age_policy">4. Umri wa Chini</string>
+    <string name="legal_body_age_policy">Lazima uwe na umri wa miaka 18 au zaidi ili kutoa kazi, na ili kuthibitisha utambulisho wako kama mfanyakazi unatoa tarehe yako ya kuzaliwa na kusema kwamba una miaka 18 au zaidi. Seva hukagua tarehe hiyo kwa saa yake yenyewe wakati maombi ya mfanyakazi yanakubaliwa, kwa hiyo saa ya kifaa haiwezi kuhamisha kikomo. Hatukusanyi hati ya utambulisho kuthibitisha umri; Kitambulisho cha Taifa cha mfanyakazi hukusanywa kwa uthibitisho, na tarehe yake ya kuzaliwa ndiyo inayokaguliwa.</string>
+    <string name="legal_title_your_rights">5. Haki Zako, Kuhamisha Data na Kufuta Akaunti</string>
     <string name="legal_body_your_rights">Unabaki mmiliki wa data yako. Unaweza kupakua nakala ya JSON ya kila kitu tunachoshikilia kukuhusu, na unaweza kufuta akaunti yako, kutoka skrini hii wakati wowote. Ufutaji huondoa kumbukumbu zako, picha zako na ujumbe wako. Kumbukumbu za malipo, uthibitisho wa utambulisho, idhini na malalamiko huhifadhiwa kwa muda unaohitajika na sheria — hadi miaka saba — kisha hufutwa. Kumbukumbu za malalamiko huhifadhiwa baada ya kuondoa utambulisho wako badala ya kubaki na jina lako, kwa sababu malalamiko yanahusu kazi na mtu mwingine pia, si wewe peke yako. Ufutaji wako utakapokamilika tutakuambia hasa ni aina gani zilihifadhiwa na kwa nini.</string>
-    <string name="legal_title_consent_here">5. Idhini Unayotoa Hapa</string>
+    <string name="legal_title_consent_here">7. Idhini Unayotoa Hapa</string>
     <string name="legal_body_consent_here">Kukubali hapa chini kunarekodi makubaliano yako na Masharti, Sera hii ya Faragha na uchakataji ulioelezwa hapo juu, kwenye seva zetu, dhidi ya toleo la sera %1$s, pamoja na muda uliokubali. Nakala inabaki kusomeka kwako. Unaweza kuiondoa wakati wowote; kumbukumbu ya ulichokubali, na ulipoondoa, huhifadhiwa ili makubaliano yabaki yakiweza kuthibitishwa.</string>
     <string name="legal_title_liability">6. Jukumu Letu na Mipaka</string>
     <string name="legal_body_liability">Skills Exchange inaunganisha watu wanaohitaji kazi kufanywa na watu wanaoiweza. Sisi hatufanyi kazi hiyo, hatuelekezi jinsi inavyofanywa, wala hatuisimamii. Kwa kiwango sheria inavyoruhusu, hatuwajibiki kwa ubora wa kazi iliyofanywa, wala kwa hasara au uharibifu unaosababishwa na mfanyakazi au mteja. Hakuna hapa kinachoondoa haki zako chini ya sheria za Uganda, na maneno haya hayajakaguliwa na wakili.</string>
@@ -110,6 +132,11 @@
     <string name="drawer_admin_sub_count">Maombi %1$d yanasubiri ukaguzi</string>
     <string name="drawer_admin_sub_empty">Foleni imefunguliwa — hakuna linalosubiri ukaguzi</string>
     <string name="drawer_admin_sub_locked">Ufikiaji wa mwendeshaji umefungwa</string>
+    <string name="drawer_licence_queue_title">Uhakiki wa leseni</string>
+    <string name="drawer_licence_queue_sub_locked">Ufikiaji wa mwendeshaji umefungwa</string>
+    <string name="drawer_licence_queue_no_capability">Jukumu lako halijumuishi verification.licence.</string>
+    <string name="drawer_licence_queue_sub_count">Wasilisho %1$d la leseni linasubiri</string>
+    <string name="drawer_licence_queue_sub_empty">Hakuna wasilisho la leseni linalosubiri</string>
     <string name="drawer_admin_badge_open">Mwendeshaji</string>
     <string name="drawer_admin_badge_locked">Imefungwa</string>    <string name="drawer_sos_title">Dawati la SOS</string>
     <string name="drawer_sos_sub_count">Dharura %1$d zinazoendelea</string>
@@ -1336,6 +1363,16 @@
     <string name="drawer_section_settings">MIPANGILIO NA FARAGHA</string>
     <string name="drawer_bug_title">Ripoti Hitilafu</string>
     <string name="drawer_bug_sub">Tuambie kilichovunjika na tutakutumia namba ya kumbukumbu</string>
+    <string name="drawer_reports_title">Ripoti Zangu</string>
+    <string name="drawer_reports_sub">Ona ulichoripoti na kilichotokea</string>
+    <string name="report_history_kicker">REKODI YAKO YA USALAMA</string>
+    <string name="report_history_heading">Ripoti ulizowasilisha</string>
+    <string name="report_history_intro">Kila ripoti unayowasilisha inasomwa na mhudumu. Hapa ndipo unaona kilichotokea.</string>
+    <string name="report_history_count">Ripoti %1$d zilizowasilishwa</string>
+    <string name="report_history_refresh">Sasisha</string>
+    <string name="report_history_refreshing">Inasasisha&#8230;</string>
+    <string name="report_history_dismiss_message">Ondoa</string>
+    <string name="report_history_message_evidence">Ujumbe wenyewe ulihifadhiwa kama ushahidi.</string>
     <string name="drawer_improve_title">Pendekeza Kuboresha</string>
     <string name="drawer_improve_sub">Mawazo ya kufanya Skills Exchange ifanye kazi vizuri zaidi</string>
     <string name="drawer_privacy_title">Sera ya Faragha na Masharti</string>
@@ -1422,6 +1459,37 @@
     <string name="review_report_ok">Ripoti imepokelewa</string>
     <string name="review_report_failed">Ripoti haijatumwa</string>
     <string name="review_report_dismiss">Funga</string>
+    <!--
+    REM-128: reporting one message in a job conversation. Swahili, matching the review-report block
+    above. Flagged in the note below rather than silently machine-translated: the two strings that
+    carry a legal-shaped promise ("reporting does not delete or hide it") must be read by a translator
+    before release, exactly like the consent notice.
+    -->
+    <string name="message_report_title">RIPOTI UJUMBE</string>
+    <string name="message_report_heading">Ripoti ujumbe huu</string>
+    <string name="message_report_reason_label">Kwa nini unaripoti?</string>
+    <string name="message_report_hint">Tunahifadhi ujumbe wenyewe, kwa hiyo huhitaji kuueleza. Kuripoti hakufuti wala hakufichi ujumbe — msimamizi ndiye anayeamua hilo, na hakuna mhusika wa kazi hii anayeliamua.</string>
+    <string name="message_report_send">Tuma ripoti</string>
+    <string name="message_report_sending">Inatuma…</string>
+    <string name="message_report_cancel">Ghairi</string>
+    <string name="message_report_dismiss">Funga</string>
+    <string name="message_report_action">Ripoti ujumbe huu</string>
+    <string name="block_user_action">Zuia mtu huyu</string>
+    <string name="block_user_sheet_heading">Zuia mtu huyu?</string>
+    <string name="block_user_sheet_body">%1$s hataonekana tena kwenye orodha yako, na nyote wawili hamtaweza kuwasilisha nukuu za kazi za mwenzake. Unaweza kuondoa hili baadaye.</string>
+    <string name="block_user_reason_label">Kwa nini unamzuia?</string>
+    <string name="block_reason_harassment">Unyanyasaji</string>
+    <string name="block_reason_safety">Sijisikii salama</string>
+    <string name="block_reason_spam">Uchafuzi au ulaghai</string>
+    <string name="block_reason_personal">Sababu binafsi</string>
+    <string name="block_user_confirm">Zuia</string>
+    <string name="block_user_cancel">Ghairi</string>
+    <string name="report_reason_safety">Mtu hana usalama</string>
+    <string name="report_reason_fraud">Ulaghai</string>
+    <string name="report_reason_harassment">Unyanyasaji</string>
+    <string name="report_reason_no_show">Hakufika</string>
+    <string name="report_reason_payment_abuse">Matumizi mabaya ya malipo</string>
+    <string name="report_reason_other">Jambo lingine</string>
     <!-- REM-098: the optional consent purpose, offered separately from the required agreement. -->
     <string name="consent_stop_marketing">Acha ujumbe wa matangazo</string>
     <string name="consent_stop_marketing_note">Hii haiathiri akaunti yako wala makubaliano yako na masharti.</string>

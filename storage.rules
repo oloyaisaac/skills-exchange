@@ -49,7 +49,15 @@ service firebase.storage {
     function hasAnyRole(roles) {
       return isAdmin() && (
         !request.auth.token.keys().hasAny(['adminRoles']) ||
-        (request.auth.token.adminRoles is list && request.auth.token.adminRoles.hasAny(roles))
+        (request.auth.token.adminRoles is list &&
+          // `[]` is the legacy state here for the same reason as in `firestore.rules`: the SERVER
+          // absorbs an empty role list into the absent branch (`readAdminRolesClaim` returns
+          // `{ kind: "absent" }`), so the rules must not deny what the API allows. Omitting this
+          // clause made a pre-migration administrator able to open a worker's KYC DOCUMENT but not
+          // the photograph behind it -- narrower than the API, which is still the two rule sets
+          // answering "who may read identity documents" differently.
+          (request.auth.token.adminRoles.size() == 0 ||
+            request.auth.token.adminRoles.hasAny(roles)))
       );
     }
 

@@ -474,6 +474,58 @@ object CallableContracts {
                 "message" to CallableValueType.MAP
             )
         ),
+        // GAP-007: blocking a person, and undoing it. Both are callables because a client that could
+        // write `blocked_users` directly could also delete its own record -- and a block the blocked
+        // party can clear is not a block. Recorded here so `payload()` stops a malformed call before
+        // the round trip; until now neither name appeared in this file, so no screen could call one.
+        CallableContract(
+            name = "blockUser",
+            required = mapOf(
+                "blockedUid" to CallableValueType.STRING,
+                "reason" to CallableValueType.STRING
+            ),
+            optional = mapOf("note" to CallableValueType.STRING)
+        ),
+        CallableContract(
+            name = "unblockUser",
+            required = mapOf("blockedUid" to CallableValueType.STRING)
+        ),
+        // GAP-010. The worker submits a reference; `trade` decides which licence it becomes, and the
+        // server refuses a trade that is not regulated rather than storing a review nobody will do.
+        CallableContract(
+            name = "submitTradeLicence",
+            required = mapOf(
+                "trade" to CallableValueType.STRING,
+                "reference" to CallableValueType.STRING
+            )
+        ),
+        // GAP-008 AC2. The affirmation is an explicit boolean; the server refuses anything else rather
+        // than coercing it, because this is the record that says the person was asked and answered.
+        CallableContract(
+            name = "confirmAgeEligibility",
+            required = mapOf("adultConfirmed" to CallableValueType.BOOLEAN)
+        ),
+        // GAP-010. The reviewer's worklist. `limit` is optional and the server clamps it, so a
+        // caller cannot ask for the whole collection by passing a huge number.
+        CallableContract(
+            name = "getTradeLicenceQueue",
+            optional = mapOf("limit" to CallableValueType.NUMBER)
+        ),
+        // GAP-010. `expiresAt` is the authority's expiry in epoch millis, 0 meaning "does not
+        // expire". It is a NUMBER rather than a string because the quote rule compares it against
+        // `request.time.toMillis()`, and a string would fail that comparison silently.
+        CallableContract(
+            name = "reviewTradeLicence",
+            required = mapOf(
+                "workerUid" to CallableValueType.STRING,
+                "trade" to CallableValueType.STRING,
+                "status" to CallableValueType.STRING
+            ),
+            optional = mapOf(
+                "note" to CallableValueType.STRING,
+                "expiresAt" to CallableValueType.NUMBER
+            )
+        ),
         // R10-P2-06: one rating per job per direction, decided server-side.
         CallableContract(
             name = "submitRating",

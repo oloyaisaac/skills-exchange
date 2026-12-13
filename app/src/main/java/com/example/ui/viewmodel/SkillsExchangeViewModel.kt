@@ -21,6 +21,9 @@ import com.example.data.db.ServiceProviderEntity
 import com.example.data.db.SkillEndorsementEntity
 import com.example.data.db.UserProfileEntity
 import com.example.data.remote.ServerRefundStatus
+import com.example.data.remote.ReportHistoryItem
+import com.example.data.remote.TradeLicensing
+import com.example.data.remote.LicenceQueueRow
 import com.example.data.remote.AccountDeletionOutcome
 import com.example.data.remote.ConsentOutcome
 import com.example.data.remote.MaterialAdvanceResult
@@ -2190,6 +2193,20 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // AUTH-002/AUTH-006: Mirror the identity record to Firestore so this account can
             // be recognised again after logout or on another device.
             repository.saveUserIdentityToServer(profile)
+            // GAP-008 AC2: record the age confirmation at REGISTRATION, not at KYC. It has to happen
+            // here because `firestore.rules` now requires it before a resident may post a job, and a
+            // resident may never touch KYC at all -- so anywhere later would leave every new account
+            // unable to post. The client cannot write these fields itself: the rule refuses them, and
+            // the callable stamps the server's clock.
+            //
+            // A failure is deliberately NOT fatal to registration. A caller offline at signup would
+            // otherwise lose their whole sign-in over a field; instead they are registered and the
+            // job-create rule refuses until `confirmAgeEligibility` succeeds, which is the safe
+            // direction -- the gate holds, and the person can retry.
+            val ageRefusal = firebaseService.confirmAgeEligibility()
+            if (ageRefusal != null) {
+                Log.w("SkillsExchangeViewModel", "Age confirmation not recorded at signup: $ageRefusal")
+            }
             if (district.isNotBlank()) {
                 setDistrict(district)
             }
@@ -4840,8 +4857,256 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      *  not overwrite the safety screen's message (or the reverse). */
     val incidentState = MutableStateFlow<IncidentUiState>(IncidentUiState.Idle)
     val reviewReportState = MutableStateFlow<ReviewReportUiState>(ReviewReportUiState.Idle)
+    /**
+     * REM-128: the outcome of a MESSAGE report.
+     *
+     * Its own holder, not a reuse of [reportState]: a message report is opened from the chat bubble
+     * for a specific message, and the person-report form can be open in the same session. Sharing
+     * one state object would show "your report was filed" against the wrong form.
+     */
+    val messageReportState = MutableStateFlow<MessageReportUiState>(MessageReportUiState.Idle)
+    /**
+     * GAP-007: the outcome of the last block or unblock.
+     *
+     * Separate from every report state: blocking is not reporting. A report asks a moderator to act;
+     * a block is the user acting for themselves, immediately and without review. Sharing a state
+     * object would put "your report is filed" over a block that already took effect.
+     */
+    val blockState = MutableStateFlow<BlockUiState>(BlockUiState.Idle)
     val reviewModerationState =
         MutableStateFlow<ReviewModerationUiState>(ReviewModerationUiState.Idle)
+
+    // --- GAP-010: professional licences ---------------------------------------------------------------
+    //
+    // Its own state holder, not a reuse of the KYC submission state: a licence and an identity document
+    // are decided by different reviewers under different capabilities, and showing "identity submitted"
+    // over a licence that was refused would be the wrong sentence on the wrong field.
+    private val _tradeLicenceState = MutableStateFlow<TradeLicenceUiState>(TradeLicenceUiState.Idle)
+    val tradeLicenceState: StateFlow<TradeLicenceUiState> = _tradeLicenceState.asStateFlow()
+
+    /**
+     * GAP-010: submit a licence reference for a regulated trade.
+     *
+     * The trade is checked against the client's copy before the call, so an unregulated trade never
+     * becomes a queued review item. That is convenience, not enforcement: `trade_licences` is
+     * unwritable by any client, and the quote rule reads the stored record, so the server does not
+     * depend on this check having run.
+     */
+    fun submitTradeLicence(trade: String, reference: String) {
+        if (_tradeLicenceState.value is TradeLicenceUiState.Submitting) return
+        if (!TradeLicensing.requiresLicence(trade)) {
+            _tradeLicenceState.value =
+                TradeLicenceUiState.Failed("Only regulated trades need a licence.")
+            return
+        }
+        if (currentAuthenticatedUid() == null) {
+            _tradeLicenceState.value =
+                TradeLicenceUiState.Failed("Sign in to submit a licence reference.")
+            return
+        }
+        _tradeLicenceState.value = TradeLicenceUiState.Submitting
+        viewModelScope.launch {
+            val failed = firebaseService.submitTradeLicence(trade, reference)
+            _tradeLicenceState.value = if (failed == null) {
+                TradeLicenceUiState.Submitted(
+                    "Your $trade licence reference is saved and will be reviewed."
+                )
+            } else {
+                TradeLicenceUiState.Failed(failed)
+            }
+        }
+    }
+
+    /** Clear the licence sentence without touching what was typed. */
+    fun resetTradeLicenceState() {
+        if (_tradeLicenceState.value is TradeLicenceUiState.Submitting) return
+        _tradeLicenceState.value = TradeLicenceUiState.Idle
+    }
+
+    // ============ GAP-010: the reviewer's licence queue ============
+
+    /**
+     * The worklist and the decision being composed.
+     *
+     * `awaitingDecision` and `expired` are NOT recomputed here: the server sends both, and this state
+     * stores them verbatim. A second copy of "is this outstanding" on the client would eventually
+     * disagree with the server's, and the disagreement shows as an Approve button on a decided row.
+     *
+     * `expiresAtInput` starts empty rather than at "0", because 0 is a MEANING and not an absence: it
+     * says the authority issued a permanent licence. An operator who never touched the field and an
+     * operator who deliberately entered "never" must not produce the same value by accident.
+     */
+    data class LicenceQueueState(
+        val rows: List<LicenceQueueRow> = emptyList(),
+        val isLoading: Boolean = false,
+        val errorMessage: String? = null,
+        val selected: LicenceQueueRow? = null,
+        val note: String = "",
+        val expiresAtInput: String = "",
+        val isDeciding: Boolean = false,
+        val decisionMessage: String? = null
+    )
+
+    private val _licenceQueue = MutableStateFlow(LicenceQueueState())
+    val licenceQueue: StateFlow<LicenceQueueState> = _licenceQueue.asStateFlow()
+
+    fun loadLicenceQueue() {
+        if (_licenceQueue.value.isLoading) return
+        _licenceQueue.value = _licenceQueue.value.copy(isLoading = true, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                firebaseService.getTradeLicenceQueue().fold(
+                    onSuccess = { rows ->
+                        _licenceQueue.value = _licenceQueue.value.copy(
+                            rows = rows, isLoading = false, errorMessage = null
+                        )
+                    },
+                    onFailure = { error ->
+                        _licenceQueue.value = _licenceQueue.value.copy(
+                            isLoading = false,
+                            errorMessage = error.message ?: "Could not load the licence queue."
+                        )
+                    }
+                )
+            } finally {
+                _licenceQueue.value = _licenceQueue.value.copy(isLoading = false)
+            }
+        }
+    }
+
+    fun selectLicenceForDecision(row: LicenceQueueRow?) {
+        _licenceQueue.value = _licenceQueue.value.copy(
+            selected = row, note = "", expiresAtInput = "", decisionMessage = null
+        )
+    }
+
+    fun setLicenceDecisionNote(text: String) {
+        _licenceQueue.value = _licenceQueue.value.copy(note = text)
+    }
+
+    /**
+     * The expiry, as the authority prints it.
+     *
+     * Accepts an ISO date (`2027-03-31`) or epoch millis, because a reviewer copying a date off a
+     * certificate should not have to convert it. An unparseable value is refused here rather than
+     * sent, so the operator is told before a refusal that would not name the field.
+     */
+    fun setLicenceExpiryInput(text: String) {
+        _licenceQueue.value = _licenceQueue.value.copy(expiresAtInput = text)
+    }
+
+    fun decideSelectedLicence(status: String) {
+        val state = _licenceQueue.value
+        val row = state.selected ?: return
+        if (state.isDeciding) return
+        val note = state.note.trim()
+        // The server enforces the same floor. Checked here so the operator is told which field is
+        // short, rather than receiving a refusal they cannot map back to the form.
+        if (status == "REJECTED" && note.length < 10) {
+            _licenceQueue.value = state.copy(
+                errorMessage = "Give the reason for the refusal, so the worker can correct the reference."
+            )
+            return
+        }
+        val expiresAt = com.example.data.remote.parseExpiry(state.expiresAtInput)
+        if (expiresAt == null) {
+            _licenceQueue.value = state.copy(
+                errorMessage = "Enter the expiry as 2027-03-31, or leave it empty for a licence that never expires."
+            )
+            return
+        }
+        _licenceQueue.value = state.copy(isDeciding = true, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                val failed = firebaseService.reviewTradeLicence(
+                    workerUid = row.workerUid,
+                    trade = row.trade,
+                    status = status,
+                    note = note,
+                    expiresAt = expiresAt
+                )
+                if (failed == null) {
+                    _licenceQueue.value = _licenceQueue.value.copy(
+                        isDeciding = false,
+                        selected = null,
+                        note = "",
+                        expiresAtInput = "",
+                        decisionMessage = "${row.trade} licence for ${row.workerUid} ${
+                            if (status == "APPROVED") "approved" else "refused"
+                        }."
+                    )
+                    loadLicenceQueue()
+                } else {
+                    _licenceQueue.value = _licenceQueue.value.copy(
+                        isDeciding = false, errorMessage = failed
+                    )
+                }
+            } finally {
+                _licenceQueue.value = _licenceQueue.value.copy(isDeciding = false)
+            }
+        }
+    }
+
+
+    // --- GAP-007 AC4: the user's own report history ---------------------------------------------------
+    //
+    // THREE STATES AND A LIST, rather than a sealed outcome, because they are independent: a refresh
+    // that fails must not erase the rows already on screen. A person who opens "my reports" while
+    // offline should still see what they filed.
+    //
+    // The list is loaded on demand (when the screen opens), NOT collected continuously: `reports` is
+    // written only by `fileReport` and `resolveReport`, both of which the person triggers or waits
+    // for, so a live listener for the whole session would be a listener paying for changes nobody is
+    // looking at.
+    private val _reportHistory = MutableStateFlow<List<ReportHistoryItem>>(emptyList())
+    val reportHistory: StateFlow<List<ReportHistoryItem>> = _reportHistory.asStateFlow()
+
+    private val _reportHistoryLoading = MutableStateFlow(false)
+    val reportHistoryLoading: StateFlow<Boolean> = _reportHistoryLoading.asStateFlow()
+
+    private val _reportHistoryMessage = MutableStateFlow<String?>(null)
+    val reportHistoryMessage: StateFlow<String?> = _reportHistoryMessage.asStateFlow()
+
+    /**
+     * GAP-007 AC4: load the reports this account filed.
+     *
+     * Reads the SERVER collection, not the local `reports` table: a message report writes no local
+     * row, so the Room list would be missing every report filed inside a conversation -- which is
+     * the harassment case this feature exists for.
+     *
+     * A signed-out caller gets an empty list and a sentence, not an empty screen that reads as "you
+     * never reported anything". An empty result while signed in says something different again, and
+     * the screen is responsible for that wording; here it just decides whether to say anything.
+     */
+    fun loadReportHistory() {
+        val uid = currentAuthenticatedUid()
+        if (uid == null) {
+            _reportHistory.value = emptyList()
+            _reportHistoryMessage.value = "Sign in to see the reports you have filed."
+            return
+        }
+        _reportHistoryLoading.value = true
+        _reportHistoryMessage.value = null
+        viewModelScope.launch {
+            try {
+                _reportHistory.value = repository.getMyReportHistory(uid).first()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                // The rows already on screen stay. Replacing a real history with an error would hide
+                // the only copy the person can see.
+                _reportHistoryMessage.value =
+                    "Could not load your reports. Your filed reports are not lost — this screen just could not reach them."
+            } finally {
+                _reportHistoryLoading.value = false
+            }
+        }
+    }
+
+    /** Clear the history screen's sentence without touching the rows. */
+    fun clearReportHistoryMessage() {
+        _reportHistoryMessage.value = null
+    }
 
     fun resetReportState() {
         if (reportState.value is ReportUiState.Filing) return
@@ -5009,9 +5274,120 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    /**
+     * REM-128: report a specific message inside a job.
+     *
+     * Returns immediately while a report is in flight. That guard is the duplicate-submission
+     * protection: the sheet's button is disabled while `Filing`, but a fast double tap can land two
+     * calls before the first frame recomposes, and two identical reports in the moderation queue is
+     * a moderator's time spent on one incident twice. A second tap is dropped, not queued.
+     */
+    fun reportMessageForModeration(
+        jobId: String,
+        messageId: String,
+        authorUid: String,
+        authorName: String,
+        category: String,
+        details: String
+    ) {
+        if (messageReportState.value is MessageReportUiState.Filing) return
+        viewModelScope.launch {
+            if (currentAuthenticatedUid() == null) {
+                messageReportState.value =
+                    MessageReportUiState.Failed("Sign in to report a message.")
+                return@launch
+            }
+            if (jobId.isBlank() || messageId.isBlank()) {
+                messageReportState.value = MessageReportUiState.Failed(
+                    "We could not tell which message you meant. Close the chat and open it again."
+                )
+                return@launch
+            }
+            messageReportState.value = MessageReportUiState.Filing
+            when (
+                val outcome = repository.reportMessage(
+                    jobId = jobId,
+                    messageId = messageId,
+                    authorUid = authorUid,
+                    authorName = authorName,
+                    category = category,
+                    details = details
+                )
+            ) {
+                is ReportSubmissionOutcome.Filed ->
+                    messageReportState.value = MessageReportUiState.Filed(
+                        // The server's own acknowledgement, not a local "thanks": it names the
+                        // response target the operator committed to.
+                        message = outcome.message.takeIf { it.isNotBlank() }
+                            ?: "Your report is recorded. A moderator will review it."
+                    )
+                is ReportSubmissionOutcome.Rejected ->
+                    messageReportState.value = MessageReportUiState.Failed(outcome.message)
+            }
+        }
+    }
+
+    /** REM-128: clear a message-report outcome once the reporter has read it. */
+    fun resetMessageReportState() {
+        if (messageReportState.value is MessageReportUiState.Filing) return
+        messageReportState.value = MessageReportUiState.Idle
+    }
+
     /** REVIEW-MOD: clear a review-report outcome once the user has read it. */
     fun resetReviewReportState() {
         reviewReportState.value = ReviewReportUiState.Idle
+    }
+
+    /**
+     * GAP-007: block a person.
+     *
+     * The guard on `Working` is the duplicate-submission protection, for the same reason as the
+     * message report: a fast double tap can land two calls before the first frame recomposes, and a
+     * second block would only re-write the same hashed document. Dropped, not queued.
+     */
+    fun blockUser(blockedUid: String, reason: String, note: String = "") {
+        if (blockState.value is BlockUiState.Working) return
+        viewModelScope.launch {
+            if (currentAuthenticatedUid() == null) {
+                blockState.value = BlockUiState.Failed("Sign in to block someone.")
+                return@launch
+            }
+            blockState.value = BlockUiState.Working
+            val failure = repository.blockUser(blockedUid = blockedUid, reason = reason, note = note)
+            blockState.value = if (failure == null) {
+                // The consequence is stated, not just "done": a block the user believes hides them
+                // from a person they can still see would be a false sense of safety.
+                BlockUiState.Done(
+                    "Blocked. You will not see their posts, and you cannot quote each other's jobs."
+                )
+            } else {
+                BlockUiState.Failed(failure)
+            }
+        }
+    }
+
+    /** GAP-007: remove a block. */
+    fun unblockUser(blockedUid: String) {
+        if (blockState.value is BlockUiState.Working) return
+        viewModelScope.launch {
+            if (currentAuthenticatedUid() == null) {
+                blockState.value = BlockUiState.Failed("Sign in to unblock someone.")
+                return@launch
+            }
+            blockState.value = BlockUiState.Working
+            val failure = repository.unblockUser(blockedUid)
+            blockState.value = if (failure == null) {
+                BlockUiState.Done("Unblocked. Their jobs and messages are visible again.")
+            } else {
+                BlockUiState.Failed(failure)
+            }
+        }
+    }
+
+    /** GAP-007: clear the block outcome once the user has read it. */
+    fun resetBlockState() {
+        if (blockState.value is BlockUiState.Working) return
+        blockState.value = BlockUiState.Idle
     }
 
     /** REVIEW-MOD: decide a review report. The server refuses this for anyone who is not an admin. */
@@ -5529,7 +5905,48 @@ sealed interface ReviewReportUiState {
     data class Failed(val message: String) : ReviewReportUiState
 }
 
+/**
+ * GAP-007: where a block or unblock has got to.
+ *
+ * [Working] covers both directions, because the UI only needs "the button is busy"; which one is in
+ * flight is already known by the screen that started it.
+ */
+sealed interface BlockUiState {
+    data object Idle : BlockUiState
+    data object Working : BlockUiState
+    data class Done(val message: String) : BlockUiState
+    data class Failed(val message: String) : BlockUiState
+}
+
+/**
+ * REM-128: where a message report has got to.
+ *
+ * [Filed] means the report is recorded, NOT that the message has been removed. The two are
+ * different promises and the UI must not merge them: moderation decides afterwards, and a reporter
+ * told "the message is gone" would be told something no code has done yet.
+ */
+sealed interface MessageReportUiState {
+    data object Idle : MessageReportUiState
+    data object Filing : MessageReportUiState
+    data class Filed(val message: String) : MessageReportUiState
+    data class Failed(val message: String) : MessageReportUiState
+}
+
 /** REG-002: where an identity submission has got to. */
+/**
+ * GAP-010: the licence submission's own outcome.
+ *
+ * `Submitted` carries a sentence rather than being a bare object, because the trade is part of what
+ * the person needs to be told -- "your Electrical licence is being reviewed" is the confirmation that
+ * they picked the right trade, and "your licence is being reviewed" is not.
+ */
+sealed interface TradeLicenceUiState {
+    data object Idle : TradeLicenceUiState
+    data object Submitting : TradeLicenceUiState
+    data class Submitted(val message: String) : TradeLicenceUiState
+    data class Failed(val message: String) : TradeLicenceUiState
+}
+
 sealed interface KycSubmissionUiState {
     data object Idle : KycSubmissionUiState
     data object Submitting : KycSubmissionUiState

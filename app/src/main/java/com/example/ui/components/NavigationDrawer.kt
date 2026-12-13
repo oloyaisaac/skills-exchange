@@ -125,6 +125,20 @@ fun AppNavigationDrawer(
     onOpenImpersonationCheck: () -> Unit = {},
     /** Scenario 8, operator side: the fraud queue. */
     onOpenImpersonationDesk: () -> Unit = {},
+    /**
+     * GAP-010: the licence review desk.
+     *
+     * Its own entry rather than a tab inside the verification queue, because the CAPABILITY is
+     * different: `verification.review` admits a worker's documents, `verification.licence` certifies
+     * that a gas fitter is licensed. They are separate grants in the role matrix, so an officer can
+     * legitimately hold one and not the other, and folding the desks together would show the second
+     * to somebody the server would refuse.
+     */
+    onOpenLicenceQueue: () -> Unit = {},
+    /** Whether this account holds `verification.licence`, so the entry can say why it is unavailable. */
+    canReviewLicences: Boolean = false,
+    /** Pending licence submissions, for the subtitle. 0 until an operator opens the desk once. */
+    licenceQueueCount: Int = 0,
     adminActiveSosCount: Int = 0,
     /** Open incapacity reports, for the desk's subtitle. Defaulted so no caller must change to compile. */
     incapacityOpenCount: Int = 0,
@@ -185,7 +199,15 @@ fun AppNavigationDrawer(
      * a suggestion is not a complaint, and routing it into a triage queue with an SLA is how suggestions
      * stop being read.
      */
-    onSuggestImprovement: () -> Unit = {}
+    onSuggestImprovement: () -> Unit = {},
+    /**
+     * GAP-007 AC4: the reports this person filed.
+     *
+     * It lives beside "Report a Bug" in the drawer because that is where a person who has already
+     * reported something goes looking afterwards. Without it, filing is a message into a void: the
+     * only rational response to not knowing whether a report was read is to file it again.
+     */
+    onOpenReportHistory: () -> Unit = {}
 ) {
     if (!isOpen) return
 
@@ -685,6 +707,19 @@ fun AppNavigationDrawer(
                             }
                         )
 
+                        // GAP-007 AC4: where a person checks what became of a report. Placed
+                        // immediately AFTER "Report a Bug" and before suggestions, because it is the
+                        // follow-up to the entry above it rather than a peer of it.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Shield,
+                            title = stringResource(R.string.drawer_reports_title),
+                            subtitle = stringResource(R.string.drawer_reports_sub),
+                            onClick = {
+                                onDismiss()
+                                if (!isAuthenticated) onTriggerAuth() else onOpenReportHistory()
+                            }
+                        )
+
                         // T44: a suggestion is not a bug and not a complaint. Routing it into a triage
                         // queue with an SLA is how suggestions stop being read.
                         DrawerMenuItem(
@@ -803,6 +838,26 @@ fun AppNavigationDrawer(
                             onClick = {
                                 onDismiss()
                                 onOpenAdminQueue()
+                            }
+                        )
+
+                        // GAP-010: the licence desk. Same lock discipline as the admin queue above:
+                        // the drawer says whether the SERVER would honour the capability, and the
+                        // sheet re-checks nothing -- the callable is the authorizer.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.VerifiedUser,
+                            title = stringResource(R.string.drawer_licence_queue_title),
+                            subtitle = when {
+                                !isAdminUnlocked -> stringResource(R.string.drawer_licence_queue_sub_locked)
+                                !canReviewLicences ->
+                                    stringResource(R.string.drawer_licence_queue_no_capability)
+                                licenceQueueCount > 0 ->
+                                    stringResource(R.string.drawer_licence_queue_sub_count, licenceQueueCount)
+                                else -> stringResource(R.string.drawer_licence_queue_sub_empty)
+                            },
+                            onClick = {
+                                onDismiss()
+                                onOpenLicenceQueue()
                             }
                         )
 

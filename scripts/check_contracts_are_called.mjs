@@ -52,6 +52,8 @@ const APP_SRC = "app/src/main/java";
  */
 const ALLOWED_UNCALLED = new Map([
   [
+  ],
+  [
     "createMoMoCollection",
     "FirebaseService.initiateMoMoCollection() is a stub returning FAILED_PRECONDITION 'Collections are unavailable pending payment safety review.' -- it never calls the server. Switch the stub back to the callable to re-enable."
   ],

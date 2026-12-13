@@ -104,9 +104,32 @@
     <string name="legal_body_escrow_payments">Payments held in Escrow via MTN MoMo are locked until resident approval or mutual release. A dispute freezes the funds while an operator reviews it. Review happens during desk hours and may take up to the response target for the category; there is no round-the-clock arbitration line. If money is at risk and someone is in danger, call the police or an ambulance yourself.</string>
     <string name="legal_title_location_privacy">3. Hyperlocal Location Privacy</string>
     <string name="legal_body_location_privacy">Unverified accounts cannot view precise GPS coordinates or street numbers. Coarse district locations are shown to preserve client privacy until a quote is accepted.</string>
-    <string name="legal_title_your_rights">4. Your Rights, Export &amp; Account Deletion</string>
+    <!-- GAP-008 AC5: the age policy, stated in the Terms rather than only in the KYC form. The gate
+         exists server-side (functions/src/ageEligibility.ts, 18+ computed from the record and the
+         server clock), and a policy a person is bound by but cannot read is not a policy. Numbered 4
+         so the following sections renumber; the dialog renders the list in order. -->
+    <string name="licence_section_title">Professional licence</string>
+    <string name="licence_section_body">For regulated trades (%1$s). A reviewer reads the reference you give. It is recorded, not checked against the issuing authority.</string>
+    <string name="licence_reference_label">Licence number for %1$s</string>
+    <string name="licence_submit">Submit for review</string>
+    <string name="licence_submitting">Submitting…</string>
+    <string name="licence_dismiss">Dismiss</string>
+    <string name="licence_queue_title">Licence review queue</string>
+    <string name="licence_queue_body">Oldest submission first. A licence is issued per trade, so approving one trade does not approve another.</string>
+    <string name="licence_queue_empty">No licence submissions are waiting for a decision.</string>
+    <string name="licence_queue_reference">Reference: %1$s</string>
+    <string name="licence_queue_expired">This licence has passed its expiry date. Refuse it and tell the worker to resubmit.</string>
+    <string name="licence_queue_expiry_label">Expiry (2027-03-31), empty for never</string>
+    <string name="licence_queue_note_label">Reason (required to refuse)</string>
+    <string name="licence_queue_approve">Approve</string>
+    <string name="licence_queue_reject">Refuse</string>
+    <string name="licence_queue_loading">Loading the queue&#8230;</string>
+    <string name="licence_queue_refresh">Refresh</string>
+    <string name="legal_title_age_policy">4. Minimum Age</string>
+    <string name="legal_body_age_policy">You must be at least 18 years old to offer work, and to confirm your identity as a worker you give your date of birth and state that you are 18 or older. The server checks the date against its own clock when a worker application is approved, so a device clock cannot move the boundary. We do not collect an identity document to prove age; a worker\'s National ID is collected for verification, and its date of birth is the one that is checked.</string>
+    <string name="legal_title_your_rights">5. Your Rights, Export &amp; Account Deletion</string>
     <string name="legal_body_your_rights">You retain ownership of your data. You can download a JSON copy of everything we hold about you, and you can delete your account, from this screen at any time. Deletion removes your records, your photos and your messages. Payment, identity-verification, consent and complaint records are kept for as long as the law requires — up to seven years — and are then deleted. Complaint records are kept with your identity removed rather than with your name on them, because a complaint is about the job and the other person as much as about you. When your deletion completes we tell you exactly which categories were kept and why.</string>
-    <string name="legal_title_consent_here">5. Consent You Are Giving Here</string>
+    <string name="legal_title_consent_here">7. Consent You Are Giving Here</string>
     <string name="legal_body_consent_here">Accepting below records your agreement to the Terms, this Privacy Policy and the processing described above, on our servers, against policy version %1$s, with the time you accepted. A copy stays readable to you. You can withdraw it at any time; the record of what you agreed, and when you withdrew, is kept so the agreement stays demonstrable.</string>
 
     <!-- LEGAL-001 (PRD 13.11): the liability disclaimer. PRD 13.11 requires it in Terms, onboarding
@@ -141,6 +164,11 @@
     <string name="drawer_admin_sub_count">%1$d application(s) awaiting review</string>
     <string name="drawer_admin_sub_empty">Queue open — none awaiting review</string>
     <string name="drawer_admin_sub_locked">Operator access locked</string>
+    <string name="drawer_licence_queue_title">Licence review</string>
+    <string name="drawer_licence_queue_sub_locked">Operator access locked</string>
+    <string name="drawer_licence_queue_no_capability">Your role does not include verification.licence.</string>
+    <string name="drawer_licence_queue_sub_count">%1$d licence submission(s) waiting</string>
+    <string name="drawer_licence_queue_sub_empty">No licence submissions waiting</string>
     <string name="drawer_admin_badge_open">Operator</string>
     <string name="drawer_admin_badge_locked">Locked</string>
     <!-- REM-040: the SOS desk. Kept separate from the verification queue because reviewing an
@@ -840,6 +868,16 @@
     <string name="drawer_section_operator">OPERATOR TOOLS</string>
     <string name="drawer_section_settings">SETTINGS &amp; PRIVACY</string>
     <string name="drawer_bug_title">Report a Bug</string>
+    <string name="drawer_reports_title">My Reports</string>
+    <string name="drawer_reports_sub">See what you have reported and what became of it</string>
+    <string name="report_history_kicker">YOUR SAFETY RECORD</string>
+    <string name="report_history_heading">Reports you have filed</string>
+    <string name="report_history_intro">Each report you file is read by an operator. This is where you see what happened to them.</string>
+    <string name="report_history_count">%1$d filed</string>
+    <string name="report_history_refresh">Refresh</string>
+    <string name="report_history_refreshing">Refreshing&#8230;</string>
+    <string name="report_history_dismiss_message">Dismiss</string>
+    <string name="report_history_message_evidence">The message itself was saved as evidence.</string>
     <string name="drawer_bug_sub">Tell us what broke and we will send you a reference</string>
     <string name="drawer_improve_title">Suggest an Improvement</string>
     <string name="drawer_improve_sub">Ideas for making Skills Exchange work better</string>
@@ -942,6 +980,40 @@
     <string name="review_report_ok">Report received</string>
     <string name="review_report_failed">Report not filed</string>
     <string name="review_report_dismiss">Dismiss</string>
+
+    <!--
+    REM-128: reporting one message in a job conversation.
+
+    Separate strings from the review-report block above on purpose. A review report and a message
+    report are different promises to the person tapping the button: a review is public and its
+    moderation changes a reputation, a message is private between two people and its moderation is
+    about a safety trail. Sharing the copy would make one of the two misleading.
+    -->
+    <string name="message_report_title">REPORT A MESSAGE</string>
+    <string name="message_report_heading">Report this message</string>
+    <string name="message_report_reason_label">Why are you reporting it?</string>
+    <string name="message_report_hint">We keep the message itself, so you do not have to describe it. Reporting does not delete or hide it — a moderator decides that, and nobody on this job decides it.</string>
+    <string name="message_report_send">Send report</string>
+    <string name="message_report_sending">Sending…</string>
+    <string name="message_report_cancel">Cancel</string>
+    <string name="message_report_dismiss">Dismiss</string>
+    <string name="message_report_action">Report this message</string>
+    <string name="block_user_action">Block this person</string>
+    <string name="block_user_sheet_heading">Block this person?</string>
+    <string name="block_user_sheet_body">%1$s will no longer appear in your feed, and neither of you can quote the other\'s jobs. You can undo this later.</string>
+    <string name="block_user_reason_label">Why are you blocking them?</string>
+    <string name="block_reason_harassment">Harassment</string>
+    <string name="block_reason_safety">I feel unsafe</string>
+    <string name="block_reason_spam">Spam or scam</string>
+    <string name="block_reason_personal">Personal reasons</string>
+    <string name="block_user_confirm">Block</string>
+    <string name="block_user_cancel">Cancel</string>
+    <string name="report_reason_safety">Someone is unsafe</string>
+    <string name="report_reason_fraud">Fraud or scam</string>
+    <string name="report_reason_harassment">Harassment</string>
+    <string name="report_reason_no_show">Did not show up</string>
+    <string name="report_reason_payment_abuse">Payment abuse</string>
+    <string name="report_reason_other">Something else</string>
     <!-- REM-098: the optional consent purpose, offered separately from the required agreement. -->
     <string name="consent_stop_marketing">Stop marketing messages</string>
     <string name="consent_stop_marketing_note">This does not affect your account or your agreement to the terms.</string>

@@ -232,7 +232,13 @@ import {
   DSAR_SLA_DAYS,
 } from "./compliance";
 import { moderationVerdict } from "./jobContentModeration";
-import { decideAgeEligibility } from "./ageEligibility";
+import {
+  AGE_POLICY_VERSION,
+  decideAgeEligibility,
+  decideRegistrationAge,
+  type AgeRefusal,
+} from "./ageEligibility";
+import { buildLicenceQueueRows, validateLicenceSubmission, requiresLicence } from "./tradeLicensing";
 import { quoteContactIsBlocked } from "./blockEnforcement";
 // MSG-029: `createSmsSender`/`loadSmsConfig` are no longer imported here. Both legs of
 // `sendSmsAlert` go through `messaging/legacyProvider.ts`, which owns that construction, so this module
@@ -1276,6 +1282,58 @@ export const getMonthlyEarningsStatement = functions.runWith(callable()).https.o
  * because the client is the part an attacker controls, and because an old APK will keep sending whatever
  * it was built to send.
  */
+/**
+ * GAP-008 AC2: capture the age confirmation at REGISTRATION, server-stamped.
+ *
+ * WHY A CALLABLE AND NOT A FIELD THE CLIENT WRITES. `users/{uid}` is client-writable, so a client
+ * could write `adultConfirmed: true` with any timestamp it liked -- including one from before the
+ * policy it is agreeing to. The affirmation and its timestamp are therefore written HERE, with
+ * `Date.now()` on the server, and `firestore.rules` refuses any client write that touches these three
+ * fields. `requireAgeEligible` then reads the record and validates it again, so a document forged
+ * some other way still fails.
+ *
+ * WHAT THIS CANNOT DO, SAID PLAINLY. It records an affirmation; it does not establish an age. A
+ * minor who ticks the box is recorded as having ticked the box. AC4 forbids collecting identity
+ * documents for this purpose, so no date of birth is asked for here and none is stored. The KYC gate
+ * is where a date is checked; this is where everybody else is at least asked.
+ */
+export const confirmAgeEligibility = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to confirm your age.");
+  }
+  // The affirmation must be an explicit boolean true. A truthy string or 1 is refused rather than
+  // coerced: this is a legal affirmation, and "the client sent something truthy" is not a record
+  // that the person was asked and answered.
+  if (data?.adultConfirmed !== true) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "Confirm that you are 18 or older before continuing."
+    );
+  }
+
+  const now = Date.now();
+  // `merge` because the profile document is written by the client and may not exist yet; this must
+  // not clobber it, and it must not create a half-populated account either.
+  await db.collection("users").doc(context.auth.uid).set(
+    {
+      adultConfirmed: true,
+      ageConfirmedAt: now,
+      agePolicyVersion: AGE_POLICY_VERSION,
+    },
+    { merge: true }
+  );
+
+  return {
+    success: true,
+    confirmedAt: now,
+    policyVersion: AGE_POLICY_VERSION,
+    // The response states the limit rather than implying verification. A caller reading this cannot
+    // mistake the affirmation for a document check.
+    message:
+      "Your age confirmation is recorded. This records your confirmation; it does not verify your age.",
+  };
+});
+
 export const submitBugReport = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to report a problem.");
@@ -5723,6 +5781,66 @@ function isAdmin(context: functions.https.CallableContext): boolean {
  * The refusal names the capability rather than saying "permission-denied", because an operator needs to
  * know which grant is missing, and a vague refusal gets escalated as a bug.
  */
+/**
+ * GAP-008 AC3: may this account transact, given the age confirmation on `users/{uid}`?
+ *
+ * WHY THIS EXISTS. The audit that produced this helper found that `decideAgeEligibility` had exactly
+ * one caller -- the KYC-APPROVE branch -- so AC3's "a direct callable invocation from an unconfirmed
+ * account is rejected" was true of one callable out of eighty-four. More importantly, `adultConfirmed`
+ * and `dateOfBirth` were written ONLY on `worker_kyc`, which exists only once a WORKER applies for
+ * verification: a resident who never touches KYC was unconfirmed by default and nothing objected.
+ * This is the shared check those callables were missing.
+ *
+ * THE RECORD IS READ, NOT TRUSTED FROM THE CALLER. `users/{uid}` is written by the client, so this
+ * reads it as a claim and validates the claim: the timestamp must be present and not in the future,
+ * and the policy version must be the current one. A client that writes `adultConfirmed: true` with
+ * no timestamp produces a refusal, which is the difference between "we have a record" and "somebody
+ * typed a boolean".
+ *
+ * THE LIMIT, STATED IN CODE RATHER THAN ONLY IN A DOC. An affirmation is self-reported: a minor who
+ * ticks the box passes this. It raises the floor from "nobody was asked" to "everybody was asked and
+ * the answer is recorded", which is what AC2 asks for; it does not prove an age, which is what the
+ * KYC gate above does against a date of birth. Neither check is redundant, and neither is complete.
+ *
+ * EVERY REFUSAL IS RECORDED. The audit trail answers "was anyone turned away, and why" -- and the
+ * ledger is the only tamper-evident store that can, which is why a refusal is written as well as a
+ * grant (the same reasoning as the sensitive-read ledger).
+ */
+async function requireAgeEligible(
+  context: functions.https.CallableContext,
+  purpose: string
+): Promise<void> {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to continue.");
+  }
+  const uid = context.auth.uid;
+  const snapshot = await db.collection("users").doc(uid).get();
+  const record = snapshot.exists ? (snapshot.data() || {}) : {};
+
+  // `Date.now()` on the SERVER. A device clock would let a caller appear to have confirmed before
+  // the policy they are agreeing to existed.
+  const decision = decideRegistrationAge({
+    adultConfirmed: record["adultConfirmed"],
+    confirmedAt: record["ageConfirmedAt"],
+    policyVersion: record["agePolicyVersion"],
+    now: Date.now(),
+  });
+
+  if (decision.kind === "ALLOW") return;
+
+  // Recorded before throwing, deliberately: a refusal that is only thrown is a refusal nobody can
+  // audit afterwards, and this is the check whose whole purpose is to answer "who was stopped".
+  await recordSensitiveRead({
+    actorUid: uid,
+    recordType: "age_eligibility",
+    outcome: "DENIED",
+    purposeRef: purpose,
+    denialReason: decision.reason.slice(0, 200),
+    resultCount: 0,
+  });
+  throw new functions.https.HttpsError("failed-precondition", decision.message);
+}
+
 async function requireCapability(
   context: functions.https.CallableContext,
   capability: AdminCapability
@@ -9659,7 +9777,222 @@ export const reportReview = functions.runWith(callable()).https.onCall(async (da
   };
 });
 
-/** How long after publication a review may be reported. A business figure, stated once. */
+/**
+ * GAP-010: submit a licence reference for a regulated trade.
+ *
+ * The worker cannot write `trade_licences` -- the rules refuse every client write, which is the whole
+ * point: a worker who could write that document would write `status: "APPROVED"` and the quote gate
+ * would be decoration. So the reference arrives here, is validated, and is stored as PENDING with the
+ * server's own clock. A reviewer approves it through `reviewTradeLicence`.
+ *
+ * The reference is RECORDED, NOT VERIFIED. The platform has no connection to the issuing authority
+ * and cannot compare a number against anything. Saying so in the response is deliberate: a worker who
+ * believes the platform checked their certificate would have been told something false, and a
+ * reviewer who believes it was checked might not look.
+ */
+/**
+ * GAP-010: the reviewer's licence queue.
+ *
+ * WITHOUT THIS, A LICENCE COULD NEVER BE APPROVED. `submitTradeLicence` records a reference and
+ * `reviewTradeLicence` decides it, but nothing listed the pending ones -- so the deciding callable
+ * had no caller, no admin screen existed, and every regulated trade was unquotable while the
+ * submission path cheerfully accepted references nobody would read. A submit-and-never-review pair
+ * is worse than no feature: the worker is told their licence "will be reviewed" and it never is.
+ *
+ * `verification.licence` is the capability, the same one the decision requires. Deliberately NOT
+ * `verification.review`: an officer who can approve identity documents has not thereby been given
+ * the authority to certify that a gas fitter is licensed, and the two grants are separate in
+ * `GRANTS` for that reason. Reading this queue discloses a named person's trade and licence number,
+ * so the read is ledgered -- an access trail that records only grants cannot answer "did anyone go
+ * looking", which is the event an insider-threat review is about.
+ */
+export const getTradeLicenceQueue = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to review licences.");
+  }
+  let operatorUid: string;
+  try {
+    operatorUid = await requireCapability(context, "verification.licence");
+  } catch (denied) {
+    await recordSensitiveRead({
+      actorUid: context.auth.uid,
+      recordType: "trade_licence",
+      outcome: "DENIED",
+      purposeRef: "trade_licence_queue",
+      denialReason: denied instanceof functions.https.HttpsError ? denied.message.slice(0, 200) : "not permitted",
+      resultCount: 0,
+    });
+    throw denied;
+  }
+
+  const requested = typeof data?.limit === "number" && data.limit > 0 ? data.limit : 100;
+  const limit = Math.min(Math.floor(requested), 200);
+  const now = Date.now();
+
+  // Older Firestore cannot combine `in` on status with an orderBy without a composite index, but
+  // the index for (status, submittedAt) is declared, so the read is ordered at the source rather
+  // than fetched unordered and sorted afterwards. Sorting a truncated result cannot recover a row
+  // the read never returned -- which, on this queue, is a worker nobody will ever approve.
+  const snapshot = await db
+    .collection("trade_licences")
+    .where("status", "in", ["PENDING", "APPROVED", "REJECTED"])
+    .orderBy("submittedAt", "asc")
+    .limit(limit)
+    .get();
+
+  const rows = buildLicenceQueueRows({
+    docs: snapshot.docs.map((doc) => ({ body: (doc.data() || {}) as Record<string, unknown> })),
+    now,
+  });
+
+  await recordSensitiveRead({
+    actorUid: operatorUid,
+    recordType: "trade_licence",
+    outcome: "GRANTED",
+    purposeRef: "trade_licence_queue",
+    resultCount: rows.length,
+  });
+
+  return {
+    rows,
+    count: rows.length,
+    // The screen shows this so an operator can see the queue is moving and that expired
+    // submissions exist, without re-deriving either fact from the row list.
+    expired: rows.filter((row) => row.expired).length,
+  };
+});
+
+export const submitTradeLicence = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to submit a licence.");
+  }
+  const decision = validateLicenceSubmission({ trade: data?.trade, reference: data?.reference });
+  if (decision.kind === "REJECT") {
+    throw new functions.https.HttpsError("invalid-argument", decision.message);
+  }
+
+  // A worker must not be able to overwrite an APPROVED licence by submitting again -- that would let
+  // them replace a reviewed reference with anything and keep the approval attached to it.
+  const licenceId = `${context.auth.uid}_${decision.trade}`;
+  const existing = await db.collection("trade_licences").doc(licenceId).get();
+  if (existing.exists && String(existing.get("status") || "") === "APPROVED") {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "Your licence for this trade is already approved. Contact support if it needs to change."
+    );
+  }
+
+  await db.collection("trade_licences").doc(licenceId).set({
+    uid: context.auth.uid,
+    trade: decision.trade,
+    reference: decision.reference,
+    status: "PENDING",
+    // The server's clock, not the device's: `expiresAt` is compared against this same clock when a
+    // quote is evaluated, and a worker who set `submittedAt` from a device could not gain anything,
+    // but a reviewer reading a timeline would.
+    submittedAt: Date.now(),
+    expiresAt: 0,
+    reviewedBy: "",
+    reviewedAt: 0,
+    reviewNote: "",
+  });
+
+  return {
+    success: true,
+    trade: decision.trade,
+    status: "PENDING",
+    message:
+      "Your licence reference is saved and will be reviewed. It is recorded, not checked against the " +
+      "issuing authority — a reviewer reads it and decides.",
+  };
+});
+
+/**
+ * GAP-010: a reviewer's decision on a licence. Admin-only.
+ *
+ * `expiresAt` is the authority's expiry, converted to epoch millis. 0 means the licence does not
+ * expire, which is NOT the same as expired -- the quote rule reads it that way and so does
+ * `decideLicensedQuote`, because treating 0 as expired would refuse every permanent licence.
+ *
+ * A rationale is required, as with every other moderation decision in this file: a refusal a worker
+ * cannot understand is a refusal they cannot correct.
+ */
+export const reviewTradeLicence = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to review a licence.");
+  }
+  // `verification.licence` already existed in the role matrix before this feature did. Using it
+  // rather than "any admin" is the whole point of having a matrix: deciding a licence is a
+  // verification decision, and someone who may triage bugs has no business making it.
+  await requireCapability(context, "verification.licence");
+  const workerUid = typeof data?.workerUid === "string" ? data.workerUid.trim() : "";
+  const trade = typeof data?.trade === "string" ? data.trade.trim() : "";
+  const status = typeof data?.status === "string" ? data.status.trim().toUpperCase() : "";
+  const note = typeof data?.note === "string" ? data.note.trim() : "";
+  if (!workerUid || !trade) {
+    throw new functions.https.HttpsError("invalid-argument", "A decision needs the worker and the trade.");
+  }
+  if (!requiresLicence(trade)) {
+    throw new functions.https.HttpsError("invalid-argument", `${trade} is not a regulated trade.`);
+  }
+  if (status !== "APPROVED" && status !== "REJECTED") {
+    throw new functions.https.HttpsError("invalid-argument", "A decision is APPROVED or REJECTED.");
+  }
+  // A refusal with no reason leaves the worker unable to fix it, which is the moderation rule this
+  // file already applies to reviews and reports.
+  if (status === "REJECTED" && note.length < 10) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "Give the reason for the refusal, so the worker can correct the reference."
+    );
+  }
+  const expiresAt = Number(data?.expiresAt || 0);
+  if (!Number.isFinite(expiresAt) || expiresAt < 0) {
+    throw new functions.https.HttpsError("invalid-argument", "expiresAt must be a timestamp or 0 for never.");
+  }
+
+  const licenceRef = db.collection("trade_licences").doc(`${workerUid}_${trade}`);
+  const licenceDoc = await licenceRef.get();
+  if (!licenceDoc.exists) {
+    throw new functions.https.HttpsError(
+      "not-found",
+      "No licence submission exists for that worker and trade."
+    );
+  }
+  const beforeStatus = String(licenceDoc.get("status") || "PENDING");
+  await licenceRef.update({
+    status,
+    expiresAt,
+    reviewedBy: context.auth.uid,
+    reviewedAt: Date.now(),
+    reviewNote: note,
+  });
+
+  // AFTER the mutation, deliberately, and through the shared helper: a licence decision decides
+  // whether a person may earn in their trade, so "who decided, and on what" has to be answerable in
+  // the one place an operator's actions are looked for. The reference is NOT copied into the audit
+  // row -- the row records the DECISION, and the reference is an identifying number that only needs
+  // to live in the licence document.
+  await recordAdminDecision({
+    action: "TRADE_LICENCE_DECIDE",
+    targetUid: workerUid,
+    actor: context.auth.uid,
+    reason: note || (status === "APPROVED" ? "licence verified against the submitted reference" : ""),
+    before: { trade, status: beforeStatus },
+    after: { trade, status, expiresAt },
+  });
+
+  return {
+    success: true,
+    status,
+    message:
+      status === "APPROVED"
+        ? "Licence approved. This worker can now quote for that trade."
+        : "Licence refused. The worker can see the reason and submit a corrected reference.",
+  };
+});
+
+/** How long after publication a review may be reported. A business figure, stated once. *//** How long after publication a review may be reported. A business figure, stated once. */
 const REVIEW_REPORT_WINDOW_DAYS = 90;
 
 /**

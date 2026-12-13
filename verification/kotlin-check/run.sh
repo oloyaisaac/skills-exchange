@@ -73,6 +73,33 @@ COMPOSABLES=(
   "app/src/main/java/com/example/ui/components/WorkerIncapacitySheet.kt"
   "app/src/main/java/com/example/ui/components/IncapacityDeskSheet.kt"
   "app/src/main/java/com/example/ui/components/SupportImpersonationSheet.kt"
+  # GAP-007 AC4: the report history. The sheet, the row model it renders and the pure wording logic
+  # it delegates to are compiled TOGETHER because the sheet calls all three: compiling the sheet
+  # against a hand-written duplicate of the model would prove nothing about the model the app ships.
+  "app/src/main/java/com/example/data/remote/SafetyOutcomes.kt"
+  "app/src/main/java/com/example/data/remote/ReportHistoryItem.kt"
+  "app/src/main/java/com/example/data/remote/TradeLicensing.kt"
+  "app/src/main/java/com/example/data/remote/ReportHistoryPresentation.kt"
+  "app/src/main/java/com/example/ui/components/ReportHistorySheet.kt"
+  # GAP-010: the licence form. This is the file the Android build caught reading a `remember` state
+  # declared three composables away -- and NOTHING local could see it, because the sheet it lived in
+  # needs the ViewModel, the Room entities and coil to compile. The form was split out so that it
+  # depends on Material and TradeLicensing.kt alone, and it is compiled here on every run. Compiling
+  # it as part of the same batch as TradeLicensing.kt (already above) also proves the chip list and
+  # the label arguments agree with the model the server enforces.
+  "app/src/main/java/com/example/ui/components/TradeLicenceForm.kt"
+  # GAP-010: the reviewer's licence desk, compiled with the row model it renders. The row type is
+  # top-level (LicenceQueueRow.kt) rather than nested in FirebaseService for exactly this reason: a
+  # nested class would drag Firestore, Room and coil into this compile set, which would put the screen
+  # back outside the type-checker -- where the last such screen shipped a reference to a `remember`
+  # state declared in another composable.
+  "app/src/main/java/com/example/data/remote/LicenceQueueRow.kt"
+  "app/src/main/java/com/example/ui/components/TradeLicenceQueueSheet.kt"
+  # The palette. ReportHistorySheet is the first sheet in this compile set to use the named theme
+  # colours rather than only MaterialTheme -- it tints a CLOSED report apart from an OPEN one, which
+  # is the point of the row. Compiling the real Color.kt (not a stub) means a colour that does not
+  # exist fails here instead of at assembleDebug.
+  "app/src/main/java/com/example/ui/theme/Color.kt"
 )
 SOURCES=()
 for f in "${COMPOSABLES[@]}"; do SOURCES+=("$REPO_ROOT/$f"); done

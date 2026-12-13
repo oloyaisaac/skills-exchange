@@ -33,6 +33,7 @@ import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageMetadata
 import java.lang.ref.WeakReference
@@ -62,6 +63,15 @@ private const val OPTIONAL_WITHDRAWAL_FAILURE =
 
 /** R13-P2-03: bound on the live chat tail. Documented in docs/ops/RELIABILITY_AND_PERFORMANCE.md. */
 private const val CHAT_STREAM_LIMIT = 200L
+
+/**
+ * GAP-007 AC4: how many reports the history screen reads.
+ *
+ * A person's own reports are few -- `MAX_OPEN_REPORTS_PER_SUBJECT` caps a subject at 5 open ones, so
+ * 100 is far past anything a genuine history reaches. The bound exists so the listener cannot grow
+ * without limit, not because the list is expected to be long.
+ */
+private const val REPORT_HISTORY_LIMIT = 100L
 
 /**
  * REM-027: what the server said about a cancellation.
@@ -1351,32 +1361,111 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * GAP-007: block a person. Returns null on success, or a message to show the user.
+     *
+     * A callable rather than a direct write because the record has to be written under the Admin
+     * SDK: `blocked_users` is readable by its owner and writable by nobody, so the blocked party
+     * cannot clear a block against themselves.
+     */
+    suspend fun blockUser(blockedUid: String, reason: String, note: String): String? =
+        blockCall("blockUser", blockedUid) {
+            CallableContracts.payload(
+                "blockUser",
+                "blockedUid" to blockedUid,
+                "reason" to reason,
+                "note" to note
+            )
+        }
+
+    /** GAP-007: remove a block. Returns null on success, or a message to show the user. */
+    suspend fun unblockUser(blockedUid: String): String? =
+        blockCall("unblockUser", blockedUid) {
+            CallableContracts.payload("unblockUser", "blockedUid" to blockedUid)
+        }
+
+    /**
+     * Shared body of the two block callables.
+     *
+     * Both are "do it or explain", with no partial success to model, so they return a nullable
+     * message rather than an outcome type. `CancellationException` is rethrown, as everywhere else in
+     * this file: swallowing it would make a cancelled screen look like a failed block.
+     */
+    private suspend fun blockCall(
+        callable: String,
+        blockedUid: String,
+        payload: () -> Map<String, Any>
+    ): String? {
+        if (blockedUid.isBlank()) return "We could not tell which person you meant."
+        return try {
+            com.google.firebase.functions.FirebaseFunctions.getInstance()
+                .getHttpsCallable(callable)
+                .call(payload())
+                .await()
+            null
+        } catch (e: FirebaseFunctionsException) {
+            e.message?.takeIf { it.isNotBlank() } ?: "That did not work. Try again."
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            "We could not reach the server, so nothing changed."
+        }
+    }
+
+    /**
+     * REM-128: the message a report is about.
+     *
+     * Both halves are required. A job id alone would let a report name a conversation whose message
+     * is not the one reported, and a message id alone would be ambiguous across jobs.
+     */
+    data class ReportedMessage(val jobId: String, val messageId: String)
+
+    /**
      * R10-P2-02: file a report on the server, where an operator can see it.
      *
      * Returns the server's own acknowledgement (priority and response target) — the confirmation the
      * UI shows, rather than a local "thanks" for something no human will ever read.
+     *
+     * REM-128: [reportedMessage] names a specific message the report is ABOUT. The server does not
+     * take the reporter's word for what it says: it re-reads the message from Firestore, checks the
+     * reporter is a participant in that job, and replaces `subjectUid` with the message's real
+     * `senderId`. So a message report can neither quote a message the reporter invents, nor point at
+     * an innocent third party while carrying someone else's words as the evidence.
+     *
+     * The sender's name and uid are still sent, because they are what the moderation queue shows and
+     * what the audit row is attributed to; the SERVER's reading is what the evidence row records.
      */
     suspend fun fileReport(
         subjectUid: String,
         subjectName: String,
         jobId: String,
         category: String,
-        details: String
+        details: String,
+        reportedMessage: ReportedMessage? = null
     ): ReportSubmissionOutcome {
         val callable = "fileReport"
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
-            val result = functions.getHttpsCallable(callable)
-                .call(
-                    CallableContracts.payload(
-                        callable,
-                        "subjectUid" to subjectUid,
-                        "subjectName" to subjectName,
-                        "jobId" to jobId,
-                        "category" to category,
-                        "details" to details
+            val arguments = buildMap<String, Any> {
+                put("subjectUid", subjectUid)
+                put("subjectName", subjectName)
+                put("jobId", jobId)
+                put("category", category)
+                put("details", details)
+                // Absent, never a map of blanks: the server treats "no message" and "a message with
+                // an empty id" differently, and only the first is a report about a person.
+                if (reportedMessage != null) {
+                    put(
+                        "message",
+                        mapOf(
+                            "jobId" to reportedMessage.jobId,
+                            "messageId" to reportedMessage.messageId
+                        )
                     )
-                )
+                }
+            }
+            val result = functions.getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, *arguments.toList().toTypedArray()))
                 .await()
             val data = result.data as? Map<*, *>
             ReportSubmissionOutcome.Filed(
@@ -3531,6 +3620,253 @@ class FirebaseService(private val context: Context? = null) {
         } catch (e: Exception) {
             Log.e("FirebaseService", "Failed to send chat message: ${CrashSafeReporting.message(e)}")
         }
+    }
+
+    /**
+     * GAP-010: submit a licence reference for a regulated trade.
+     *
+     * The client cannot write `trade_licences` -- the rules refuse every client write, because a
+     * worker who could write that document would write `status: "APPROVED"` and the quote gate would
+     * be decoration. So the reference goes through the callable, which validates it and stores it
+     * PENDING. Returns the server's own sentence on success, or a message to show on refusal.
+     */
+    suspend fun submitTradeLicence(trade: String, reference: String): String? {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        return try {
+            functions.getHttpsCallable("submitTradeLicence")
+                .call(
+                    CallableContracts.payload(
+                        "submitTradeLicence",
+                        "trade" to trade,
+                        "reference" to reference
+                    )
+                )
+                .await()
+            null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            // The server's refusal is written for the person and names what to fix; a generic
+            // sentence would turn "that reference is too short" into "something went wrong".
+            (e as? FirebaseFunctionsException)?.message ?: CrashSafeReporting.message(e)
+        }
+    }
+
+    /**
+     * GAP-010: the reviewer's worklist, from the server.
+     *
+     * Empty on failure rather than throwing, matching [getPendingVerificationQueue]: a licensing desk
+     * that cannot reach the server shows an empty queue, and the screen's own error line carries the
+     * reason. Returning an exception here would make the desk look broken rather than unreachable.
+     */
+    suspend fun getTradeLicenceQueue(): Result<List<LicenceQueueRow>> {
+        val callable = "getTradeLicenceQueue"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable))
+                .await()
+            val data = result.data as? Map<*, *>
+            val rows = (data?.get("rows") as? List<*>).orEmpty().mapNotNull { raw ->
+                val row = raw as? Map<*, *> ?: return@mapNotNull null
+                val workerUid = row["workerUid"] as? String ?: return@mapNotNull null
+                val trade = row["trade"] as? String ?: return@mapNotNull null
+                LicenceQueueRow(
+                    workerUid = workerUid,
+                    trade = trade,
+                    reference = row["reference"] as? String ?: "",
+                    status = row["status"] as? String ?: "PENDING",
+                    submittedAt = (row["submittedAt"] as? Number)?.toLong() ?: 0L,
+                    expiresAt = (row["expiresAt"] as? Number)?.toLong() ?: 0L,
+                    awaitingDecision = row["awaitingDecision"] as? Boolean ?: false,
+                    expired = row["expired"] as? Boolean ?: false,
+                    reviewNote = row["reviewNote"] as? String ?: ""
+                )
+            }
+            Result.success(rows)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: FirebaseFunctionsException) {
+            // The server's refusal names the missing capability, which is what the operator needs to
+            // be told. A generic sentence would hide "your role does not include verification.licence".
+            Result.failure(IllegalStateException(e.message ?: "Could not load the licence queue."))
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(IllegalStateException("We could not reach the server, so the queue is not loaded."))
+        }
+    }
+
+    /**
+     * GAP-010: record a reviewer's decision on a licence.
+     *
+     * Returns null on success and the server's sentence on refusal, matching [submitTradeLicence]:
+     * a rejection with no reason is refused by the server precisely so the worker can correct the
+     * reference, and replacing that sentence with a generic one would destroy the point of requiring
+     * it.
+     */
+    suspend fun reviewTradeLicence(
+        workerUid: String,
+        trade: String,
+        status: String,
+        note: String,
+        expiresAt: Long
+    ): String? {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions.getHttpsCallable("reviewTradeLicence")
+                .call(
+                    CallableContracts.payload(
+                        "reviewTradeLicence",
+                        "workerUid" to workerUid,
+                        "trade" to trade,
+                        "status" to status,
+                        "note" to note,
+                        "expiresAt" to expiresAt
+                    )
+                )
+                .await()
+            null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            (e as? FirebaseFunctionsException)?.message ?: CrashSafeReporting.message(e)
+        }
+    }
+
+    /**
+     * GAP-008 AC2: record the age confirmation, server-stamped.
+     *
+     * THE TIMESTAMP IS THE SERVER'S, deliberately. `users/{uid}` is client-writable, but the three
+     * fields this callable writes are refused to a client by `firestore.rules` -- a client-writable
+     * confirmation could be stamped before the policy it agrees to, which is a record that says the
+     * person accepted terms that did not exist yet.
+     *
+     * Returns null on success and the server's sentence on refusal, matching the other callables in
+     * this file: the refusal names what to do, and replacing it with a generic message would turn
+     * "confirm you are 18 or older" into "something went wrong".
+     */
+    suspend fun confirmAgeEligibility(): String? {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions.getHttpsCallable("confirmAgeEligibility")
+                .call(
+                    CallableContracts.payload(
+                        "confirmAgeEligibility",
+                        "adultConfirmed" to true
+                    )
+                )
+                .await()
+            null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            (e as? FirebaseFunctionsException)?.message ?: CrashSafeReporting.message(e)
+        }
+    }
+
+    /**
+     * GAP-007 AC4: the reports THIS user filed, read from the server.
+     *
+     * WHY THE SERVER AND NOT THE LOCAL TABLE. The app has a Room `reports` table and a
+     * `getReportsByUser` query over it, which makes it look like the history already exists. It does
+     * not, for two independent reasons:
+     *
+     *   1. [reportUser] is the ONLY writer of a local row, and it writes one after the server
+     *      accepts. But [reportMessage] -- reporting harassment inside a job conversation, which is
+     *      the case this whole feature exists for -- deliberately writes NO local row, because the
+     *      evidence is the server's copy of the message and a device row would be a weaker second
+     *      record. A history built on the local table would therefore OMIT every message report: the
+     *      victim of harassment would open "my reports" and find the one thing missing.
+     *   2. A local row survives only this install. The report is the server's; the row is a cache.
+     *
+     * The query is the same shape as the rule at `reports/{reportId}`: read is allowed when
+     * `isAdmin()` or `resource.data.reportedBy == request.auth.uid`. A client-side `whereEqualTo` is
+     * a convenience, NOT the protection -- if this filter were removed, the rule would still refuse
+     * somebody else's report. Ordered by `createdAt` descending so the newest is at the top, and
+     * bounded: this is a history view, not a full export.
+     */
+    fun streamMyReports(reporterUid: String): Flow<List<ReportHistoryItem>> = callbackFlow {
+        val db = firestore
+        if (db == null || reporterUid.isBlank()) {
+            awaitClose { }
+            return@callbackFlow
+        }
+        try {
+            val listener = db.collection("reports")
+                .whereEqualTo("reportedBy", reporterUid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(REPORT_HISTORY_LIMIT)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        // A missing composite index (reportedBy + createdAt) arrives HERE, as a
+                        // FAILED_PRECONDITION, and the only visible symptom would be a history that
+                        // silently stays empty. Named explicitly so the next reader of a log does not
+                        // have to guess.
+                        Log.d(
+                            "FirebaseService",
+                            "Firestore report history snapshot (a missing composite index on " +
+                                "reports(reportedBy, createdAt) surfaces here): " +
+                                CrashSafeReporting.message(error)
+                        )
+                        return@addSnapshotListener
+                    }
+                    if (snapshot != null) {
+                        trySend(snapshot.documents.mapNotNull { doc -> doc.toReportHistoryItem() })
+                    }
+                }
+            awaitClose { listener.remove() }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.d("FirebaseService", "Firestore report history listener: ${CrashSafeReporting.message(e)}")
+            awaitClose { }
+        }
+    }
+
+    /**
+     * GAP-007 AC4: read one `reports/{id}` document into the view model's own row type.
+     *
+     * `createdAt`/`slaDueAt` are written by `reports.ts` as `Date.now()` -- a NUMBER, not a Firestore
+     * Timestamp. Reading `getLong` alone would therefore work for every document this server writes
+     * and silently produce 0 for any document written by a Console edit or an older client, which
+     * then sorts as "1970" and shows a deadline that has always been in the past. Both are accepted.
+     *
+     * Every other field is defensively coerced: a Firestore document is external input, and one
+     * unexpected type must not blank the whole history.
+     */
+    private fun DocumentSnapshot.toReportHistoryItem(): ReportHistoryItem? {
+        val data = data ?: return null
+        fun text(key: String): String = (data[key] as? String)?.trim().orEmpty()
+        // `reports.ts` writes these as `Date.now()` -- a NUMBER. A document edited by hand in the
+        // console carries a Timestamp instead, and reading that as a number would silently yield 0,
+        // which sorts as 1970 and renders a deadline that has always been in the past.
+        //
+        // The class is `com.google.firebase.Timestamp`, NOT `com.google.firebase.firestore.Timestamp`.
+        // Only the former resolves in this build -- the firestore-package one is not KGP-visible, and
+        // importing it fails the Android compile. Line ~1155 of this same file already reads a
+        // deadline with the fully-qualified correct type; this follows it.
+        fun millis(key: String): Long = when (val raw = data[key]) {
+            is Number -> raw.toLong()
+            is com.google.firebase.Timestamp -> raw.toDate().time
+            else -> 0L
+        }
+        val id = id.ifBlank { return null }
+        return ReportHistoryItem(
+            id = id,
+            subjectUid = text("subjectUid"),
+            subjectName = text("subjectName"),
+            jobId = text("jobId"),
+            category = ReportCategories.normalise(text("category")),
+            // NOT normalised: see ReportHistoryItem.status -- an unrecognised status is the server
+            // saying something this build does not know about, which is information, not an error.
+            status = text("status").ifBlank { ReportCategories.OPEN },
+            priority = text("priority"),
+            details = text("details"),
+            createdAt = millis("createdAt"),
+            slaDueAt = millis("slaDueAt"),
+            outcome = text("outcome"),
+            messageRef = data["messageRef"] != null
+        )
     }
 
     private fun maskPhoneNumbers(text: String): String {

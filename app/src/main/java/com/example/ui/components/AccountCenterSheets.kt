@@ -341,6 +341,21 @@ fun IdentityVerificationSheet(
     submissionMessage: String? = null,
     submissionIsError: Boolean = false,
     onDismissSubmissionMessage: () -> Unit = {},
+    /**
+     * GAP-010: submit a professional licence reference.
+     *
+     * Injected the same way as every other action in this sheet, and for the same reason: the sheet
+     * holds no callable, so a licence cannot be submitted from a screen that was never wired to one.
+     * The reference is RECORDED, not verified -- the platform has no connection to the issuing
+     * authority, and the copy beside this field says so.
+     */
+    onSubmitLicence: (trade: String, reference: String) -> Unit = { _, _ -> },
+    isSubmittingLicence: Boolean = false,
+    /** The server's answer, verbatim. Separate from [submissionMessage] so an identity failure is
+     *  not shown against a licence field, or the reverse. */
+    licenceMessage: String? = null,
+    licenceIsError: Boolean = false,
+    onDismissLicenceMessage: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     if (!isOpen) return
@@ -507,6 +522,18 @@ fun IdentityVerificationSheet(
                         }
                     )
                 }
+
+                // GAP-010: the licence form lives in its own file (TradeLicenceForm.kt) so that it
+                // compiles under kotlin-check. It was inline here and CI caught it reading a state
+                // declared in another composable -- a mistake nothing local could see.
+                HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                TradeLicenceForm(
+                    onSubmitLicence = onSubmitLicence,
+                    isSubmitting = isSubmittingLicence,
+                    message = licenceMessage,
+                    isError = licenceIsError,
+                    onDismissMessage = onDismissLicenceMessage
+                )
             }
 
             SheetFooterButton(onDismiss)
