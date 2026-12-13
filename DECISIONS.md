@@ -2555,3 +2555,59 @@ else in the report.
 **Consequence.** `prd.json` is 329 stories; `TASKS.md` agrees row for row (`check_story_status`) and
 `docs/traceability.md`'s area table carries the matching REM count, 122 → 146 (`check_story_coverage`).
 Nothing in this round is claimed as production-ready.
+
+### D-2026-11-24-47 - The ledger must record the rate it was charged, or a rate change silently stops all revenue
+
+**Context.** GAP-026/INT-006 asked for the commission resolver to be on the live price path. I reported
+earlier that the obstacle was a hardcoded 10% that needed replacing. That was wrong, and the correction
+matters because it changes what the fix is.
+
+The constant was not what stood in the way. The **ledger** did. Reproduced by execution against the
+compiled tree before any change:
+
+- `computeStampedQuote(100000, 0, {platformFeeBps: 800})` -> fee 8000, and `validateStoredQuote` **accepts** it.
+- `buildFeeLedger` wrote `platformFeePolicyVersion: "legacy-customer-surcharge-v1"` on **every** entry and
+  dropped the rate, because `FeeQuote` had no field to carry either.
+- `validateFeeLedger` then re-derived the expected fee with `legacyPlatformFee` -- the 10% constant -- and
+  returned `{"ok":false,"message":"Platform fee is not the quoted 10% of labour."}` for the correctly-priced
+  8% job.
+- `recordPlatformFee` treated that as `console.warn(...)` and `return`.
+
+So the platform recorded **no revenue at all** on any job not priced at exactly 10%, no alert fired, and
+every test stayed green. The failure mode of an owner rate change was therefore not "charges the wrong
+rate" but "stops charging", which is worse, because nothing would have prompted anyone to look.
+
+**Decision.** The ledger records and validates against the rate **the entry itself names**, and it refuses
+to infer a rate that is not recorded.
+
+- `platformFeeBps` is written onto the entry from the quote's stamp; absent means a pre-stamp entry, which
+  falls back to the legacy constant because that is what it was written under.
+- A **non-legacy version with no rate is refused**. Defaulting every missing rate to legacy would let a
+  writer label an arbitrary fee with an arbitrary version string and have it accepted precisely because the
+  rate was missing -- the same defect, reached by omission instead of by override.
+- The rate must be a safe integer in 0..10000. A nonsense rate is refused, never clamped, matching
+  `commission.ts`'s existing refuse-never-clamp rule.
+- A validation failure in `recordPlatformFee` now writes a durable `admin_audit_reconciliation` marker
+  (`kind: PLATFORM_FEE_REJECTED`) instead of a log line. That collection is `allow write: if false`, so the
+  marker cannot be forged or cleared by a client, and it joins an operator workflow that can close it.
+
+**What this is not.** It does not choose a rate, and it does not make one configurable. The rate stays 10%.
+What it buys is that the *next* step -- an owner approving a policy -- moves money on the first job, instead
+of silently recording nothing. That was the owner's answer when asked directly, and this is that answer
+implemented rather than a rate decision taken on their behalf.
+
+**The second door, found by asking where a forged stamp could come from.** `serverOwnedJobFieldsTouched()`
+diffs `request.resource.data` against `resource.data`, so it cannot apply on **create** -- there is no
+`resource.data` yet. The jobs create branch checked neither stamp field, which meant a client could create a
+job carrying `platformFeeBps: 0`; `stampedFeePolicy` would then trust that stamp into a zero-fee quote. The
+create rule now requires that a stamp, if present, is the one policy this build can honour. Absent stays
+allowed, because a job is created `REQUESTED` before any quote exists and the shipped client sends neither
+field -- a rule has to close the live hazard, not decorate a dead path.
+
+**Consequence.** `functions` is 2351 tests (was 2339) and the rules suite is 204 declarations (was 203);
+`.github/workflows/ci.yml` and `docs/qa/TEST_STRATEGY.md` were updated to match, which is the guard working
+rather than being silenced. Re-introducing the old ledger behaviour fails 4 of the 6 new ledger tests.
+`priceJobQuote` gives the server a price of its own for the first time, but the client still prices first and
+nothing yet persists its stamp, so AC1 is **partly** met and GAP-026 stays `IN_PROGRESS`. The model conflict
+(customer surcharge vs. `D-2026-11-19-3`'s worker-deducted vs. PAY-005's two distinct 5% charges) is
+untouched: `commission.ts` records one composite rate and cannot express PAY-005 at all.

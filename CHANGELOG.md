@@ -1,3 +1,69 @@
+## 2026-11-24 — GAP-026/INT-006: the ledger records the rate it charged, and the server prices a job
+
+**Change commit `68f8502` (this docs commit follows it). Nothing deployed, no rate changed, no commission settings touched, no real
+financial transaction executed.**
+
+### What I got wrong, and what the tree actually does
+
+I had reported that the blocker was a hardcoded 10% needing replacement. The 10% constant was not
+standing in the way. The **ledger** was, and it refused every job that was not priced at exactly 10%
+while reporting the refusal as a warning.
+
+Executed against the compiled tree, before any change:
+
+```
+computeStampedQuote(100000, 0, {platformFeeBps: 800})  -> platformFee 8000
+validateStoredQuote(<that quote>)                      -> ok
+validateFeeLedger(<a correctly-priced 8% entry>)       -> {"ok":false,
+    "message":"Platform fee is not the quoted 10% of labour."}
+recordPlatformFee(<that job>)                          -> console.warn + return
+```
+
+`FeeQuote` had no field for REM-099's stamp, so `buildFeeLedger` wrote `legacy-customer-surcharge-v1` on
+every entry and `validateFeeLedger` re-derived the fee with the constant. The platform therefore recorded
+**no revenue** on any job priced at anything other than 10%, with no alert and no failing test. An owner
+rate change would not have mispriced work; it would have stopped booking commission on it.
+
+### Changed
+
+- **`feeLedger.ts`** — the quote's stamp is carried onto the entry, and validation verifies against the
+  rate the entry *records*. A non-legacy version with no rate is refused; a rate must be a safe integer in
+  0..10000; pre-stamp entries keep the legacy fallback. Imported `platformFeeFromBps` so the arithmetic
+  still has one implementation.
+- **`recordPlatformFee` (`index.ts`)** — the validation-failure branch writes a durable
+  `admin_audit_reconciliation` marker (`PLATFORM_FEE_REJECTED`, with the intended entry, the failure and
+  `status: PENDING`) instead of only logging. That collection is `allow write: if false`.
+- **`priceJobQuote` (`index.ts`)** — the server can now price a job. It derives the fee from the policy,
+  ignores any caller-supplied `platformFee`, and type-checks amounts before coercion. Previously nothing in
+  `functions/src` computed a price: `computeQuote`/`computeStampedQuote` had zero production callers and the
+  Android client (`JobMoney.kt`) was the pricing authority.
+- **`firestore.rules`** — the jobs **create** branch now refuses a forged fee stamp. It had no check,
+  because `serverOwnedJobFieldsTouched()` diffs against `resource.data` and does not apply on create. A
+  job stamped `platformFeeBps: 0` would have produced a zero-fee quote that `validateStoredQuote` accepts.
+
+### Verification
+
+- `functions`: **2351** tests, 2351 pass (was 2339/2339).
+- `rules-test`: **204** declarations, +1 (the create-door test, with a control).
+- Guards: **146 of 148** pass, with every selftest that exists. The two that do not are `check_lint_report`,
+  which reads a Gradle lint report that cannot be produced here, and `verify_restore.mjs`, a CLI that exits
+  with usage when run without its `--expectation`/`--evidence` arguments. Neither is a regression.
+- Mutation check: restoring the old ledger behaviour fails **4** of the 6 new ledger tests; restoring the
+  fix passes 21/21.
+
+### Not verified here
+
+- **The rules test did not execute.** The Firestore emulator jar cannot be fetched in this environment, so
+  `check_client_server_fee_parity`, the rules suite and the emulator evidence are **CI-only**. The rule
+  change is reviewed, not proven.
+- **Android did not compile.** Gradle is unfetchable. No Kotlin was changed, precisely because I could not
+  verify it.
+- **The model conflict is untouched.** The live path is a customer surcharge; `D-2026-11-19-3` records the
+  owner's direction as worker-deducted; `requirement_file.md` PAY-005 specifies two distinct 5% charges.
+  `commission.ts` records one composite rate and cannot express PAY-005 at all. The rate remains 10% and
+  `resolveFeePolicy` remains off the live path, because no approved policy row exists. Story stays
+  `IN_PROGRESS`.
+
 ## 2026-12-11 — CI verification: the rules suite ran for the first time, and found what reading could not
 
 **HEAD of record `e1b9e193`. Nothing deployed, no claims touched, no account provisioned or listed, no
