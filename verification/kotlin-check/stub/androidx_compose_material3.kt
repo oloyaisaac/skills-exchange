@@ -10,7 +10,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.foundation.BorderStroke
 
 class ColorScheme { val error = Color(0); val primary = Color(0); val onSurface = Color(0)
-    val onSurfaceVariant = Color(0); val onError = Color(0); val surface = Color(0) }
+    val onSurfaceVariant = Color(0); val onError = Color(0); val surface = Color(0)
+    val surfaceVariant = Color(0); val outline = Color(0) }
 class Typography {
     val titleLarge = androidx.compose.ui.text.TextStyle(); val titleMedium = androidx.compose.ui.text.TextStyle()
     val titleSmall = androidx.compose.ui.text.TextStyle(); val bodyMedium = androidx.compose.ui.text.TextStyle()
@@ -40,7 +41,8 @@ fun rememberModalBottomSheetState(skipPartiallyExpanded: Boolean = false): Sheet
 class ButtonColors
 @Composable fun Button(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
     colors: ButtonColors = ButtonColors(), content: @Composable () -> Unit) {}
-@Composable fun OutlinedButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {}
+@Composable fun OutlinedButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+    content: @Composable () -> Unit) {}
 @Composable fun TextButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
     content: @Composable () -> Unit) {}
 @Composable fun FilterChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, modifier: Modifier = Modifier) {}

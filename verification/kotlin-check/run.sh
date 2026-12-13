@@ -81,6 +81,13 @@ COMPOSABLES=(
   "app/src/main/java/com/example/data/remote/TradeLicensing.kt"
   "app/src/main/java/com/example/data/remote/ReportHistoryPresentation.kt"
   "app/src/main/java/com/example/ui/components/ReportHistorySheet.kt"
+  # GAP-010: the licence form. This is the file the Android build caught reading a `remember` state
+  # declared three composables away -- and NOTHING local could see it, because the sheet it lived in
+  # needs the ViewModel, the Room entities and coil to compile. The form was split out so that it
+  # depends on Material and TradeLicensing.kt alone, and it is compiled here on every run. Compiling
+  # it as part of the same batch as TradeLicensing.kt (already above) also proves the chip list and
+  # the label arguments agree with the model the server enforces.
+  "app/src/main/java/com/example/ui/components/TradeLicenceForm.kt"
   # The palette. ReportHistorySheet is the first sheet in this compile set to use the named theme
   # colours rather than only MaterialTheme -- it tints a CLOSED report apart from an OPEN one, which
   # is the point of the row. Compiling the real Color.kt (not a stub) means a colour that does not
