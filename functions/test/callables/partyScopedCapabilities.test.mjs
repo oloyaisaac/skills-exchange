@@ -163,3 +163,81 @@ test("getSosDispatchStatus: a stranger is REFUSED", async () => {
   const error = await refused(run("getSosDispatchStatus", STRANGER, { incidentId: "SOS-1" }));
   assert.ok(error);
 });
+
+/* ---------------------------------------------------- readJobRefundStatus */
+//
+// REM-027. The Android client used to derive `REFUND-<jobId>` and read that document directly. That
+// was only correct while a job could hold ONE refund; a partial refund followed by the rest is two
+// documents with ids that carry the amount and the attempt, so the client cannot derive them. These
+// tests pin the replacement: same party scope, same no-provider-call guarantee, and -- the case the
+// old client could not express -- the most recent refund found by job rather than by guessed id.
+
+const SEED_MULTI = {
+  jobs: {
+    "JOB-1": { postedByUid: "owner_1", assignedProviderUid: "worker_1", status: "CANCELLED" },
+  },
+  refunds: {
+    // Two partial refunds on one job. Neither id is derivable from the job id alone.
+    "REFUND-JOB-1-20000-0": { jobId: "JOB-1", requestedBy: "admin_1", amount: 20000, currency: "UGX", status: "SUCCESS" },
+    "REFUND-JOB-1-30000-0": { jobId: "JOB-1", requestedBy: "admin_1", amount: 30000, currency: "UGX", status: "PENDING" },
+  },
+};
+
+async function runOn(seed, callable, caller, data) {
+  const store = new FakeFirestore(seed);
+  const { lib } = await loadBackendWithFakeFirestore(store);
+  return lib[callable].run(data, caller);
+}
+
+test("readJobRefundStatus: finds the refund on a job whose id the client cannot derive", async () => {
+  const result = await runOn(SEED_MULTI, "readJobRefundStatus", JOB_OWNER, { jobId: "JOB-1" });
+  // The larger refund is the one still in flight; it is the answer the resident needs.
+  assert.equal(result.status, "PENDING");
+  assert.equal(result.amount, 30000);
+  assert.equal(result.refundRef, "REFUND-JOB-1-30000-0");
+  assert.equal(result.jobId, "JOB-1");
+});
+
+test("readJobRefundStatus: the job's owner reads it, a stranger does not", async () => {
+  const ok = await runOn(SEED_MULTI, "readJobRefundStatus", JOB_OWNER, { jobId: "JOB-1" });
+  assert.ok(ok.refundRef);
+
+  const error = await refused(runOn(SEED_MULTI, "readJobRefundStatus", STRANGER, { jobId: "JOB-1" }));
+  assert.ok(error, "a stranger must not read another person's refund");
+  assert.match(errorCodeAndDetails(error).code, /permission-denied/);
+});
+
+test("readJobRefundStatus: a payment_administrator reads it; a safety officer does not", async () => {
+  const ok = await runOn(SEED_MULTI, "readJobRefundStatus", PAYMENT, { jobId: "JOB-1" });
+  assert.ok(ok.refundRef);
+
+  const error = await refused(runOn(SEED_MULTI, "readJobRefundStatus", SAFETY, { jobId: "JOB-1" }));
+  assert.ok(error);
+  assert.match(errorCodeAndDetails(error).code, /permission-denied/);
+});
+
+test("readJobRefundStatus: a FAILED refund is not reported as money coming back", async () => {
+  // A provider rejection moved nothing. Reporting it as the job's refund would tell the resident a
+  // refund exists when the escrow is unchanged -- the exact sentence `readRefundStatus` is careful to
+  // avoid.
+  const seed = {
+    jobs: { "JOB-1": { postedByUid: "owner_1", status: "CANCELLED" } },
+    refunds: {
+      "REFUND-JOB-1-20000-0": { jobId: "JOB-1", amount: 20000, currency: "UGX", status: "FAILED" },
+    },
+  };
+  const error = await refused(runOn(seed, "readJobRefundStatus", JOB_OWNER, { jobId: "JOB-1" }));
+  assert.ok(error, "a failed refund must not be served as the job's refund");
+  assert.match(errorCodeAndDetails(error).code, /not-found/);
+});
+
+test("readJobRefundStatus: an unauthenticated caller is refused", async () => {
+  const error = await refused(runOn(SEED_MULTI, "readJobRefundStatus", { auth: undefined }, { jobId: "JOB-1" }));
+  assert.ok(error);
+});
+
+test("readJobRefundStatus: a missing jobId is an invalid argument, not a permission answer", async () => {
+  const error = await refused(runOn(SEED_MULTI, "readJobRefundStatus", JOB_OWNER, {}));
+  assert.ok(error);
+  assert.match(errorCodeAndDetails(error).code, /invalid-argument/);
+});

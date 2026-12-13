@@ -339,7 +339,7 @@ import {
 import type { ReportRecord, ReportStatus } from "./reports";
 import { applyRating, displayRating, ratingDocumentId, reviewRating } from "./ratingsCore";
 import { describeSosDispatch, dispatchChatMessage } from "./sosStatus";
-import { decideRefund, buildRefundPayload } from "./refund";
+import { decideRefund, buildRefundPayload, summariseRefundHistory } from "./refund";
 import { decideRefundStatus, applyRefundToEscrow } from "./refundStatus";
 import { APP_CHECK, CALLABLE_RUNTIME, PROVIDER_CALL, callable, providerCallable } from "./runtime";
 import { enforceRate, type RateRecord, type RateStore } from "./rateLimit";
@@ -3385,7 +3385,38 @@ async function performEscrowRefund(
     .get();
   const transaction = txSnap.empty ? undefined : txSnap.docs[0].data();
 
-  const decision = decideRefund(transaction, amount);
+  // REM-027: read what has ALREADY been refunded on this job before deciding how much is left.
+  //
+  // `decideRefund` used to cap the request at the settled amount only, so a 20,000 refund could be
+  // followed by a 50,000 refund of the same 50,000 collection. Nothing else caught it: the per-job
+  // claim refused the second refund (stranding the resident's remaining money) and was released on
+  // a provider failure, which re-opened the job with no memory of the first refund.
+  //
+  // The cap is `MAX_REFUND_HISTORY` for the same reason `applyRefundEffect` uses one: an unbounded
+  // read is its own hazard, and a history too large to read is a case where guessing is worst, so it
+  // refuses rather than under-counts. At the cap, `summariseRefundHistory` would see fewer rows than
+  // exist and compute a remaining balance that is too HIGH -- the direction that over-refunds.
+  const MAX_REFUND_HISTORY = 500;
+  const refundHistorySnap = await db.collection("refunds")
+    .where("jobId", "==", jobId)
+    .limit(MAX_REFUND_HISTORY)
+    .get();
+  if (refundHistorySnap.size >= MAX_REFUND_HISTORY) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "This job has too many refunds to check automatically. Flag it for manual reconciliation."
+    );
+  }
+  const refundHistory = summariseRefundHistory(
+    refundHistorySnap.docs.map((doc) => ({ amount: doc.get("amount"), status: doc.get("status") }))
+  );
+  // The attempt counter is the number of refund rows already on this job, so every new attempt is a
+  // claim id nothing has used. Counting only FAILED rows would make a SECOND failure recompute the
+  // same attempt (the released claim is deleted, but the `REFUND-FAILED-...` audit row is not) and
+  // collide with its own predecessor -- a retry blocked by a record of the attempt it is retrying.
+  const refundAttempt = refundHistorySnap.size;
+
+  const decision = decideRefund(transaction, amount, false, refundHistory);
   if (decision.kind === "REJECT") {
     throw new functions.https.HttpsError("failed-precondition", decision.message);
   }
@@ -3397,16 +3428,19 @@ async function performEscrowRefund(
   // "no refund", both asked MTN to refund the same payment, and both wrote a refund row: the resident
   // is refunded twice and the books show two refunds that each look legitimate.
   //
-  // `create()` on a deterministic id is the claim. The id is derived from the job and the amount, so
-  // a second refund of the same job at the same amount cannot take it. `reserved` is not `PENDING`:
-  // it means "a refund has been asked for", not "a refund is in progress", and it blocks the
-  // duplicate while still being reclaimable when the request provably failed.
+  // `create()` on a deterministic id is the claim. The id is derived from the job, the amount and the
+  // attempt, so two concurrent attempts at the SAME refund cannot both take it, while a second
+  // PARTIAL refund of a different amount is a different claim -- which is correct, because the amount
+  // left to refund is what `decideRefund` enforces, not the claim's existence. `RESERVED` is not
+  // `PENDING`: it means "a refund has been asked for", not "a refund is in progress", and a request
+  // that provably failed can release it.
   const claim = await claimRefund(db, jobId, {
     amount: decision.amount,
     currency: decision.currency,
     providerReferenceId: decision.providerReferenceId,
     reason,
     actor,
+    attempt: refundAttempt,
   }, () => admin.firestore.FieldValue.serverTimestamp());
   if (claim.result === "already_claimed") {
     throw new functions.https.HttpsError(
@@ -3460,7 +3494,7 @@ async function performEscrowRefund(
     // The provider refused, so no money moved: drop the claim so an admin can retry, and keep the
     // attempt in the audit trail. Order matters -- the claim is released first, because a claim left
     // behind would block every future refund of this job.
-    await releaseRefundClaim(db, jobId);
+    await releaseRefundClaim(db, jobId, decision.amount, refundAttempt);
     await db.collection("refunds").doc(refundFailureId(jobId, Date.now())).set({
       refundRef,
       jobId,
@@ -3783,6 +3817,62 @@ export const readRefundStatus = functions.runWith(callable()).https.onCall(async
         : stored === "NEEDS_RECONCILIATION"
           ? "The refund status needs manual reconciliation; do not assume it succeeded or failed."
           : "The refund is recorded and still pending with the payment provider.",
+  };
+});
+
+/**
+ * The latest refund recorded for a job, without asking the provider.
+ *
+ * REM-027: refund claim ids used to be `REFUND-<jobId>`, and the Android client derived that id
+ * itself (`readRefundStatusForJob`). That was only safe because one job could hold at most one
+ * refund. A job can now hold several -- a partial refund, then the rest -- so the id is no longer
+ * derivable on the client, and a client that kept guessing would read `not-found` for every job and
+ * render "no refund" where a refund exists. The job is what the resident actually knows, so the
+ * lookup moves here and stays party-scoped: only the job's owner, a `payment.read` holder, or the
+ * recorded requester sees it.
+ */
+export const readJobRefundStatus = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to check a refund.");
+  }
+  const { jobId } = data || {};
+  if (!jobId) throw new functions.https.HttpsError("invalid-argument", "jobId is required.");
+
+  const jobSnap = await db.collection("jobs").doc(String(jobId)).get();
+  if (!jobSnap.exists) throw new functions.https.HttpsError("not-found", "Job not found.");
+  const callerUid = context.auth.uid;
+  const allowed =
+    actorCan(context.auth.token, "payment.read", adminUidOrUndefined(context)) ||
+    String(jobSnap.get("postedByUid") || "") === callerUid;
+  if (!allowed) {
+    throw new functions.https.HttpsError("permission-denied", "You may not view this job's refund.");
+  }
+
+  // A refund that FAILED moved no money and is not "the refund on this job" for a resident asking
+  // what is coming back to them; when every attempt failed the answer is `not-found`, which the
+  // client already renders as "nothing is coming back yet" rather than as a completion.
+  const snap = await db.collection("refunds")
+    .where("jobId", "==", String(jobId))
+    .where("status", "in", ["RESERVED", "PENDING", "SUCCESS", "NEEDS_RECONCILIATION"])
+    .limit(20)
+    .get();
+  if (snap.empty) throw new functions.https.HttpsError("not-found", "No refund is recorded for this job.");
+  const docs = snap.docs
+    .map((doc) => ({ id: doc.id, data: doc.data() }))
+    .sort((a, b) => Number(b.data.amount || 0) - Number(a.data.amount || 0));
+  const refund = docs[0].data;
+  const stored = String(refund.status || "PENDING");
+  return {
+    refundRef: docs[0].id,
+    status: stored,
+    amount: Number(refund.amount || 0),
+    currency: String(refund.currency || "UGX"),
+    jobId: String(jobId),
+    message: stored === "SUCCESS"
+      ? "The refund was confirmed by the payment provider."
+      : stored === "NEEDS_RECONCILIATION"
+        ? "The refund status needs manual reconciliation; do not assume it succeeded or failed."
+        : "The refund is recorded and still pending with the payment provider.",
   };
 });
 

@@ -59,7 +59,11 @@ export function refundsReserveBeforeProvider(indexSource) {
   // accept is EITHER the inline create on a job-derived id, OR a call to that helper whose result is
   // checked. Demanding only the inline form failed on correct code, and a guard that cries wolf on
   // correct code is a guard that gets switched off.
-  const inline = /\.create\(\s*\{/.test(before) && /REFUND-\$\{jobId\}/.test(before);
+  // REM-027: the inline form used to prove the claim with `/REFUND-\$\{jobId\}/` in the source. Claim
+  // ids now carry the amount and the attempt (`REFUND-<jobId>-<amount>-<attempt>`), because one job
+  // may legitimately hold a partial refund followed by the rest. Measuring for the old literal would
+  // have made this branch silently unmatchable while the helper branch carried the whole guard.
+  const inline = /\.create\(\s*\{/.test(before) && /REFUND-\$\{jobId\}-/.test(before);
   const viaHelper =
     /await\s+claimRefund\s*\(/.test(before) &&
     /already_claimed/.test(before);
@@ -210,7 +214,7 @@ const ${REFUND_FLAG} = true;`);
     `const ${FLAG} = false;
 const ${REFUND_FLAG} = true;
 ` +
-      `const refundRef = \`REFUND-\${jobId}\`;\nawait refundDocRef.create({ status: "RESERVED" });\n` +
+      `const refundRef = \`REFUND-\${jobId}-\${amount}-0\`;\nawait refundDocRef.create({ status: "RESERVED" });\n` +
       `await axios.post(\`\${config.baseUrl}/collection/v1_0/requesttopay/x/refund\`, {});`
   );
   unreachable("refunds enabled alone + claim present", check(tmp), []);

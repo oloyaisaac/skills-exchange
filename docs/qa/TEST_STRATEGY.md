@@ -12,9 +12,9 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
 | Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **2000** | local + CI; the `npm test` suite pins 2218 including the 285 callables | yes |
-| Backend coverage floor | same 84 pure-core files | `npm run test:coverage` | **2027** | CI, same job; thresholds 90/80/90 | yes |
+| Backend coverage floor | same 84 pure-core files | `npm run test:coverage` | **2035** | CI, same job; thresholds 90/80/90 | yes |
 | Backend callables (guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **102** | local + CI; count pinned to 102 | yes |
-| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **222** | CI (`Backend handler tests`), count pinned to 222 in CI | yes |
+| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **224** | CI (`Backend handler tests`), count pinned to 224 in CI | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **203** (190 executed + 13 gated Storage) | **YES — CI run 48855966614 at `4fdcb70`** ran the whole suite green, and un-gating it (run 48860487842) produced `pass 174 / fail 13 / skipped 0`, which proves all 174 Firestore assertions execute. The 175th is the must-succeed regression test for the jobs-update evaluation error (run 48865474301). The 181st-182nd are GAP-009: a job the content moderator marked REFUSED, and one merely hidden, are both refused a quote while the SAME request against an ordinary open job is accepted in the same test — without that control, a rule that denied every quote would pass. The 176th-180th are SEC-003's denial-assertion self-test, which needs no emulator: it proves a "denied" assertion can distinguish a rule denial from `storage/unknown`, the error the gated Storage tests would otherwise report as a PASS. | **YES** |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
 | Storage rules — structure | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
@@ -62,7 +62,7 @@ A gate is a command that fails the pull request. The following are blocking toda
    right about the pair.
 
    These figures were wrong here while the workflow was right: this paragraph said `# pass 98` for
-   handlers and 141/131 for rules, and `check_suite_counts` pins 222 and 164/154. Both sets were once
+   handlers and 141/131 for rules, and `check_suite_counts` pins 224 and 164/154. Both sets were once
    true, so nothing looked broken -- the document simply stopped tracking the workflow. The guard now
    reads the pins from `ci.yml`, which is why this paragraph and the workflow cannot drift again
    without a failure.

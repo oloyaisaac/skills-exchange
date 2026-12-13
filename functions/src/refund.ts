@@ -14,10 +14,22 @@ export type RefundDecision =
   | { kind: "REJECT"; message: string }
   | { kind: "REFUND"; amount: number; providerReferenceId: string; currency: string };
 
+/** What has already been committed against one settled collection. */
+export interface RefundHistory {
+  /** Sum of refunds whose money has actually moved: RESERVED, PENDING and SUCCESS. */
+  settledOrInFlightUgx?: unknown;
+  /**
+   * Sum of refunds the provider explicitly rejected. They moved no money and their amount is
+   * available to claim again, so they are NOT part of the remaining refundable balance.
+   */
+  failedUgx?: unknown;
+}
+
 export function decideRefund(
   transaction: SettledTransactionView | undefined,
   requestedAmount: unknown,
-  alreadyRefunded = false
+  alreadyRefunded = false,
+  history: RefundHistory = {}
 ): RefundDecision {
   // NOTE (AUDIT-R39c): this flag is kept even though `performEscrowRefund` no longer passes it. The
   // duplicate defence moved to a `create()` claim on `refunds`, which is stronger -- it is atomic,
@@ -41,8 +53,21 @@ export function decideRefund(
   if (!Number.isFinite(requested) || requested <= 0) {
     return { kind: "REJECT", message: "Refund amount must be greater than zero." };
   }
-  if (requested > settled) {
-    return { kind: "REJECT", message: "Refund amount exceeds the settled amount." };
+  // REM-027: the cap is the MONEY LEFT, not the settled amount. `requested <= settled` alone let a
+  // 20,000 refund be followed by a 50,000 refund on the same 50,000 collection -- 70,000 returned for
+  // 50,000 collected. The per-job claim in `refundReservation` does not catch this: it refuses the
+  // second refund outright (so the resident's remaining 30,000 was stranded), and it is released when
+  // the provider FAILS a refund, which re-opens the job with no cumulative record at all.
+  const alreadyCommitted = Math.max(0, Math.round(Number(history.settledOrInFlightUgx) || 0));
+  const remaining = settled - alreadyCommitted;
+  if (remaining <= 0) {
+    return { kind: "REJECT", message: "Nothing left to refund: the settled amount has been fully refunded." };
+  }
+  if (requested > remaining) {
+    return {
+      kind: "REJECT",
+      message: `Refund amount exceeds what is left to refund (UGX ${remaining} of UGX ${settled} remains).`,
+    };
   }
   const providerReferenceId = String(transaction.providerReferenceId || "").trim();
   if (!providerReferenceId) {
@@ -54,6 +79,53 @@ export function decideRefund(
     providerReferenceId,
     currency: String(transaction.currency || "UGX"),
   };
+}
+
+/** Every terminal or in-flight state a refund can hold. Only `FAILED` moved no money. */
+export type RefundStateKind =
+  | "RESERVED"
+  | "PENDING"
+  | "SUCCESS"
+  | "FAILED"
+  | "NEEDS_RECONCILIATION"
+  | "UNKNOWN";
+
+export interface RefundRecordView {
+  amount?: unknown;
+  status?: unknown;
+}
+
+/**
+ * Split a job's refund rows into money that is committed and money that is still available.
+ *
+ * Two states are deliberately treated as committed, and both are a judgement call:
+ *
+ *  * `RESERVED` -- a claim exists but the provider was never asked. This function is called BEFORE a
+ *    new claim is taken, so a row it can see belongs to a DIFFERENT, concurrent attempt that has not
+ *    decided yet. Counting it refuses the second attempt, which is what the per-job claim does today
+ *    and is the safe answer.
+ *  * `NEEDS_RECONCILIATION` -- the provider's answer could not be verified, so money may or may not
+ *    have moved. Refusing is the safe answer; refunding on top of it risks paying twice.
+ *
+ * `FAILED` is excluded because the provider explicitly rejected it: no money moved, and the amount
+ * must stay claimable or a rejected retry would permanently strand that part of the escrow.
+ *
+ * An unrecognised status counts as committed for the same reason -- an unknown row is not evidence
+ * that money did not move.
+ */
+export function summariseRefundHistory(rows: readonly RefundRecordView[]): {
+  settledOrInFlightUgx: number;
+  failedUgx: number;
+} {
+  let settledOrInFlightUgx = 0;
+  let failedUgx = 0;
+  for (const row of rows) {
+    const amount = Math.max(0, Math.round(Number(row?.amount) || 0));
+    const status = String(row?.status || "").trim().toUpperCase();
+    if (status === "FAILED") failedUgx += amount;
+    else settledOrInFlightUgx += amount;
+  }
+  return { settledOrInFlightUgx, failedUgx };
 }
 
 export interface RefundPayload {

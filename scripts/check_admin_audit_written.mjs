@@ -261,6 +261,11 @@ const READ_ONLY = [
   // the decision into the open.
   "getRefundStatus",
   "readRefundStatus",
+  // REM-027: the job-scoped replacement for reading `REFUND-<jobId>`. It discloses one job's refund
+  // state to the job's owner, which is the same disclosure `readRefundStatus` makes by id -- so it is
+  // classified the same way rather than escalated. A reviewer who disagrees can move all three to
+  // MUST_AUDIT_READ together.
+  "readJobRefundStatus",
   "getSmsMessagingOverview",
 ];
 
@@ -677,7 +682,9 @@ for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\
 // adding `checkAdminCaller`: dropping that one line took the total from 22 to 19 and the guard still
 // printed OK. A pinned number forces a re-read whenever the detected set changes, in either direction.
 // REM-121: 28 after `appealDispute` (raise is party-authenticated, decide gates on `dispute.decide`).
-const EXPECTED_GATED_TOTAL = 44;
+// REM-027: 44 -> 45 for `readJobRefundStatus` (read-only, classified READ_ONLY above with the two other
+// refund reads). Re-pinned deliberately, not because a spelling stopped being recognised.
+const EXPECTED_GATED_TOTAL = 45;
 if (gated.size !== EXPECTED_GATED_TOTAL) {
   errors.push(
     `the guard detects ${gated.size} admin-gated callables, but ${EXPECTED_GATED_TOTAL} were expected. ` +
