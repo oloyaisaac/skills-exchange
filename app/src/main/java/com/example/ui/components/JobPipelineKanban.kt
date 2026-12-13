@@ -211,7 +211,8 @@ fun JobPipelineKanban(
                         onOpenEscrowSheet = { onOpenEscrowSheet(job) },
                         onOpenQuoteComparison = { onOpenQuoteComparison(job) },
                         onCancelTask = { cancelledJob, reason -> onCancelTask(cancelledJob, reason) },
-                        onReportIncapacity = { onReportIncapacity(it) }
+                        onReportIncapacity = { onReportIncapacity(it) },
+                        viewerUid = viewerUid
                     )
                 }
             }
@@ -228,7 +229,9 @@ fun JobPipelineCard(
     onOpenEscrowSheet: () -> Unit,
     onOpenQuoteComparison: () -> Unit = {},
     onCancelTask: (JobPostEntity, String) -> Unit = { _, _ -> },
-    onReportIncapacity: (JobPostEntity) -> Unit = { }
+    onReportIncapacity: (JobPostEntity) -> Unit = { },
+    /** The signed-in uid, so the card can tell whether THIS viewer is the worker on THIS job. */
+    viewerUid: String? = null
 ) {
     var isPricingExpanded by remember { mutableStateOf(false) }
     var isCancelDialogOpen by remember { mutableStateOf(false) }
