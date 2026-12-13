@@ -1161,7 +1161,7 @@ NOT CLAIMED. The Storage rules themselves remain unexecutable in this repo - the
 | REM-125 | MEDIUM | R09 | A worker cannot record unavailability, so dispatch keeps offering work they cannot take | — | NOT_STARTED |
 | REM-126 | HIGH | R09 | A suspended person can sign up again on the same number and reach the platform | — | NOT_STARTED |
 | REM-127 | MEDIUM | R09 | Reviews run worker-to-resident only, so a resident's behaviour is unrated | — | NOT_STARTED |
-| REM-128 | HIGH | R09 | A message inside a job cannot be reported, so harassment in chat has no route to a moderator | — | NOT_STARTED |
+| REM-128 | HIGH | R09 | A message inside a job cannot be reported, so harassment in chat has no route to a moderator | — | VERIFICATION_PENDING |
 | REM-129 | HIGH | R09 | Room-to-Firestore sync has no conflict test, so the offline merge is asserted only by inspection | — | NOT_STARTED |
 | REM-130 | MEDIUM | R09 | Notifications are fire-and-forget: no history and no outbox, so a lost message is invisible | — | NOT_STARTED |
 | REM-131 | LOW | R09 | Onboarding has no appointment step, so a worker who needs help must find a person | — | NOT_STARTED |

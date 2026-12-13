@@ -321,7 +321,9 @@ import {
 } from "./guarantorIntake";
 import type { ExistingGuarantor, GuarantorCandidate } from "./guarantorIntake";
 import {
+  MAX_DETAILS_LENGTH,
   REPORT_STATUS,
+  decideMessageReport,
   buildReportRecord,
   decideTriage,
   metricsLine,
@@ -8173,6 +8175,61 @@ export const fileReport = functions.runWith(callable()).https.onCall(async (data
   const reporterUid = context.auth.uid;
   const subjectUid = typeof data?.subjectUid === "string" ? data.subjectUid.trim() : "";
 
+  // REM-128: a report may be ABOUT A MESSAGE. The message is read here, from Firestore, and the
+  // report stores what the document actually says -- not what the reporter says it says.
+  //
+  // Two things are decided in this block and nowhere else:
+  //   1. The reporter may read the message. `jobs/{jobId}/messages` is participant-scoped in
+  //      `firestore.rules`, but the Admin SDK bypasses rules, so the equivalent check is written out
+  //      here. Without it, any signed-in account could name a stranger's job and message id and have
+  //      the server copy that message into a report it can then read.
+  //   2. The message's AUTHOR is its `senderId`, not the `subjectUid` the caller sent. The subject is
+  //      overridden with it, so a report cannot be filed against an innocent third party while
+  //      carrying someone else's message as the evidence.
+  let messageContext:
+    | { jobId: string; messageId: string; senderId: string; text: string; sentAt: number }
+    | undefined;
+  if (data?.message && typeof data.message === "object") {
+    const messageJobId = typeof data.message.jobId === "string" ? data.message.jobId.trim() : "";
+    const messageId = typeof data.message.messageId === "string" ? data.message.messageId.trim() : "";
+    if (!messageJobId || !messageId) {
+      throw new functions.https.HttpsError(
+        "invalid-argument",
+        "A message report needs both the job and the message it is about."
+      );
+    }
+    // Read the two documents, then let the PURE function decide. The decision is in `reports.ts` so it
+    // can be tested: the inline version of this exact check could be disabled with `if (false && ...)`
+    // and every test still passed.
+    const jobSnap = await db.collection("jobs").doc(messageJobId).get();
+    const messageSnap = jobSnap.exists
+      ? await db.collection("jobs").doc(messageJobId).collection("messages").doc(messageId).get()
+      : null;
+    const decision = decideMessageReport({
+      reporterUid,
+      job: jobSnap.exists
+        ? (jobSnap.data() as { postedByUid?: unknown; assignedProviderUid?: unknown })
+        : undefined,
+      message:
+        messageSnap && messageSnap.exists
+          ? {
+              jobId: messageJobId,
+              messageId,
+              senderId: (messageSnap.data() ?? {}).senderId,
+              text: (messageSnap.data() ?? {}).text,
+              timestamp: (messageSnap.data() ?? {}).timestamp,
+            }
+          : undefined,
+    });
+    if (decision.kind === "REJECT") {
+      throw new functions.https.HttpsError(
+        decision.reason as functions.https.FunctionsErrorCode,
+        decision.message
+      );
+    }
+    messageContext = decision.message;
+  }
+
   const priorSnapshot = await db
     .collection("reports")
     .where("subjectUid", "==", subjectUid)
@@ -8185,9 +8242,12 @@ export const fileReport = functions.runWith(callable()).https.onCall(async (data
   try {
     record = buildReportRecord(
       {
-        subjectUid,
+        // REM-128: when the report is about a message, the message decides who and where. The author
+        // of the message is the subject, and its job is the job -- a caller cannot point one at the
+        // other.
+        subjectUid: messageContext ? messageContext.senderId : subjectUid,
         subjectName: data?.subjectName,
-        jobId: data?.jobId,
+        jobId: messageContext ? messageContext.jobId : data?.jobId,
         category: data?.category,
         details: data?.details,
       },
@@ -8196,6 +8256,7 @@ export const fileReport = functions.runWith(callable()).https.onCall(async (data
         reporterUid,
         now: Date.now(),
         priorOpenReportsAgainstSubject: priorSnapshot ? priorSnapshot.size : 0,
+        message: messageContext,
       }
     );
   } catch (error) {
