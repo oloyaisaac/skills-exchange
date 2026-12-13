@@ -19,6 +19,13 @@ object ConsentVersions {
 
     /** The grants the policy sheet records. Names match `REQUIRED_CONSENT_KEYS`. */
     val PRIVACY_GRANTS = listOf("terms", "privacy", "dataProcessing")
+
+    /**
+     * REM-098: the optional purpose this client can ask about. Matches `OPTIONAL_CONSENT_KEYS` on the
+     * server, which validates the value — a typo here is refused there rather than silently dropped,
+     * because a consent the platform thinks it recorded but did not is worse than no consent at all.
+     */
+    const val MARKETING_PURPOSE = "marketing"
 }
 
 /** The outcome of a consent receipt, as the server reported it. */

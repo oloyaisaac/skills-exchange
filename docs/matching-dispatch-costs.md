@@ -1,0 +1,94 @@
+# Per-dispatch read and write bounds
+
+MATCH-014. Every number below is enforced by a test in `functions/test/matchingCost.test.mjs` or
+`matchingDispatchRunner.test.mjs`; nothing here is a figure someone estimated and wrote down.
+
+The point of the table is not accounting. It is that **an alert that costs a capped, known number of
+reads can be priced, rate-limited and promised; one that fans out over a collection cannot**, and a
+marketplace that spends a growing amount per job on the workers least likely to answer is a
+marketplace that stops being affordable to run.
+
+## The sweep
+
+`sweepDispatch` runs every 5 s over jobs with an active dispatch. Per job per tick:
+
+| Step | Collection | Reads | Bound |
+|---|---|---|---|
+| `loadJob` | `jobs` | 1 doc | one document |
+| `loadAttempts` | `dispatch_attempts` | ≤ 11 docs | `maxAttemptsPerRadius` × ladder |
+| discovery | `providers` | ≤ 3 queries | one per ladder rung, each `.limit(250)` |
+| `loadStats` | `worker_stats` | ≤ 1 batched read | per rung, only for eligible candidates |
+
+**The important line is the third**, and until this story it was wrong. The runner discovered every
+rung of the ladder *before* asking `nextDispatchStep` what to do — and when a group is still live, the
+answer is "wait", which needs no candidates at all. A 25 s acceptance window with a 5 s sweep meant
+five wasted discovery rounds per attempt: three capped provider queries plus their stats read, every
+5 s, per job, forever.
+
+`discoveryNeeded` now gates that loop. It mirrors the opening of `nextDispatchStep` and must stay in
+step with it, so the agreement between the two is a test rather than a comment: `nextDispatchStep` may
+never return `DISPATCH` when `discoveryNeeded` says false. Removing the gate fails
+*"a waiting tick issues no provider query"*.
+
+So the real cost is one ladder **per attempt**, not per tick. With the default ladder `[5, 10, 15]`
+and 25 s windows, a job that exhausts three radii costs 9 provider queries in total, not one every
+5 s until it expires.
+
+## The query
+
+```
+collection("providers")
+  .where("isAvailable", "==", true)     // filtered in the query, never after the read
+  .where("geohash", "in", cells)        // ≤ MAX_CELLS (30) = Firestore's `in` limit
+  .limit(250)
+```
+
+`isAvailable` is in the query rather than filtered afterwards on purpose. In a dense area the
+collection holds far more providers than the limit, so an unfiltered read spends its whole budget on
+workers who opted out and can return none who opted in — which is indistinguishable, to the customer,
+from "nobody nearby". There is a test for exactly that, and removing the filter fails it.
+
+**No composite index is needed, and adding one would break the deploy.** I first concluded the
+opposite — an `in` filter looks like it ought to need a composite — and added
+`providers(isAvailable, geohash)` to `firestore.indexes.json`. `check_firestore_indexes.mjs` rejected
+it, and it is right: an `in` clause is a disjunction of equalities, so this query is *all equality*
+and Firestore serves it by merging its automatic single-field indexes. Declaring a composite for it
+returns HTTP 400 (`this index is not necessary, configure using single field index controls`) and
+aborts the whole `firebase deploy`. The distinction that matters is equality vs. range/order: only
+`filter + orderBy`, `filter + array-contains`, and `filter + range` shapes need a declared index, and
+this query has none of them.
+
+## The district SMS read
+
+`onJobCreated` reads the district directory twice, once per spelling (`"Nakawa"` and
+`"Nakawa District"`), each `.limit(50)`. The duplication is deliberate: the two spellings are both in
+real data, and an equality query on one matches no rows for the other. It is **not** filtered by
+`isAvailable` — SMS reachability has always been `isActivated` plus an explicit `dispatchPhone`, and
+availability was never its gate. Changing that would be a consent decision, not a cost one, so it is
+recorded and left alone.
+
+## Writes
+
+| Step | Collection | Writes |
+|---|---|---|
+| open attempt | `dispatch_attempts` | 1 document, `candidateUids` = group size (default 3) |
+| close attempt | `dispatch_attempts` | 1 document, same record |
+| accept | `jobs` + `dispatch_attempts` | 2 documents, one transaction |
+| outcome | `jobs` | 1 field update |
+
+Writes per attempt are therefore `2 + group size` at most, independent of how many workers exist in
+the city. The group size is the bound that matters: a *broadcast* to a district is one write per
+worker reached and grows with adoption, which is the other reason the district FCM broadcast was
+removed in MATCH-009 rather than kept alongside this.
+
+## What is not covered
+
+- No load or soak test has been run. The bounds are per-dispatch and provable by reading; their
+  behaviour under thousands of concurrent jobs is **unverified**, and no test here claims otherwise.
+- The sweep's own selection is bounded too, and worth naming because it is what makes the per-job
+  figures above a ceiling rather than an average: `sweepDispatchWindows` collects candidate jobs with
+  two `.limit(50)` queries (ACTIVE attempts, then opted-in `POSTED` jobs), so one run touches at most
+  100 jobs before any per-job work begins. A city with more open work than that is served across
+  runs, oldest-first only if the query says so -- and it does not, so under sustained load some jobs
+  are served less often than every minute. That is a throughput limitation, not an unbounded read,
+  and it is listed as unverified below rather than claimed as solved.

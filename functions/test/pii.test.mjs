@@ -67,6 +67,38 @@ test("logs: a NIN or a phone number never reaches a log line unmasked", () => {
   assert.equal(scrubForLog(42), "42");
 });
 
+// AUDIT-R33: the patterns were written for the compact form only, so the way a person actually
+// types their own national ID or phone number passed through unmasked. `scrubForLog` is the last
+// line of defence on provider error bodies, which echo the submitted value back verbatim.
+test("logs: grouped and spaced NINs and phone numbers are masked too", () => {
+  const cases = [
+    ["CM 90012345678 AB", "a spaced NIN"],
+    ["CM-90012345678", "a hyphenated NIN"],
+    ["+256 772 198 420", "a grouped international phone"],
+    ["+256-772-198-420", "a hyphenated international phone"],
+    ["0771 234 567", "a grouped local phone"],
+  ];
+  for (const [raw, label] of cases) {
+    const scrubbed = scrubForLog(`failed for ${raw} please retry`);
+    assert.ok(!scrubbed.includes(raw), `${label} must not survive scrubbing: ${scrubbed}`);
+  }
+});
+
+test("logs: ordinary words and short codes are not mistaken for identifiers", () => {
+  for (const benign of [
+    "identity verified for job_1",
+    "order 20241123 shipped",
+    "ref UND-1234 and TXN-5678",
+    "phone not provided",
+    "jobId job_1 workerId worker_1",
+  ]) {
+    assert.equal(scrubForLog(benign), benign, `prose must not be rewritten: ${benign}`);
+  }
+  // A bare code still matches its own token and does not swallow the words after it.
+  const scrubbed = scrubForLog("error code AB123456 in provider response");
+  assert.match(scrubbed, /in provider response$/, "scrubbing must stop at the token boundary");
+});
+
 test("logs: a context object is scrubbed field by field and nested values are summarised", () => {
   const scrubbed = scrubFields({
     uid: "worker_1",

@@ -3,6 +3,13 @@
 **Source:** 15 executed reviews (`review_results/`), 73 consolidated findings (`MR-001`…`MR-073`), baseline `8f1d43e` / code `6b39a10`.
 **Created:** 2026-11-19 · **Status:** planning only — no application code changed.
 
+> **This is a plan, not a status tracker (note added 2026-11-24).** Every task below reads `NOT_STARTED`
+> because that is how the plan was written, not because nothing has been done: the baseline is
+> `8f1d43e` / `6b39a10`, and the repository has moved a long way since. **The live status of all 73
+> tasks is the `REM-0NN` rows in `TASKS.md`**, which carry per-task status and evidence. As of
+> 2026-11-24 that table reads **34 DONE, 24 IN_PROGRESS, 10 VERIFICATION_PENDING** among the `REM-`
+> rows. Read this file for *intent and dependency order*, and `TASKS.md` for *what is actually true*.
+
 ## 1. How to read this plan
 
 Every consolidated finding has exactly one task: `REM-0NN` implements `MR-0NN`. This 1:1 mapping means no finding can be lost or silently merged. Priorities come from the master register; dependencies are technical, not cosmetic. All tasks start at `NOT_STARTED`.

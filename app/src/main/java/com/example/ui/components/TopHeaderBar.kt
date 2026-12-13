@@ -11,15 +11,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
+import androidx.compose.ui.res.stringResource
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.util.UgandaAdminUnits
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.GpsLocationState
 
@@ -42,17 +46,27 @@ fun TopHeaderBar(
     onLogout: () -> Unit = {},
     onOpenNavigationDrawer: () -> Unit = {},
     isWorkerOnline: Boolean = true,
-    onToggleWorkerOnline: () -> Unit = {}
+    onToggleWorkerOnline: () -> Unit = {},
+    /**
+     * MATCH-003: why the worker is not currently being matched, in the callable's vocabulary. Null
+     * when nothing is blocked. A worker whose toggle reads "online" while the backend has cleared
+     * their availability needs to be told, or they wait for work that cannot arrive.
+     */
+    availabilityBlockedReason: String? = null
 ) {
     var isDistrictDropdownExpanded by remember { mutableStateOf(false) }
-    val districts = listOf(
-        "Sunnyside District",
-        "Maplewood East",
-        "Oakridge Heights",
-        "Riverdale North",
-        "Downtown Core",
-        "Greenfield South"
-    )
+    // T5 / OBS-001: this list was six invented American neighbourhood names
+    // ("Sunnyside District", "Maplewood East", "Oakridge Heights", "Riverdale North",
+    // "Downtown Core", "Greenfield South"). A resident of Kampala opening the location picker was
+    // offered places that do not exist in Uganda, and every one of them was storable as a district
+    // on a job. It now comes from the bundled Electoral Commission register, with Kampala first
+    // because that is where the product starts.
+    val context = LocalContext.current
+    val districts = remember {
+        val all = UgandaAdminUnits.allDistricts(context)
+        val capital = all.firstOrNull { it.equals("Kampala", ignoreCase = true) }
+        if (capital != null) listOf(capital) + all.filterNot { it == capital } else all
+    }
 
     val infiniteTransition = rememberInfiniteTransition(label = "header_gps_spin")
     val rotation by infiniteTransition.animateFloat(
@@ -119,7 +133,7 @@ fun TopHeaderBar(
                                     .rotate(rotation)
                             )
                             Text(
-                                text = "Locating...",
+                                text = stringResource(R.string.topheaderbar_locating),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = SignalBlue
@@ -186,7 +200,7 @@ fun TopHeaderBar(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = "Use Current Location",
+                                        text = stringResource(R.string.topheaderbar_use_current_location),
                                         color = if (gpsState.isPermissionGranted) IndustrialEmeraldLight else Color.White,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.sp
@@ -197,9 +211,9 @@ fun TopHeaderBar(
                                             color = IndustrialEmerald
                                         ) {
                                             Text(
-                                                text = "GPS LIVE",
+                                                text = stringResource(R.string.topheaderbar_gps_live),
                                                 color = Color.White,
-                                                fontSize = 8.sp,
+                                                fontSize = 10.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                             )
@@ -232,8 +246,8 @@ fun TopHeaderBar(
 
                     // Section Label: Manual Neighborhoods
                     Text(
-                        text = "OR CHOOSE NEIGHBORHOOD",
-                        fontSize = 9.sp,
+                        text = stringResource(R.string.topheaderbar_or_choose_neighborhood),
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = Slate500,
                         letterSpacing = 0.8.sp,
@@ -268,6 +282,28 @@ fun TopHeaderBar(
                 }
             }
 
+            // 2b. Availability switch.
+            //
+            // MATCH-003: before this existed the header received `isWorkerOnline` and
+            // `onToggleWorkerOnline` and rendered neither, so a worker had no way to leave or rejoin
+            // dispatch from the app. The backend refuses to dispatch to an unavailable worker, which
+            // made every dispatch story below this one unreachable in practice.
+            IconButton(
+                onClick = onToggleWorkerOnline,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = if (isWorkerOnline) Icons.Filled.Bolt else Icons.Outlined.Bolt,
+                    contentDescription = if (isWorkerOnline) {
+                        stringResource(R.string.availability_switch_on_description)
+                    } else {
+                        stringResource(R.string.availability_switch_off_description)
+                    },
+                    tint = if (isWorkerOnline) IndustrialEmerald else Slate500,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+
             // 3. Right: Notification Bell Button
             Box {
                 IconButton(
@@ -293,8 +329,8 @@ fun TopHeaderBar(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "$unreadNotificationCount",
-                            fontSize = 9.sp,
+                            text = stringResource(R.string.topheaderbar_unreadnotificationcount),
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color.White
                         )
@@ -302,5 +338,36 @@ fun TopHeaderBar(
                 }
             }
         }
+
+        // THE TOGGLE AND THE BACKEND CAN DISAGREE. The toggle says the worker wants to be available;
+        // the backend can still have cleared availability because the device stopped producing a
+        // fix. Showing only the toggle would let a worker wait for work that cannot reach them.
+        availabilityBlockedReason?.let { reason ->
+            Surface(
+                color = Slate800,
+                contentColor = Color.White,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = availabilityBlockedMessage(reason),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+        }
     }
+}
+
+/**
+ * The failure vocabulary `reportWorkerLocationFailure` accepts, mapped to the sentence the worker
+ * needs. Unknown values fall through to a neutral sentence rather than crashing or staying silent --
+ * a worker seeing nothing is the state this banner exists to end.
+ */
+@Composable
+private fun availabilityBlockedMessage(reason: String): String = when (reason) {
+    "PERMISSION_DENIED" -> stringResource(R.string.availability_blocked_denied)
+    "PERMISSION_REVOKED" -> stringResource(R.string.availability_blocked_revoked)
+    "PROVIDER_DISABLED" -> stringResource(R.string.availability_blocked_services)
+    "SETTINGS_INSUFFICIENT" -> stringResource(R.string.availability_blocked_insufficient)
+    else -> stringResource(R.string.availability_blocked_insufficient)
 }

@@ -7,6 +7,16 @@
 **Assessment type:** Independent, evidence-based repository review architecture (review-only; no application source code changed)
 **Prepared by:** Senior Software Architect / Technical Auditor / QA Architect
 
+> **Status of this document (added 2026-11-24).** This is a dated, evidence-based assessment of
+> `arena/517a4993-skills-exchange` @ `6b39a10`. It is kept as written, because a report that quietly
+> rewrites its own findings cannot be audited. Several findings in §6 have since been fixed or
+> disproved, and the register below still shows them as open. Re-verify a row against the current code
+> before relying on it. Confirmed-superseded rows are listed in §6a.
+>
+> Nothing in this document was ever a claim that the repository was deployable: the verdict below was
+> **NOT PRODUCTION-READY**, and that remains true today for different reasons (deploy credentials, no
+> live SMS/OTP evidence, no funded wallet). See `PRODUCTION_READINESS.md`.
+
 > **Verdict in one line:** **NOT PRODUCTION-READY.** The committed HEAD contains compile-blocking source defects, public read access to job/chat data, a committed third-party API credential, and fabricated payment/SMS success paths. A 15-reviewer specialist program is defined to produce the full evidence trail; none of the 15 reviews has been executed yet.
 
 ---
@@ -277,6 +287,19 @@ Severity: **S1** blocker, **S2** high, **S3** medium, **S4** low. F-001…F-022 
 Full analysis and validation of each finding is assigned in `REVIEWER_REGISTER.md`.
 
 ---
+
+## 6a. Findings superseded since this assessment (added 2026-11-24)
+
+Verified against the current tree, not assumed. Each row names the evidence that disproves the original
+finding; the finding text in §6 is left unchanged.
+
+| Finding | Original claim | Now | Evidence |
+|---|---|---|---|
+| **F-022** | Offline "automatic sync" is not implemented — `flushPendingActions()` snapshots the queue, logs the count and executes nothing | **FIXED.** The view model calls `repository.drainPendingActionQueue()`, publishes a full `DrainReport` (`attempted`/`succeeded`/`retryScheduled`/`abandoned`/`unsupported`/`remaining`), keeps a `flushMutex` single-flight guard so two reconnects cannot drain at once, and catches its own failure so a drain error cannot take the reconnect path down. | `SkillsExchangeViewModel.kt:3555-3586`; `Repository.kt:3498+`; `PendingActionDrainTest`, `PendingActionPreservationStep0Test` |
+| **F-023** | Phone signup never creates a Firebase identity: `verifyOtp` trusts the device-side Africa's Talking response and no custom token is exchanged | **FIXED.** `verifyOtp` is a Cloud Function that parses the provider's response server-side and then calls `admin.auth().createCustomToken(user.uid)`, returning `{ token, uid, isNewUser }`; the client exchanges it with `signInWithCustomToken`. The ATT credential lives in the Functions environment, so it is no longer in the APK. A successful verification therefore yields a real Firebase UID. | `functions/src/index.ts:5551` (handler), `:5630-5631` (`findOrCreateUserByPhone` + `createCustomToken`), `:5652` (return shape); `AfricaTalkingService.kt:48,65` |
+
+> A row appears here only after someone read the current source. Rows not listed are not thereby
+> "still open" — they are unverified since the assessment date.
 
 ## 6b. Review Cycle Results
 

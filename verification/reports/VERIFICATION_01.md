@@ -82,7 +82,7 @@ a local run and is recorded as such.
   0 skipped** — counted from `ci-logs/test-results/*.xml`, not taken from a log line.
 - Local guard suite executed by the verifier immediately before the commit: architecture guard,
   document map (32 documents), links (114), traceability (49 requirements), story status and coverage
-  (185 stories), onboarding, hygiene (439 files), secret scan, SBOM (234 components) — all pass.
+  (185 stories), onboarding, hygiene (439 files), secret scan, SBOM (238 components) — all pass.
 - The full CI workflow (backend 318 tests, handler suites, rules emulator, supply chain, documentation,
   secret scan) ran on the pull request carrying this branch: **CI 44873865641 — 6/6 green**, Android
   **44873865632 — 2/2 green**, on `1e95311`+docs. All eight checks pass, so the backend half of the tree

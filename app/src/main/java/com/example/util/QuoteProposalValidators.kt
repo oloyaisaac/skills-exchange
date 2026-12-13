@@ -81,12 +81,41 @@ object QuoteProposalValidators {
         return total
     }
 
-    /** Formats a UGX total for display. Null input renders a placeholder. */
-    fun formatUgxTotal(total: Double?): String {
-        if (total == null) return "UGX —"
-        val rounded = total.toLong()
-        val grouped = "%,d".format(rounded)
-        return "UGX $grouped"
+    /**
+     * The preview total in minor units, converted by the same rule the repository
+     * uses when it stores the quote ([Money.toMinorUnits]: half away from zero).
+     *
+     * R04: the preview used to truncate with `toLong()`, so a rate of 1.125 for one
+     * hour previewed as "UGX 1" while the quote was stored and announced as
+     * UGX 1.13. A preview that disagrees with the stored amount is a display bug
+     * with a money consequence, not a formatting preference.
+     *
+     * Returns null when the pair cannot be represented in minor units at all, so
+     * the sheet can say so instead of showing a number a submission would refuse.
+     *
+     * The acceptance test is the repository's, copied deliberately: a total must
+     * be `1..MAX_SAFE` and survive the round trip through major units. Without it a
+     * tiny product would preview `UGX 0.00` and then be refused at submit, which is
+     * the same disagreement in the other direction.
+     */
+    fun previewMinor(rateRaw: String, hoursRaw: String): Long? {
+        val total = safeTotal(rateRaw, hoursRaw) ?: return null
+        return Money.toMinorUnits(total)?.takeIf { it in 1L..MAX_SAFE_MINOR_UNITS &&
+            Money.toMinorUnits(Money.toMajorUnits(it)) == it }
+    }
+
+    /** Largest total the repository accepts for a quote (JavaScript's safe-integer limit). */
+    private const val MAX_SAFE_MINOR_UNITS = 9_007_199_254_740_991L
+
+    /**
+     * Formats a UGX total for display. Null input renders a placeholder.
+     *
+     * Takes minor units: the caller converts once, with the storage rule, so the
+     * displayed total and the stored one cannot drift apart.
+     */
+    fun formatUgxTotal(totalMinor: Long?): String {
+        if (totalMinor == null) return "UGX —"
+        return Money.formatUgx(totalMinor)
     }
 
     /**

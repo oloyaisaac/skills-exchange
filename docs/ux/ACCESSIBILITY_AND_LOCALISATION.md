@@ -65,13 +65,46 @@ just present.
 native speaker or a professional translator. `values-sw` is a foundation, not a shipped locale. Do not
 describe the app as "available in Swahili" until that review happens.
 
-**The remaining debt is 472 inline sentences** across 34 composables. `scripts/check_ui_copy.mjs`
+**The privacy policy is now in this locale and it is the one that matters most.** Until recently the
+five sections a user accepts by tapping "I Understand & Agree" existed only as Kotlin string literals in
+`AccountComplianceDialog.kt` — a Swahili speaker was consenting to terms they could not read. They are
+resources now (`legal_title_*`, `legal_body_*`), which means they are **drafts of a legal instrument**
+awaiting review like everything else here. A mistranslation no longer means a confusing button; it means
+a person agreed to something other than what they were shown. Review this text first, and record who
+reviewed it and when.
+
+**The remaining debt is 185 inline sentences** across 139 composables. `scripts/check_ui_copy.mjs`
 records that number as a baseline and **fails the build if it rises** — so new copy must be a resource
 even while the old copy is still inline. Lowering the baseline is the unfinished half of R12-P2-01.
+
+Two prior versions of this paragraph said *472 across 105 composables*. Both figures were wrong, and
+wrong in the way that matters: 472 was measured over two spellings when the app used eight, and the
+composable count was never re-derived at all. See `audit/REVIEWER_30.md` §5d–§5e. The number is now
+checked by `scripts/check_audit_numbers.mjs` on every run rather than typed by hand.
+
+It read 138 until the first real Kotlin compilation showed that `AdminArbHeaderRow` had lost its
+`@Composable` annotation and could not compile; restoring it made the tree 139. That is the count
+correcting itself against a compiler, which is the only thing that ever makes it right.
 
 Luganda (`values-lg`), Kinyarwanda and pseudo-locales are **not** started. The guard requires every
 string in `values/` to exist in each locale that does exist, so a locale cannot be left half-done; it
 cannot invent the missing languages.
+
+**Why Luganda is still absent, stated plainly.** Luganda is the most-spoken local language in the primary
+market and is the right first translation. It is not here because producing it correctly needs a native
+speaker, and 606 machine- or agent-drafted Luganda strings would be worse than English: a user who reads
+a wrong word for "escrow", "refund" or "guarantor" in a money or verification flow is misled in their own
+language, which is a harder failure to notice than English they can at least identify as English. The
+translation is **BLOCKED on a reviewer**, not on engineering. The mechanics are now in place and waiting
+for it: `app/src/main/res/xml/locales_config.xml` lists the languages the system picker offers, and
+`scripts/check_locale_config.mjs` refuses a tag with no folder, a folder with no tag, and a config that
+omits English. Adding Luganda is: create `values-lg/strings.xml` with every key, add `<locale
+android:name="lg"/>`, run the guard. The guard will not let the result be half-done.
+
+**Language switching now has a mechanism.** Before this, `values-sw` shipped but nothing told Android the
+app supported more than one language: the Android 13+ per-app language picker offered only "System
+default", so a Swahili speaker had to change their whole phone. Declaring `android:localeConfig` is the
+difference between *having* a translation and *shipping* the language.
 
 ## 4. Adding a locale
 
@@ -85,7 +118,7 @@ cannot invent the missing languages.
 
 1. **No human accessibility or translation review.** No TalkBack pass, no Accessibility Scanner run, no
    native-speaker review of `values-sw`.
-2. **472 inline sentences** remain; the guard freezes that number but does not shrink it.
+2. **605 inline sentences** remain; the guard freezes that number but does not shrink it.
 3. **No dark-theme contrast assertions**, and no rendered screenshots to compare.
 4. **No RTL evidence.** `supportsRtl` is declared; nothing exercises it.
 5. **No instrumented test.** Everything above runs on the JVM under Robolectric; nothing runs on a

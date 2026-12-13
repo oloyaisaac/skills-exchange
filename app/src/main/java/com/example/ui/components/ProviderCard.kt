@@ -16,7 +16,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.data.db.ServiceProviderEntity
+import com.example.data.remote.FirebaseService
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
 
@@ -28,6 +31,15 @@ fun ProviderCard(
     activeRegion: CurrencyRegion = CurrencyRegion.currentRegion,
     isAuthenticated: Boolean = false,
     onTriggerAuth: (String) -> Unit = {},
+    /**
+     * R10-P2-06: the worker's real reputation from `worker_stats`, or null when they have none.
+     *
+     * Defaulted to null so every existing call site keeps compiling and shows the review count as
+     * unknown rather than falling back to `provider.rating` -- that field is seed catalogue data
+     * (literals such as 4.9 and 5.0 in the demo rows) and used to be displayed as if it were a review
+     * average. A card with no rating is honest; a card showing seed data as a reputation is not.
+     */
+    workerStats: FirebaseService.WorkerStats? = null,
     modifier: Modifier = Modifier
 ) {
     Card(
@@ -82,8 +94,8 @@ fun ProviderCard(
                                         modifier = Modifier.size(10.dp)
                                     )
                                     Text(
-                                        text = "VERIFIED RESIDENT",
-                                        fontSize = 8.5.sp,
+                                        text = stringResource(R.string.providercard_verified_resident),
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = IndustrialEmeraldDark
                                     )
@@ -101,7 +113,7 @@ fun ProviderCard(
                     )
 
                     Text(
-                        text = "📍 ${provider.neighborhood} (${provider.residenceYears} yrs resident) • ${provider.distanceMiles} mi away",
+                        text = stringResource(R.string.providercard_provider_neighborhood_provider_residenceyears_yr),
                         fontSize = 10.sp,
                         color = Slate500,
                         modifier = Modifier.padding(top = 1.dp)
@@ -119,8 +131,8 @@ fun ProviderCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "per hour",
-                        fontSize = 9.sp,
+                        text = stringResource(R.string.providercard_per_hour),
+                        fontSize = 10.sp,
                         color = Slate500,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -159,17 +171,33 @@ fun ProviderCard(
                             tint = AmberUrgent,
                             modifier = Modifier.size(12.dp)
                         )
+                        // ONE local copy, so the smart cast does not depend on the compiler proving a
+                        // parameter is stable across a composable call. The rating text is a plain
+                        // string, not a stringResource, because the "no reviews" branch is chosen out
+                        // of a resource by id below.
+                        val stats = workerStats
+                        // One decimal, as the server's average carries. "No reviews yet" is a
+                        // different statement from "0.0" and must read as one.
+                        val ratingText = if (stats != null) {
+                            String.format(java.util.Locale.US, "%.1f", stats.average)
+                        } else {
+                            stringResource(R.string.provider_no_reviews)
+                        }
                         Text(
-                            text = "${provider.rating}",
+                            text = ratingText,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = Slate900
                         )
-                        Text(
-                            text = "(${provider.completedJobsCount})",
-                            fontSize = 9.5.sp,
-                            color = Slate500
-                        )
+                        if (stats != null) {
+                            Text(
+                                // The count is what makes the average readable: 5.0 from one review is
+                                // not the same claim as 5.0 from forty.
+                                text = stringResource(R.string.providercard_stats_count),
+                                fontSize = 10.sp,
+                                color = Slate500
+                            )
+                        }
                     }
                 }
 
@@ -217,7 +245,7 @@ fun ProviderCard(
                             modifier = Modifier.size(11.dp)
                         )
                         Text(
-                            text = "${provider.endorsementsCount} endorsed",
+                            text = stringResource(R.string.providercard_provider_endorsementscount_endorsed),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = IndustrialEmeraldDark
@@ -241,7 +269,7 @@ fun ProviderCard(
                     ) {
                         Text(
                             text = skill.trim(),
-                            fontSize = 9.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -267,7 +295,7 @@ fun ProviderCard(
                     contentPadding = PaddingValues(vertical = 5.dp)
                 ) {
                     Text(
-                        text = "Trust Profile",
+                        text = stringResource(R.string.providercard_trust_profile),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface

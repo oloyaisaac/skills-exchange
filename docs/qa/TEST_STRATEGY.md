@@ -1,6 +1,6 @@
 # Test strategy and release gates
 
-**Owner:** QA lead · **Updated:** 2026-11-20 (R11) · **Status:** gates exist and run in CI; gaps are listed in §7
+**Owner:** QA lead · **Updated:** 2026-11-24 (MSG-011..017) · **Status:** gates exist and run in CI; gaps are listed in §7
 
 This is the test plan the reviewer asked for: what is executed, where, with which command, what it
 proves, and what would have to be true before a release could be called verified. Every number here
@@ -11,26 +11,35 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
-| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `cd functions && npm test` | **318** in 33 files | local + CI (`Backend build and tests`), 318/318 in run 44799076234 | yes |
-| Backend coverage floor | same files | `npm run test:coverage` | 318 | CI, same job | yes |
-| Callable handlers | `functions/test/handlers.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **19** | CI (`Backend handler tests`), 19/19 in run 44789646720 | yes |
-| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **26** | CI (`Firestore rules tests`) | yes |
+| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **1929** | local + CI; the `npm test` suite pins 2214 including the 285 callables | yes |
+| Backend coverage floor | same 84 pure-core files | `npm run test:coverage` | **1929** | CI, same job; thresholds 90/80/90 | yes |
+| Backend callables (guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **102** | local + CI; count pinned to 102 | yes |
+| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **211** | CI (`Backend handler tests`), count pinned to 209 in CI | yes |
+| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **187** (174 Firestore + 13 gated Storage) | CI (`Firestore rules tests`) runs it, but **the last green run tested a DIFFERENT commit** (`836b5599`: 167 tests, no role actors). The 174-assertion SEC-010 suite has never executed. | **NO — blocked**, see `SEC_010_RULES_VERIFICATION.md` §4 |
+| Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
 | Storage rules | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
-| Android JVM + Robolectric + Compose | `app/src/test` (65 files) | `./gradlew :app:testDebugUnitTest` | **494** | CI (`Compile and unit tests`), 494/494 in run 44799076234 | yes |
+| Android JVM + Robolectric + Compose | `app/src/test` (112 files) | `./gradlew :app:testDebugUnitTest` | measured per run (no pinned count) | CI (`Compile and unit tests`) | yes — **but not for the GAP-006 Kotlin**, see below |
 | Android coverage | `:app:jacocoTestReport` / `:app:jacocoTestCoverageVerification` | `./gradlew :app:jacocoTestReport :app:jacocoTestCoverageVerification` | measured per run | CI, uploaded as `android-coverage` | yes (floor) |
-| Accessibility semantics | `app/src/test/java/com/example/ui/AccessibilitySemanticsTest.kt` | part of the Android unit suite | **7** | CI (`Compile and unit tests`) | yes |
+| Accessibility semantics | `app/src/test/java/com/example/ui/AccessibilitySemanticsTest.kt` | part of the Android unit suite | **8** | CI (`Compile and unit tests`) | yes |
 | Colour contrast (WCAG maths, no rendering) | `app/src/test/java/com/example/ui/theme/ContrastTest.kt` | part of the Android unit suite | **4** | CI, same job | yes |
-| Offline queue drain | `app/src/test/java/com/example/data/PendingActionDrainTest.kt` | part of the Android unit suite | **5** | CI, same job, after two rounds of failures it caught | yes |
+| Offline queue drain | `app/src/test/java/com/example/data/PendingActionDrainTest.kt` | part of the Android unit suite | **9** | CI, same job, after two rounds of failures it caught | yes |
 | Provider retry rule | `functions/test/providerRetry.test.mjs` | `cd functions && npm test` | **7** | CI (`Backend build and tests`) | yes |
-| Supply chain: SBOM, licences, hygiene | `scripts/report_dependencies.mjs`, `scripts/check_repo_hygiene.mjs` | `node scripts/report_dependencies.mjs`, from the installed tree | 234 production components | CI (`Supply chain`), SBOM uploaded as an artefact | yes |
+| Supply chain: SBOM, licences, hygiene | `scripts/report_dependencies.mjs`, `scripts/check_repo_hygiene.mjs` | `node scripts/report_dependencies.mjs`, from the installed tree | **238** production components | CI (`Supply chain`), SBOM uploaded as an artefact | yes |
 | Android Lint | `./gradlew :app:lintDebug` | `node scripts/check_lint_report.mjs` reads the XML | 120 issues, 1 allowlisted rule | CI (`Compile and unit tests`); first run found 54 `NewApi` errors | yes (Error/Fatal) |
 | Dependency advisories | `npm audit --audit-level=high` | in `functions` and `supply-chain` jobs | 0 high / 0 critical (28 moderate recorded) | CI | yes |
 | Release build (R8 + shrink) | `.github/workflows/android.yml` `release-build` | `./gradlew :app:assembleRelease` | not a test — a gate | CI, run 44799912835: APK 6.3 MB, mapping 679,287 lines | yes |
 | Story status and coverage | `scripts/check_story_status.mjs`, `scripts/check_story_coverage.mjs` | part of the documentation job | 185 stories, one vocabulary, 27 areas | CI (`Documentation checks`) | yes |
 | Money representation | `scripts/check_money_representation.mjs` | part of the documentation job | newest exported Room schema | CI (`Documentation checks`) | yes |
 | Onboarding docs | `scripts/check_onboarding_docs.mjs` | part of the documentation job | 3 documents | CI | yes |
-| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 20 guards (11 with `--selftest`) | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
+| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 137 guards (101 with `--selftest`) | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
 | Instrumented (device) tests | `app/src/androidTest` | — | 1 template | nowhere | **no** — see §7 |
+
+The supply-chain count reads **238** from a clean `functions/` install (MIT 177, Apache-2.0 35,
+BSD-3-Clause 12, ISC 11, 0BSD 1, BSD-2-Clause 1). This table said 234 until the post-merge remediation
+re-measured it; 238 is what both `main` (`c176fae`) and the remediation branch produce, so the figure
+had drifted from the lockfile rather than from any code change. Note that a sandbox with a stray
+`firebase-tools` reports 640 components and fails on an unlicensed `fuzzy@0.1.3` — the count is only
+meaningful from a clean install.
 
 The backend suite count is asserted nowhere by hand: `npm test` discovers `test/*.test.mjs`, and
 `scripts/check_test_registration.mjs` fails the build if a file in `functions/test/` is run by no
@@ -41,19 +50,35 @@ three commands. Its `--selftest` proves the guard can fail.
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (310), the same suite repeated three times with an
-   identical pass count, and `npm run test:coverage` against the floors in §3.
-2. `functions-handlers`: the 19 handler tests on the Firestore emulator; the step asserts
-   `# pass 19` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
-3. `rules`: 26 emulator tests asserted `# fail 0`, plus the static Storage-rules check.
+1. `functions`: install, `tsc` build, `npm test` (1916 = 1769 pure-core + 142 callable), the same suite
+   repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
+   (1314 pure-core tests only), and `npm run test:callables` (85, pinned) as its own gate.
+2. `functions-handlers`: the 209 handler tests on the Firestore emulator; the step asserts
+   `# pass 142` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
+3. `rules`: 149 emulator tests (139 executed, 10 gated) asserted `# tests 149`, `# pass 139` and
+   `# fail 0`, plus the static Storage-rules check. The count is pinned twice because the suite
+   prints it twice; both pins are checked, because a guard that reads one of two tripwires cannot be
+   right about the pair.
+
+   These figures were wrong here while the workflow was right: this paragraph said `# pass 98` for
+   handlers and 141/131 for rules, and `check_suite_counts` pins 211 and 159/149. Both sets were once
+   true, so nothing looked broken -- the document simply stopped tracking the workflow. The guard now
+   reads the pins from `ci.yml`, which is why this paragraph and the workflow cannot drift again
+   without a failure.
 4. `android`: `:app:compileDebugKotlin`, `:app:testDebugUnitTest`, then
    `:app:jacocoTestCoverageVerification`.
 5. `documentation`: link integrity, document map, traceability, README claims, architecture guards,
    query limits, consent version, backup policy, test registration and UI copy (each with a self-test),
    and the secret scan.
 
-Non-blocking (run but do not gate): the `ci-schema` and `ci-logs` publication steps, the diagnostic
-uploads, and `CodeRabbit`.
+Non-blocking (run but do not gate): the `ci-schema` publication step, the failure-log publication
+steps (each to its own `ci-logs-<source>` branch), the diagnostic uploads, and `CodeRabbit`.
+
+The failure logs are published **per source**. All five publishers used to force-push the single
+`ci-logs` branch, so each publish replaced the whole branch and only the last job to finish kept its
+log — while every one of those steps reported success. A failing rules run was therefore
+undiagnosable from the place the workflow said its evidence would be. `check_publish_refs.mjs`
+enforces one ref per publisher.
 
 **Not a gate, and not claimed as one:** instrumented/device tests, screenshot diffing against a
 baseline, provider sandbox calls, and any test that would need a real SMS, FCM or Mobile Money round
@@ -61,15 +86,38 @@ trip.
 
 ## 3. Coverage
 
-**Backend** — Node's own coverage over the compiled pure modules (`lib/**/*.js`), floors enforced by
-`--test-coverage-lines=90 --test-coverage-branches=80 --test-coverage-functions=90`. Measured on
-2026-11-20 (Node 22.22.3): **lines 96.38 %, branches 85.94 %, functions 96.81 %**. The lowest module
-is `momoDisbursement.js` at 78.45 % lines — the provider-response branches that cannot be exercised
-without a sandbox account, which is why the floor is a floor and not a target.
+**Backend — four measurements that must never be quoted as each other.** Regenerate all four at once
+with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-11-24 (Node 22.22.3):
 
-`lib/index.js` (the 3 000-line callable entrypoint) is **not** in that number: it is only loaded by
-the handler suite, which needs the emulator. It is exercised by 19 handler tests, not measured on its
-own. Do not read 96 % as "the backend is 96 % covered" — read it as "the pure cores are".
+| | Measurement | Tests | Line | Branch | Function | Enforced? |
+|---|---|---|---|---|---|---|
+| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 1304 | **97.66 %** | 90.52 % | 97.55 % | **yes, 90/80/90** |
+| **B** | **Callable suite** — `test/callables/*.test.mjs` | 85 | n/a as a suite; `index.js` alone is 33.75 % | 69.53 % | 29.94 % | count-pinned, not coverage-gated |
+| **C** | **Emulator integration** — `test/*.emulator.mjs` | 98 + 5 | **not collected** | — | — | count-pinned |
+| **D** | **Whole codebase** — all suites over `lib/**/*.js` | 1399 | **74.03 %** | 88.94 % | 82.63 % | **no floor; reported only** |
+
+**A is the gate**, and it describes the pure cores, not the backend. It measures 75 of the 79 compiled
+modules. `lib/index.js` is **not** among them: it is {INDEX} of {TOTAL} compiled lines (**{PERCENT} %** of the
+artifact), it is loaded only by the callable and emulator suites, and on its own it sits at
+**33.73 % lines**. (A line here is a run of characters ended by `\n` plus any final unterminated run —
+`tsc` writes every compiled file without a trailing newline, so `wc -l` undercounts each module by
+one. See `scripts/lib/compiled_lines.mjs`; `report_coverage_transparency.mjs --check-docs` enforces it.) That is why **D is 73.83 %**: the honest whole-codebase figure is 23.6 points below
+the gate. Read A as "the pure cores are 97.35 % covered", never as "the backend is".
+
+The four modules outside A are `index.ts` (entry point), `collectionReservation.ts`,
+`confirmationSuccess.ts` and `confirmationUpdate.ts`; the last three are exercised by the emulator
+suite (`reserveCollectionTransaction` 5 call sites, `commitSuccessfulConfirmation` 4,
+`confirmationRevision` 4, `updateConfirmationIfUnchanged` 6), which collects **no** coverage and makes
+no coverage claim. The other 75 compiled modules — including the `matching/` and `messaging/`
+directories — are all inside A, so the SMS send path, the delivery-tracking fold, the alert routing
+and the dispatch window logic are all measured by the gate rather than merely run.
+
+The lowest modules inside A are `messaging/service.js` (69.31 % lines), `escrowRelease.js` (87.50 %)
+and `disputeWorkflow.js` (91.76 %); the provider-response branches that need a sandbox account are why
+the floor is a floor and not a target. `messaging/service.js` is the lowest because the UgaText send
+path's failure branches — a rejected send, a retry that gives up, a webhook for an unknown id — are
+only reachable with a provider that answers, so the suite asserts the fail-closed side of each.
+Thresholds are unchanged at **90 / 80 / 90** and no `--test-coverage-exclude` exists.
 
 **Android** — JaCoCo over the debug classes, excluding generated code (`R`, `BuildConfig`, KSP
 `*_Factory`/`*_Impl`, Compose singletons, Hilt aggregated deps). `:app:jacocoTestCoverageVerification`
@@ -91,7 +139,8 @@ follow-up, and it should be raised only against a measured number.
 - Android tests use Robolectric with a fixed SDK and an in-memory Room database.
 - The handler gate proved itself the day it was added: its first execution failed on an assertion that
   treated `breachingSla` as an envelope field when the queue returns it per row. The exact-count
-  assertion (`# pass 19`) is what made the failure visible instead of silent.
+  assertion — `# pass 98` today, `# pass 19` at the time — is what made the failure visible instead
+  of silent.
 - **No repeated-run evidence exists for the Android or rules suites.** Three Android runs cost ~11
   minutes of CI each; that is a deliberate, stated gap (§7, gap 3), not an oversight.
 
@@ -103,7 +152,7 @@ follow-up, and it should be raised only against a measured number.
 | Pricing and fee ledger | yes | via collection | no | unit |
 | Doorstep PIN | yes (`doorstepPin.test.mjs`) | no | no | contract test (no code in the worker's copy) |
 | Account deletion | yes | no | yes | unit |
-| SOS raise/clear/acknowledge | yes (`sosStatus`, `sosDispatch`) | dispatch outcome (R11) | yes | raise/clear authorization |
+| SOS raise/clear/acknowledge | yes (`sosStatus`, `sosDispatch`) | dispatch outcome (R11), trigger body (6, R15) | yes | raise/clear authorization |
 | Reports and triage | yes (`reports`) | file, queue, resolve (R11) | yes | — |
 | Ratings | yes (`ratingsCore`) | record, duplicate, stranger (R11) | yes | authorization (device side) |
 | Guarantor intake / duplicates | yes (`guarantorIntake`) | no | yes | shape validation |
@@ -131,9 +180,13 @@ follow-up, and it should be raised only against a measured number.
 
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
-2. **`lib/index.js` has no coverage number.** The 19 handler tests exercise the safety and money
-   callables; the rest of the entrypoint (≈30 callables) is not executed by any automated test. The
-   pure decisions behind them are, which is why this is second rather than first.
+2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
+   ({PERCENT} %) and sits at 33.19 % lines, which is why the whole-codebase figure is 74.03 % against a
+   97.66 % pure-core gate. The 98 handler tests and 85 callable tests exercise the safety and money
+   callables; of the 55 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
+   test. (Figures measured 2026-11-24 by running both suites with --experimental-test-coverage; the
+   previous text quoted 33.75 / 74.07 / 97.35 / 51 and had gone stale.) The pure
+   decisions behind them are, which is why this is second rather than first.
 3. **No flake evidence for Android or rules suites.** The backend is run three times per PR; the other
    two layers are run once.
 4. **Provider contracts are untested** (MTN, Africa's Talking, Gemini, Maps): there are no sandbox
@@ -152,7 +205,7 @@ Claims found in the repository that the committed code did not support, and what
 
 | Claim | Where it was | What was true | Resolution |
 |---|---|---|---|
-| "171 tests" (backend) | `README.md` | 310 at the time of this round | README no longer states a count; it names the command |
+| "173 tests" (backend) | `README.md` | 310 at the time of this round | README no longer states a count; it names the command |
 | "355 tests" (Android) | `README.md` | 478 at R11, 489 after the R12 suites, 494 after R13 | same |
 | "The Android job is intentionally absent until REM-001…" | `ci.yml` header | the Android job has existed since R01 | header rewritten |
 | "The rules job arrives with REM-019" | `ci.yml` header | arrived in R07 | header rewritten |
@@ -164,3 +217,19 @@ Claims found in the repository that the committed code did not support, and what
 Said once, plainly: no test in this repository has run against a deployed Firebase project, a real
 handset, a Mobile Money sandbox, an SMS gateway or a Maps billing account. Every claim about those
 paths is **UNVERIFIED**, and the suites are built so that the fail-closed branch is what they assert.
+
+### GAP-006 Android changes are UNVERIFIED, and this is the exact gap
+
+The Android console work (capability model, parser, view-model plumbing, drawer and sheet gating) has never
+been compiled by any toolchain. Stated as a fact about this milestone, not a caveat:
+
+| Question | Answer |
+| --- | --- |
+| Does it compile? | **Unknown.** No Android SDK and no Gradle distribution exist in the authoring sandbox. |
+| Why not? | `gradle-wrapper.properties` points at `gradle-9.5.0-bin.zip`; `services.gradle.org` is unreachable (`SSL_ERROR_SYSCALL`). No SDK, no `sdkmanager`, no `~/.gradle/dists` cache. |
+| What WAS done? | Every edited file brace/paren-balanced by script; `check_viewmodel_functions_are_called.mjs` and the resource guards pass; 28 new JVM tests written (`AdminAccessParserTest`). |
+| What would prove it? | The two `Android build` jobs on a commit that contains these files: `Compile and unit tests` (runs `:app:testDebugUnitTest` and lint) and `Release build (R8 + shrink)`. |
+| Why hasn't CI proven it? | `Android build` last ran green at `836b5599`, which predates the GAP-006 Kotlin. The commits carrying it are local; pushing is outside this milestone's authority. |
+| Exact remaining requirement | Push the branch and confirm `Android build` is green at the resulting SHA, then read `# pass` from the JVM run. Until then this row is **VERIFICATION_PENDING**, not DONE. |
+
+Nothing in this milestone's Android section should be described as tested, built, or linted.

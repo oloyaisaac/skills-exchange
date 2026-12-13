@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import android.util.Log
+import com.example.util.CrashSafeReporting
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -66,13 +67,14 @@ class MoMoPaymentService {
         )
     }
 
-    /**
-     * Polls or receives asynchronous payment confirmation webhook result.
-     */
-    suspend fun checkCollectionStatus(transactionId: String): String = withContext(Dispatchers.IO) {
-        Log.d("MoMoPaymentService", "MoMo Status poll for $transactionId")
-        "PENDING"
-    }
+    // REMOVED (2026-11-24 audit): `checkCollectionStatus(transactionId)` returned the literal string
+    // "PENDING" for every transaction, for every caller, forever. It made no network call.
+    //
+    // It had zero callers, which is the only reason it never showed a resident a wrong payment state --
+    // and the reason it survived. A stub that always answers "PENDING" is indistinguishable from a
+    // slow network, so the first caller would have had no way to tell it was being lied to. Confirming a
+    // collection is server work: `momoCollection.ts` reconciles against the MTN webhook, and the client
+    // reads `momo_transactions` rather than asking the device to guess.
 
     /**
      * REM-028: device-side payout creation is REMOVED. The previous body minted a synthetic
@@ -119,8 +121,10 @@ class MoMoPaymentService {
                 status = snapshot.getString("status") ?: "QUEUED",
                 timestamp = snapshot.getLong("createdAt") ?: System.currentTimeMillis()
             )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
-            Log.e("MoMoPaymentService", "getPayoutStatus failed: ${e.message}")
+            Log.e("MoMoPaymentService", "getPayoutStatus failed: ${CrashSafeReporting.message(e)}")
             null
         }
     }

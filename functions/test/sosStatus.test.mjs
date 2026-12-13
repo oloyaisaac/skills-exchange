@@ -41,9 +41,14 @@ test("sos: a partial dispatch says so and advises calling", () => {
 test("sos: no recipients is stated plainly, with the fix", () => {
   const description = describeSosDispatch({ status: "NO_RECIPIENTS", recipients: 0, delivered: 0, attemptedAt: NOW }, NOW);
   assert.equal(description.state, "NO_RECIPIENTS");
-  assert.match(description.message, /No emergency contact/);
+  assert.match(description.message, /No SMS was sent/i);
   assert.match(description.message, /call the police/i);
   assert.equal(description.adviseDirectCall, true);
+  // REM-040: the message must not claim a control is missing when one exists under another name.
+  // `ProfileSettingsSheet` collects a backup contact and `saveUserIdentityToServer` mirrors it, so
+  // the wording names the real field. It still must not imply help is coming.
+  assert.match(description.message, /backup contact/i);
+  assert.doesNotMatch(description.message, /on the way|help is coming|delivered/i);
 });
 
 test("sos: a failed dispatch never reads as success", () => {

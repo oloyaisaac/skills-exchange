@@ -65,6 +65,64 @@ jobs:
           set -o pipefail
           ./gradlew :app:compileDebugKotlin --stacktrace --no-daemon 2>&1 | tee compile.log
 
+      # `compileDebugKotlin` type-checks the Kotlin sources and nothing else: AAPT2 resource linking,
+      # the manifest merge, D8 dexing and packaging all sit downstream of it, and every one of them can
+      # fail on a change that compiles cleanly. The evidence requested for Areas A and B is a DEBUG
+      # BUILD, so it is built here rather than inferred from a compile that stops one task early.
+      #
+      # This is also the check the remediation sandbox cannot perform: it has no Android SDK and cannot
+      # reach Google Maven, which is why `docs/verification/ANDROID_BUILD_BLOCKED.md` records Android
+      # verification as BLOCKED there and points at this job as the reproducible path.
+      - name: Assemble debug APK (resource linking, manifest merge, dexing)
+        run: |
+          set -o pipefail
+          ./gradlew :app:assembleDebug --stacktrace --no-daemon 2>&1 | tee assemble-debug.log
+
+      - name: Annotate AAPT2 and manifest errors
+        if: failure()
+        run: |
+          set -eu
+          if [ ! -f assemble-debug.log ]; then
+            echo "::error title=assemble-debug.log missing::The assemble step produced no log."
+            exit 0
+          fi
+          grep -E '(ERROR:|error:|Execution failed for task)' assemble-debug.log | head -60 > assemble-errors.txt || true
+          if [ -s assemble-errors.txt ]; then
+            while IFS= read -r line; do
+              echo "::error title=assembleDebug::${line}"
+            done < assemble-errors.txt
+          else
+            echo "::error title=assembleDebug failed::No recognisable error line; see assemble-debug.log."
+          fi
+
+      - name: Upload debug APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+
+      # Surface Kotlin compiler errors as annotations: the run log lives on an artifacts host that
+      # is not always reachable from tooling, but annotations come back through the checks API, so a
+      # failure stays diagnosable without downloading anything.
+      - name: Annotate Kotlin compile errors
+        if: failure()
+        run: |
+          set -eu
+          if [ ! -f compile.log ]; then
+            echo "::error title=compile.log missing::The compile step produced no log."
+            exit 0
+          fi
+          grep -E '^e: ' compile.log | head -60 > errors.txt || true
+          if [ -s errors.txt ]; then
+            while IFS= read -r line; do
+              echo "::error title=Kotlin compile::${line#e: }"
+            done < errors.txt
+          else
+            echo "::error title=Kotlin compile failed::No 'e:' lines in compile.log; see the compile-log artifact."
+          fi
+
       # Preserve compiler-generated Room exports as a run artifact for review and commit.
       - name: Upload generated Room schemas
         if: always()
@@ -73,6 +131,34 @@ jobs:
           name: room-schemas
           path: app/schemas
           if-no-files-found: warn
+
+      # Robolectric downloads its android-all runtime jar from Maven Central on first use. When that
+      # fetch fails the whole test task dies with `AssertionError: Failed to fetch maven artifact
+      # org.robolectric:android-all-instrumented:...` -- an infrastructure red that looks exactly like
+      # a broken suite. Fetch it up front, with retries while the repository is warm, and cache it so
+      # a later Maven blip cannot red-line 8 test classes.
+      - name: Cache the Robolectric runtime jar
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-android-all-instrumented-14-robolectric-10818077-i7
+
+      - name: Pre-fetch the Robolectric runtime jar
+        run: |
+          set -eu
+          robo_ver=14-robolectric-10818077-i7
+          robo_jar="android-all-instrumented-$robo_ver.jar"
+          robo_dir="$HOME/.m2/repository/org/robolectric/android-all-instrumented/$robo_ver"
+          mkdir -p "$robo_dir"
+          if [ -s "$robo_dir/$robo_jar" ]; then
+            echo "already cached: $robo_jar"
+            exit 0
+          fi
+          url="https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/$robo_ver/$robo_jar"
+          curl --fail --location --retry 5 --retry-all-errors --retry-delay 5 \
+               --connect-timeout 20 --max-time 600 -o "$robo_dir/$robo_jar.part" "$url"
+          mv "$robo_dir/$robo_jar.part" "$robo_dir/$robo_jar"
+          ls -l "$robo_dir/$robo_jar"
 
       - name: Run JVM unit tests
         run: |
@@ -160,7 +246,7 @@ jobs:
           cp app/build/reports/lint-results-debug.xml ci-logs/ 2>/dev/null || true
           cp lint-summary.txt ci-logs/ 2>/dev/null || true
           {
-            printf 'run: %s\ncommit: %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA"
+            printf 'run: %s\ncommit: %s\nsource: android\n' "$GITHUB_RUN_ID" "$GITHUB_SHA"
             printf '\n-- workspace logs --\n'
             ls -la *.log 2>/dev/null || echo '(none)'
             printf '\n-- test results --\n'
@@ -171,7 +257,7 @@ jobs:
           git checkout --orphan ci-logs-publish
           git add -f ci-logs
           git commit -m "ci: android diagnostics for $GITHUB_SHA"
-          git push -f origin HEAD:ci-logs
+          git push -f origin HEAD:ci-logs-android
 
       - name: Upload lint report
         if: always()
@@ -283,10 +369,28 @@ jobs:
           cd /tmp/metrics
           git init -q .
           git add -A
-          git -c user.email=ci@users.noreply.github.com -c user.name="CI metrics" \
-            commit -qm "ci: release size for $GITHUB_SHA"
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" \
-            HEAD:ci-metrics
+          # Every commit is built twice (a push run and a pull_request run), and the metrics file is
+          # named by commit, so the second run stages byte-identical content. `git commit` then exits
+          # non-zero with "nothing to commit" and this publishing step -- which is informational, not
+          # a gate -- turned the whole Release build red. Commit only when there is something to
+          # commit; a real failure still fails.
+          if git diff --cached --quiet; then
+            echo "size metrics for ${GITHUB_SHA:0:7} already published; nothing to commit"
+          else
+            git -c user.email=ci@users.noreply.github.com -c user.name="CI metrics" \
+              commit -qm "ci: release size for $GITHUB_SHA"
+          fi
+          # Informational only. This step used to fail the whole Release build whenever the push
+          # did not go through (a no-op commit, or a concurrent force-push from another branch's
+          # run), which is how a docs-only commit reported a red release. Record the outcome and the
+          # git error so the next failure is diagnosable, but do not gate the build on telemetry.
+          set -x
+          if git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" \
+               HEAD:ci-metrics; then
+            echo "size metrics published for ${GITHUB_SHA:0:7}"
+          else
+            echo "::warning::size metrics could not be published; the Release build itself succeeded"
+          fi
 
       - name: Upload release artefact
         if: always()
@@ -305,7 +409,7 @@ jobs:
           mkdir -p ci-logs
           cp -f *.log ci-logs/ 2>/dev/null || true
           {
-            printf 'run: %s\ncommit: %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA"
+            printf 'run: %s\ncommit: %s\nsource: android\n' "$GITHUB_RUN_ID" "$GITHUB_SHA"
             printf '\n-- workspace logs --\n'
             ls -la *.log 2>/dev/null || echo '(none)'
             printf '\n-- release outputs --\n'

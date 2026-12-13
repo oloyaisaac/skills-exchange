@@ -20,8 +20,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.data.db.UserProfileEntity
 import com.example.ui.theme.*
+import androidx.compose.material3.MaterialTheme
 
 /**
  * ROLE-003, KYC-006 & TRAIN-003: Worker Verification & Activation Gate Screen
@@ -43,9 +46,15 @@ fun WorkerVerificationStatusView(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Slate50)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
+            // OBS-009: the `+` FAB floats over this content and sat on top of the CTA at the bottom --
+            // "Begin Worker Verification" in the owner's screenshots, with the button's label area
+            // covered. The FAB is drawn by the Scaffold ABOVE the screen, so no padding on the button
+            // itself can help; the scrollable content has to end above it. 88dp is the 48dp FAB plus
+            // its 8dp elevation margin and this view's own 20dp gutter, rounded up -- the provider feed
+            // beside this screen reserves 90dp for the same reason, and the two should not disagree.
+            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 88.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -120,7 +129,7 @@ fun WorkerVerificationStatusView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
         ) {
             Column(
@@ -128,7 +137,7 @@ fun WorkerVerificationStatusView(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text(
-                    text = "Activation Checklist",
+                    text = stringResource(R.string.workerverifi_activation_checklist),
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = Slate900
@@ -199,7 +208,7 @@ fun WorkerVerificationStatusView(
                 ) {
                     Icon(imageVector = Icons.Default.School, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Complete Safety Training", fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.workerverifi_complete_safety_training), fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -213,7 +222,7 @@ fun WorkerVerificationStatusView(
             ) {
                 Icon(imageVector = Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Switch back to 'Hire a Neighbor' Mode")
+                Text(stringResource(R.string.workerverifi_switch_back_to_hire_a_neighbor))
             }
         }
     }

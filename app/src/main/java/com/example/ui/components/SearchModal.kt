@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,12 +19,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.data.db.ServiceProviderEntity
 import com.example.data.remote.MapsGroundingResult
 import com.example.ui.theme.*
+import com.example.util.CurrencyRegion
+import com.example.util.ExternalLinks
+import androidx.compose.material3.MaterialTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -37,11 +44,15 @@ fun SearchModal(
     isMapsSearching: Boolean,
     onDismiss: () -> Unit
 ) {
+    // AUDIT-R34: the "Open in Google Maps" label was rendered with no click handler at all, so it
+    // looked like a button and did nothing. Opening it needs a scheme check first: the URI is model
+    // grounding output, not a constant.
+    val uriHandler = LocalUriHandler.current
     var selectedTab by remember { mutableStateOf(0) } // 0 = Skill Providers, 1 = Google Maps Grounding
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Slate900.copy(alpha = 0.6f)
     ) {
         Column(
@@ -56,7 +67,7 @@ fun SearchModal(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "SEARCH & MAPS AI GROUNDING",
+                    text = stringResource(R.string.search_search_maps_ai_grounding),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 1.sp,
@@ -85,7 +96,7 @@ fun SearchModal(
                 ) {
                     Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                         Text(
-                            text = "👥 Skill Providers",
+                            text = stringResource(R.string.search_skill_providers),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (selectedTab == 0) SignalBlue else Slate600
@@ -109,7 +120,7 @@ fun SearchModal(
                 ) {
                     Box(modifier = Modifier.padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(text = "📍 Google Maps AI", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (selectedTab == 1) SignalBlue else Slate600)
+                            Text(text = stringResource(R.string.search_google_maps_ai), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (selectedTab == 1) SignalBlue else Slate600)
                         }
                     }
                 }
@@ -151,14 +162,23 @@ fun SearchModal(
             )
 
             if (selectedTab == 0) {
-                Text(
-                    text = "${searchResults.size} Matching Verified Service Providers",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Slate500,
-                    modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)
-                )
-
+                if (searchResults.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.search_no_verified_service_providers_match_your),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = Slate500,
+                        modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)
+                    )
+                } else {
+                    Text(
+                        text = stringResource(R.string.search_searchresults_size_matching_verified_service_pro),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Slate500,
+                        modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)
+                    )
+                }
                 LazyColumn(
                     modifier = Modifier.fillMaxHeight(0.5f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -170,7 +190,7 @@ fun SearchModal(
                                 onDismiss()
                             },
                             shape = RoundedCornerShape(6.dp),
-                            color = Slate50,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
                             border = androidx.compose.foundation.BorderStroke(1.dp, Slate200),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -183,9 +203,12 @@ fun SearchModal(
                             ) {
                                 Column {
                                     Text(text = provider.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Slate900)
-                                    Text(text = "${provider.tagline} • ${provider.neighborhood}", fontSize = 11.sp, color = Slate600)
+                                    Text(text = stringResource(R.string.search_provider_tagline_provider_neighborhood), fontSize = 11.sp, color = Slate600)
                                 }
-                                Text(text = "${provider.hourlyRate.toInt()}/hr", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = IndustrialEmeraldDark)
+                                // R04: `toInt()` truncated (1,299.9 -> "1,299") and dropped the
+                                // currency symbol every other provider surface shows. Same formatter
+                                // as ProviderCard/ProviderDetailSheet, so one rate reads one way.
+                                Text(text = stringResource(R.string.search_currencyregion_format_provider_hourlyrate_hr), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = IndustrialEmeraldDark)
                             }
                         }
                     }
@@ -200,7 +223,7 @@ fun SearchModal(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "📍 REAL PLACES NEAR YOU (GOOGLE MAPS)",
+                        text = stringResource(R.string.search_real_places_near_you_google_maps),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = SignalBlue
@@ -211,9 +234,9 @@ fun SearchModal(
                 }
 
                 if (mapsResults != null) {
-                    val result = mapsResults
+                    val currentResult = mapsResults
 
-                    if (result.error != null) {
+                    if (currentResult.error != null) {
                         // R05-P2-05: a failure is stated plainly; no placeholder shops are shown.
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -224,21 +247,39 @@ fun SearchModal(
                                 .padding(bottom = 8.dp)
                         ) {
                             Text(
-                                text = result.error,
+                                text = currentResult.error,
                                 fontSize = 11.sp,
                                 color = Slate800,
                                 modifier = Modifier.padding(10.dp)
                             )
                         }
                     }
+if (currentResult.summary.isEmpty() && !currentResult.isGrounded) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFFF5F5F5),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Slate200),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.search_no_places_found_on_google_maps),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    color = Slate600,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
 
-                    if (result.summary.isNotEmpty()) {
+                        if (currentResult != null && currentResult.isGrounded) {
+
+                    if (currentResult.summary.isNotEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = if (result.isGrounded) Color(0xFFE8F0FE) else Color(0xFFF5F5F5),
+                            color = if (currentResult.isGrounded) Color(0xFFE8F0FE) else Color(0xFFF5F5F5),
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
-                                if (result.isGrounded) SignalBlue else Slate200
+                                if (currentResult.isGrounded) SignalBlue else Slate200
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -246,18 +287,18 @@ fun SearchModal(
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
                                 Text(
-                                    text = if (result.isGrounded) {
+                                    text = if (currentResult.isGrounded) {
                                         "✅ Verified on Google Maps"
                                     } else {
                                         "⚠️ Not verified on Google Maps"
                                     },
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (result.isGrounded) SignalBlue else Slate600
+                                    color = if (currentResult.isGrounded) SignalBlue else Slate600
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = result.summary.take(280) + if (result.summary.length > 280) "..." else "",
+                                    text = currentResult.summary.take(280) + if (currentResult.summary.length > 280) "..." else "",
                                     fontSize = 11.sp,
                                     color = Slate800
                                 )
@@ -265,15 +306,15 @@ fun SearchModal(
                         }
                     }
 
-                    if (result.isGrounded) {
+                    if (currentResult.isGrounded) {
                         LazyColumn(
                             modifier = Modifier.fillMaxHeight(0.5f),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(result.places) { place ->
+                            items(currentResult.places) { place ->
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = Slate50,
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
                                     border = androidx.compose.foundation.BorderStroke(1.dp, Slate200),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -284,7 +325,7 @@ fun SearchModal(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(text = place.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900)
-                                            Text(text = "Google Maps", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = SignalBlue)
+                                            Text(text = stringResource(R.string.search_google_maps), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = SignalBlue)
                                         }
                                         if (place.address.isNotEmpty()) {
                                             Spacer(modifier = Modifier.height(2.dp))
@@ -293,13 +334,19 @@ fun SearchModal(
                                                 Text(text = place.address, fontSize = 11.sp, color = Slate600)
                                             }
                                         }
-                                        if (place.mapsUrl != null) {
+                                        val openable = ExternalLinks.openableMapUri(place.mapsUrl)
+                                        if (openable != null) {
                                             Spacer(modifier = Modifier.height(6.dp))
                                             Text(
-                                                text = "Open in Google Maps",
+                                                text = stringResource(R.string.search_open_in_google_maps),
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = SignalBlue
+                                                color = SignalBlue,
+                                                modifier = Modifier.clickable {
+                                                    // A link that fails to resolve must not take the
+                                                    // search screen down with it.
+                                                    runCatching { uriHandler.openUri(openable) }
+                                                }
                                             )
                                         }
                                     }
@@ -312,19 +359,20 @@ fun SearchModal(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(140.dp)
-                            .background(Slate50, RoundedCornerShape(8.dp)),
+                            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Button(
-                            onClick = { onSearchGoogleMaps(searchQuery.ifBlank { "Hardware & Plumbing suppliers in Sunnyside" }) },
+                            onClick = { onSearchGoogleMaps(searchQuery.ifBlank { "Hardware & Plumbing suppliers in Kampala" }) },
                             colors = ButtonDefaults.buttonColors(containerColor = SignalBlue),
                             shape = RoundedCornerShape(6.dp)
                         ) {
-                            Text("📍 Find Nearby Material Suppliers on Google Maps", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.search_find_nearby_material_suppliers_on_google), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
             }
         }
     }
+}
 }

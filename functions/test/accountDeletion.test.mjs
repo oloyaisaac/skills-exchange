@@ -1,7 +1,7 @@
 /** R06-P2-01 / R06-P2-02: account deletion ordering, Storage coverage and the fresh-auth gate. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
@@ -85,11 +85,37 @@ test("every personal collection the client wrote is covered by the purge", () =>
     "guarantor_submissions",
     "guarantors",
     "notifications",
-    "disputes",
     "job_quotes",
+    // AUDIT-R22: the emergency log. Carries `postedByUid` plus latitude/longitude, and the raiser
+    // may not be the job owner -- so deleting the job never reached it.
+    "sosIncidents",
   ]) {
     assert.ok(collections.has(name), `${name} must be purged`);
   }
+});
+
+test("disputes are NOT in the deletion list, because a complaint outlives the account", () => {
+  // REM-037: this list used to carry `disputes` twice -- by `reportedBy` and by `reportedUserId` -- so
+  // deleting an account destroyed every complaint filed AGAINST it. A worker with complaints could close
+  // their account and take the complaints with them, and the arbitration history of a job vanished with
+  // whoever deleted first.
+  const disputeRules = QUERY_DELETIONS.filter((rule) => rule.collection === "disputes");
+  assert.deepEqual(
+    disputeRules,
+    [],
+    "a dispute is a record about the job and the other party, not only about the departing account"
+  );
+  assert.match(
+    ERASURE_STEPS.join(" "),
+    /Redact -- not delete -- disputes/,
+    "the published erasure checklist must describe the redaction step the code takes"
+  );
+});
+
+test("a SOS incident is purged by its raiser, not only by job ownership", () => {
+  const rule = QUERY_DELETIONS.find((r) => r.collection === "sosIncidents");
+  assert.ok(rule, "sosIncidents must be covered by the purge");
+  assert.equal(rule.field, "postedByUid", "the incident is keyed to whoever raised it");
 });
 
 test("the deletion callable refuses a stale session and keeps auth as the last step", () => {
@@ -106,6 +132,47 @@ test("the deletion callable refuses a stale session and keeps auth as the last s
     false,
     "the deletion callable must not delete the auth user itself"
   );
+});
+
+test("every users/{uid} subcollection that holds personal data is purged on deletion", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const source = readFileSync(join(here, "..", "lib", "index.js"), "utf8");
+
+  // The set is DERIVED from the source, not restated here. The defect this catches is an omission, and a
+  // test that lists the expected names can be edited to match a wrong implementation -- which is how
+  // `consents` and `guarantor_consents` stayed unpurged while every test passed.
+  const declared = /USER_SUBCOLLECTIONS = \[([^\]]+)\]/.exec(source);
+  assert.ok(declared, "the deletion path must declare its users/{uid} subcollection list");
+  const purged = [...declared[1].matchAll(/"([\w_]+)"/g)].map((m) => m[1]);
+
+  // Every subcollection the codebase WRITES under users/{uid} must be in the purge list, or a deleted
+  // account leaves it behind. Found by scanning the source rather than by remembering.
+  //
+  // Scans EVERY compiled module, not just index.js. The previous version read `lib/index.js` alone, so a
+  // personal-data subcollection written from any of the other ~60 modules (announcements, consents,
+  // blocking, support...) would never have been seen -- and the test would have kept passing while a
+  // deleted account's records stayed legible. The modules that write personal data are exactly the ones
+  // most likely to be split out later.
+  const libDir = join(here, "..", "lib");
+  const modules = readdirSync(libDir)
+    .filter((name) => name.endsWith(".js"))
+    .map((name) => readFileSync(join(libDir, name), "utf8"));
+  const written = new Set(
+    modules.flatMap((text) =>
+      [...text.matchAll(/collection\("users"\)\s*\.doc\([^)]*\)\s*\.collection\("([\w_]+)"\)/g)].map((m) => m[1])
+    )
+  );
+  const missed = [...written].filter((name) => !purged.includes(name));
+  assert.deepEqual(
+    missed,
+    [],
+    `these users/{uid} subcollections are written but never purged on account deletion: ${missed.join(", ")}`
+  );
+
+  // And the two that were actually missing are named, so a regression is not merely "still empty".
+  assert.ok(purged.includes("consents"), "consent receipts are personal data");
+  assert.ok(purged.includes("guarantor_consents"), "third-party consent receipts are worse to leave behind");
+  assert.ok(purged.includes("push_tokens"), "a deleted account's phone must stop receiving notifications");
 });
 
 test("sign-out clears the device push token before the session ends", () => {

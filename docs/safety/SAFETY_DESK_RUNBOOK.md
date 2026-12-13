@@ -61,9 +61,21 @@ the sixth is refused with a sentence that tells them to contact support instead.
 ## 4. Emergency alerts
 
 1. The device raises the alert; the app records `sosIncidents` and mirrors it to Firestore.
-2. `onSosIncidentCreated` sends the SMS dispatch to `SOS_DISPATCH_NUMBERS` and the owner's
-   `emergencyContactPhone`, then writes `dispatch.status` (`SENT` / `FAILED` / `NO_RECIPIENTS`) with
-   counts, and pushes to the `sos_dispatch` topic.
+2. `onSosIncidentCreated` sends the SMS dispatch to `SOS_DISPATCH_NUMBERS`, then writes
+   `dispatch.status` (`SENT` / `FAILED` / `NO_RECIPIENTS`) with counts, `dispatch.raiserUid` and
+   `dispatch.emergencyContactOnFile`, and pushes to the `sos_dispatch` topic.
+
+   **Two honest caveats, verified in source:**
+
+   - **No personal emergency contact is ever alerted.** The trigger reads
+     `users/{uid}.emergencyContactPhone`, but nothing writes that field and the app has no control to
+     collect it, so `emergencyContactOnFile` is `false` for every real account. Until that field
+     exists, the only recipients are `SOS_DISPATCH_NUMBERS` — assert that it is configured, because
+     an empty value means every incident resolves to `NO_RECIPIENTS`.
+   - **Attribution is inferred, not recorded.** The incident does not store who raised it, so the
+     trigger prefers `assignedProviderUid` and falls back to `postedByUid`. That is right when the
+     dispatched provider raised it, and it is recorded as `dispatch.raiserUid` for review, but it is
+     not proof. It only ever chooses which contact to page; it is never an authorization decision.
 3. The app asks `getSosDispatchStatus`, which returns the sentence from `describeSosDispatch()`:
    - `SENT` — names how many recipients were reached;
    - `NO_RECIPIENTS`, `FAILED`, `PENDING`, `STALE`, `UNKNOWN` — says plainly that delivery was **not**

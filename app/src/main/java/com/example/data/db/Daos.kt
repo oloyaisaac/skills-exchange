@@ -103,8 +103,36 @@ interface JobPostDao {
     @Query("UPDATE job_posts SET status = :status WHERE id = :jobId")
     suspend fun updateJobStatus(jobId: String, status: String)
 
-    @Query("UPDATE job_posts SET assignedProviderId = :providerId, assignedProviderName = :providerName, status = 'Accepted', escrowStatus = 'DEPOSIT_PROMPTED' WHERE id = :jobId")
-    suspend fun assignProvider(jobId: String, providerId: String, providerName: String)
+    /**
+     * F-10.2 / F-10.3 / F-11.2: the catalogue-hire path.
+     *
+     * This is the ONLY writer that used to leave a job's canonical worker identity unset. It writes
+     * `assignedProviderId` (a catalogue id such as `prov_1`) and never `assignedProviderUid`, while
+     * `getJobsVisibleTo` keys "my assigned work" on `assignedProviderUid` — so a job hired this way
+     * was invisible to the worker and stuck in a state the open-work branch does not show either.
+     * It also set the raw display strings `'Accepted'` / `'DEPOSIT_PROMPTED'` directly in SQL,
+     * bypassing `JobStatusVocabulary` and the transition guard entirely.
+     *
+     * `workerUid` is now passed explicitly. Under the current product a catalogue row is seed data
+     * with no account behind it, so callers may pass a null UID — the row is still assigned for
+     * display — but the value is no longer silently omitted: the caller must have resolved it or
+     * decided there is none. The status is written through the canonical vocabulary so the stored
+     * value is `ACCEPTED_FUNDED`, matching what the quote-acceptance path and the rules expect.
+     *
+     * UNCALLED as of this pass: it belonged to `hireProviderForJob`, the direct-hire path, and the UI
+     * only offers "Request Job" -- hiring happens by accepting a quote, which goes through
+     * `assignAcceptedQuoteWorker` (see N2). Kept as the documented shape of a direct hire so the
+     * difference between the two assignment paths is visible rather than remembered.
+     */
+    @Query("UPDATE job_posts SET assignedProviderId = :providerId, assignedProviderUid = :workerUid, assignedProviderName = :providerName, status = :status, escrowStatus = :escrowStatus WHERE id = :jobId")
+    suspend fun assignProvider(
+        jobId: String,
+        providerId: String,
+        workerUid: String?,
+        providerName: String,
+        status: String,
+        escrowStatus: String
+    )
 
     @Query("UPDATE job_posts SET workerLatitude = :latitude, workerLongitude = :longitude, workerLocationUpdatedAt = :timestamp WHERE id = :jobId")
     suspend fun updateWorkerLocation(jobId: String, latitude: Double, longitude: Double, timestamp: Long = System.currentTimeMillis())
@@ -112,8 +140,55 @@ interface JobPostDao {
     @Query("UPDATE job_posts SET escrowStatus = :escrowStatus WHERE id = :jobId")
     suspend fun updateEscrowStatus(jobId: String, escrowStatus: String)
 
-    @Query("UPDATE job_posts SET beforePhotoUrl = :beforeUrl, afterPhotoUrl = :afterUrl WHERE id = :jobId")
-    suspend fun updateJobPhotos(jobId: String, beforeUrl: String?, afterUrl: String?)
+    /**
+     * N1: apply the price the resident just ACCEPTED.
+     *
+     * The quote is the negotiated price, so it becomes what the job is charged at. Every component
+     * is written together so the row can never hold a grand total that disagrees with its own
+     * parts. `budget` moves with `grandTotal` because the payment sheet and the review screen read
+     * them interchangeably.
+     */
+    @Query(
+        "UPDATE job_posts SET grandTotal = :grandTotal, budget = :grandTotal, " +
+            "laborTotal = :laborTotal, materialsSubtotal = :materialsSubtotal, " +
+            "platformFee = :platformFee, laborRate = :laborRate, laborHours = :laborHours " +
+            "WHERE id = :jobId"
+    )
+    suspend fun applyAcceptedQuotePrice(
+        jobId: String,
+        grandTotal: Double,
+        laborTotal: Double,
+        materialsSubtotal: Double,
+        platformFee: Double,
+        laborRate: Double,
+        laborHours: Double
+    )
+
+    /**
+     * N2: assign the worker whose QUOTE the resident just accepted.
+     *
+     * `assignedProviderUid` is the canonical authorization identity (H7 / AUDIT-A-SOS) and the key
+     * `getJobsVisibleTo` uses, so leaving it NULL meant the hired worker could never see the job they
+     * had been hired for. The quote-acceptance path — the one that actually prices the job and
+     * notifies the worker — did not write it either. (An earlier version of this comment claimed
+     * `hireProviderForJob` already did; it did not, which is why the defect survived N2. Both paths
+     * write it now.)
+     *
+     * `quote.workerId` IS a Firebase UID (set from `resolveAuthoritativeUid` in `submitQuote`), so
+     * it can be copied directly. `assignedProviderId` is a catalogue id and is deliberately left
+     * alone here: a UID and a catalogue id are different identity classes and joining them would
+     * reintroduce the identity-semantics bug that field exists to prevent.
+     *
+     * Only NULL-owner rows and rows with no existing assignment are touched; a job that is already
+     * assigned to a different worker must not be silently reassigned by accepting a stale quote.
+     */
+    @Query(
+        "UPDATE job_posts SET assignedProviderUid = :workerUid, assignedProviderName = :workerName " +
+            "WHERE id = :jobId AND (assignedProviderUid IS NULL OR assignedProviderUid = '' " +
+            "OR assignedProviderUid = :workerUid)"
+    )
+    suspend fun assignAcceptedQuoteWorker(jobId: String, workerUid: String, workerName: String): Int
+
 
     @Query("UPDATE job_posts SET emergencyAddonRequested = :requested, emergencyAddonAmount = :amount, emergencyAddonReason = :reason, emergencyAddonStatus = :status WHERE id = :jobId")
     suspend fun updateEmergencyAddon(jobId: String, requested: Boolean, amount: Double, reason: String, status: String)
@@ -235,6 +310,31 @@ interface PendingActionDao {
 
     @Query("SELECT COUNT(*) FROM pending_actions WHERE status = 'PENDING'")
     suspend fun countPendingActions(): Int
+
+    /**
+     * N11: the dead-letter list.
+     *
+     * Rows are dead-lettered as `FAILED` when they exhaust their retries, but NO query could read
+     * that status — `getPendingActions` and `getPendingActionsList` both filter on `'PENDING'`, and
+     * the count did too. The rows were therefore write-only: queued work was abandoned in place,
+     * invisible to the user and to every screen, while the banner said "0 queued". Bounded, like
+     * every other list query in this DAO.
+     */
+    @Query("SELECT * FROM pending_actions WHERE status = 'FAILED' ORDER BY createdAt ASC LIMIT 100")
+    fun getFailedActions(): Flow<List<PendingActionEntity>>
+
+    /** N11: how much work was abandoned, so the UI can say so instead of implying nothing was lost. */
+    @Query("SELECT COUNT(*) FROM pending_actions WHERE status = 'FAILED'")
+    suspend fun countFailedActions(): Int
+
+    /**
+     * N11: discard one dead letter the user has been told about.
+     *
+     * Deliberately scoped to `FAILED`: this can never delete queued work that is still going to be
+     * executed, so acknowledging a failure cannot lose an action that might yet succeed.
+     */
+    @Query("DELETE FROM pending_actions WHERE id = :id AND status = 'FAILED'")
+    suspend fun discardFailedAction(id: String): Int
 
     @Query("DELETE FROM pending_actions")
     suspend fun clearAll()
@@ -360,6 +460,15 @@ interface UserProfileDao {
     fun getUserProfile(userId: String): Flow<UserProfileEntity?>
 
     /**
+     * F-16.1: does this device hold an account with this id?
+     *
+     * A one-shot existence check, deliberately a suspend function rather than a Flow: the caller is
+     * deciding whether a foreign-key insert can succeed, and needs the answer now, not later.
+     */
+    @Query("SELECT EXISTS(SELECT 1 FROM user_profiles WHERE id = :userId)")
+    suspend fun profileExists(userId: String): Int
+
+    /**
      * C2-2 Fix #7 (F3 remainder): LEGACY / NON-AUTHORITATIVE. This query answers "the most recently
      * updated REAL profile row on this device", which is a cache of device state, NOT an identity.
      *
@@ -384,6 +493,22 @@ interface UserProfileDao {
     @Query("SELECT * FROM user_profiles WHERE id = :uid LIMIT 1")
     fun getCurrentUserById(uid: String): Flow<UserProfileEntity?>
 
+    /**
+     * AUDIT-R39: a chat bubble needs the author's display name for an author who is not the
+     * reader, and a `Flow` is the wrong shape for that inside a per-emission mapping loop. This is
+     * a one-shot read by the same authoritative key; it returns null rather than another row when
+     * the uid has no local profile, so the caller degrades to a nameless bubble instead of
+     * mislabelling the message.
+     */
+    @Query(
+        "SELECT id, phoneNumber, fullName, district, initialRole, currentActiveMode, workerKycStatus, " +
+            "isWorkerActivated, trainingCompleted, nationalIdNumber, additionalSkillsCsv, avatarUrl, " +
+            "backupContactName, backupContactPhone, momoNumber, momoProvider, walletBalanceDisplay, " +
+            "isOnboardingCompleted, createdAtTimestamp, updatedAtTimestamp " +
+            "FROM user_profiles WHERE id = :uid LIMIT 1"
+    )
+    suspend fun getUserProfileByIdOnce(uid: String): UserProfileEntity?
+
     // SQLite REPLACE deletes the old profile before inserting it, cascading into the wallet
     // ledger, quarantine and recovery tables. Insert or update by primary key without deletion.
     @Insert(onConflict = OnConflictStrategy.IGNORE)
@@ -406,6 +531,19 @@ interface UserProfileDao {
     @Query("UPDATE user_profiles SET workerKycStatus = :status, updatedAtTimestamp = :timestamp WHERE id = :userId")
     suspend fun updateWorkerKycStatus(userId: String, status: String, timestamp: Long = System.currentTimeMillis())
 
+    /**
+     * Client-side write to `isWorkerActivated`. Deliberately UNCALLED since N6.
+     *
+     * Activation is a grant the server owns: `workers` may not write `isWorkerActivated` on their own
+     * `users/{uid}` document (firestore.rules pins it), and the only real grant is
+     * `setWorkerActivationStatus`, an admin callable. The previous caller (`repository.activateWorker`)
+     * let a worker flip their own flag locally after checking only local KYC and training rows, which
+     * unlocked the worker UI while the server refused every privileged action that followed -- a screen
+     * that says "activated" over an account that is not.
+     *
+     * It is kept, not deleted, as the documented shape of the write that must not exist. If this
+     * regains a caller, that caller is a privilege-escalation bug and should be reviewed as one.
+     */
     @Query("UPDATE user_profiles SET isWorkerActivated = :activated, updatedAtTimestamp = :timestamp WHERE id = :userId")
     suspend fun updateWorkerActivation(userId: String, activated: Boolean, timestamp: Long = System.currentTimeMillis())
 
@@ -769,7 +907,18 @@ interface SosIncidentDao {
     @Query("SELECT * FROM sos_incidents WHERE jobId = :jobId LIMIT 1")
     suspend fun getSosIncidentByJobId(jobId: String): SosIncidentEntity?
 
-    @Query("SELECT * FROM sos_incidents WHERE status = 'ACTIVE' ORDER BY raisedAt DESC LIMIT 200")
+    /**
+     * AUDIT-A-SOS: the desk queue -- every incident an operator still has something to do about.
+     *
+     * This was `WHERE status = 'ACTIVE'`, and the effect was the opposite of a queue: acknowledging an
+     * incident is the review step, so the acknowledged row DISAPPEARED from the desk that exists to let
+     * an operator close it, and `resolveSosIncident` then accepted only ACTIVE rows as well. One tap
+     * of "acknowledge" therefore took a live emergency off the desk permanently, with no path to
+     * CLEARED for anyone. `SosIncidentEntity` documents ACKNOWLEDGED as a lifecycle state and the desk
+     * row already renders an acknowledged style, which is what made the omission hard to see: the code
+     * for the second state was all there, and nothing could ever reach it.
+     */
+    @Query("SELECT * FROM sos_incidents WHERE status IN ('ACTIVE', 'ACKNOWLEDGED') ORDER BY raisedAt DESC LIMIT 200")
     fun getActiveSosIncidents(): Flow<List<SosIncidentEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -783,6 +932,29 @@ interface SosIncidentDao {
     @Query("SELECT * FROM sos_incidents WHERE firestoreMirrored = 0 ORDER BY raisedAt ASC LIMIT 100")
     suspend fun getUnmirroredIncidents(): List<SosIncidentEntity>
 
+    /**
+     * AUDIT-R22: removes this device's SOS history on sign-out / account deletion.
+     *
+     * An incident carries the raiser's uid plus `latitude`/`longitude`. Without this the previous
+     * account's emergency log -- including where they were when they raised it -- stayed in Room
+     * after logout and after a completed account deletion, because `clearAllUserData()` has no way
+     * to reach a table with no bulk-delete method.
+     */
+    @Query("DELETE FROM sos_incidents")
+    suspend fun clearAllSosIncidents()
+
+    /**
+     * AUDIT-A-SOS: move an incident to [status].
+     *
+     * `acknowledgedAt` must be the value already on the row when resolving, not `0L`: the resolve used
+     * to zero it, so an incident that had been reviewed and then closed lost the record of when the
+     * review happened -- the one timestamp the feature exists to produce.
+     *
+     * `clearedBy` is for the CLEAR only. The acknowledge path used to write its actor there because
+     * there was no other column, so a merely reviewed incident read as "cleared by" that operator, and
+     * the operator who actually closed it then overwrote the name. The durable record of who did which
+     * is the server's append-only `admin_audit` line, written by the callable for every action.
+     */
     @Query("UPDATE sos_incidents SET status = :status, acknowledgedAt = :acknowledgedAt, clearedAt = :clearedAt, clearedBy = :clearedBy WHERE id = :id")
     suspend fun updateSosIncidentStatus(
         id: String,

@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import com.example.data.remote.ReportCategories
+import com.example.util.GuarantorValidators
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +18,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.example.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,14 +30,37 @@ import com.example.data.db.SkillEndorsementEntity
 import com.example.data.db.ReportEntity
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
+import com.example.util.LocalIds
 import com.example.util.ShareHelper
+import androidx.compose.material3.MaterialTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProviderDetailSheet(
     provider: ServiceProviderEntity,
     endorsements: List<SkillEndorsementEntity>,
+    /**
+     * REG-006: the written reviews this worker has received. `submitRating` has always written these
+     * rows; until this parameter existed NOTHING read them back, so a client could write a review
+     * that never reached a human. An empty list means "none yet", NOT "not loaded" -- the caller
+     * passes `emptyList()` while the query is in flight, so the section shows its empty state rather
+     * than a spinner that would look like a failure.
+     */
+    reviews: List<com.example.data.db.RatingEntity> = emptyList(),
+    /** REVIEW-MOD: report a review that should not be public. */
+    onReportReview: (reviewId: String, reason: String) -> Unit = { _, _ -> },
+    /** The server's own answer about the last review report, shown verbatim. */
+    reviewReportMessage: String? = null,
+    reviewReportIsError: Boolean = false,
+    onDismissReviewReport: () -> Unit = {},
     districtJobStats: Map<String, Int> = emptyMap(),
+    /**
+     * Requirement 40: completions and attributed cancellations, loaded when this sheet opens.
+     *
+     * Null while loading or when the call fails, and the section then says nothing rather than showing
+     * zeroes. A row of zeros is a claim about a worker's record; "not loaded" is not.
+     */
+    performance: com.example.data.remote.FirebaseService.WorkerPerformance? = null,
     onEndorseSkill: (String) -> Unit,
     onRequestJob: (ServiceProviderEntity) -> Unit,
     onReportUser: (ReportEntity) -> Unit = {},
@@ -71,12 +99,12 @@ fun ProviderDetailSheet(
     if (isReportDialogOpen) {
         AlertDialog(
             onDismissRequest = { isReportDialogOpen = false },
-            title = { Text("Report User") },
+            title = { Text(stringResource(R.string.provdet_report_user)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     // R10-P2-02: the category is one the server accepts, chosen from a list rather
                     // than typed — a free-text reason cannot drive a priority or an SLA.
-                    Text("Why are you reporting ${provider.name}?", fontSize = 12.sp, color = Slate600)
+                    Text(stringResource(R.string.provdet_why_are_you_reporting_provider_name), fontSize = 12.sp, color = Slate600)
                     ReportCategories.ALL.forEach { category ->
                         FilterChip(
                             selected = reportReason == category,
@@ -87,7 +115,7 @@ fun ProviderDetailSheet(
                     OutlinedTextField(
                         value = reportDescription,
                         onValueChange = { reportDescription = it },
-                        label = { Text("What happened? (required)") },
+                        label = { Text(stringResource(R.string.provdet_what_happened_required)) },
                         minLines = 3,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -99,7 +127,7 @@ fun ProviderDetailSheet(
                         if (reportReason.isNotBlank()) {
                             onReportUser(
                                 ReportEntity(
-                                    id = "report_${System.currentTimeMillis()}",
+                                    id = LocalIds.of("report"),
                                     reportedBy = "",
                                     reportedUserId = provider.id,
                                     reportedUserName = provider.name,
@@ -115,12 +143,12 @@ fun ProviderDetailSheet(
                     // A report needs a category and a sentence: the server refuses anything shorter.
                     enabled = reportReason.isNotBlank() && reportDescription.trim().length >= 10
                 ) {
-                    Text("Submit Report")
+                    Text(stringResource(R.string.provdet_submit_report))
                 }
             },
             dismissButton = {
                 OutlinedButton(onClick = { isReportDialogOpen = false }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.provdet_cancel))
                 }
             }
         )
@@ -128,7 +156,7 @@ fun ProviderDetailSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Slate900.copy(alpha = 0.6f)
     ) {
         Column(
@@ -183,7 +211,7 @@ fun ProviderDetailSheet(
                         color = SignalBlue
                     )
                     Text(
-                        text = "📍 ${provider.neighborhood} • ${provider.residenceYears} yrs verified resident",
+                        text = stringResource(R.string.provdet_provider_neighborhood_provider_residenceyears_yr),
                         fontSize = 12.sp,
                         color = Slate600,
                         modifier = Modifier.padding(top = 2.dp)
@@ -192,13 +220,13 @@ fun ProviderDetailSheet(
 
                 Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = "${CurrencyRegion.format(provider.hourlyRate, activeRegion)}/hr",
+                        text = stringResource(R.string.provdet_currencyregion_format_provider_hourlyrate_active),
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Black,
                         color = IndustrialEmeraldDark
                     )
                     Text(
-                        text = "Labor Rate",
+                        text = stringResource(R.string.provdet_labor_rate),
                         fontSize = 10.sp,
                         color = Slate500,
                         fontWeight = FontWeight.SemiBold
@@ -230,7 +258,7 @@ fun ProviderDetailSheet(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "Verified Resident",
+                            text = stringResource(R.string.provdet_verified_resident),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = IndustrialEmeraldDark
@@ -255,7 +283,26 @@ fun ProviderDetailSheet(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = if (provider.kycStatus == "APPROVED") "National ID Verified (${provider.nationalIdNumber})" else "KYC ${provider.kycStatus}",
+                            // F-23.1, two defects in one line.
+                            //
+                            // The number was never gated on being present, and it was printed in
+                            // FULL to every signed-in user who opened a provider's card -- this is a
+                            // browsing surface, not a verification desk. A national ID is the
+                            // identifier an impersonation attempt needs, so the badge's job is to say
+                            // the check happened, not to republish the evidence. `GuarantorValidators
+                            // .maskIdentifier` is the masking the admin queue already uses for the
+                            // same field; it was written and tested and had no production caller.
+                            //
+                            // The second defect was the empty case: rendering "National ID Verified
+                            // ()" for an approved provider with no stored number invites the reader to
+                            // assume a check that has no evidence behind it.
+                            text = if (provider.kycStatus == "APPROVED" && provider.nationalIdNumber.isNotBlank()) {
+                                "National ID Verified (${GuarantorValidators.maskIdentifier(provider.nationalIdNumber)})"
+                            } else if (provider.kycStatus == "APPROVED") {
+                                "National ID Verified"
+                            } else {
+                                "KYC ${provider.kycStatus}"
+                            },
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             color = SignalBlueDark
@@ -291,7 +338,7 @@ fun ProviderDetailSheet(
 
             // Bio & Background
             Text(
-                text = "ABOUT NEIGHBOR PROVIDER",
+                text = stringResource(R.string.provdet_about_neighbor_provider),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 color = Slate500,
@@ -355,7 +402,7 @@ fun ProviderDetailSheet(
                                 modifier = Modifier.size(12.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Unlock", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.provdet_unlock), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     } else {
                         Surface(
@@ -364,8 +411,8 @@ fun ProviderDetailSheet(
                             contentColor = Color.White
                         ) {
                             Text(
-                                text = "ACTIVE",
-                                fontSize = 9.sp,
+                                text = stringResource(R.string.provdet_active),
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
@@ -379,7 +426,7 @@ fun ProviderDetailSheet(
                     .fillMaxWidth()
                     .padding(top = 12.dp),
                 shape = RoundedCornerShape(8.dp),
-                color = Slate50,
+                color = MaterialTheme.colorScheme.surfaceVariant,
                 border = androidx.compose.foundation.BorderStroke(1.dp, Slate200)
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -389,7 +436,7 @@ fun ProviderDetailSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "DISTRICT WORK HISTORY & COVERAGE",
+                            text = stringResource(R.string.provdet_district_work_history_coverage),
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = Slate500,
@@ -397,7 +444,110 @@ fun ProviderDetailSheet(
                         )
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                             Icon(Icons.Default.Shield, contentDescription = null, tint = Emerald600, modifier = Modifier.size(11.dp))
-                            Text("Address Privacy Protected", fontSize = 9.5.sp, color = Emerald600, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.provdet_address_privacy_protected), fontSize = 10.sp, color = Emerald600, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    // Requirement 40: the record that "4.9 (42)" does not carry.
+                    //
+                    // THREE NUMBERS, EACH LABELLED AS ITSELF. Completions, cancellations by the customer
+                    // and cancellations by the worker are separate facts. A single "success rate" would
+                    // hide the distinction that matters most here: in this market a resident commonly
+                    // books several people and picks one, and those cancellations are not the worker's
+                    // fault. `getWorkerPerformance` keeps them apart and excludes the customer's from the
+                    // rate, so this section must not recombine them into one number.
+                    //
+                    // A HIDDEN RATE STAYS HIDDEN. Below five decided jobs the server declines to compute
+                    // one; the note it returns is rendered instead of a percentage, because a worker with
+                    // one completed job showing "100%" will collapse on their second.
+                    val perf = performance
+                    if (perf != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                color = Blue50,
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text(
+                                        text = stringResource(R.string.performance_completed),
+                                        fontSize = 10.sp,
+                                        color = Slate600
+                                    )
+                                    Text(
+                                        text = perf.completed.toString(),
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Slate900
+                                    )
+                                    Text(
+                                        text = if (perf.completionShown) {
+                                            stringResource(
+                                                R.string.performance_rate,
+                                                perf.completionPercent ?: 0
+                                            )
+                                        } else {
+                                            // The server's own sentence. It explains the threshold rather
+                                            // than leaving an unexplained dash.
+                                            perf.completionNote
+                                        },
+                                        fontSize = 10.sp,
+                                        color = Slate500
+                                    )
+                                }
+                            }
+                            if (perf.cancelledByCustomer > 0) {
+                                Surface(
+                                    color = Slate100,
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text(
+                                            text = stringResource(R.string.performance_customer_cancelled),
+                                            fontSize = 10.sp,
+                                            color = Slate600
+                                        )
+                                        Text(
+                                            text = perf.cancelledByCustomer.toString(),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Slate800
+                                        )
+                                        // Said explicitly, because a number that looks like a black mark
+                                        // is not one: this is the customer changing their mind.
+                                        Text(
+                                            text = stringResource(R.string.performance_not_counted),
+                                            fontSize = 10.sp,
+                                            color = Slate500
+                                        )
+                                    }
+                                }
+                            }
+                            if (perf.cancelledByWorker > 0) {
+                                Surface(
+                                    color = Slate100,
+                                    shape = RoundedCornerShape(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Text(
+                                            text = stringResource(R.string.performance_worker_cancelled),
+                                            fontSize = 10.sp,
+                                            color = Slate600
+                                        )
+                                        Text(
+                                            text = perf.cancelledByWorker.toString(),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Slate800
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -432,7 +582,7 @@ fun ProviderDetailSheet(
                         }
                     } else {
                         Text(
-                            text = "No job history yet in records",
+                            text = stringResource(R.string.provdet_no_job_history_yet_in_records),
                             fontSize = 11.sp,
                             color = Slate500,
                             modifier = Modifier.padding(vertical = 8.dp)
@@ -443,7 +593,7 @@ fun ProviderDetailSheet(
 
             // Endorsement Section
             Text(
-                text = "COMMUNITY SKILL ENDORSEMENTS (${provider.endorsementsCount})",
+                text = stringResource(R.string.provdet_community_skill_endorsements_provider_endorsemen),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 color = Slate500,
@@ -463,7 +613,7 @@ fun ProviderDetailSheet(
 
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = Slate50,
+                        color = MaterialTheme.colorScheme.surfaceVariant,
                         border = androidx.compose.foundation.BorderStroke(1.dp, Slate200),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -516,13 +666,77 @@ fun ProviderDetailSheet(
                 }
             }
 
+            // REG-006: written reviews. Placed above the report button because it is content the
+            // client came here for; the report affordance is a last resort and belongs at the edge.
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.reviews_section_title),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = Slate500,
+                letterSpacing = 0.5.sp
+            )
+            if (reviews.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.reviews_none_yet),
+                    fontSize = 12.sp,
+                    color = Slate500,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            } else {
+                Text(
+                    text = stringResource(
+                        if (reviews.size == 1) R.string.reviews_count else R.string.reviews_count_plural,
+                        reviews.size
+                    ),
+                    fontSize = 10.sp,
+                    color = Slate500,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+                Column(
+                    modifier = Modifier.padding(top = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    // Newest first: a review from last week describes this worker better than one
+                    // from last year, and the list is short enough that ordering is the only thing
+                    // a reader needs to trust.
+                    reviews.sortedByDescending { it.createdAt }.forEach { review ->
+                        ReviewRow(review, onReport = { onReportReview(review.id, REVIEW_REPORT_REASON) })
+                    }
+                }
+            }
+
+            // REVIEW-MOD: the outcome of a review report, in the server's words. Filed and "the
+            // review was hidden" are different sentences and are not merged: a report is a request
+            // for a person to look, not a deletion.
+            if (reviewReportMessage != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (reviewReportIsError) R.string.review_report_failed
+                            else R.string.review_report_ok
+                        ) + ": " + reviewReportMessage,
+                        fontSize = 11.sp,
+                        color = if (reviewReportIsError) AmberUrgent else IndustrialEmeraldDark,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onDismissReviewReport) {
+                        Text(stringResource(R.string.review_report_dismiss), fontSize = 11.sp)
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
 
             TextButton(
                 onClick = { isReportDialogOpen = true },
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(text = "Report User", fontSize = 12.sp, color = Color.Red)
+                Text(text = stringResource(R.string.provdet_report_user), fontSize = 12.sp, color = Color.Red)
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -558,3 +772,88 @@ fun ProviderDetailSheet(
         }
     }
 }
+
+/**
+ * REG-006: one received review.
+ *
+ * The star count is shown as text as well as stars: a screen reader announces "4 out of 5" from the
+ * content description, and a low-vision user can read it without counting glyphs. A rating with an
+ * empty review body is a real state (`submitRating` accepts one) and says so rather than rendering a
+ * blank line, which would look like a data bug.
+ */
+@Composable
+private fun ReviewRow(review: com.example.data.db.RatingEntity, onReport: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = androidx.compose.foundation.BorderStroke(1.dp, Slate200),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        // A glyph, not copy: the same five star characters are used in every
+                        // locale. Written as a constant so it is not mistaken for an untranslated
+                        // sentence by the copy guard, which is right to flag literal UI text.
+                        text = STAR_GLYPH.repeat(review.rating.coerceIn(0, 5)),
+                        fontSize = 13.sp,
+                        color = IndustrialEmeraldDark,
+                        modifier = Modifier.semantics {
+                            contentDescription = "${review.rating} out of 5"
+                        }
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = stringResource(R.string.provdet_review_rating_5),
+                        fontSize = 11.sp,
+                        color = Slate500
+                    )
+                }
+                Text(
+                    // Whose voice this is. A worker reviewing a client reads very differently from a
+                    // client reviewing a worker, and the same list carries both.
+                    text = stringResource(
+                        if (review.isFromClient) R.string.reviews_from_client
+                        else R.string.reviews_from_worker
+                    ),
+                    fontSize = 10.sp,
+                    color = Slate500
+                )
+            }
+            Text(
+                text = review.review.ifBlank { stringResource(R.string.reviews_unrated) },
+                fontSize = 12.sp,
+                color = if (review.review.isBlank()) Slate500 else Slate900,
+                modifier = Modifier.padding(top = 4.dp)
+            )
+            // A written review is user-generated text shown to strangers; the report affordance
+            // belongs on the sentence itself, not buried at the bottom of the sheet.
+            if (review.review.isNotBlank()) {
+                TextButton(
+                    onClick = onReport,
+                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp),
+                    modifier = Modifier.padding(top = 2.dp)
+                ) {
+                    Text(stringResource(R.string.review_report_action), fontSize = 10.sp)
+                }
+            }
+        }
+    }
+}
+
+/** REG-006: the filled star glyph. Not copy -- identical in every locale, so not a resource. */
+private const val STAR_GLYPH = "\u2605"
+
+/**
+ * REVIEW-MOD: the reason recorded for a user-initiated review report.
+ *
+ * A fixed reason rather than a free-text dialog on purpose: the callable requires a reason, the
+ * moderator reads it alongside the review, and a one-tap action is what a person will actually use
+ * on a bad review. The moderator supplies the rationale when they decide.
+ */
+private const val REVIEW_REPORT_REASON = "Reported from the provider profile as inappropriate"

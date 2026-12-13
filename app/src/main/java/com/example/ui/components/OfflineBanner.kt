@@ -28,11 +28,16 @@ fun OfflineStatusBar(
     // R13-P2-01: how much work is queued. Shown while offline *and* while online-but-draining, so a
     // user never has to guess whether their action was kept.
     queuedActions: Int = 0,
+    // N11: how much work was given up on. Kept separate from [queuedActions] because the two mean
+    // opposite things -- "still going to happen" versus "will not happen" -- and showing only the
+    // first is what let the app claim "0 queued" while holding work it had already abandoned.
+    failedActions: Int = 0,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
-        // Visible while offline, and also while something is still queued after reconnect.
-        visible = !isOnline || queuedActions > 0,
+        // Visible while offline, while something is still queued after reconnect, and while any
+        // work has been abandoned and not yet acknowledged.
+        visible = !isOnline || queuedActions > 0 || failedActions > 0,
         enter = expandVertically(),
         exit = shrinkVertically(),
         modifier = modifier
@@ -55,10 +60,11 @@ fun OfflineStatusBar(
             Text(
                 // R12-P2-01: externalised so the offline state is translatable.
                 // R12-P2-02: losing the network is a change of state — it is announced.
-                text = if (queuedActions > 0) {
-                    stringResource(R.string.offline_banner_queued, queuedActions)
-                } else {
-                    stringResource(R.string.offline_banner)
+                // A loss outranks a pending count: if anything was abandoned, say that first.
+                text = when {
+                    failedActions > 0 -> stringResource(R.string.offline_banner_failed, failedActions)
+                    queuedActions > 0 -> stringResource(R.string.offline_banner_queued, queuedActions)
+                    else -> stringResource(R.string.offline_banner)
                 },
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Bold,

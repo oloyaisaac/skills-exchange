@@ -51,7 +51,7 @@ import {
   readWorkerId,
   resolvePhotoUrlTtlSeconds,
   validateGuarantorReviewInput
-} from "../src/guarantorReview.ts";
+} from "../lib/guarantorReview.js";
 
 const WORKER_ID = "worker-1";
 const ADMIN_UID = "admin-uid-1";
@@ -727,7 +727,10 @@ function queueFixture() {
 test("queue: a worker in both feeds appears once, with both states attached", () => {
   const rows = buildQueueRows(queueFixture());
   assert.equal(rows.length, 4);
-  assert.deepEqual(rows.map((row) => row.userId), ["worker-d", "worker-c", "worker-b", "worker-a"]);
+  // Corrected ordering. `worker-d`'s only submission is APPROVED, so nothing is outstanding for
+  // them: they cannot lead a queue of unfinished work no matter how old that decision is. They
+  // previously sorted FIRST because the sort read a timestamp from decided work.
+  assert.deepEqual(rows.map((row) => row.userId), ["worker-c", "worker-b", "worker-a", "worker-d"]);
 
   const workerA = rows.find((row) => row.userId === "worker-a");
   assert.equal(workerA.kycOnFile, true);
@@ -749,7 +752,9 @@ test("queue: a guarantor-only worker is still visible to an administrator", () =
   assert.equal(workerC.status, "NOT_STARTED");
   assert.equal(workerC.fullLegalName, "Cathy Worker");
   assert.equal(workerC.submittedAt, 0);
-  assert.equal(workerC.slaDeadline, 0);
+  // Corrections in place: this asserted `slaDeadline, 0` and so PINNED the bug -- a guarantor-only
+  // submission sorted first (correctly: it had waited longest) while claiming never to be overdue.
+  assert.equal(workerC.slaDeadline, NOW - 900_000 + REVIEW_SLA_MILLISECONDS);
   assert.equal(workerC.guarantorsAwaitingReview, true);
 
   // A submission that is already decided is not queued as outstanding work.
@@ -779,7 +784,10 @@ test("queue: rows with the same timestamp are ordered deterministically and the 
   assert.deepEqual(rows.map((row) => row.userId), ["worker-y", "worker-z"]);
 
   const limited = buildQueueRows({ ...queueFixture(), limit: 2 });
-  assert.deepEqual(limited.map((row) => row.userId), ["worker-d", "worker-c"]);
+  // The limit applies AFTER sorting, so it keeps the two oldest OUTSTANDING submissions. Before the
+  // fix this was worker-d (decided) and worker-c; a truncated queue that leads with finished work
+  // is worse than no queue, because the administrator cannot see the truncation.
+  assert.deepEqual(limited.map((row) => row.userId), ["worker-c", "worker-b"]);
   assert.equal(buildQueueRows({ ...queueFixture(), limit: 0 }).length, 4);
 });
 
@@ -794,6 +802,55 @@ test("queue: rows without a timestamp sort last and never claim an SLA", () => {
   assert.deepEqual(rows.map((row) => row.userId), ["worker-timed", "worker-untimed"]);
   assert.equal(rows[1].sortTimestamp, 0);
   assert.equal(rows[1].slaDeadline, 0);
+});
+
+test("queue: a guarantor-only submission carries the SLA its position implies", () => {
+  // Regression: `sortTimestamp` took the EARLIEST of the KYC and guarantor submissions, but
+  // `slaDeadline` read `submittedAt` (KYC) alone. A worker with only a guarantor submission
+  // therefore sorted to the FRONT of the queue -- correctly, it had waited longest -- while
+  // reporting a deadline of 0, i.e. never overdue. The submission most in need of attention was
+  // the one the console could not flag. The two derivations are now the same one.
+  const rows = buildQueueRows(queueFixture());
+  const workerC = rows.find((row) => row.userId === "worker-c");
+  assert.equal(workerC.kycOnFile, false);
+  assert.equal(workerC.submittedAt, 0);
+  assert.equal(workerC.sortTimestamp, NOW - 900_000);
+  assert.equal(workerC.slaDeadline, NOW - 900_000 + REVIEW_SLA_MILLISECONDS);
+  assert.equal(workerC.guarantorSubmittedAt, NOW - 900_000);
+});
+
+test("queue: decided work never leads a queue of outstanding work", () => {
+  // Regression: `sortTimestamp` took the MINIMUM of the KYC and guarantor submission times without
+  // asking whether either was still waiting. A worker whose only submission was already APPROVED
+  // therefore sorted FIRST -- on the strength of the oldest timestamp in the feed -- and reported an
+  // SLA deadline already in the past. The queue's whole purpose is to surface the work that needs a
+  // decision, so leading it with a decided row is worse than an empty page.
+  //
+  // Real-world shape: an administrator opens the queue, sees one overdue row, opens it, and finds
+  // nothing to do. Repeat until they stop trusting the queue.
+  const decidedAt = NOW - 900_000;
+  const rows = buildQueueRows({
+    kycDocs: [{ id: "w-active", body: { status: "SUBMITTED", submittedAt: NOW - 60_000 } }],
+    submissionDocs: [
+      { id: "w-done", body: { status: "APPROVED", submittedAt: decidedAt, guarantorCount: 2 } },
+      { id: "w-waiting", body: { status: "PENDING_REVIEW", submittedAt: NOW - 300_000, guarantorCount: 2 } }
+    ],
+    namesByWorkerId: {},
+    now: NOW,
+    limit: 50
+  });
+
+  assert.deepEqual(rows.map((row) => row.userId), ["w-waiting", "w-active", "w-done"]);
+
+  const done = rows.find((row) => row.userId === "w-done");
+  assert.equal(done.guarantorsAwaitingReview, false);
+  // Nothing outstanding means no queue position and no SLA claim -- not "overdue since 900s ago".
+  assert.equal(done.sortTimestamp, 0);
+  assert.equal(done.slaDeadline, 0);
+
+  const waiting = rows.find((row) => row.userId === "w-waiting");
+  assert.equal(waiting.sortTimestamp, NOW - 300_000);
+  assert.equal(waiting.slaDeadline, NOW - 300_000 + REVIEW_SLA_MILLISECONDS);
 });
 
 test("queue: the queue never carries a full NIN — only the masked form", () => {

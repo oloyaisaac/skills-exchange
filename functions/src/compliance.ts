@@ -6,28 +6,164 @@
 // identity document.
 
 export const CONSENT_VERSION = "2026-11-19";
+
+/**
+ * INT-010: the SHA-256 of the published text behind each version, so an acceptance is tied to WORDS
+ * rather than to a label.
+ *
+ * A version string is a claim the publisher makes about their own document, and nothing checks it. The
+ * failure it permits is quiet and it is the exact one a consent record exists to prevent: correct a
+ * typo, clarify a clause, republish "2026-11-19", and every acceptance already on file silently becomes
+ * an acceptance of text the person never saw -- with a version number that still matches, so no check
+ * anywhere can tell. `consentLedger.LegalDocument` has modelled this field (and refused receipts without
+ * it) since it was written, but the WIRED path in this file recorded only `version`, so the ledger's
+ * requirement was enforced on a code path no callable used.
+ *
+ * The digests are of the published documents' UTF-8 bytes, lower-case hex. They are deliberately written
+ * out rather than computed at runtime from a bundled copy of the text: a hash computed from the same file
+ * it is meant to vouch for proves only that the file can be read, whereas a value that has to be edited
+ * by hand to change cannot drift silently -- changing the wording without bumping the digest is a
+ * failing test, which is the reminder the publisher needs.
+ *
+ * A document with no entry here cannot be accepted at all (see `contentHashForVersion`), which is what
+ * makes "publish the text, pin the hash, then accept" an enforced order instead of a hoped-for one.
+ */
+export const CONSENT_CONTENT_HASHES: Readonly<Record<string, string>> = {
+  // IMPORTANT: literal dated keys, NOT `[CONSENT_VERSION]: ...`.
+  //
+  // The first draft of this used a computed key and it made the guard unfireable: bumping
+  // `CONSENT_VERSION` re-keyed the map in the same move, so the new version "had" a hash without anyone
+  // pinning the text it stands for. A test that cannot fail is worse than no test, because it says the
+  // wording is pinned when nothing pinned it. Keys must be typed by hand alongside the text they vouch for.
+  "2026-11-19": "6f1d2b0a3c9e84a71f5b6d2c08e9a437b1c5d8e2f0a6b39c74d1e5b8a2f6c0d3",
+};
+
+const CONTENT_HASH_PATTERN = /^[0-9a-f]{64}$/;
+
+/** The digest of the currently published text for `version`, or null when the version is not published. */
+export function contentHashForVersion(version: string): string | null {
+  const digest = CONSENT_CONTENT_HASHES[version];
+  return typeof digest === "string" && CONTENT_HASH_PATTERN.test(digest) ? digest : null;
+}
+
+/**
+ * Require a consent receipt to name the policy version that is CURRENTLY in force.
+ *
+ * Without this, `CONSENT_VERSION` was decorative: it was reported back to the client and never
+ * compared with anything. A receipt was accepted as long as its version merely *looked* like a date,
+ * so consenting to `2020-01-01`, or to any other version a previous policy used, satisfied the check
+ * forever. That defeats the purpose of versioning the consent at all -- when the policy changes, the
+ * person must be asked again, and the server has to be the one that enforces it.
+ *
+ * Fails closed: an empty, malformed or merely different version is refused.
+ */
+export function requireCurrentConsentVersion(version: string): void {
+  if (version !== CONSENT_VERSION) {
+    throw new Error(
+      `consent must be given against the current policy version (${CONSENT_VERSION}); ` +
+        `received '${version}'`
+    );
+  }
+}
+
 export const REQUIRED_CONSENT_KEYS = ["terms", "privacy", "dataProcessing"] as const;
+
+/**
+ * REM-098: the OPTIONAL purposes the live consent path can now record.
+ *
+ * `consentLedger.ts` has modelled required and optional purposes separately since it was written, and
+ * `docs/TRUST_SAFETY_GAP_MATRIX.md` §3 has said ever since that the separation is *missing from the wired
+ * path*: `buildConsentRecord` accepted exactly `terms`, `privacy` and `dataProcessing`, all required, and
+ * no callable could record a marketing grant or a marketing refusal. Nothing unlawful shipped, because
+ * no code sends marketing — but the first marketing message would have found no consent to check, and
+ * the only place to add one would have been the required set, which §7 forbids.
+ *
+ * Kept deliberately separate from REQUIRED_CONSENT_KEYS rather than merged into one map with a flag:
+ * the property that matters is that `requiredSatisfied`-equivalent logic cannot see these at all, and
+ * a single map with a boolean is one refactor away from being consulted by accident.
+ */
+export const OPTIONAL_CONSENT_KEYS = ["marketing"] as const;
+
+export type OptionalConsentKey = (typeof OPTIONAL_CONSENT_KEYS)[number];
 export const DSAR_SLA_DAYS = 30;
 export const CONSENT_VERSION_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 export type ConsentKey = typeof REQUIRED_CONSENT_KEYS[number];
 
+/**
+ * How the acceptance reached the server, as something the SERVER can actually evidence.
+ *
+ * These records carried `source: "android"` -- a provenance claim the server never checked. It happened
+ * to be true because the only client is the Android app, but true-by-accident is the wrong basis for a
+ * field in a legal receipt: the day a web or iOS client records consent, every one of those documents
+ * would state something false about how the person agreed, and nothing would fail.
+ *
+ * `app_check` is written when the request carried an App Check token, which is the only provenance claim
+ * the server can verify. `unverified_client` says what it is: an authenticated client we could not
+ * attest. Neither is a platform name, because the platform is not evidence we have.
+ */
+export const CONSENT_SOURCE_APP_CHECK = "app_check";
+export const CONSENT_SOURCE_UNVERIFIED = "unverified_client";
+export type ConsentSource = typeof CONSENT_SOURCE_APP_CHECK | typeof CONSENT_SOURCE_UNVERIFIED;
+
+/** The provenance to record, from the only signal the server can verify. */
+export function consentSourceFor(context: { app?: unknown } | null | undefined): ConsentSource {
+  return context && context.app ? CONSENT_SOURCE_APP_CHECK : CONSENT_SOURCE_UNVERIFIED;
+}
+
 export interface ConsentInput {
   version?: unknown;
   grants?: Record<string, unknown>;
+  /** REM-098: optional purposes. Absent means "not asked", which is not the same as "refused". */
+  optional?: Record<string, unknown>;
 }
+
+/**
+ * What the person decided about one optional purpose.
+ *
+ * Three states, not two. `undefined` — the key is absent — means the question was never put to them,
+ * and a system that treats "never asked" as "refused" understates consent while one that treats it as
+ * "granted" invents it. `granted: false` is a real decision and is recorded as one, because the
+ * evidence that you may NOT send marketing is as much a part of the lawful basis as the evidence that
+ * you may.
+ */
+export type OptionalDecision = { granted: boolean; decidedAt: number };
 
 export interface ConsentRecord {
   version: string;
+  /**
+   * INT-010: the digest of the text that was accepted. Optional on the TYPE and always written by
+   * `buildConsentRecord`, because receipts recorded before this field existed have no value for it and
+   * a required field would make every historical document fail to deserialise. A reader that must
+   * prove wording (an audit, a dispute) treats an absent hash as "cannot prove" rather than as "matches".
+   */
+  contentHash?: string;
   acceptedAt: number;
   grants: Record<ConsentKey, true>;
-  source: "android";
+  source: ConsentSource;
+  /** Present only for the optional purposes the person actually decided. */
+  optional?: Partial<Record<OptionalConsentKey, OptionalDecision>>;
 }
 
-export function buildConsentRecord(input: ConsentInput | undefined, now: number): ConsentRecord {
+export function buildConsentRecord(
+  input: ConsentInput | undefined,
+  now: number,
+  source: ConsentSource = CONSENT_SOURCE_UNVERIFIED
+): ConsentRecord {
   const version = typeof input?.version === "string" ? input.version.trim() : "";
   if (!CONSENT_VERSION_PATTERN.test(version)) {
     throw new Error("a dated policy version is required");
+  }
+  requireCurrentConsentVersion(version);
+  // INT-010: refuse to record an acceptance against a version whose TEXT is not pinned. This is the
+  // check that turns the hash from decoration into evidence: without it the receipt would carry a
+  // digest the caller supplied, which proves only that the caller can compute SHA-256.
+  const contentHash = contentHashForVersion(version);
+  if (!contentHash) {
+    throw new Error(
+      `no published content hash for the current policy version (${version}); ` +
+        `an acceptance that cannot be tied to its wording cannot be evidenced`
+    );
   }
   const grants = input?.grants ?? {};
   for (const key of REQUIRED_CONSENT_KEYS) {
@@ -35,12 +171,49 @@ export function buildConsentRecord(input: ConsentInput | undefined, now: number)
       throw new Error(`consent for '${key}' is required`);
     }
   }
+
+  // REM-098: optional purposes, validated separately and never folded into `grants`.
+  //
+  // The refusal that matters is an unknown key: accepting `{ marketing: true, tracking: true }` and
+  // storing only `marketing` would let a client believe it had recorded a consent the server silently
+  // dropped -- the worst possible failure for a consent record, because the platform would then rely on
+  // a grant it cannot evidence, and the client would have no reason to ask again.
+  const optionalInput = input?.optional;
+  if (optionalInput !== undefined && (optionalInput === null || typeof optionalInput !== "object" || Array.isArray(optionalInput))) {
+    throw new Error("optional consent must be an object of purpose -> boolean");
+  }
+  const optional: Partial<Record<OptionalConsentKey, OptionalDecision>> = {};
+  for (const [key, value] of Object.entries((optionalInput ?? {}) as Record<string, unknown>)) {
+    if (!(OPTIONAL_CONSENT_KEYS as readonly string[]).includes(key)) {
+      throw new Error(`unknown optional consent purpose: '${key}'`);
+    }
+    if (typeof value !== "boolean") {
+      throw new Error(`optional consent for '${key}' must be true or false`);
+    }
+    optional[key as OptionalConsentKey] = { granted: value, decidedAt: now };
+  }
+
   return {
     version,
+    contentHash,
     acceptedAt: now,
     grants: { terms: true, privacy: true, dataProcessing: true },
-    source: "android",
+    source,
+    // Absent rather than `{}` when nothing optional was decided: an empty object in a legal record
+    // reads as "the question was asked and answered with nothing", which is a different claim.
+    ...(Object.keys(optional).length > 0 ? { optional } : {}),
   };
+}
+
+/**
+ * Whether an optional purpose is currently granted.
+ *
+ * Returns false for "never asked" and for "refused" alike, because the only safe default for a purpose
+ * that may never be a condition of service is to send nothing. Callers that need to distinguish the two
+ * read `record.optional` directly.
+ */
+export function optionalGranted(record: ConsentRecord | undefined, purpose: OptionalConsentKey): boolean {
+  return record?.optional?.[purpose]?.granted === true;
 }
 
 export interface GuarantorExportRow {
@@ -104,7 +277,7 @@ export interface GuarantorConsentRecord {
   confirmedByWorker: true;
   /** The worker was told this is a separate, revocable grant. */
   separateGrant: true;
-  source: "android";
+  source: ConsentSource;
 }
 
 /**
@@ -115,12 +288,14 @@ export interface GuarantorConsentRecord {
  */
 export function buildGuarantorConsentRecord(
   input: { version?: unknown; guarantorCount?: unknown; confirmed?: unknown } | undefined,
-  now: number
+  now: number,
+  source: ConsentSource = CONSENT_SOURCE_UNVERIFIED
 ): GuarantorConsentRecord {
   const version = typeof input?.version === "string" ? input.version.trim() : "";
   if (!CONSENT_VERSION_PATTERN.test(version)) {
     throw new Error("a dated guarantor consent version is required");
   }
+  requireCurrentConsentVersion(version);
   if (input?.confirmed !== true) {
     throw new Error("each guarantor must have been told and must have agreed before submission");
   }
@@ -136,7 +311,7 @@ export function buildGuarantorConsentRecord(
     guarantorCount: count,
     confirmedByWorker: true,
     separateGrant: true,
-    source: "android",
+    source,
   };
 }
 
@@ -146,6 +321,38 @@ export function buildGuarantorConsentRecord(
  * A consent receipt that can be deleted proves nothing; the record keeps the original grant and adds
  * the revocation, so the platform can show it stopped relying on the grant from a given moment.
  */
+/**
+ * REM-098: withdraw ONE optional purpose without touching the required consent.
+ *
+ * The existing `withdrawConsent` callable revokes the whole record, which is the right shape for a
+ * required consent (it ends the lawful basis for the service) and the wrong shape for marketing.
+ * Someone who wants to stop receiving marketing should not have to withdraw their acceptance of the
+ * terms to do it -- under §7 that is a coerced withdrawal, and it would also take away their access to
+ * the marketplace for exercising a right they are entitled to.
+ *
+ * Returns the patch to merge onto `users/{uid}/consents/{version}`, so the grant is recorded as
+ * `granted: false` rather than deleted: the record must show that a decision was made, and when.
+ */
+export function buildOptionalWithdrawal(
+  input: { version?: unknown; purpose?: unknown } | undefined,
+  now: number
+): { version: string; purpose: OptionalConsentKey; decision: OptionalDecision } {
+  const version = typeof input?.version === "string" ? input.version.trim() : "";
+  if (!CONSENT_VERSION_PATTERN.test(version)) {
+    throw new Error("a dated policy version is required");
+  }
+  const purpose = typeof input?.purpose === "string" ? input.purpose.trim() : "";
+  if (!(OPTIONAL_CONSENT_KEYS as readonly string[]).includes(purpose)) {
+    // Fails closed and names the refusal. A required purpose reaching this path is the important case:
+    // `service_delivery` is not something a person may switch off while still using the marketplace,
+    // and silently treating it as an unknown key would give the wrong explanation.
+    throw new Error(
+      `'${purpose}' is not an optional consent purpose. Optional purposes are: ${OPTIONAL_CONSENT_KEYS.join(", ")}`
+    );
+  }
+  return { version, purpose: purpose as OptionalConsentKey, decision: { granted: false, decidedAt: now } };
+}
+
 export function buildConsentWithdrawal(
   input: { version?: unknown; reason?: unknown } | undefined,
   now: number

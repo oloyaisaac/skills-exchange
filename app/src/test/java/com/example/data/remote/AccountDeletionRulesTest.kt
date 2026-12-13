@@ -22,6 +22,43 @@ class AccountDeletionRulesTest {
         assertFalse(AccountDeletionOutcome.Incomplete("kept", 1, 0).mayDeleteAuthUser)
         assertFalse(AccountDeletionOutcome.Incomplete("kept", 0, 2).mayDeleteAuthUser)
         assertFalse(AccountDeletionOutcome.Failed("offline").mayDeleteAuthUser)
+        assertFalse(
+            AccountDeletionOutcome.Blocked("You are part of a dispute.", listOf("OPEN_DISPUTE"))
+                .mayDeleteAuthUser
+        )
+    }
+
+    @Test
+    fun `a blocked deletion is its own state, not a failure to retry`() {
+        // §8: the server refuses while a job, dispute, payout or refund is unresolved. Retrying the
+        // same request changes nothing, so showing it as a plain failure would leave the person
+        // tapping a button that cannot work. The blockers travel separately from the sentence so the
+        // screen can list them.
+        val outcome = AccountDeletionRules.outcomeOf(
+            errorCode = "FAILED_PRECONDITION",
+            message = "You are part of a dispute that has not been decided. It must be resolved first.",
+            details = mapOf(
+                "code" to AccountDeletionRules.BLOCKED_CODE,
+                "blockers" to listOf("OPEN_DISPUTE", "PENDING_PAYMENT")
+            )
+        )
+        assertTrue(outcome is AccountDeletionOutcome.Blocked)
+        outcome as AccountDeletionOutcome.Blocked
+        assertEquals(listOf("OPEN_DISPUTE", "PENDING_PAYMENT"), outcome.blockers)
+        assertTrue(outcome.message.contains("dispute"))
+        assertFalse(outcome.mayDeleteAuthUser)
+    }
+
+    @Test
+    fun `a blocked deletion with no sentence still says something usable`() {
+        val outcome = AccountDeletionRules.outcomeOf(
+            errorCode = "FAILED_PRECONDITION",
+            message = null,
+            details = mapOf("code" to AccountDeletionRules.BLOCKED_CODE)
+        )
+        assertTrue(outcome is AccountDeletionOutcome.Blocked)
+        outcome as AccountDeletionOutcome.Blocked
+        assertTrue(outcome.message.isNotBlank())
     }
 
     @Test

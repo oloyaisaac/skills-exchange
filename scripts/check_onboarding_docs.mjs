@@ -19,6 +19,7 @@
  * `--selftest` proves every refusal with fixtures.
  */
 import fs from "node:fs";
+import path from "node:path";
 
 export const DOCS = ["AGENTS.md", "README_AI.md", "README.md"];
 
@@ -50,6 +51,24 @@ export function auditDocs(files) {
     }
   }
   return problems;
+}
+
+/**
+ * R28: the quoted Android test-file count is derived, not trusted.
+ *
+ * `TEST_STRATEGY.md` said "`app/src/test` (80 files)" while the directory held 85. Nothing was
+ * watching because the count read like description rather than a claim -- but a reader uses it to
+ * judge how much of the app the suite covers, so an understated number is a wrong answer to a fair
+ * question. The same reasoning already applies to the guard count directly below; this is the same
+ * check for the other directory the document quotes.
+ */
+export function auditAndroidFileCount(markdown, actual) {
+  const match = /`app\/src\/test`\s*\((\d+)\s+files\)/.exec(markdown);
+  if (!match) return ["TEST_STRATEGY.md no longer states how many Android test files exist"];
+  if (Number(match[1]) !== actual) {
+    return [`TEST_STRATEGY.md says ${match[1]} Android test files, app/src/test has ${actual}`];
+  }
+  return [];
 }
 
 /** A quoted count of the guards is a claim like any other; derive it from the directory instead. */
@@ -100,6 +119,16 @@ function selftest() {
   }
 
   const counts = { total: 19, withSelftest: 9 };
+  if (auditAndroidFileCount("| x | `app/src/test` (85 files) |", 85).length !== 0) {
+    throw new Error("selftest: a correct Android file count was refused");
+  }
+  if (!auditAndroidFileCount("| x | `app/src/test` (80 files) |", 85).some((p) => p.includes("80"))) {
+    throw new Error("selftest: a stale Android file count was not reported");
+  }
+  if (!auditAndroidFileCount("no count here", 85).some((p) => p.includes("no longer states"))) {
+    throw new Error("selftest: a removed Android file count was not reported");
+  }
+
   const line = "| x | 19 guards (9 with `--selftest`) |";
   if (auditGuardCount(line, counts).length !== 0) {
     throw new Error(`selftest: a correct guard count was refused: ${auditGuardCount(line, counts)}`);
@@ -111,7 +140,7 @@ function selftest() {
     throw new Error("selftest: a missing guard count was not reported");
   }
 
-  console.log("Onboarding-doc selftest passed: Windows paths, the setup claim, the missing CI/JDK statements and the guard count all checked.");
+  console.log("Onboarding-doc selftest passed: Windows paths, the setup claim, the missing CI/JDK statements, the guard count and the Android file count all checked.");
 }
 
 if (process.argv.includes("--selftest")) {
@@ -136,6 +165,18 @@ if (process.argv.includes("--selftest")) {
       withSelftest: scripts.filter((file) => fs.readFileSync(`scripts/${file}`, "utf8").includes("--selftest")).length,
     };
     problems.push(...auditGuardCount(fs.readFileSync(strategy, "utf8"), actual));
+
+    // And the Android test-file count quoted in the same table.
+    const testFiles = [];
+    const walk = (dir) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.name.endsWith(".kt")) testFiles.push(full);
+      }
+    };
+    if (fs.existsSync("app/src/test")) walk("app/src/test");
+    problems.push(...auditAndroidFileCount(fs.readFileSync(strategy, "utf8"), testFiles.length));
   }
 
   if (problems.length > 0) {
@@ -145,6 +186,7 @@ if (process.argv.includes("--selftest")) {
   }
   console.log(
     `Onboarding-doc check passed: ${DOCS.length} documents describe the real environment — no Windows paths, ` +
-      `no setup claim, CI named as the compiler, and the quoted guard count true.`
+      `no setup claim, CI named as the compiler, and both quoted counts (guards, Android test files) match ` +
+      `the directories they describe.`
   );
 }

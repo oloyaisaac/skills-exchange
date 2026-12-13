@@ -20,8 +20,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.ui.theme.*
 import com.example.util.SystemNotificationHelper
+import androidx.compose.material3.MaterialTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,14 +78,14 @@ fun PermissionRationaleDialog(
             }
 
             Text(
-                text = "Enable Real-Time Alerts",
+                text = stringResource(R.string.permissionra_enable_real_time_alerts),
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 color = Slate900
             )
 
             Text(
-                text = "Skills Exchange uses high-priority notifications to keep you informed during critical marketplace events:",
+                text = stringResource(R.string.permissionra_skills_exchange_uses_high_priority_notifications),
                 fontSize = 13.5.sp,
                 color = Slate600,
                 lineHeight = 19.sp
@@ -91,7 +94,7 @@ fun PermissionRationaleDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Slate50, RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -121,7 +124,7 @@ fun PermissionRationaleDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Notifications are blocked by system settings. Tap below to enable in Android App Settings.",
+                            text = stringResource(R.string.permissionra_notifications_are_blocked_by_system_settings),
                             fontSize = 12.sp,
                             color = Slate800,
                             lineHeight = 16.sp
@@ -139,7 +142,7 @@ fun PermissionRationaleDialog(
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text("Maybe Later", color = Slate600)
+                    Text(stringResource(R.string.permissionra_maybe_later), color = Slate600)
                 }
 
                 Button(

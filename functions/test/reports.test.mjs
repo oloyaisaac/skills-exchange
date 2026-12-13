@@ -222,3 +222,70 @@ test("triage: the sentence the console shows is the server's, and it names the S
   assert.match(triageMessage(late), /closed/);
   assert.match(triageMessage(late), /past the 1-hour target/);
 });
+
+test("metrics: a truncated read under-reports the incident count, which reads as improvement", () => {
+  // R15c: `getSafetyMetrics` used to read the 500 newest documents and apply the time window in
+  // memory afterwards. Past 500 incidents in the window, the OLDEST are dropped -- so `sosRaised`
+  // falls, and so do `unacked` and `dispatchFailed`, precisely when the desk is busiest. The metric
+  // moved in the reassuring direction under load, silently.
+  //
+  // This test states that arithmetic. It does NOT test the query (that needs Firestore); it pins the
+  // consequence that made the query a bug rather than a tuning parameter, so the reason for the cap
+  // being a REFUSAL threshold stays visible next to the code that computes the numbers.
+  const now = 1_700_000_000_000;
+  const day = 24 * 60 * 60 * 1000;
+  const incident = (offsetDays) => ({ id: `i${offsetDays}`, status: "OPEN", raisedAt: now - offsetDays * day });
+
+  const allWithinWindow = Array.from({ length: 600 }, (_, index) => incident(index % 20));
+  const truncated = allWithinWindow.slice(0, 500);
+
+  const full = safetyMetrics({ now, windowDays: 30, incidents: allWithinWindow, reports: [] });
+  const partial = safetyMetrics({ now, windowDays: 30, incidents: truncated, reports: [] });
+
+  assert.equal(full.sosRaised, 600);
+  assert.equal(partial.sosRaised, 500);
+  // The direction is the point: the partial read reports a BETTER situation than the truth.
+  assert.ok(partial.sosRaised < full.sosRaised);
+  assert.ok(partial.sosUnacknowledged < full.sosUnacknowledged);
+});
+
+// ---------------------------------------------------------------------------------------------
+// INCIDENT-01: a safety incident has its own status vocabulary, and the dashboard has to know it.
+// ---------------------------------------------------------------------------------------------
+
+test("an untriaged incident is counted as OPEN and as BREACHING, not as neither", () => {
+  // The defect this fixes: `reportsOpen` tested only OPEN/TRIAGING and `closed` only
+  // ACTIONED/DISMISSED, so a `safety_incidents` record in REPORTED or TRIAGED matched neither set and
+  // vanished from the dashboard. An untriaged CRITICAL incident -- the exact case the safety desk
+  // exists for -- was invisible to the numbers, while still paging somebody.
+  const now = 1_700_000_000_000;
+  const metrics = safetyMetrics({
+    now,
+    incidents: [],
+    reports: [
+      // No deadline yet (nobody has triaged it): due immediately.
+      { id: "i1", category: "assault_or_threat", priority: "CRITICAL", status: "REPORTED", createdAt: now - 7_200_000, slaDueAt: now - 7_200_000 },
+    ],
+  });
+  assert.equal(metrics.reportsOpen, 1, "an untriaged incident is open work");
+  assert.equal(metrics.reportsBreachingSla, 1, "and it is past its due time, because nobody owns it yet");
+  assert.equal(metrics.reportsClosed, 0);
+});
+
+test("both vocabularies' terminal statuses close an item, and nothing else does", () => {
+  const now = 1_700_000_000_000;
+  const one = (status) =>
+    safetyMetrics({
+      now,
+      incidents: [],
+      reports: [{ id: "x", category: "c", priority: "P1", status, createdAt: now - 1_000, slaDueAt: now + 60_000 }],
+    });
+  for (const status of ["ACTIONED", "DISMISSED", "ACTION_TAKEN", "CLOSED", "REJECTED"]) {
+    assert.equal(one(status).reportsClosed, 1, `${status} must count as closed`);
+    assert.equal(one(status).reportsOpen, 0, `${status} must not count as open`);
+  }
+  for (const status of ["OPEN", "TRIAGING", "REPORTED", "TRIAGED", "INVESTIGATING"]) {
+    assert.equal(one(status).reportsOpen, 1, `${status} must count as open`);
+    assert.equal(one(status).reportsClosed, 0, `${status} must not count as closed`);
+  }
+});

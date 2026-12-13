@@ -87,7 +87,13 @@ class SecurityRulesInvariantsTest {
     fun `private identity prefixes stay owner-or-admin only`() {
         for (prefix in listOf("kyc", "guarantors", "certificates")) {
             val body = block(storage, "match /users/{userId}/$prefix/{allPaths=**}")
-            assertTrue(body.contains("isOwner(userId) || isAdmin()"))
+            // GAP-006/SEC-010: `isAdmin()` was the flat gate; it is now the capability that actually
+            // covers identity documents (`verification_officer` or `super_admin`). Still owner-or-admin,
+            // and a NARROWER admin: a payment administrator no longer reads a stranger's NIN.
+            assertTrue(
+                "private $prefix must stay owner-or-identity-reviewer",
+                body.contains("isOwner(userId) || canReadIdentityDocuments()")
+            )
             assertFalse(body.contains("allow read: if true"))
         }
     }
@@ -115,10 +121,94 @@ class SecurityRulesInvariantsTest {
         val users = block(firestore, "match /users/{userId}")
         assertTrue(users.contains("allow delete: if isDocOwner(userId) && hasFreshAuth()"))
         val kyc = block(firestore, "match /worker_kyc/{userId}")
-        assertTrue(kyc.contains("allow delete: if isAdmin() || (isDocOwner(userId) && hasFreshAuth())"))
+        // GAP-006/SEC-010: the admin half of erasure is `canReadKyc()` now, not the flat claim.
+        assertTrue(
+            kyc.contains("allow delete: if canReadKyc() || (isDocOwner(userId) && hasFreshAuth())")
+        )
         val training = block(firestore, "match /worker_training/{userId}")
         assertTrue(training.contains("allow delete:"))
         assertTrue(training.contains("hasFreshAuth()"))
+    }
+
+    @Test
+    fun `a worker cannot certify their own training or verification`() {
+        // F-4.2: `setWorkerActivationStatus` refuses to activate anyone whose training status is not
+        // COMPLETED, so an owner-writable `worker_training` was a direct path to an activated,
+        // paid account without the mandatory training. There is no legitimate client write: the
+        // client keeps training in Room and no code syncs it, so the only writer is the callable.
+        val training = block(firestore, "match /worker_training/{userId}")
+        assertFalse(
+            "worker_training must not be owner-writable",
+            training.contains("allow update: if isDocOwner(userId) || isAdmin()")
+        )
+        assertFalse(
+            "worker_training create must not be owner-writable",
+            training.contains("allow create: if isDocOwner(userId);")
+        )
+        // GAP-006/SEC-010: "only an admin" is now "only the identity-review capability", which is a
+        // subset of admin. Asserting the positive shape is what stops a later edit from loosening it
+        // back to an owner write while the two assertFalse checks above still pass vacuously.
+        assertTrue(
+            "only the identity-review capability may write a training record directly",
+            training.contains("allow create, update: if canReadKyc()")
+        )
+
+        // The sibling `users/{uid}/verification` bucket had no consumer at all and no field guard;
+        // it is closed rather than left as a forgery surface for the next feature to trust.
+        val verification = block(firestore, "match /verification/{docId}")
+        assertFalse(
+            "an owner-writable verification document is a forgery bucket",
+            verification.contains("allow create, update: if isDocOwner(userId) || isAdmin()")
+        )
+        assertTrue(
+            "verification writes are identity-review-only (a subset of admin since GAP-006)",
+            verification.contains("allow write: if canReadKyc()")
+        )
+    }
+
+    @Test
+    fun `a provider cannot grant themselves activation through the catalogue`() {
+        // `providers.isActivated` is what setWorkerActivationStatus refuses to grant without
+        // approved KYC and completed training, and what the client reads back to unlock the worker
+        // dashboard. The row is owner-writable, so the write had to be field-allowlisted or the
+        // whole activation gate -- including an admin suspension -- was advisory.
+        val providers = block(firestore, "match /providers/{providerId}")
+        assertFalse(
+            "a blanket owner update lets a worker set isActivated or kycStatus",
+            providers.contains("allow update: if isAuthenticated() && request.auth.uid == providerId;")
+        )
+        assertTrue(
+            "the self-editable set must be an explicit allowlist",
+            providers.contains("function isProviderSelfEditable()")
+        )
+        assertTrue(
+            "a create must not arrive pre-activated",
+            providers.contains("function isProviderSelfCreatable()")
+        )
+        // The server-owned fields must not appear in the permitted sets.
+        val editableFunction = block(firestore, "function isProviderSelfEditable()")
+        assertFalse("isActivated is server-owned", editableFunction.contains("\"isActivated\""))
+        assertFalse("kycStatus is server-owned", editableFunction.contains("\"kycStatus\""))
+        assertFalse("dispatchPhone is server-owned", editableFunction.contains("\"dispatchPhone\""))
+        // `jobAlertDispatch` reads dispatchTopic to choose which SMS topic a worker's alerts go to.
+        // It was briefly allowlisted by mistake; it must never be.
+        assertFalse("dispatchTopic is server-owned", editableFunction.contains("\"dispatchTopic\""))
+        // AUDIT-R39: `rating` and `completedJobsCount` are the reputation every screen displays, and
+        // nothing on the server writes either -- `syncProviderToFirestore` runs on the worker's own
+        // device. While they were allowlisted a worker could award themselves 5.0 stars. Reputation
+        // is derived-only now, and this is the assertion that keeps it that way.
+        assertFalse("rating is derived, never self-written", editableFunction.contains("\"rating\""))
+        assertFalse(
+            "completedJobsCount is derived, never self-written",
+            editableFunction.contains("\"completedJobsCount\"")
+        )
+
+        // The allowlist must stay a superset of the client payload, or the app's own catalogue sync
+        // is denied. `id` was missing once and CI caught it; assert it is covered explicitly.
+        assertTrue(
+            "id is written by syncProviderToFirestore and must be allowed",
+            editableFunction.contains("'id'")
+        )
     }
 
     @Test
@@ -127,8 +217,10 @@ class SecurityRulesInvariantsTest {
         assertTrue(
             block(firestore, "match /momo_transactions/{txId}").contains("allow create: if false")
         )
+        // GAP-006/SEC-010: settlement money is `payment_administrator` or `super_admin`, not every admin.
         assertTrue(
-            block(firestore, "match /momo_transactions/{txId}").contains("allow update: if isAdmin()")
+            "settlement updates must require the payment-settlement capability",
+            block(firestore, "match /momo_transactions/{txId}").contains("allow update: if canSettlePayments()")
         )
         assertTrue(block(firestore, "match /admin_audit/{auditId}").contains("allow write: if false"))
         assertTrue(block(firestore, "match /refunds/{refundId}").contains("allow write: if false"))

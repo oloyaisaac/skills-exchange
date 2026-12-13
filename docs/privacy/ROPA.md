@@ -27,8 +27,9 @@ record, not legal advice, and no filing, notification or DPA signature is claime
 | 12 | Consent receipts (account + guarantor) | Account holders, guarantors | Proving agreement; answering a complaint | Legal obligation (accountability) | `users/{uid}/consents`, `users/{uid}/guarantor_consents` | Google Firebase | 6 years (legal hold); withdrawal is recorded on the same receipt |
 | 13 | Voice notes, transcribed text | Account holders | Describing a job by voice | Consent (microphone) | Cloud Storage `jobs/{jobId}/…`, `jobs/{jobId}/messages` | **Google Gemini API** (transcription); Google Firebase | With the message (365 days, then anonymised) |
 | 14 | Disputes and arbitration decisions | Both parties | Resolving a dispute | Contract; legal obligation | `disputes` | Google Firebase; staff | With the account (see gap 3) |
-| 15 | Rate-limit buckets (phone/IP per attempt) | Any caller | Abuse prevention | Legitimate interest | `otp_rate_limits`, `webhook_rate_limits` | Google Firebase | 2 days, then purged |
+| 15 | Rate-limit and verification-challenge state (phone/IP per attempt, OTP challenge) | Any caller | Abuse prevention; delivering the code | Legitimate interest | `otp_challenges` (keyed by phone), `otp_ip_limits` (keyed by IP), `webhook_rate_limits` | Google Firebase | 2 days, then purged (corrected 2026-11-24: this row named `otp_rate_limits`, a collection **nothing writes**, and omitted the two collections that do — see REM-086) |
 | 16 | Operational reports (reconciliation, retention, deletion audit) | None (counts only) | Proving the platform's own controls | Accountability | `reconciliation_reports`, `retention_reports`, `account_deletions` | Google Firebase; staff | 400 days (3 years for deletion audits) |
+| 17 | Crash and diagnostic data: exception type, scrubbed message, stack trace, app version, SDK-generated install id | App users who experience a crash or a recorded non-fatal error | Diagnosing defects that lose a user's money or data | Legitimate interest (service reliability), with a documented balancing assessment | Firebase Crashlytics | Google Firebase | 90 days (shorter of Crashlytics' default and this window) |
 
 ## 2. Minimisation, as code
 
@@ -59,7 +60,15 @@ record, not legal advice, and no filing, notification or DPA signature is claime
 4. **Cross-border transfer instruments.** `PROCESSORS.md` names each processor and its contract
    status; no signed DPA is claimed, and the project region is a deployment choice that this
    repository does not pin.
-5. **Consent for analytics or marketing.** None is collected, so none is listed.
+5. **Consent for analytics or marketing.** No analytics consent is collected, and **no marketing message
+   is sent by any code**, so there is no marketing processing activity to list. Marketing consent *can*
+   now be recorded (REM-098): the privacy sheet offers "Stop marketing messages", `recordConsent`
+   accepts an optional `marketing` purpose and stores a grant or a refusal per purpose, and
+   `withdrawOptionalConsent` stops it without touching the required consent. The record is kept as
+   evidence of the decision — including a refusal, which is what makes a later decision not to send
+   demonstrable. **If a marketing send is ever added, this section must gain a row before it ships**:
+   the consent exists, but a ROPA entry needs an actual purpose and lawful basis, and neither is
+   claimed here while nothing is sent.
 
 ## 4. Keeping this honest
 

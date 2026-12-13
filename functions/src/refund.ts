@@ -19,6 +19,11 @@ export function decideRefund(
   requestedAmount: unknown,
   alreadyRefunded = false
 ): RefundDecision {
+  // NOTE (AUDIT-R39c): this flag is kept even though `performEscrowRefund` no longer passes it. The
+  // duplicate defence moved to a `create()` claim on `refunds`, which is stronger -- it is atomic,
+  // where this read was not -- but this predicate is still the right answer for any caller that can
+  // cheaply tell whether a refund already exists, and deleting it would make the pure function
+  // quietly more permissive. `refund.test.mjs` still exercises it.
   if (!transaction) {
     return { kind: "REJECT", message: "No settled payment exists for this job." };
   }

@@ -58,7 +58,16 @@ export const RETENTION_POLICY: readonly RetentionCategory[] = [
   {
     id: "sos_incidents",
     collection: "sosIncidents",
-    timestampField: "createdAt",
+    // `raisedAt`, NOT `createdAt`. This read `createdAt` -- a field nothing in the product ever writes.
+    // The client mirror writes `raisedAt` (`FirebaseService.syncSosIncidentToFirestore`) and the
+    // `sosIncidents` create rule requires `raisedAt`; no server path adds `createdAt`. So the sweep's
+    // query (`where(timestampField, "<", cutoff)`) matched NOTHING, forever, and every emergency kept
+    // its precise latitude and longitude indefinitely while this table said "365 days".
+    //
+    // That is the worst kind of retention defect: silent, permanent, and in the opposite direction from
+    // the usual one. It fails to minimise data the notice promises to minimise, and it fails at the one
+    // category where the field is a person's location.
+    timestampField: "raisedAt",
     retentionDays: 365,
     action: "ANONYMISE",
     blankFields: ["latitude", "longitude", "address", "landmark", "notes"],
@@ -66,11 +75,34 @@ export const RETENTION_POLICY: readonly RetentionCategory[] = [
   },
   {
     id: "rate_limits",
-    collection: "otp_rate_limits",
-    timestampField: "updatedAt",
+    // `otp_challenges`, not `otp_rate_limits`. The latter is a collection NOTHING in the product
+    // writes -- it appears only in this policy row and in ROPA row 15, both of which described a
+    // collection that does not exist. So the "2 days, then purged" promise in the privacy paperwork was
+    // about nothing at all, while the collection that actually accumulates OTP state was swept by
+    // nothing.
+    //
+    // What makes that more than untidy: `otp_challenges/{phone}` keys the document by the PHONE NUMBER
+    // (`otpDocId` strips the `+`), and the body holds `requestId`, `attempts` and `sentAt` -- so an
+    // unswept collection is an indefinite record of which numbers requested a verification code and
+    // when. That is a processing record about people who may never have become users.
+    collection: "otp_challenges",
+    timestampField: "sentAt",
     retentionDays: 2,
     action: "PURGE",
     basis: "Abuse counters have no value after the window they protect.",
+  },
+  {
+    // A separate collection from `otp_challenges`, and it was covered by NO row at all -- not even a
+    // wrong one. `otp_ip_limits/{ipKey}` counts verification requests per network, keyed by IP, and is
+    // the one store in the product that associates a network address with an authentication attempt.
+    // It is written with `updatedAt` (index.ts, the `otp_ip_limits` transaction), so that is what ages
+    // it out.
+    id: "otp_ip_limits",
+    collection: "otp_ip_limits",
+    timestampField: "updatedAt",
+    retentionDays: 2,
+    action: "PURGE",
+    basis: "An IP-level abuse counter outlives its purpose in days, not years -- and it is the only place a network address is tied to an authentication attempt.",
   },
   {
     id: "webhook_rate_limits",
@@ -290,10 +322,78 @@ export function summariseRetention(
   };
 }
 
+/**
+ * Group candidates by their plan id, keeping EVERY document that shares one.
+ *
+ * A sweep plan carries bare Firestore document ids, which are unique only within a collection. The
+ * `chat_messages` category is a collection-group sweep (`messages` under every job), where two jobs
+ * can hold the same id. Resolving an id to a single ref there is a guess -- and the wrong guess
+ * anonymises or purges a document the plan never selected. Grouping keeps every match, because each
+ * one was individually decided as due.
+ */
+export function groupCandidatesById<T>(candidates: ReadonlyArray<{ id: string; ref: T }>): Map<string, T[]> {
+  const byId = new Map<string, T[]>();
+  for (const candidate of candidates) {
+    const list = byId.get(candidate.id) ?? [];
+    list.push(candidate.ref);
+    byId.set(candidate.id, list);
+  }
+  return byId;
+}
+
 /** One line for the operator log: counts only, never a document id or a personal value. */
 export function retentionReportLine(report: RetentionReport): string {
   return (
     `retention: purged=${report.totalPurged} anonymised=${report.totalAnonymised} ` +
     `categories=${report.categories.length}`
   );
+}
+
+/**
+ * Which of a sweep's candidates a live dispute is relying on, by document path.
+ *
+ * The sweep used to decide by AGE ALONE. That is right for a notification and wrong for the chat
+ * thread of a job whose dispute is open right now: `chat_messages` anonymises at 365 days, while
+ * `dispute_evidence` is retained 1,095 days precisely because an investigation may still be running.
+ * A job disputed on day 400 had its words removed on day 400-and-one, and the arbitrator inherited an
+ * empty thread.
+ *
+ * `dataRights.retentionDecision` encoded the rule -- "a hold is checked before the clock, so a hold
+ * created five minutes before a nightly job runs still prevents deletion" -- and nothing called it.
+ * This is the piece of it the sweep needs, expressed over the documents it actually holds rather than
+ * over a per-user model the sweep does not have.
+ *
+ * The `holdJobIds` set is supplied by the caller because finding it means a Firestore query, and this
+ * function stays pure so the rule can be executed in a unit test instead of argued about.
+ *
+ * Deliberately NOT held: a candidate that names no job. Holding everything would make the sweep a
+ * no-op and turn "we delete after a year" into a claim the code does not honour.
+ */
+export function heldDocumentPaths(
+  candidates: readonly { id: string; path: string; data: Record<string, unknown> }[],
+  holdJobIds: ReadonlySet<string>,
+): Set<string> {
+  const held = new Set<string>();
+  if (holdJobIds.size === 0) return held;
+  for (const candidate of candidates) {
+    const jobId = jobIdOf(candidate);
+    if (jobId && holdJobIds.has(jobId)) held.add(candidate.path);
+  }
+  return held;
+}
+
+/**
+ * The job a swept document belongs to, or null.
+ *
+ * Two shapes exist: documents that carry `jobId` (`momo_transactions`, `disputes`), and documents
+ * whose path says so (`jobs/{jobId}/messages/{id}`, swept as a collection group and carrying no
+ * `jobId` field at all).
+ */
+export function jobIdOf(candidate: { id: string; path: string; data: Record<string, unknown> }): string | null {
+  const explicit = candidate.data.jobId;
+  if (typeof explicit === "string" && explicit.trim() !== "") return explicit.trim();
+  // Path form: <collection>/<jobId>/<sub>/<id> -- one job segment above the swept document's parent.
+  const segments = candidate.path.split("/");
+  if (segments.length === 4 && segments[0] === "jobs") return segments[1];
+  return null;
 }

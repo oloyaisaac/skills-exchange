@@ -8,9 +8,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.SpecialistSearch
 import com.example.data.db.AppDatabase
 import com.example.data.db.ChatMessageEntity
 import com.example.data.db.DisputeEntity
+import com.example.data.db.NotificationEntity
 import com.example.data.db.DisputeReason
 import com.example.data.db.DisputeStatus
 import com.example.data.db.SosIncidentEntity
@@ -18,8 +20,10 @@ import com.example.data.db.JobPostEntity
 import com.example.data.db.ServiceProviderEntity
 import com.example.data.db.SkillEndorsementEntity
 import com.example.data.db.UserProfileEntity
+import com.example.data.remote.ServerRefundStatus
 import com.example.data.remote.AccountDeletionOutcome
 import com.example.data.remote.ConsentOutcome
+import com.example.data.remote.MaterialAdvanceResult
 import com.example.data.remote.ConsentVersions
 import com.example.data.remote.ReportResolutionOutcome
 import com.example.data.remote.ReportSubmissionOutcome
@@ -29,8 +33,12 @@ import com.example.data.remote.AfricaTalkingService
 import com.example.data.remote.AfricaTalkingService.OtpResponse
 import com.example.data.remote.AfricaTalkingService.VerificationResponse
 import com.example.data.remote.DeletionStep
+import com.example.data.remote.CollectionSettlementBus
 import com.example.data.remote.FirebaseService
 import com.example.data.remote.IdentityLinkRules
+import com.example.data.remote.IncidentSubmissionOutcome
+import com.example.data.remote.ReviewModerationOutcome
+import com.example.data.remote.ReviewReportOutcome
 import com.example.data.remote.GeminiAudioTranscriptionService
 import com.example.data.remote.GeminiMapsGroundingService
 import com.example.data.remote.MapsGroundingResult
@@ -42,10 +50,26 @@ import com.example.data.remote.safeMoMoStatusMessage
 import com.example.data.remote.SkillsExchangeMessagingService
 import com.example.data.remote.TranscribedVoiceJob
 import com.example.data.repository.SkillsExchangeRepository
+import com.example.util.OpportunityLinkMessage
+import com.example.util.ActivationReasonLogic
 import com.example.util.AdminDisputeDecisions
 import com.example.util.AudioRecorderHelper
+import com.example.util.AvailabilityBlockReason
+import com.example.util.AvailabilityPublishing
+import com.example.util.AvailabilityTick
+import com.example.util.CrashSafeReporting
+import com.example.util.CustomerMatchingState
+import com.example.util.CustomerMatchingStateReader
 import com.example.util.CurrencyRegion
+import com.example.util.DeviceLocationResult
 import com.example.util.DistanceUtil
+import com.example.util.DistrictVocabulary
+import com.example.util.LocalIds
+import com.example.util.LocationCapability
+import com.example.util.LocationHelper
+import com.example.util.MobileTab
+import com.example.util.OpportunityPresentation
+import com.example.util.OpportunityState
 import com.example.util.ProfileValidators
 import com.google.firebase.auth.FirebaseUser
 import kotlin.coroutines.resume
@@ -61,8 +85,13 @@ data class FilterState(
     val district: String = "Current Location",
     val radiusMiles: Double = 5.0,
     val category: String? = null,
-    val minRate: Double = 20.0,
-    val maxRate: Double = 120.0,
+    // ACCURACY / N3: these were 20.0..120.0, which is a USD-looking range applied to a UGX field.
+    // Every real provider rate is 148,000-333,000 UGX per hour, so this predicate was false for
+    // every worker on every device and the browse feed could never show anybody. There is also no
+    // UI that calls setRateRange, so no user could widen it. The band is now a genuine upper bound
+    // that admits every seeded rate; minRate is 0 so it constrains nothing by default.
+    val minRate: Double = 0.0,
+    val maxRate: Double = 10_000_000.0,
     val onlyVerified: Boolean = false,
     val urgency: String? = null,
     val searchQuery: String = ""
@@ -124,6 +153,28 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /**
+     * F-27.1: notifications for whoever is signed in, switching cleanly when that changes.
+     *
+     * The init block used to collect [currentUserByUid] and then collect this query *inside* that
+     * collect. `currentUserByUid` is a StateFlow and never completes, so the outer block never
+     * returned: every sign-in, sign-out or account switch started another live Room query and left
+     * the previous one subscribed, because nothing cancels a child of a collect that will not
+     * finish. All of them kept writing `notifications`; only the last was useful.
+     *
+     * `flatMapLatest` cancels the previous inner flow on each new user, which is the same shape the
+     * three existing switches in this class already use.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val notificationsForCurrentUser: Flow<List<NotificationEntity>> = currentUserByUid
+        .flatMapLatest { user ->
+            val userId = user?.id
+            // Explicit element type: `flowOf(emptyList())` alone infers List<Nothing>, which does
+            // not unify with the DAO's Flow<List<NotificationEntity>>.
+            if (userId == null) kotlinx.coroutines.flow.flowOf(emptyList<NotificationEntity>())
+            else repository.getNotificationsForUser(userId)
+        }
+
+    /**
      * C2-2 Fix #3 (F7): the authenticated Firebase UID, or `null` when there is none — callers
      * MUST fail closed on `null`.
      *
@@ -144,6 +195,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     val audioTranscribedJob = MutableStateFlow<TranscribedVoiceJob?>(null)
     // REM-051: surfaced when server-side transcription is unavailable; never replaced by canned text.
     val audioTranscriptionError = MutableStateFlow<String?>(null)
+
+    /**
+     * Why the last "post request" did nothing, or null when it succeeded.
+     *
+     * `addJobPost` fails closed and returns null when pricing inputs cannot be represented; the
+     * sheet used to just not close, with no message, so the button appeared broken. The user must be
+     * told their request was not posted rather than left guessing.
+     */
+    val quickRequestError = MutableStateFlow<String?>(null)
     val isAudioRecording = MutableStateFlow(false)
     val isAudioTranscribing = MutableStateFlow(false)
 
@@ -158,7 +218,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     val gpsLocationState = MutableStateFlow(GpsLocationState())
 
     val userRoleMode = MutableStateFlow("Hire a Neighbor") // "Hire a Neighbor" vs "Offer Skills"
-    val activeMobileTab = MutableStateFlow("List") // "List", "Map", "Jobs"
+    // REM-003: was a String whose valid values lived in a trailing comment. See [MobileTab].
+    val activeMobileTab = MutableStateFlow<MobileTab>(MobileTab.default)
     val themeMode = MutableStateFlow("LIGHT") // "LIGHT", "DARK", "SYSTEM"
     val isNavigationDrawerOpen = MutableStateFlow(false)
     val isWorkerOnline = MutableStateFlow(true)
@@ -173,11 +234,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
     // Africa's Talking OTP authentication state
     private val africaService = AfricaTalkingService()
-    val otpSendState = MutableStateFlow<OtpResponse?>(null)
-    val otpVerifyState = MutableStateFlow<VerificationResponse?>(null)
     var africaStoredRequestId: String? = null
-    var africaPhoneError: String? = null
-    var africaOtpError: String? = null
+    private var phoneNumberFromUi by mutableStateOf("")
 
     val selectedProvider = MutableStateFlow<ServiceProviderEntity?>(null)
     val selectedJob = MutableStateFlow<JobPostEntity?>(null)
@@ -199,6 +257,19 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      */
     internal val lastDrainReport =
         MutableStateFlow(com.example.data.repository.SkillsExchangeRepository.PendingDrainReport())
+
+    /**
+     * N11: queued actions that were given up on and will never run by themselves.
+     *
+     * Dead-lettered rows are a data-loss event, not a status detail: the user's action was accepted
+     * offline, retried to exhaustion and then abandoned. Nothing surfaced it before -- the banner
+     * counted only `PENDING`, so it showed "0 queued" while the app still held the failed rows. This
+     * is published separately so the banner can say the work was lost rather than imply all is well.
+     */
+    val failedActionCount = MutableStateFlow(0)
+
+    /** N11: the failed actions themselves, so a screen can list what was lost and let it be cleared. */
+    val failedActions = MutableStateFlow<List<com.example.data.db.PendingActionEntity>>(emptyList())
 
     /**
      * STEP 0 (offline queue data-loss fix): single-flight guard for [flushPendingActions].
@@ -249,6 +320,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     private fun syncPushTopic(uid: String?) {
         val messaging = try {
             com.google.firebase.messaging.FirebaseMessaging.getInstance()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (_: Exception) {
             return
         }
@@ -264,7 +337,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         pushTopic = topic
         // R05-P2-02: the topic is only a fallback; the real address is this device's token stored
         // server-side under the authenticated uid. Registered on every sign-in and app start.
-        com.example.data.remote.PushTokenRegistrar.registerCurrentToken()
+        com.example.data.remote.PushTokenRegistrar.registerCurrentToken(viewModelScope)
+        // AUTH-002: and keep a local copy so `restoreSession` can show the device's own address
+        // before the network answers. This used to live only in an uncalled `onFcmTokenRefreshed`,
+        // so nothing ever wrote it while a live read at the top of this class waited for it.
+        com.example.data.remote.SkillsExchangeMessagingService.getToken { token ->
+            if (token != null) {
+                viewModelScope.launch { sessionManager.saveFcmToken(token) }
+            }
+        }
     }
 
     init {
@@ -284,6 +365,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // logs instead of crashing the screen.
             try {
                 repository.seedInitialDataIfNeeded()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 android.util.Log.e("SkillsExchangeViewModel", "Initial data seeding failed", error)
             }
@@ -431,6 +514,24 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                         } else "CLIENT"
                     ).also { repository.saveUserProfile(it) }
 
+                // N6: apply the admin's decisions from the server onto this worker's own row.
+                //
+                // Without this, an approved worker was still refused the dashboard: `isWorkerAuthorized`
+                // requires `workerKycStatus == "APPROVED"` and `isWorkerActivated == true`, and nothing
+                // in the app ever wrote either. Both grants already existed server-side and were
+                // already written by admin callables; nothing read them back.
+                //
+                // Only ever UPGRADES on an explicit server value, and only for the authenticated uid's
+                // own row. A failed or offline read leaves the local values untouched (fail closed),
+                // which is what the surrounding restore already does for every other privileged field.
+                val workerRow = resolveWorkerPrivileges(
+                    row = restoredProfile,
+                    privileges = repository.fetchWorkerPrivilegesFromServer(authoritativeUid)
+                )
+                if (workerRow != restoredProfile) {
+                    repository.saveUserProfile(workerRow)
+                }
+
                 // C2-2 Fix #2 (F2): the restore is only "signed in" with the Firebase UID as the
                 // identity; the values below all come from the UID-keyed profile.
                 isAuthenticated.value = true
@@ -442,6 +543,10 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     if (restoredProfile.currentActiveMode == "WORKER") "Offer Skills" else "Hire a Neighbor"
                 // B4: restore the persisted worker online/availability choice (defaults online).
                 isWorkerOnline.value = sessionManager.getWorkerOnline()
+                // MATCH-003: a worker who chose to be available before the app was killed is still
+                // available, and must start publishing again -- otherwise they stay "online" in the
+                // UI while their fix ages out and dispatch stops choosing them.
+                if (isWorkerOnline.value) startAvailabilityPublisher() else stopAvailabilityPublisher()
 
                 if (!cachedIdentityTrusted) {
                     // The cached identity was stale: rewrite it with the AUTHORITATIVE Firebase UID
@@ -508,6 +613,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     isOnboardingCompleted.value = true
                 }
             }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             // Session restoration failed, user needs to re-authenticate
             sessionManager.clearSession()
@@ -564,61 +671,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         setUserRoleMode(newMode)
     }
 
-    // ============================================================
-    // AFRICA'S TALKING OTP AUTHENTICATION FLOW
-    // ============================================================
-
-    /** Send OTP via Africa's Talking */
-    fun loginWithPhone(phoneNumber: String) {
-        viewModelScope.launch {
-            otpSendState.value = null
-            africaPhoneError = null
-            val result = africaService.sendOtp(phoneNumber)
-            when (val r = result) {
-                is OtpResponse.Success -> {
-                    otpSendState.value = r
-                    africaStoredRequestId = r.requestId
-                    africaPhoneError = null
-                }
-                is OtpResponse.Error -> {
-                    africaPhoneError = r.message
-                }
-            }
-        }
-    }
-
-    /** Verify OTP and complete login */
-    fun verifyOtpAndLogin(otpCode: String) {
-        viewModelScope.launch {
-            otpVerifyState.value = null
-            africaOtpError = null
-            val result = africaService.verifyOtp(phoneNumberFromUi, otpCode, africaStoredRequestId)
-            when (val v = result) {
-                is VerificationResponse.Valid -> {
-                    otpVerifyState.value = v
-                    loginUser(v.userId ?: africaStoredRequestId ?: africaPhoneError ?: "", phoneNumberFromUi)
-                }
-                is VerificationResponse.Error -> {
-                    africaOtpError = v.message
-                }
-            }
-        }
-    }
-
-    /** Complete login with phone-backed identity */
-    fun loginUserWithPhone(authoritativeUid: String, phoneNumber: String) {
-        isAuthenticated.value = true
-        currentUserPhone.value = phoneNumber
-        authState.value = AuthState.SignedIn
-        isOnboardingCompleted.value = false
-    }
-
-    private var phoneNumberFromUi by mutableStateOf("")
-    fun updatePhoneNumberFromUi(phone: String) {
-        phoneNumberFromUi = phone
-    }
-
-
     val providers: StateFlow<List<ServiceProviderEntity>> = combine(
         repository.providers,
         filterState,
@@ -641,15 +693,21 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 )
             }
             .filter { provider ->
+                // T11: the search box routes through `SpecialistSearch`, the only place the matching
+                // rules are defined and the only one with tests. Before this, the feed did its own
+                // three-field substring test, so typing "Plumbing" or "leak" found nothing that the
+                // catalogue could have reached -- the tested expander was never called.
+                val matchQuery = SpecialistSearch.matches(provider, filter.searchQuery)
                 val matchCategory = filter.category == null || provider.category.equals(filter.category, ignoreCase = true)
                 val matchDistance = provider.distanceMiles <= filter.radiusMiles
                 val matchRate = provider.hourlyRate >= filter.minRate && provider.hourlyRate <= filter.maxRate
                 val matchVerified = !filter.onlyVerified || (provider.isVerifiedResident && provider.isBackgroundChecked)
-                val matchActivated = provider.isActivated && provider.kycStatus == "APPROVED"
-                val matchQuery = filter.searchQuery.isBlank() ||
-                        provider.name.contains(filter.searchQuery, ignoreCase = true) ||
-                        provider.tagline.contains(filter.searchQuery, ignoreCase = true) ||
-                        provider.skillsCsv.contains(filter.searchQuery, ignoreCase = true)
+                // N3: this gate used to be `provider.isActivated && kycStatus == "APPROVED"`.
+                // `isActivated` defaults to false and NOTHING in the app ever sets it, so combined
+                // with the rate band above the feed was empty by construction. Activation is not a
+                // concept the product actually maintains, so it must not gate discovery. KYC
+                // approval is the real, enforced trust signal and it is kept.
+                val matchActivated = provider.kycStatus == "APPROVED"
 
                 matchCategory && matchDistance && matchRate && matchVerified && matchActivated && matchQuery
             }
@@ -711,6 +769,11 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun setQuickRequestOpen(open: Boolean) {
+        if (open) {
+            // A fresh sheet must not open carrying the previous attempt's rejection message.
+            quickRequestError.value = null
+            audioTranscriptionError.value = null
+        }
         isQuickRequestOpen.value = open
     }
 
@@ -744,9 +807,378 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         // B4: persist the availability choice so a paused/offline state survives an app restart
         // instead of silently resetting to online (in-memory only) on every launch.
         viewModelScope.launch { sessionManager.setWorkerOnline(newOnline) }
+        // MATCH-003: the server owns availability. Until this call existed the toggle only changed a
+        // local flag, so a worker could believe they were online -- and be invisible to dispatch --
+        // for as long as the app stayed installed. The callable stamps `lastLocationAt` handling and
+        // erases the stored position when the worker goes offline, neither of which a client can do.
+        // The publisher starts only after the server agrees the worker is available. Starting it
+        // first would publish a fix for a worker the server still considers offline, and stopping it
+        // first would leave the last position stored while the callable is in flight.
+        viewModelScope.launch {
+            val result = firebaseService.setMyAvailability(newOnline)
+            if (result.isSuccess) {
+                if (newOnline) startAvailabilityPublisher() else stopAvailabilityPublisher()
+            }
+            result.exceptionOrNull()?.let { error ->
+                // The local toggle flipped and the server refused. Saying nothing would leave the
+                // worker believing the opposite of what dispatch sees, so it is reverted and stated.
+                isWorkerOnline.value = !newOnline
+                viewModelScope.launch { sessionManager.setWorkerOnline(!newOnline) }
+                authError.value = "Could not change availability: ${CrashSafeReporting.message(error)}"
+            }
+        }
     }
 
-    fun setMobileTab(tab: String) {
+    // ---- MATCH-010: the customer's view of matching ----------------------------------------------
+
+    /**
+     * Matching state per job, keyed by job id.
+     *
+     * Keyed rather than a single value because the customer may have several open jobs, and a shared
+     * "current job" slot is how one job's state ends up rendered on another's card.
+     */
+    val matchingStates = MutableStateFlow<Map<String, CustomerMatchingState>>(emptyMap())
+
+    /**
+     * Re-read a job's matching state from Firestore.
+     *
+     * There is no local transition here on purpose: the state is derived from the job document every
+     * time, which is what makes it survive a restart, a process death or a network gap without any
+     * cache to invalidate. `read()` is pure and tested; this only fetches.
+     */
+    fun refreshMatchingState(jobId: String) {
+        viewModelScope.launch {
+            val job = firebaseService.loadJobMatchingSnapshot(jobId) ?: return@launch
+            val state = CustomerMatchingStateReader.read(
+                status = job.status,
+                assignedProviderUid = job.assignedProviderUid,
+                assignedProviderName = job.assignedProviderName,
+                dispatchEnabled = job.dispatchEnabled,
+                dispatchOutcome = job.dispatchOutcome
+            )
+            matchingStates.value = matchingStates.value + (jobId to state)
+        }
+    }
+
+
+    // ---- MATCH-011: opportunity screen ---------------------------------------------------------
+
+    /** The offer on screen, or null when the worker has none. */
+    val opportunity = MutableStateFlow<OpportunityState?>(null)
+
+    /**
+     * The offer's deadline, server-stamped. Kept here rather than inside `opportunity` because the
+     * countdown has to be re-derived as time passes, and a state object holding "seconds remaining"
+     * would go stale between recompositions.
+     */
+    private var opportunityDeadlineMs: Long? = null
+
+    /** True while a response is in flight, so the button cannot be double-tapped into two calls. */
+    val opportunityResponsePending = MutableStateFlow(false)
+
+    /** Why an SMS deep link produced no offer. Null when the last link resolved. */
+    val opportunityLinkMessage = MutableStateFlow<OpportunityLinkMessage?>(null)
+
+    /**
+     * Resolve an SMS deep link into an opportunity.
+     *
+     * The SMS carries an opaque reference, not a job id, so this cannot reuse [loadOpportunity]: the
+     * job and the attempt number are the *server's* answer to "is this link yours", and asking the
+     * client to guess them would defeat the point of making the link opaque.
+     *
+     * A refusal is surfaced as [opportunityLinkMessage] rather than a cleared screen, because the three
+     * refusals mean different things to the worker: `not_eligible` means this message was not for you,
+     * `job_closed` means the job died, and an invalid reference means the link is old or mangled. Showing
+     * one generic "not found" would be technically true and useless.
+     */
+    fun openOpportunityLink(reference: String) {
+        viewModelScope.launch {
+            val resolved = firebaseService.resolveOpportunityLink(reference)
+            when {
+                resolved == null -> {
+                    opportunity.value = null
+                    opportunityLinkMessage.value = OpportunityLinkMessage.INVALID
+                }
+                resolved.status == "open" -> {
+                    // The server does not return an attempt number with a link, because the link is not
+                    // tied to a dispatch attempt -- it names a job and a worker. `loadOpportunity`
+                    // reads the attempt document itself, so the newest attempt for this worker is used.
+                    opportunityLinkMessage.value = null
+                    loadLatestOpportunityForJob(
+                        jobId = resolved.jobId,
+                        serviceLabel = resolved.serviceLabel.ifBlank { resolved.jobId }
+                    )
+                }
+                resolved.status == "job_closed" -> {
+                    opportunity.value = null
+                    opportunityLinkMessage.value = OpportunityLinkMessage.JOB_CLOSED
+                }
+                resolved.status == "not_eligible" -> {
+                    opportunity.value = null
+                    opportunityLinkMessage.value = OpportunityLinkMessage.NOT_ELIGIBLE
+                }
+                else -> {
+                    opportunity.value = null
+                    opportunityLinkMessage.value = OpportunityLinkMessage.INVALID
+                }
+            }
+        }
+    }
+
+    /**
+     * Open the newest offer this worker has for a job, when the attempt number is not known.
+     *
+     * A deep link names a job, not an attempt. A job can be dispatched more than once (the platform
+     * widens its search after a decline), so "the newest attempt" is the only sensible reading of a
+     * link that does not name one — and an older attempt would show a deadline that has already passed.
+     */
+    /** Clear a deep-link refusal once the worker has acknowledged it. */
+    fun dismissOpportunityLinkMessage() {
+        opportunityLinkMessage.value = null
+    }
+
+    fun loadLatestOpportunityForJob(jobId: String, serviceLabel: String) {
+        viewModelScope.launch {
+            val latest = firebaseService.latestAttemptNumberForJob(jobId)
+            if (latest == null) {
+                opportunity.value = null
+                opportunityLinkMessage.value = OpportunityLinkMessage.INVALID
+                return@launch
+            }
+            loadOpportunity(jobId = jobId, attemptNumber = latest, serviceLabel = serviceLabel)
+        }
+    }
+
+    fun loadOpportunity(jobId: String, attemptNumber: Int, serviceLabel: String) {
+        viewModelScope.launch {
+            val attempt = firebaseService.loadDispatchAttempt(jobId, attemptNumber)
+            val deadline = attempt?.deadlineMs
+            if (attempt == null || deadline == null) {
+                opportunity.value = null
+                opportunityDeadlineMs = null
+                return@launch
+            }
+            opportunityDeadlineMs = deadline
+            opportunity.value = OpportunityPresentation.present(
+                jobId = jobId,
+                attemptNumber = attemptNumber,
+                serviceLabel = serviceLabel,
+                deadlineMs = deadline,
+                nowMs = System.currentTimeMillis(),
+                myResponse = attempt.myResponse
+            )
+        }
+    }
+
+    /**
+     * Re-derive the countdown. Called on a tick by the screen, not by a timer here, so a backgrounded
+     * app is not doing work nobody sees.
+     */
+    fun refreshOpportunity() {
+        val current = opportunity.value ?: return
+        val deadline = opportunityDeadlineMs ?: return
+        val (jobId, attemptNumber, label) = when (current) {
+            is OpportunityState.Open -> Triple(current.jobId, current.attemptNumber, current.serviceLabel)
+            is OpportunityState.Expired -> Triple(current.jobId, current.attemptNumber, "")
+            is OpportunityState.Answered -> Triple(current.jobId, current.attemptNumber, "")
+        }
+        opportunity.value = OpportunityPresentation.present(
+            jobId = jobId,
+            attemptNumber = attemptNumber,
+            serviceLabel = label,
+            deadlineMs = deadline,
+            nowMs = System.currentTimeMillis(),
+            myResponse = if (current is OpportunityState.Answered) {
+                if (current.accepted) "ACCEPTED" else "DECLINED"
+            } else {
+                null
+            }
+        )
+    }
+
+    /**
+     * Decline the offer on screen.
+     *
+     * Refuses locally when the state is not [OpportunityState.Open], using the same predicate the
+     * button uses -- so a tap that slips through on a stale frame cannot reach the server and be told
+     * something the screen already knew.
+     */
+    fun declineOpportunity() {
+        val current = opportunity.value
+        if (!OpportunityPresentation.canRespond(current ?: return)) return
+        val open = current as OpportunityState.Open
+        if (opportunityResponsePending.value) return
+        opportunityResponsePending.value = true
+        viewModelScope.launch {
+            try {
+                firebaseService.declineDispatch(open.jobId, open.attemptNumber)
+                // Whether it recorded now or had already been recorded, the worker answered: show
+                // that, not the countdown. The server's own view is what matters on a repeat.
+                opportunity.value = OpportunityState.Answered(open.jobId, open.attemptNumber, accepted = false)
+            } finally {
+                opportunityResponsePending.value = false
+            }
+        }
+    }
+
+    /**
+     * Accept the offer on screen. Same local guard as [declineOpportunity]; the server decides.
+     */
+    fun acceptOpportunity() {
+        val current = opportunity.value
+        if (!OpportunityPresentation.canRespond(current ?: return)) return
+        val open = current as OpportunityState.Open
+        if (opportunityResponsePending.value) return
+        opportunityResponsePending.value = true
+        viewModelScope.launch {
+            try {
+                val result = firebaseService.acceptDispatch(open.jobId, open.attemptNumber)
+                if (result.isSuccess) {
+                    opportunity.value = OpportunityState.Answered(open.jobId, open.attemptNumber, accepted = true)
+                } else {
+                    // Lost the race or the window closed: re-derive from the server rather than
+                    // guessing which, because the sentence the worker needs depends on it.
+                    loadOpportunity(open.jobId, open.attemptNumber, open.serviceLabel)
+                }
+            } finally {
+                opportunityResponsePending.value = false
+            }
+        }
+    }
+
+    // ---- MATCH-003: publish a fix while the worker is available -------------------------------
+    //
+    // The loop lives here rather than in a composable so that leaving the worker screen does not stop
+    // publishing: a worker who is available but has navigated to the chat tab is still dispatchable,
+    // and one whose screen slept would silently stop being reachable.
+    //
+    // It is deliberately state-driven from `isWorkerOnline` (consent) and re-reads the device each
+    // tick. The decision of *what* to do is `AvailabilityPublishing.nextTick`, which is pure and
+    // tested; this only carries it out.
+
+    /**
+     * A device-reported failure, in the `reportWorkerLocationFailure` vocabulary, surfaced so the UI
+     * can tell the worker what to fix. Null means nothing is blocked.
+     */
+    val availabilityBlockedReason = MutableStateFlow<String?>(null)
+
+    private var availabilityJob: kotlinx.coroutines.Job? = null
+
+    private fun startAvailabilityPublisher() {
+        if (availabilityJob?.isActive == true) return
+        availabilityJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            var lastPublishAtMs: Long? = null
+            // Tracks whether the permission was granted at any point, which is the difference between
+            // "never allowed" and "allowed and then withdrawn" -- two different sentences to the user.
+            var everGranted = LocationHelper.hasLocationPermission(appContext)
+            var lastReported: String? = null
+            while (isWorkerOnline.value) {
+                val granted = LocationHelper.hasLocationPermission(appContext)
+                if (granted) everGranted = true
+                val capability = com.example.util.LocationCapability(
+                    permissionGranted = granted,
+                    previouslyGranted = everGranted,
+                    servicesEnabled = locationServicesEnabled()
+                )
+                when (
+                    val tick = AvailabilityPublishing.nextTick(
+                        wantsAvailable = isWorkerOnline.value,
+                        capability = capability,
+                        nowMs = System.currentTimeMillis(),
+                        lastPublishAtMs = lastPublishAtMs,
+                        hasUsableFix = true
+                    )
+                ) {
+                    is AvailabilityTick.Stop -> return@launch
+                    is AvailabilityTick.Idle -> Unit
+                    is AvailabilityTick.RequestFix -> {
+                        val published = requestAndPublishFix()
+                        if (published) {
+                            lastPublishAtMs = System.currentTimeMillis()
+                            availabilityBlockedReason.value = null
+                            lastReported = null
+                        } else {
+                            // A failed fix is reported once, not every tick: repeating it would spam
+                            // the server with writes that all say the same thing.
+                            if (lastReported != AvailabilityBlockReason.SETTINGS_INSUFFICIENT.wireValue) {
+                                lastReported = AvailabilityBlockReason.SETTINGS_INSUFFICIENT.wireValue
+                                availabilityBlockedReason.value = lastReported
+                            }
+                        }
+                    }
+                    is AvailabilityTick.ReportBlocked -> {
+                        if (lastReported != tick.reason.wireValue) {
+                            lastReported = tick.reason.wireValue
+                            availabilityBlockedReason.value = tick.reason.wireValue
+                            // The callable takes the FAILURE, not the stored `LOCATION_*` reason;
+                            // it maps, erases the position and clears availability itself.
+                            firebaseService.reportLocationFailure(tick.reason.wireValue)
+                        }
+                    }
+                }
+                kotlinx.coroutines.delay(AvailabilityPublishing.PUBLISH_INTERVAL_MS / 3)
+            }
+        }
+    }
+
+    private fun stopAvailabilityPublisher() {
+        availabilityJob?.cancel()
+        availabilityJob = null
+    }
+
+    private fun locationServicesEnabled(): Boolean {
+        val manager = appContext.getSystemService(android.content.Context.LOCATION_SERVICE)
+            as? android.location.LocationManager ?: return false
+        return try {
+            manager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) ||
+                manager.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER)
+        } catch (error: Exception) {
+            // A platform that throws when asked is a platform we cannot trust to have a fix.
+            false
+        }
+    }
+
+    /**
+     * One fix, published. Returns false when the device could not produce one this round.
+     *
+     * `LocationHelper` already refuses to invent coordinates when location services are off, so a
+     * failure here is a real "no position", never a fabricated one.
+     */
+    private suspend fun requestAndPublishFix(): Boolean {
+        // The repo's own pattern (FirebaseService.kt): resume only while active. Without the guard a
+        // callback landing after cancellation throws, which on a background dispatcher surfaces as an
+        // uncaught coroutine exception rather than a dropped frame.
+        // LocationHelper calls back exactly once on every path (it returns after a last-known fix and
+        // removes the listener otherwise), but `once` makes that an invariant here rather than an
+        // assumption about another file: a second resume on a completed continuation throws.
+        val fix = kotlinx.coroutines.suspendCancellableCoroutine<DeviceLocationResult?> { continuation ->
+            val once = java.util.concurrent.atomic.AtomicBoolean(false)
+            fun finish(result: DeviceLocationResult?) {
+                if (once.compareAndSet(false, true) && continuation.isActive) continuation.resume(result)
+            }
+            LocationHelper.getCurrentLocation(
+                appContext,
+                onLocationReceived = { result -> finish(result) },
+                onError = { finish(null) }
+            )
+        } ?: return false
+        return firebaseService.publishMyLocation(
+            latitude = fix.latitude,
+            longitude = fix.longitude,
+            accuracyMeters = fix.accuracy,
+            deviceReportedAt = System.currentTimeMillis()
+        ).isSuccess
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        // The loop holds no wake lock, so this is not strictly required -- but a tick that lands
+        // after the screen is gone would publish from a scope nobody is watching.
+        stopAvailabilityPublisher()
+    }
+
+    /** Select a destination; takes the type, so a caller cannot pass a name that matches no tab. */
+    fun setMobileTab(tab: MobileTab) {
         activeMobileTab.value = tab
     }
 
@@ -759,6 +1191,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 // R05-P2-04/-05: server-side, grounded-only; failures come back as an error result.
                 mapsSearchResults.value =
                     geminiMapsService.searchLocalPlacesWithMaps(query, currentDistrict)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
                 // The service already never throws, but a crash here would take the search sheet down.
                 android.util.Log.w("SkillsExchangeViewModel", "Nearby place search failed", error)
@@ -773,6 +1207,11 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun startVoiceRecording() {
+        // ACCURACY: drop any previous take before recording. Otherwise a second recording that comes
+        // back empty would leave the FIRST transcription in place, presenting old words as if they
+        // were what the user just said.
+        audioTranscribedJob.value = null
+        audioTranscriptionError.value = null
         isAudioRecording.value = audioRecorderHelper.startRecording()
     }
 
@@ -781,12 +1220,23 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         isAudioRecording.value = false
         viewModelScope.launch {
             isAudioTranscribing.value = true
-            val audioBytes = audioRecorderHelper.stopRecording() ?: audioRecorderHelper.generateSampleWavBytes()
             audioTranscriptionError.value = null
-            val transcribed = geminiAudioService.transcribeAudio(audioBytes)
+            // ACCURACY: there is deliberately no synthetic-audio fallback here. Sending a generated
+            // tone to the model produced a confident transcription of audio that contained no
+            // speech, so the user could post a job they never described.
+            val audioBytes = audioRecorderHelper.stopRecording()
+            if (audioBytes == null) {
+                audioTranscriptionError.value =
+                    "We could not hear that recording. Please try again, or type the request."
+                isAudioTranscribing.value = false
+                return@launch
+            }
+            // Send the container the recorder actually produced instead of relying on the default.
+            val transcribed = geminiAudioService.transcribeAudio(audioBytes, audioRecorderHelper.mimeType)
             if (transcribed == null) {
                 audioTranscriptionError.value = "Voice transcription is unavailable. Please type the request instead."
             }
+            // Always publish the outcome: null clears a stale suggestion rather than leaving one.
             audioTranscribedJob.value = transcribed
             isAudioTranscribing.value = false
         }
@@ -807,10 +1257,35 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         apartmentSuite: String = "",
         landmarkDirections: String = "",
         scheduledAt: Long = 0,
-        photos: List<String> = emptyList()
+        /** SEC-008: the picked photos as URIs; `addJobPost` uploads them and stores the URLs. */
+        photoUris: List<android.net.Uri> = emptyList()
     ) {
         viewModelScope.launch {
+            // F-8.1: `filterState.district` starts as the literal "Current Location", a UI
+            // placeholder for "we have not resolved one yet". It was written straight into the job
+            // row, so a resident who never granted GPS and never picked a manual district posted a
+            // job whose district was the word "Current Location". Nothing downstream matches on it,
+            // so that job reached no provider and could not be corrected afterwards. A job without a
+            // real district is refused here, at the single write boundary, rather than persisted and
+            // silently undeliverable.
             val district = filterState.value.district
+            if (!DistrictVocabulary.isReal(district)) {
+                quickRequestError.value = "Choose your district before posting, so nearby workers can see this job."
+                return@launch
+            }
+            // D-2026-11-24-2: post the job at the point the device actually knows, or at no point.
+            //
+            // Only a REAL fix is passed. `isUsingCurrentLocation` is false until the GPS callback has
+            // delivered one (R10-P2-05), so reading the coordinates without it would send the 0.0
+            // initial value -- a real point in the Gulf of Guinea that the dispatcher's
+            // `resolveCentre` ACCEPTS, which would dispatch workers around it rather than reporting
+            // that no location is known.
+            //
+            // Null is the honest answer when there is no fix: the matching engine answers
+            // NO_LOCATION and does not run, which is a visible outcome rather than a wrong one.
+            val fix = gpsLocationState.value
+            val jobLatitude = fix.latitude?.takeIf { fix.isUsingCurrentLocation }
+            val jobLongitude = fix.longitude?.takeIf { fix.isUsingCurrentLocation }
             val jobId = repository.addJobPost(
                 title = title,
                 category = category,
@@ -818,11 +1293,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 budget = budget,
                 urgency = urgency,
                 district = district,
+                latitude = jobLatitude,
+                longitude = jobLongitude,
                 streetAddress = streetAddress,
                 apartmentSuite = apartmentSuite,
                 landmarkDirections = landmarkDirections,
                 scheduledAt = scheduledAt,
-                photos = photos,
+                photoUris = photoUris,
                 materialsProvidedBy = materialsProvidedBy,
                 laborHours = laborHours,
                 laborRate = laborRate,
@@ -833,27 +1310,44 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // authenticated Firebase uid or pricing inputs cannot be represented safely. Nothing was
             // persisted, so we must not close the sheet,
             // select a "null" job or attempt a Firestore sync.
-            if (jobId == null) return@launch
+            if (jobId == null) {
+                quickRequestError.value =
+                    "Your request was not posted: the hours, rate and budget could not be priced. " +
+                        "Check that all three are positive and that the hours x rate fits the budget."
+                return@launch
+            }
+            quickRequestError.value = null
             setQuickRequestOpen(false)
             val createdJob = repository.jobs.first().find { it.id == jobId }
             if (createdJob != null) {
                 selectedJob.value = createdJob
-                firebaseService.syncJobToFirestore(createdJob)
+                // F-24.1: this result used to be dropped. A job the server refuses is created
+                // locally, shown on the board, and never mentioned again.
+                //
+                // No message is set here, on purpose: the sheet was closed on the line above and
+                // `quickRequestError` is rendered only by the sheet, so anything written to it
+                // here is invisible. What the user needs is for the job to actually arrive, and
+                // `syncJobWithRetry` queues an ACTION_SYNC_JOB row for exactly that. The banner
+                // (driven by `pendingActionCount`) is what tells them work is still in flight.
+                if (!repository.syncJobWithRetry(createdJob)) {
+                    flushPendingActions()
+                }
             }
         }
     }
 
-    fun hireProviderForSelectedJob(jobId: String, provider: ServiceProviderEntity) {
-        viewModelScope.launch {
-            // C2-2 authorization: accepting a worker sets the job status, so the repository gates it
-            // on the caller being the job owner and now returns whether it was allowed. Do not refresh
-            // `selectedJob` on rejection -- there is nothing to show, since nothing changed.
-            val hired = repository.hireProviderForJob(jobId, provider.id, provider.name)
-            if (!hired) return@launch
-            // Refresh current selected job
-            val updatedJob = repository.jobs.first().find { it.id == jobId }
-            selectedJob.value = updatedJob
-        }
+
+    /**
+     * TASK-005 wiring: the last job-status transition that was REJECTED, so the pipeline can
+     * say why instead of appearing to ignore the tap.
+     *
+     * Before this, `transitionJobStatus` returned false and this method returned silently: the
+     * resident tapped "Next", nothing moved, and no message explained it. Cleared on success.
+     */
+    val jobTransitionError = MutableStateFlow<com.example.ui.components.ErrorState?>(null)
+
+    fun dismissJobTransitionError() {
+        jobTransitionError.value = null
     }
 
     fun updateJobStatus(jobId: String, newStatus: String, reason: String = "") {
@@ -871,16 +1365,54 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             )
             // F6: nothing was written while unauthenticated — do not emit a status-change
             // notification for a transition that did not happen.
-            if (!transitioned) return@launch
+            if (!transitioned) {
+                // TASK-005: a rejected transition is TERMINAL, not retryable. The secured
+                // boundary refuses for a reason a second tap cannot change (not the owner, an
+                // illegal transition, or an unparseable stored status), so offering "Try again"
+                // would be a lie. Guidance names the actual condition instead.
+                // N4: name the actual reason. The board offers moves the state machine does not
+                // allow from where the job actually is (for example, work reaching COMPLETED is the
+                // assigned worker's action, not the resident's), and the old message told the user
+                // only that they were not the owner -- which was often untrue and never explained
+                // what to do instead.
+                val storedStatus = com.example.util.JobStatusVocabulary.canonical(fromStatus)?.value
+                    ?: fromStatus
+                val existing = com.example.util.JobStatusVocabulary.canonical(newStatus)
+                val structurallyIllegal =
+                    com.example.util.JobStatusVocabulary.canonical(fromStatus)?.let { from ->
+                        existing != null && !com.example.data.db.JobStatus.canTransition(from, existing)
+                    } ?: false
+                jobTransitionError.value = com.example.ui.components.ErrorState.Terminal(
+                    message = "This job could not be moved to \"$newStatus\".",
+                    guidance = when {
+                        fromStatus.isBlank() ->
+                            "The job is no longer available. Reopen the pipeline to refresh it."
+                        structurallyIllegal ->
+                            "A job at \"$storedStatus\" does not move straight to \"${existing?.value ?: newStatus}\". " +
+                                "Finance and work-completion steps are recorded by the assigned worker " +
+                                "and the payment flow, not by this button."
+                        else ->
+                            "Only the resident who posted the job can change its status, and only " +
+                                "along a legal transition. Its current status is \"$storedStatus\"."
+                    }
+                )
+                return@launch
+            }
+            jobTransitionError.value = null
 
             // REM-026: completing a job as its client releases escrow on the server. The client
             // never computes the payout amount; it only names the job and worker. A failed release
             // is surfaced and leaves the local escrow untouched so it can be retried.
+            // AUDIT-R17/R18: name the worker by CANONICAL uid. `assignedProviderId` may be a seed
+            // catalogue id (`prov_1`) that has no `users/{id}` document, so paying against it found
+            // no payee; the uid is what `decideEscrowRelease` and the rules authorise against.
+            val canonicalWorkerUid = currentJob?.assignedProviderUid?.takeIf { it.isNotBlank() }
+                ?: currentJob?.assignedProviderId?.takeIf { it.isNotBlank() }
             if (newStatus == "COMPLETED" &&
                 currentJob?.postedByUid == firebaseService.getCurrentUser()?.uid &&
-                !currentJob?.assignedProviderId.isNullOrBlank()
+                !canonicalWorkerUid.isNullOrBlank()
             ) {
-                val workerId = currentJob?.assignedProviderId!!
+                val workerId = canonicalWorkerUid
                 val (released, message) = firebaseService.releaseEscrowToWorker(jobId, workerId)
                 if (released) {
                     repository.applyServerConfirmedEscrowRelease(jobId, message)
@@ -893,7 +1425,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             if (assignedProviderId != null) {
                 repository.createNotification(
                     com.example.data.db.NotificationEntity(
-                        id = "notif_${System.currentTimeMillis()}_job",
+                        id = LocalIds.of("notif_job"),
                         userId = assignedProviderId,
                         type = "JOB_STATUS_CHANGE",
                         title = "Job Status Updated",
@@ -916,10 +1448,46 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     fun cancelJob(jobId: String, reason: String = "") {
         viewModelScope.launch {
             val canceled = repository.cancelJob(jobId, reason)
+            // REM-027: the server's sentence is the only one that can say what is owed. On success it
+            // may be "UGX 400,000 will be returned to you; an operator releases refunds" -- a refund
+            // that has NOT happened -- and on failure it says why. The previous version returned
+            // silently on failure, so a resident whose cancellation was refused saw the button do
+            // nothing at all and had no way to know whether anything had been cancelled.
+            cancellationMessage.value = repository.lastCancellationMessage
             if (!canceled) return@launch
             val updatedJob = repository.jobs.first().find { it.id == jobId }
             selectedJob.value = updatedJob
+
+            // That sentence says money "will be returned". Until now a resident had no way to check:
+            // `refunds` is admin-readable only and the refreshing callable is deliberately unwired
+            // (it can settle escrow -- see ServerWalletService.fetchRefundStatus). `readRefundStatus`
+            // only reads, so it is safe to ask here and safe for a screen to poll.
+            //
+            // Asked after the cancellation succeeded, so the answer sits beside the promise. A failed
+            // lookup leaves this null and must NOT clear the sentence: the cancellation DID happen.
+            pendingRefundStatus.value = repository.readRefundStatusForJob(jobId).getOrNull()
         }
+    }
+
+    /** REM-027: what the server said about the last cancellation attempt; null until one is made. */
+    val cancellationMessage = MutableStateFlow<String?>(null)
+
+    /**
+     * What the refund document says, once the server has answered.
+     *
+     * Null means "not asked, or the lookup failed" -- never "no refund". A screen must not render
+     * null as "nothing is coming back": those are different facts and only one of them is true here.
+     */
+    val pendingRefundStatus = MutableStateFlow<ServerRefundStatus?>(null)
+
+    /** Cleared when the screen has shown it, so a rotation does not re-announce an old refund. */
+    fun clearPendingRefundStatus() {
+        pendingRefundStatus.value = null
+    }
+
+    /** Called by the screen once it has shown the sentence, so a rotation does not repeat it. */
+    fun clearCancellationMessage() {
+        cancellationMessage.value = null
     }
 
     // JOB-005: Get audit trail for a job
@@ -942,15 +1510,55 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     /**
+     * Requirement 39: the completion evidence for a job, keyed by job id.
+     *
+     * Null while loading or when the call fails. Distinct from "no evidence": a screen must not tell a
+     * resident their worker filed nothing because the network was down.
+     */
+    val jobEvidence = MutableStateFlow<Map<String, FirebaseService.JobEvidence?>>(emptyMap())
+
+    /**
+     * Requirement 39: why the resident is releasing without complete photos.
+     *
+     * Their decision, not an operator's: it is their money and they may have seen the work themselves.
+     * The server records it on the job, so an exception is visible afterwards rather than silently allowed.
+     */
+    val evidenceOverrideReason = MutableStateFlow("")
+
+    fun setEvidenceOverrideReason(text: String) {
+        evidenceOverrideReason.value = text
+    }
+
+    fun loadJobEvidence(jobId: String) {
+        if (jobId.isBlank() || jobEvidence.value.containsKey(jobId)) return
+        viewModelScope.launch {
+            val evidence = firebaseService.getJobEvidence(jobId)
+            jobEvidence.value = jobEvidence.value + (jobId to evidence)
+        }
+    }
+
+    /** Re-read after a filing, so the two ticks appear without leaving the job screen. */
+    fun refreshJobEvidence(jobId: String) {
+        jobEvidence.value = jobEvidence.value - jobId
+        loadJobEvidence(jobId)
+    }
+
+    /**
      * R02-P2-01/P2-02: release through the `releaseEscrowToWorker` callable and only then record
      * the local status. Single-flight: a second tap while a release is running is ignored.
+     *
+     * Requirement 39: the server refuses a release without a before/after pair unless a reason is given.
+     * The refusal is shown as it comes back rather than pre-empted here -- the server's predicate is the
+     * only one that counts, and a second copy on the phone would drift.
      */
     fun releaseEscrow(jobId: String) {
         if (escrowReleaseState.value is EscrowReleaseState.Releasing) return
         viewModelScope.launch {
             escrowReleaseState.value = EscrowReleaseState.Releasing
             val job = repository.jobs.first().find { it.id == jobId }
-            val workerId = job?.assignedProviderId
+            // AUDIT-R17/R18: prefer the canonical worker uid; see the completion path above.
+            val workerId = job?.assignedProviderUid?.takeIf { it.isNotBlank() }
+                ?: job?.assignedProviderId
             if (job == null) {
                 escrowReleaseState.value = EscrowReleaseState.Failed("Job not found on this device.")
                 return@launch
@@ -959,11 +1567,18 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 escrowReleaseState.value = EscrowReleaseState.Failed("No worker is assigned to this job.")
                 return@launch
             }
-            val (released, message) = firebaseService.releaseEscrowToWorker(jobId, workerId)
+            val (released, message) = firebaseService.releaseEscrowToWorker(
+                jobId,
+                workerId,
+                evidenceOverrideReason = evidenceOverrideReason.value
+            )
             if (released) {
                 repository.applyServerConfirmedEscrowRelease(jobId, message)
                 selectedJob.value = repository.jobs.first().find { it.id == jobId }
                 escrowReleaseState.value = EscrowReleaseState.Released(message)
+                // The override, if one was used, has now been recorded server-side; clearing it stops it
+                // being silently reused on the next job.
+                evidenceOverrideReason.value = ""
             } else {
                 escrowReleaseState.value = EscrowReleaseState.Failed(message)
             }
@@ -981,12 +1596,12 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun updateJobPhotos(jobId: String, beforeUrl: String?, afterUrl: String?) {
-        viewModelScope.launch {
-            repository.updateJobPhotos(jobId, beforeUrl, afterUrl)
-            val updatedJob = repository.jobs.first().find { it.id == jobId }
-            selectedJob.value = updatedJob
-        }
+    /** SEC-008: proof-photo upload state and the call that drives it. */
+    val proofPhotos = ProofPhotoUploads(repository, viewModelScope) { jobId ->
+        selectedJob.value = repository.jobs.first().find { it.id == jobId }
+        // Requirement 39: the evidence is now recorded server-side, so re-read it. Without this the
+        // resident's screen would keep saying a photo is missing until they closed and reopened the job.
+        refreshJobEvidence(jobId)
     }
 
     fun requestEmergencyAddon(jobId: String, amount: Double, reason: String) {
@@ -1034,13 +1649,33 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    /**
+     * PAY-004: the resident's decision, with the server's answer surfaced.
+     *
+     * This used to reload the job and nothing else, which was harmless while the approval was a local
+     * flag. Now that approving spends money, silence is the wrong default: a resident who taps
+     * "Approve" and sees an unchanged card cannot tell whether nothing happened or the payout failed.
+     * The server's answer -- a failure, or the "payout initiated, upload the receipt" wording of a
+     * pending advance -- goes to `materialAdvanceMessage` for the sheet to show. The job is reloaded
+     * either way so the card reflects the server's truth rather than the tap.
+     */
     fun respondToMaterialAdvance(jobId: String, approve: Boolean) {
         viewModelScope.launch {
-            repository.respondToMaterialAdvance(jobId, approve)
+            val outcome = repository.respondToMaterialAdvance(jobId, approve)
+            materialAdvanceMessage.value = when (outcome) {
+                is MaterialAdvanceResult.Failed -> outcome.message
+                // A Pending advance is not a failure, but it is also not a completed payout: the
+                // server initiated it and the wallet settles later. Say that, verbatim.
+                is MaterialAdvanceResult.Pending -> outcome.message
+                is MaterialAdvanceResult.Disbursed -> null
+            }
             val updatedJob = repository.jobs.first().find { it.id == jobId }
             selectedJob.value = updatedJob
         }
     }
+
+    /** PAY-004: what the server said about the last advance decision, in the server's own words. */
+    val materialAdvanceMessage = androidx.compose.runtime.mutableStateOf<String?>(null)
 
     /** R02-P2-02: one SOS dispatch at a time; repeated taps are ignored, not queued. */
     private var sosDispatchInFlight = false
@@ -1157,11 +1792,81 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             _adminSosError.value = null
             try {
                 _adminSosQueue.value = repository.getActiveSosIncidents().first()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (t: Throwable) {
                 _adminSosError.value = "Could not load incident queue."
             } finally {
                 _adminSosLoading.value = false
             }
+        }
+    }
+
+    // --- Scenario 3: the worker-incapacity desk -------------------------------------------------------
+    //
+    // A SEPARATE DESK FROM THE SOS QUEUE, and deliberately so. The SOS queue reads Room (`getActiveSosIncidents`),
+    // because a panic button's record is written on the device. An incapacity report is written by the SERVER
+    // inside a transaction -- it has to be, because the same transaction freezes the escrow -- so there is no
+    // local row to read. This desk therefore calls the callable, which is also the only path that records the
+    // operator's read in the ledger.
+    private val _incapacityQueue = MutableStateFlow<List<Map<String, Any>>>(emptyList())
+    val incapacityQueue: StateFlow<List<Map<String, Any>>> = _incapacityQueue.asStateFlow()
+
+    private val _incapacityQueueLoading = MutableStateFlow(false)
+    val incapacityQueueLoading: StateFlow<Boolean> = _incapacityQueueLoading.asStateFlow()
+
+    private val _incapacityQueueError = MutableStateFlow<String?>(null)
+    val incapacityQueueError: StateFlow<String?> = _incapacityQueueError.asStateFlow()
+
+    /**
+     * Load the open incapacity reports for an operator.
+     *
+     * `status = "OPEN"` by default: a report that has been acknowledged needs looking at too, but the queue
+     * that matters when an operator opens the desk is the one nobody has touched yet. `ALL` is available to
+     * the callable for a full view.
+     */
+    fun loadIncapacityQueue(status: String = "OPEN") {
+        viewModelScope.launch {
+            _incapacityQueueLoading.value = true
+            _incapacityQueueError.value = null
+            firebaseService.getIncapacityQueue(status)
+                .onSuccess { rows -> _incapacityQueue.value = rows }
+                .onFailure { error ->
+                    // Kept as the server's words where it gave any: "you are not permitted" and "we could not
+                    // reach the server" call for different things from the person reading them.
+                    _incapacityQueueError.value = error.message ?: "Could not load the incapacity desk."
+                }
+            _incapacityQueueLoading.value = false
+        }
+    }
+
+    // --- Scenario 8: the impersonation desk ------------------------------------------------------------
+    private val _impersonationQueue = MutableStateFlow<List<Map<String, Any>>>(emptyList())
+    val impersonationQueue: StateFlow<List<Map<String, Any>>> = _impersonationQueue.asStateFlow()
+
+    private val _impersonationQueueLoading = MutableStateFlow(false)
+    val impersonationQueueLoading: StateFlow<Boolean> = _impersonationQueueLoading.asStateFlow()
+
+    private val _impersonationQueueError = MutableStateFlow<String?>(null)
+    val impersonationQueueError: StateFlow<String?> = _impersonationQueueError.asStateFlow()
+
+    /**
+     * Load impersonation reports for an operator.
+     *
+     * The ordering is the SERVER's (FRAUD_LOSS first, oldest-first within a severity) and is not re-sorted
+     * here: a report where money has already moved is a loss with a clock on it, and duplicating that rule on
+     * the client is how the two copies eventually disagree.
+     */
+    fun loadImpersonationQueue(status: String = "OPEN") {
+        viewModelScope.launch {
+            _impersonationQueueLoading.value = true
+            _impersonationQueueError.value = null
+            firebaseService.getImpersonationQueue(status)
+                .onSuccess { rows -> _impersonationQueue.value = rows }
+                .onFailure { error ->
+                    _impersonationQueueError.value = error.message ?: "Could not load the queue."
+                }
+            _impersonationQueueLoading.value = false
         }
     }
 
@@ -1171,10 +1876,54 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * fail-closed gate (unauthenticated callers are refused).
      */
     fun acknowledgeSosIncident(incidentId: String) {
+        acknowledgeSosIncident(incidentId) { }
+    }
+
+    /**
+     * REM-040: the UI-callable form. The operator needs to know whether the acknowledgement
+     * actually landed — an emergency desk that shows a spinner and then silence is worse than one
+     * that says the call failed, because the operator will believe the raiser was notified.
+     *
+     * The SERVER goes first, and the local row moves only if it accepted. The order is the whole fix:
+     * this used to write Room and stop there, so the operator was shown a success for a transition the
+     * server never heard about. If the server refuses -- no admin claim, another operator was first —
+     * the Room row must not claim otherwise. When the server accepts and the local write then fails,
+     * the incident has genuinely moved, so that is reported as success and the next queue load
+     * corrects the row.
+     */
+    fun acknowledgeSosIncident(incidentId: String, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
-            val actorUid = currentAuthenticatedUid() ?: return@launch
-            val ok = repository.acknowledgeSos(incidentId, actorUid)
-            if (ok) loadAdminSosQueue() else _adminSosError.value = "Could not acknowledge incident (not found or already resolved)."
+            val actorUid = currentAuthenticatedUid()
+            if (actorUid == null) {
+                _adminSosError.value = "Sign in before acknowledging an incident."
+                onResult(false)
+                return@launch
+            }
+            val (accepted, serverMessage) = try {
+                firebaseService.acknowledgeSosIncident(incidentId)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                Pair(false, "")
+            }
+            if (!accepted) {
+                _adminSosError.value = serverMessage.takeIf { it.isNotBlank() }
+                    ?: "Could not acknowledge incident (not found or already resolved)."
+                onResult(false)
+                return@launch
+            }
+            try {
+                repository.acknowledgeSos(incidentId, actorUid)
+                repository.mirrorSosIncidentState(incidentId)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                // The server accepted and the emergency action took place; what is behind is this
+                // device's copy of it, which the queue reload below re-reads. Reporting failure here
+                // would tell the operator to try again an action the server has already applied.
+            }
+            loadAdminSosQueue()
+            onResult(true)
         }
     }
 
@@ -1183,10 +1932,41 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * Server callable enforces the admin claim.
      */
     fun resolveSosIncident(incidentId: String) {
+        resolveSosIncident(incidentId) { }
+    }
+
+    /** REM-040: the UI-callable form, for the same reason as [acknowledgeSosIncident]. */
+    fun resolveSosIncident(incidentId: String, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
-            val actorUid = currentAuthenticatedUid() ?: return@launch
-            val ok = repository.resolveSosIncident(incidentId, actorUid)
-            if (ok) loadAdminSosQueue() else _adminSosError.value = "Could not resolve incident (not found or not authorized)."
+            val actorUid = currentAuthenticatedUid()
+            if (actorUid == null) {
+                _adminSosError.value = "Sign in before resolving an incident."
+                onResult(false)
+                return@launch
+            }
+            val (accepted, serverMessage) = try {
+                firebaseService.resolveSosIncident(incidentId)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                Pair(false, "")
+            }
+            if (!accepted) {
+                _adminSosError.value = serverMessage.takeIf { it.isNotBlank() }
+                    ?: "Could not resolve incident (not found or not authorized)."
+                onResult(false)
+                return@launch
+            }
+            try {
+                repository.resolveSosIncident(incidentId, actorUid)
+                repository.mirrorSosIncidentState(incidentId)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (t: Throwable) {
+                // As above: the server applied the transition, so this device's copy is the laggard.
+            }
+            loadAdminSosQueue()
+            onResult(true)
         }
     }
 
@@ -1201,13 +1981,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         if (messageText.isBlank()) return
         viewModelScope.launch {
             // C2-2 Fix #5 (F5): the repository fails closed when Firebase has no authenticated
-            // uid — nothing is written and nothing is sent. `senderName` stays display text.
-            repository.sendChatMessage(
-                jobId = jobId,
-                senderName = "You (${filterState.value.district})",
-                isFromUser = true,
-                text = messageText
-            )
+            // uid — nothing is written and nothing is sent.
+            //
+            // AUDIT-R39: this used to also pass a sender-side display label and a perspective flag
+            // (see the removed arguments in git history). Both were the SENDER's frame of reference,
+            // written to a document the OTHER party reads, where "You" and a right-aligned bubble
+            // describe somebody else.
+            // The author is the authenticated uid the repository already resolves; the view decides
+            // which side a bubble is on, and the name is looked up from the author's profile.
+            repository.sendChatMessage(jobId = jobId, text = messageText)
         }
     }
 
@@ -1232,7 +2014,11 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun onGpsLocationAcquired(lat: Double, lng: Double, neighborhood: String, accuracy: Float) {
+    fun onGpsLocationAcquired(lat: Double, lng: Double, neighborhood: String?, accuracy: Float) {
+        // R13-P2-01: the fix is real even when the place name is not known, and the two used to be
+        // conflated -- an unresolvable coordinate arrived here as "Sunnyside District" and became
+        // the user's district. Keep the coordinates, keep whatever district the user already had,
+        // and say plainly that the name could not be resolved so they can pick one.
         gpsLocationState.update {
             it.copy(
                 isLocating = false,
@@ -1240,12 +2026,16 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 isUsingCurrentLocation = true,
                 latitude = lat,
                 longitude = lng,
-                detectedNeighborhood = neighborhood,
+                detectedNeighborhood = neighborhood ?: it.detectedNeighborhood,
                 accuracyMeters = accuracy,
-                errorMessage = null
+                errorMessage = if (neighborhood == null) {
+                    "Found your position, but not which district it is in. Choose your district."
+                } else {
+                    null
+                }
             )
         }
-        setDistrict(neighborhood)
+        if (neighborhood != null) setDistrict(neighborhood)
     }
 
     /**
@@ -1305,9 +2095,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     /** Called by OnboardingScreen to mark onboarding as completed after successful auth. */
-    fun setIsOnboardingCompleted(completed: Boolean) {
-        isOnboardingCompleted.value = completed
-    }
 
     fun closeAuthModal() {
         isAuthModalOpen.value = false
@@ -1630,6 +2417,37 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     /**
+     * REM-098: stop marketing without withdrawing the consent that governs the service.
+     *
+     * Kept separate from [withdrawConsent] because the two do different things to the person: one ends
+     * their standing on the marketplace, the other stops a category of message. Bundling them would have
+     * meant that declining marketing costs you your account, which is exactly the bundling §7 forbids.
+     *
+     * The state machine is the same one the consent screen already renders, so the user sees the result
+     * where they made the choice rather than in a toast that can be missed.
+     */
+    fun withdrawOptionalConsent(purpose: String = ConsentVersions.MARKETING_PURPOSE) {
+        if (privacyConsentState.value == PrivacyConsentState.RECORDING) return
+        if (currentAuthenticatedUid() == null) return
+        privacyConsentState.value = PrivacyConsentState.RECORDING
+        privacyConsentMessage.value = null
+        viewModelScope.launch {
+            when (val outcome =
+                firebaseService.withdrawOptionalConsent(ConsentVersions.POLICY_VERSION, purpose)) {
+                is ConsentOutcome.Recorded -> {
+                    privacyConsentState.value = PrivacyConsentState.IDLE
+                    privacyConsentMessage.value =
+                        "Marketing turned off. Your agreement to the terms and your account are unchanged."
+                }
+                is ConsentOutcome.Failed -> {
+                    privacyConsentState.value = PrivacyConsentState.FAILED
+                    privacyConsentMessage.value = outcome.message
+                }
+            }
+        }
+    }
+
+    /**
      * R09: withdraw consent. The receipt stays and the revocation is added to it, so the history
      * proves both what was agreed and when the platform stopped relying on it.
      */
@@ -1653,50 +2471,806 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    // ============ Requirement 48: appealing a safety decision ============
+
     /**
-     * R09-P2-03: the data-subject access export.
+     * The appeal screen's state.
      *
-     * The request has to be startable from inside the app — the policy promises "full export in
-     * standard JSON ... through the in-app settings", and until now nothing called the callable that
-     * builds it. The JSON is produced on the server; this only carries it to the share sheet so the
-     * account holder can save it.
+     * Kept here rather than in the composable because the outcome is a SERVER fact: whether the appeal was
+     * sent is not something the screen can decide, and a person relying on it to lift a freeze must not be
+     * shown a confirmation the server never gave.
      */
-    val dataExportState = MutableStateFlow(DataExportState.IDLE)
-    val dataExportMessage = MutableStateFlow<String?>(null)
-    val dataExportJson = MutableStateFlow<String?>(null)
+    data class SafetyAppealState(
+        val enforcementRef: String = "",
+        val statement: String = "",
+        val isSending: Boolean = false,
+        val filedMessage: String? = null,
+        val errorMessage: String? = null
+    )
 
-    fun resetDataExportState() {
-        if (dataExportState.value == DataExportState.WORKING) return
-        dataExportState.value = DataExportState.IDLE
-        dataExportMessage.value = null
-        dataExportJson.value = null
+    private val _safetyAppeal = MutableStateFlow(SafetyAppealState())
+    val safetyAppeal: StateFlow<SafetyAppealState> = _safetyAppeal.asStateFlow()
+
+    /**
+     * Whether the appeal sheet is showing.
+     *
+     * A separate flag rather than "the reference is non-empty": the sheet must OPEN with an empty field, which
+     * is the thing the person has to fill in. Deriving visibility from content meant the screen was invisible
+     * until the first character was typed -- into a field nobody could see.
+     */
+    private val _isSafetyAppealOpen = MutableStateFlow(false)
+    val isSafetyAppealOpen: StateFlow<Boolean> = _isSafetyAppealOpen.asStateFlow()
+
+    fun openSafetyAppeal(enforcementRef: String = "") {
+        _safetyAppeal.value = SafetyAppealState(enforcementRef = enforcementRef)
+        _isSafetyAppealOpen.value = true
     }
 
-    /** R09: the share sheet has taken the file, so the payload is dropped (never kept in UI state). */
-    fun consumeDataExportJson() {
-        dataExportJson.value = null
+    /** Typing a reference must not re-open or reset the sheet -- it only updates the field. */
+    fun setSafetyAppealReference(text: String) {
+        _safetyAppeal.value = _safetyAppeal.value.copy(enforcementRef = text, errorMessage = null)
     }
 
-    fun exportMyData() {
-        if (dataExportState.value == DataExportState.WORKING) return
-        if (currentAuthenticatedUid() == null) {
-            dataExportState.value = DataExportState.FAILED
-            dataExportMessage.value = "Sign in first — an export can only be built for an account."
+    fun setSafetyAppealStatement(text: String) {
+        _safetyAppeal.value = _safetyAppeal.value.copy(statement = text, errorMessage = null)
+    }
+
+    fun closeSafetyAppeal() {
+        _safetyAppeal.value = SafetyAppealState()
+        _isSafetyAppealOpen.value = false
+    }
+
+    /**
+     * Send the appeal.
+     *
+     * The reference is required and is never invented: an appeal against a decision the person cannot name is
+     * an appeal nobody can decide. `isSending` is cleared in a `finally` so a failed call cannot leave the
+     * button disabled forever.
+     */
+    fun submitSafetyAppeal() {
+        val state = _safetyAppeal.value
+        if (state.isSending) return
+        if (state.enforcementRef.isBlank()) {
+            _safetyAppeal.value = state.copy(
+                errorMessage = "Enter the reference from the message about your restriction."
+            )
             return
         }
-        dataExportState.value = DataExportState.WORKING
-        dataExportMessage.value = null
+        _safetyAppeal.value = state.copy(isSending = true, errorMessage = null)
         viewModelScope.launch {
-            val json = firebaseService.exportMyData()
-            if (json.isNullOrBlank()) {
-                dataExportState.value = DataExportState.FAILED
-                dataExportMessage.value =
-                    "We could not build your export just now. Nothing was sent; please try again."
+            try {
+                when (val outcome = firebaseService.appealSafetyDecision(
+                    enforcementRef = state.enforcementRef.trim(),
+                    statement = state.statement
+                )) {
+                    is FirebaseService.AppealOutcome.Filed ->
+                        _safetyAppeal.value = _safetyAppeal.value.copy(
+                            isSending = false, filedMessage = outcome.message
+                        )
+                    is FirebaseService.AppealOutcome.Rejected ->
+                        _safetyAppeal.value = _safetyAppeal.value.copy(
+                            isSending = false, errorMessage = outcome.reason
+                        )
+                }
+            } finally {
+                _safetyAppeal.value = _safetyAppeal.value.copy(isSending = false)
+            }
+        }
+    }
+
+    // ============ Requirement 48: the operator's safety-appeal queue ============
+
+    /**
+     * The queue, the decision being composed, and the result.
+     *
+     * `actionable` is not recomputed here: the server sends it with a sentence explaining any block, and
+     * this state stores it verbatim. A second copy of the conflict-of-interest rule on the client would
+     * eventually disagree with the server's, and the disagreement would show as a button that fails.
+     */
+    data class SafetyAppealQueueState(
+        val rows: List<FirebaseService.AppealQueueRow> = emptyList(),
+        val isLoading: Boolean = false,
+        val errorMessage: String? = null,
+        val selected: FirebaseService.AppealQueueRow? = null,
+        val rationale: String = "",
+        val outcome: String = "OVERTURNED",
+        val isDeciding: Boolean = false,
+        val decisionMessage: String? = null
+    )
+
+    private val _safetyAppealQueue = MutableStateFlow(SafetyAppealQueueState())
+    val safetyAppealQueue: StateFlow<SafetyAppealQueueState> = _safetyAppealQueue.asStateFlow()
+
+    fun loadSafetyAppealQueue() {
+        if (_safetyAppealQueue.value.isLoading) return
+        _safetyAppealQueue.value = _safetyAppealQueue.value.copy(isLoading = true, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                firebaseService.getSafetyAppealQueue().fold(
+                    onSuccess = { rows ->
+                        _safetyAppealQueue.value = _safetyAppealQueue.value.copy(
+                            rows = rows, isLoading = false, errorMessage = null
+                        )
+                    },
+                    onFailure = { error ->
+                        _safetyAppealQueue.value = _safetyAppealQueue.value.copy(
+                            isLoading = false,
+                            errorMessage = error.message ?: "Could not load appeals."
+                        )
+                    }
+                )
+            } finally {
+                _safetyAppealQueue.value = _safetyAppealQueue.value.copy(isLoading = false)
+            }
+        }
+    }
+
+    fun selectAppealForDecision(row: FirebaseService.AppealQueueRow?) {
+        _safetyAppealQueue.value = _safetyAppealQueue.value.copy(
+            selected = row, rationale = "", decisionMessage = null
+        )
+    }
+
+    fun setAppealOutcome(outcome: String) {
+        _safetyAppealQueue.value = _safetyAppealQueue.value.copy(outcome = outcome)
+    }
+
+    fun setAppealRationale(text: String) {
+        _safetyAppealQueue.value = _safetyAppealQueue.value.copy(rationale = text)
+    }
+
+    /**
+     * Decide the selected appeal.
+     *
+     * The rationale is required and long, because the person receives it: an outcome with no reason is not
+     * reviewable by the person whose income it controls. The server enforces the same minimum, so this is a
+     * courtesy to the operator rather than the control.
+     */
+    fun decideSelectedAppeal() {
+        val state = _safetyAppealQueue.value
+        val row = state.selected ?: return
+        if (state.isDeciding) return
+        if (state.rationale.trim().length < 20) {
+            _safetyAppealQueue.value = state.copy(
+                errorMessage = "Give a reason of at least a sentence. The person receives it."
+            )
+            return
+        }
+        _safetyAppealQueue.value = state.copy(isDeciding = true, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                firebaseService.decideSafetyAppeal(
+                    appealRef = row.appealRef,
+                    outcome = state.outcome,
+                    rationale = state.rationale.trim()
+                ).fold(
+                    onSuccess = { message ->
+                        _safetyAppealQueue.value = _safetyAppealQueue.value.copy(
+                            isDeciding = false,
+                            selected = null,
+                            rationale = "",
+                            decisionMessage = message
+                        )
+                        loadSafetyAppealQueue()
+                    },
+                    onFailure = { error ->
+                        _safetyAppealQueue.value = _safetyAppealQueue.value.copy(
+                            isDeciding = false,
+                            errorMessage = error.message ?: "The decision was not recorded."
+                        )
+                    }
+                )
+            } finally {
+                _safetyAppealQueue.value = _safetyAppealQueue.value.copy(isDeciding = false)
+            }
+        }
+    }
+
+    /**
+     * Requirement 50: the operator's queue of personal-data access requests.
+     *
+     * One state, one screen. There is no client-side "can I verify this" rule here on purpose: the row
+     * carries the server's `actionable` and its sentence, and the screen renders them.
+     */
+    data class DataAccessQueueState(
+        val rows: List<FirebaseService.AccessQueueRow> = emptyList(),
+        val isLoading: Boolean = false,
+        val errorMessage: String? = null,
+        /** The row whose decision panel is open. Null means the list is showing. */
+        val selected: FirebaseService.AccessQueueRow? = null
+    )
+
+    private val _dataAccessQueue = MutableStateFlow(DataAccessQueueState())
+    val dataAccessQueue: StateFlow<DataAccessQueueState> = _dataAccessQueue.asStateFlow()
+
+    fun loadDataAccessQueue() {
+        if (_dataAccessQueue.value.isLoading) return
+        _dataAccessQueue.value = _dataAccessQueue.value.copy(isLoading = true, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                firebaseService.getDataAccessQueue().fold(
+                    onSuccess = { rows ->
+                        _dataAccessQueue.value = _dataAccessQueue.value.copy(
+                            rows = rows, isLoading = false, errorMessage = null
+                        )
+                    },
+                    onFailure = { error ->
+                        _dataAccessQueue.value = _dataAccessQueue.value.copy(
+                            isLoading = false,
+                            errorMessage = error.message ?: "Could not load requests."
+                        )
+                    }
+                )
+            } finally {
+                _dataAccessQueue.value = _dataAccessQueue.value.copy(isLoading = false)
+            }
+        }
+    }
+
+    fun selectAccessRequest(row: FirebaseService.AccessQueueRow?) {
+        _dataAccessQueue.value = _dataAccessQueue.value.copy(selected = row)
+    }
+
+    /**
+     * Verify the selected request, naming the method identity was checked by.
+     *
+     * The method is required rather than defaulted, because "verified" with no account of HOW is the
+     * difference between a control and a ritual: a copy of everything held about a person is authorised by
+     * this one press, and a reviewer must be able to see what the officer actually checked.
+     */
+    fun verifySelectedAccessRequest(method: String) {
+        val state = _dataAccessQueue.value
+        val row = state.selected ?: return
+        if (state.isLoading) return
+        _dataAccessQueue.value = state.copy(isLoading = true, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                val (ok, message) = firebaseService.decideDataAccessRequest(
+                    requestId = row.requestId,
+                    action = "VERIFY",
+                    method = method
+                )
+                if (ok) {
+                    _dataAccessQueue.value = _dataAccessQueue.value.copy(
+                        isLoading = false, selected = null, errorMessage = null
+                    )
+                    loadDataAccessQueue()
+                } else {
+                    _dataAccessQueue.value = _dataAccessQueue.value.copy(
+                        isLoading = false,
+                        errorMessage = message.ifBlank { "The decision was not recorded." }
+                    )
+                }
+            } finally {
+                _dataAccessQueue.value = _dataAccessQueue.value.copy(isLoading = false)
+            }
+        }
+    }
+
+    // ================== Item C: maintenance mode ==================
+
+    /**
+     * What is paused, and the operator's draft for pausing something else.
+     *
+     * One state, because an operator does both in one place: they see what is off and they switch things
+     * off from the same screen. `canManage` comes from the server -- the phone must not decide whether
+     * this account may take the platform down.
+     */
+    data class MaintenanceState(
+        val pauses: List<FirebaseService.MaintenancePause> = emptyList(),
+        val isLoading: Boolean = false,
+        val canManage: Boolean = false,
+        val capability: String = "PAYMENTS",
+        val reason: String = "",
+        /** Hours from now, converted to an absolute instant at the moment the switch is thrown. */
+        val endsInHours: Int = 3,
+        val message: String? = null
+    )
+
+    private val _maintenance = MutableStateFlow(MaintenanceState())
+    val maintenance: StateFlow<MaintenanceState> = _maintenance.asStateFlow()
+
+    fun loadMaintenanceStatus() {
+        if (_maintenance.value.isLoading) return
+        _maintenance.value = _maintenance.value.copy(isLoading = true)
+        viewModelScope.launch {
+            try {
+                firebaseService.getMaintenanceStatus().fold(
+                    onSuccess = { view ->
+                        _maintenance.value = _maintenance.value.copy(
+                            pauses = view.pauses,
+                            isLoading = false,
+                            // The server's answer, not an inference from the payload's shape.
+                            canManage = view.canManage
+                        )
+                    },
+                    onFailure = {
+                        _maintenance.value = _maintenance.value.copy(isLoading = false)
+                    }
+                )
+            } finally {
+                _maintenance.value = _maintenance.value.copy(isLoading = false)
+            }
+        }
+    }
+
+    fun setMaintenanceCapability(value: String) {
+        _maintenance.value = _maintenance.value.copy(capability = value)
+    }
+
+    fun setMaintenanceReason(value: String) {
+        _maintenance.value = _maintenance.value.copy(reason = value, message = null)
+    }
+
+    fun setMaintenanceEndsInHours(value: Int) {
+        _maintenance.value = _maintenance.value.copy(endsInHours = value.coerceIn(1, 168))
+    }
+
+    /**
+     * Throw the switch.
+     *
+     * The expected end is computed from the hour count AT THE MOMENT OF PRESSING, not when the screen was
+     * opened: a form left open overnight would otherwise declare a window that was already over.
+     */
+    fun enterMaintenanceMode() {
+        val state = _maintenance.value
+        if (state.isLoading) return
+        _maintenance.value = state.copy(isLoading = true, message = null)
+        viewModelScope.launch {
+            try {
+                val expectedEndAt = System.currentTimeMillis() + state.endsInHours * 3_600_000L
+                val (ok, message) = firebaseService.enterMaintenanceMode(
+                    capability = state.capability,
+                    reason = state.reason,
+                    expectedEndAt = expectedEndAt
+                )
+                _maintenance.value = _maintenance.value.copy(
+                    isLoading = false,
+                    // The reason is kept on failure so the operator does not lose what they wrote; the
+                    // server's sentence names what to fix.
+                    message = message,
+                    reason = if (ok) "" else _maintenance.value.reason
+                )
+                loadMaintenanceStatus()
+            } finally {
+                _maintenance.value = _maintenance.value.copy(isLoading = false)
+            }
+        }
+    }
+
+    fun exitMaintenanceMode(windowId: String) {
+        if (windowId.isBlank()) return
+        viewModelScope.launch {
+            val (ok, message) = firebaseService.exitMaintenanceMode(windowId)
+            _maintenance.value = _maintenance.value.copy(message = message)
+            if (ok) loadMaintenanceStatus()
+        }
+    }
+
+    // ================== Requirement 49: announcements ==================
+
+    /**
+     * What this account is being told, and whether it has said it read it.
+     *
+     * `isOpen` is separate from `items` on purpose: the banner is dismissible, but dismissal is not
+     * acknowledgement. A CRITICAL notice collapses to a one-line badge rather than vanishing, because the
+     * one announcement that matters must not be dismissible into invisibility.
+     */
+    data class AnnouncementsState(
+        val items: List<FirebaseService.AnnouncementItem> = emptyList(),
+        val isLoading: Boolean = false,
+        val isOpen: Boolean = false,
+        val errorMessage: String? = null
+    )
+
+    private val _announcements = MutableStateFlow(AnnouncementsState())
+    val announcements: StateFlow<AnnouncementsState> = _announcements.asStateFlow()
+
+    fun loadAnnouncements() {
+        if (_announcements.value.isLoading) return
+        _announcements.value = _announcements.value.copy(isLoading = true, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                firebaseService.getAnnouncements().fold(
+                    onSuccess = { items ->
+                        _announcements.value = _announcements.value.copy(
+                            items = items, isLoading = false, errorMessage = null
+                        )
+                    },
+                    onFailure = { error ->
+                        _announcements.value = _announcements.value.copy(
+                            isLoading = false,
+                            errorMessage = error.message
+                        )
+                    }
+                )
+            } finally {
+                _announcements.value = _announcements.value.copy(isLoading = false)
+            }
+        }
+    }
+
+    fun openAnnouncements() {
+        _announcements.value = _announcements.value.copy(isOpen = true)
+    }
+
+    /**
+     * Collapse the banner. NOT an acknowledgement, and it does not remove a CRITICAL notice from the badge:
+     * a person who closes the list without reading a safety notice has not read it, and a product that
+     * cannot tell the difference has no way to know the notice failed to land.
+     */
+    fun closeAnnouncements() {
+        _announcements.value = _announcements.value.copy(isOpen = false)
+    }
+
+    /**
+     * Record that one was read, and drop it from the banner only if the server accepted the receipt.
+     *
+     * Optimistically removing it would show a person a clean list while the platform's only evidence that
+     * the notice reached anyone stayed at zero.
+     */
+    fun acknowledgeAnnouncement(announcementId: String) {
+        viewModelScope.launch {
+            val accepted = firebaseService.acknowledgeAnnouncement(announcementId)
+            if (!accepted) {
+                _announcements.value = _announcements.value.copy(
+                    errorMessage = "We could not record that you saw this. Check your connection."
+                )
+                return@launch
+            }
+            _announcements.value = _announcements.value.copy(
+                items = _announcements.value.items.map {
+                    if (it.announcementId == announcementId) it.copy(acknowledged = true) else it
+                },
+                errorMessage = null
+            )
+        }
+    }
+
+    /**
+     * The operator's side: drafting, publishing and withdrawing.
+     *
+     * A separate state from the reader's, because the two are used by different people for different
+     * things and sharing one would let an operator's half-finished draft appear in a customer's list.
+     */
+    data class AnnouncementComposerState(
+        val title: String = "",
+        val body: String = "",
+        val priority: String = "IMPORTANT",
+        val audience: String = "EVERYONE",
+        val district: String = "",
+        /** Whole days from now. Converted to an absolute instant at publish, so a long-open form cannot post
+         *  a window that has already half elapsed. */
+        val startInDays: Int = 0,
+        val runForDays: Int = 7,
+        val isPublishing: Boolean = false,
+        val message: String? = null,
+        val history: List<FirebaseService.AnnouncementHistoryRow> = emptyList(),
+        val isLoadingHistory: Boolean = false
+    )
+
+    private val _announcementComposer = MutableStateFlow(AnnouncementComposerState())
+    val announcementComposer: StateFlow<AnnouncementComposerState> =
+        _announcementComposer.asStateFlow()
+
+    fun setAnnouncementTitle(value: String) {
+        _announcementComposer.value = _announcementComposer.value.copy(title = value, message = null)
+    }
+
+    fun setAnnouncementBody(value: String) {
+        _announcementComposer.value = _announcementComposer.value.copy(body = value, message = null)
+    }
+
+    fun setAnnouncementPriority(value: String) {
+        _announcementComposer.value = _announcementComposer.value.copy(priority = value)
+    }
+
+    fun setAnnouncementAudience(value: String) {
+        _announcementComposer.value = _announcementComposer.value.copy(
+            audience = value,
+            // Clearing the district when it stops being meaningful, so a district cannot ride along on an
+            // EVERYONE announcement. The server refuses that combination; this stops the form making it.
+            district = if (value == "DISTRICT") _announcementComposer.value.district else ""
+        )
+    }
+
+    fun setAnnouncementDistrict(value: String) {
+        _announcementComposer.value = _announcementComposer.value.copy(district = value)
+    }
+
+    fun setAnnouncementStartInDays(value: Int) {
+        _announcementComposer.value = _announcementComposer.value.copy(
+            startInDays = value.coerceAtLeast(0)
+        )
+    }
+
+    fun setAnnouncementRunForDays(value: Int) {
+        _announcementComposer.value = _announcementComposer.value.copy(runForDays = value.coerceAtLeast(1))
+    }
+
+    fun loadAnnouncementHistory() {
+        if (_announcementComposer.value.isLoadingHistory) return
+        _announcementComposer.value = _announcementComposer.value.copy(isLoadingHistory = true)
+        viewModelScope.launch {
+            try {
+                firebaseService.listAnnouncementHistory().fold(
+                    onSuccess = { rows ->
+                        _announcementComposer.value = _announcementComposer.value.copy(
+                            history = rows, isLoadingHistory = false
+                        )
+                    },
+                    onFailure = {
+                        _announcementComposer.value = _announcementComposer.value.copy(isLoadingHistory = false)
+                    }
+                )
+            } finally {
+                _announcementComposer.value = _announcementComposer.value.copy(isLoadingHistory = false)
+            }
+        }
+    }
+
+    /**
+     * Publish what has been drafted.
+     *
+     * The window is computed from the day counts AT THE MOMENT OF PUBLISHING rather than stored when the
+     * form was opened. A form left open overnight would otherwise publish a notice that was already
+     * half over -- which is how an announcement about today's closure arrives after the closure.
+     */
+    fun publishAnnouncement() {
+        val state = _announcementComposer.value
+        if (state.isPublishing) return
+        _announcementComposer.value = state.copy(isPublishing = true, message = null)
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val day = 86_400_000L
+            try {
+                val (ok, message) = firebaseService.publishAnnouncement(
+                    title = state.title.trim(),
+                    body = state.body.trim(),
+                    priority = state.priority,
+                    audience = state.audience,
+                    startsAt = now + state.startInDays * day,
+                    endsAt = now + state.startInDays * day + state.runForDays * day,
+                    district = if (state.audience == "DISTRICT") state.district.trim() else ""
+                )
+                _announcementComposer.value = _announcementComposer.value.copy(
+                    isPublishing = false,
+                    message = message,
+                    // The draft is cleared only on success, so a rejected publication does not lose what the
+                    // operator wrote -- the server's message names what to fix.
+                    title = if (ok) "" else _announcementComposer.value.title,
+                    body = if (ok) "" else _announcementComposer.value.body
+                )
+                if (ok) {
+                    loadAnnouncementHistory()
+                    loadAnnouncements()
+                }
+            } finally {
+                _announcementComposer.value = _announcementComposer.value.copy(isPublishing = false)
+            }
+        }
+    }
+
+    /** Withdraw one, with a reason the history keeps. */
+    fun withdrawAnnouncement(announcementId: String, reason: String) {
+        viewModelScope.launch {
+            val (ok, message) = firebaseService.withdrawAnnouncement(announcementId, reason.trim())
+            _announcementComposer.value = _announcementComposer.value.copy(message = message)
+            if (ok) {
+                loadAnnouncementHistory()
+                loadAnnouncements()
+            }
+        }
+    }
+
+    // ============ Requirement 41: structured discovery filters ============
+
+    /**
+     * The discovery criteria, DERIVED from `filterState` rather than stored separately.
+     *
+     * The first version kept its own `MutableStateFlow<Criteria>` and its own view-model setter. That was
+     * wrong twice over: `FilterBar` already owns category, radius and verified and is rendered above the tab,
+     * so the screen ended up with two sets of the same switches writing two different pieces of state; and a
+     * second copy can disagree with the first, which is the defect class this codebase keeps finding (two
+     * freeze flags, two user stores). So the engine reads the state the real controls already write.
+     *
+     * What the engine adds is the part `FilterState` had no concept of: availability, a rating floor, a
+     * completed-job floor, and a sort order. Those are set from the empty-state relaxations and the sort
+     * control, so they live in `discoveryOnly` and merge over the shared state.
+     */
+    private data class DiscoveryOnly(
+        val availableNowOnly: Boolean = false,
+        val minRating: Double? = null,
+        val minCompletedJobs: Int? = null,
+        val sort: com.example.data.WorkerFilter.Sort = com.example.data.WorkerFilter.Sort.RELEVANCE
+    )
+
+    private val discoveryOnly = MutableStateFlow(DiscoveryOnly())
+
+    /** Everything the screen needs, recomputed whenever either half changes. */
+    val discoveryFilter: StateFlow<com.example.data.WorkerFilter.Criteria> =
+        kotlinx.coroutines.flow.combine(filterState, discoveryOnly) { shared, only ->
+            com.example.data.WorkerFilter.Criteria(
+                // A blank or sentinel category means "everything"; the bar uses null for that.
+                category = shared.category?.takeIf { it.isNotBlank() },
+                // `Current Location` is a placeholder, not a district name, so it must not become a filter
+                // that matches nobody.
+                district = shared.district.takeIf { it.isNotBlank() && it != "Current Location" },
+                verifiedOnly = shared.onlyVerified,
+                availableNowOnly = only.availableNowOnly,
+                minRating = only.minRating,
+                maxHourlyRate = shared.maxRate.takeIf { it in 1.0..9_999_999.0 },
+                minCompletedJobs = only.minCompletedJobs,
+                sort = only.sort
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = kotlinx.coroutines.flow.SharingStarted.WhileSubscribed(5_000),
+            initialValue = com.example.data.WorkerFilter.Criteria()
+        )
+
+    /** Apply a relaxation offered by the empty state. Writes whichever half owns that constraint. */
+    fun relaxDiscovery(reason: com.example.data.WorkerFilter.Reason) {
+        when (reason) {
+            com.example.data.WorkerFilter.Reason.PRICE ->
+                setRateRange(0.0, 10_000_000.0)
+            com.example.data.WorkerFilter.Reason.RATING ->
+                discoveryOnly.update { it.copy(minRating = null) }
+            com.example.data.WorkerFilter.Reason.UNAVAILABLE ->
+                discoveryOnly.update { it.copy(availableNowOnly = false) }
+            com.example.data.WorkerFilter.Reason.EXPERIENCE ->
+                discoveryOnly.update { it.copy(minCompletedJobs = null) }
+            com.example.data.WorkerFilter.Reason.UNVERIFIED ->
+                filterState.update { it.copy(onlyVerified = false) }
+            com.example.data.WorkerFilter.Reason.LOCATION ->
+                filterState.update { it.copy(district = "Current Location") }
+            com.example.data.WorkerFilter.Reason.CATEGORY ->
+                filterState.update { it.copy(category = null) }
+        }
+    }
+
+    /** Re-enable "available now" and a rating floor, which have no control in `FilterBar`. */
+    fun setAvailableNowOnly(enabled: Boolean) {
+        discoveryOnly.update { it.copy(availableNowOnly = enabled) }
+    }
+
+    // No setter for `minRating`: the rating floor is reachable only through the empty-state relaxation
+    // ("Show workers with any rating"). A control for a filter nobody has asked to apply is a switch that
+    // only ever makes the list worse.
+
+    fun setDiscoverySort(sort: com.example.data.WorkerFilter.Sort) {
+        discoveryOnly.update { it.copy(sort = sort) }
+    }
+
+    fun clearDiscoveryFilter() {
+        discoveryOnly.value = DiscoveryOnly()
+        filterState.update {
+            it.copy(category = null, onlyVerified = false, minRate = 0.0, maxRate = 10_000_000.0)
+        }
+    }
+
+    // ============ Requirement 38: invite codes (foundation, no rewards payable) ============
+
+    val referralCode = MutableStateFlow<String?>(null)
+    val referralSummary = MutableStateFlow<Map<String, Any?>>(emptyMap())
+    val referralMessage = MutableStateFlow<String?>(null)
+    val referralLoading = MutableStateFlow(false)
+
+    fun loadReferrals() {
+        if (currentAuthenticatedUid() == null) {
+            referralCode.value = null
+            referralMessage.value = "Sign in to see your invite code."
+            return
+        }
+        referralLoading.value = true
+        referralMessage.value = null
+        viewModelScope.launch {
+            referralCode.value = firebaseService.getMyReferralCode()
+            referralSummary.value = firebaseService.getMyReferrals()
+            referralLoading.value = false
+        }
+    }
+
+    /**
+     * Accept an invitation. On success the summary is reloaded rather than incremented locally: the count
+     * is a server fact, and a local increment could show a referral that the attribution rules refused.
+     */
+    fun acceptReferral(code: String) {
+        if (code.isBlank()) {
+            referralMessage.value = "Enter the code from the person who invited you."
+            return
+        }
+        viewModelScope.launch {
+            referralLoading.value = true
+            val (ok, message) = firebaseService.acceptReferral(code.trim().uppercase())
+            referralMessage.value = message
+            if (ok) referralSummary.value = firebaseService.getMyReferrals()
+            referralLoading.value = false
+        }
+    }
+
+    // ============ Requirement 37: saved workers ============
+
+    /** The resident's saved workers, or empty. Empty is a real state the screen explains, not an error. */
+    val savedWorkers = MutableStateFlow<List<Map<String, Any?>>>(emptyList())
+    val savedWorkersLoading = MutableStateFlow(false)
+    val savedWorkersMessage = MutableStateFlow<String?>(null)
+
+    fun loadSavedWorkers() {
+        if (currentAuthenticatedUid() == null) {
+            savedWorkers.value = emptyList()
+            savedWorkersMessage.value = "Sign in to see the workers you have saved."
+            return
+        }
+        savedWorkersLoading.value = true
+        savedWorkersMessage.value = null
+        viewModelScope.launch {
+            val rows = firebaseService.getSavedWorkers()
+            savedWorkers.value = rows
+            savedWorkersLoading.value = false
+        }
+    }
+
+    /**
+     * Save or unsave, then REFRESH from the server rather than flipping the local row.
+     *
+     * A local flip would show a saved state the server refused (a suspended worker cannot be saved), which
+     * is the same class of defect as an export that reports success without a reference.
+     */
+    fun toggleSavedWorker(providerId: String, save: Boolean) {
+        viewModelScope.launch {
+            val (ok, message) = firebaseService.toggleSavedWorker(providerId, save)
+            savedWorkersMessage.value = message
+            if (ok) loadSavedWorkers()
+        }
+    }
+
+    /**
+     * Requirement 50: asking for a copy of your own information, which is what replaced the button.
+     *
+     * The old flow called `exportMyData` and handed the JSON straight to a share sheet. That is gone, and
+     * so is the callable's willingness to answer it: the server now refuses unless the caller holds a
+     * VERIFIED access request. The phone no longer mints copies — it asks, an officer confirms it is
+     * really you, and the copy is produced against that request.
+     *
+     * The state here is deliberately smaller than the old export state. There is no "ready" and no
+     * payload, because a request produces a REQUEST, not a file: the copy arrives through support once
+     * identity has been confirmed. A state machine with a DONE that downloads something would put the
+     * button back.
+     */
+    val dataAccessState = MutableStateFlow(DataAccessRequestState.IDLE)
+    val dataAccessMessage = MutableStateFlow<String?>(null)
+    val dataAccessRequestId = MutableStateFlow<String?>(null)
+
+    fun resetDataAccessState() {
+        if (dataAccessState.value == DataAccessRequestState.WORKING) return
+        dataAccessState.value = DataAccessRequestState.IDLE
+        dataAccessMessage.value = null
+        dataAccessRequestId.value = null
+    }
+
+    /**
+     * Ask for a copy. Free text is not required: the reason is a choice, so the platform records WHY
+     * without asking a person to compose a sentence about their own data.
+     */
+    fun requestDataAccess(reason: String = "COPY_OF_MY_DATA") {
+        if (dataAccessState.value == DataAccessRequestState.WORKING) return
+        if (currentAuthenticatedUid() == null) {
+            dataAccessState.value = DataAccessRequestState.FAILED
+            dataAccessMessage.value = "Sign in first — we can only send information to the account holder."
+            return
+        }
+        dataAccessState.value = DataAccessRequestState.WORKING
+        dataAccessMessage.value = null
+        viewModelScope.launch {
+            val outcome = firebaseService.requestDataAccess(reason)
+            dataAccessRequestId.value = outcome.first
+            if (outcome.first == null) {
+                dataAccessState.value = DataAccessRequestState.FAILED
+                dataAccessMessage.value = outcome.second
             } else {
-                dataExportJson.value = json
-                dataExportState.value = DataExportState.DONE
-                dataExportMessage.value =
-                    "Your export is ready. Save it somewhere private — it contains your personal data."
+                dataAccessState.value = DataAccessRequestState.RECORDED
+                dataAccessMessage.value = outcome.second
             }
         }
     }
@@ -1807,6 +3381,12 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     accountDeletionMessage.value = AccountDeletionRules.progressLabel(DeletionStep.REAUTH)
                 }
                 is AccountDeletionOutcome.Incomplete -> {
+                    accountDeletionStep.value = DeletionStep.FAILED
+                    accountDeletionMessage.value = outcome.message
+                }
+                is AccountDeletionOutcome.Blocked -> {
+                    // §8: not a failure to retry. Retrying changes nothing until the job, dispute,
+                    // payout or refund is resolved, so the screen says which one and stays put.
                     accountDeletionStep.value = DeletionStep.FAILED
                     accountDeletionMessage.value = outcome.message
                 }
@@ -1923,9 +3503,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         // R09: consent and export state belong to the account that produced them.
         privacyConsentState.value = PrivacyConsentState.IDLE
         privacyConsentMessage.value = null
-        dataExportState.value = DataExportState.IDLE
-        dataExportMessage.value = null
-        dataExportJson.value = null
+        dataAccessState.value = DataAccessRequestState.IDLE
+        dataAccessMessage.value = null
+        dataAccessRequestId.value = null
     }
 
     // --- REG-003: WORKER BACKUP CONTACT ---
@@ -2065,42 +3645,59 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    // --- MODULE 1: ESCROW STATE MACHINE TRANSITIONS ---
-    fun transitionJobState(jobId: String, newStatus: String, newEscrowStatus: String) {
-        viewModelScope.launch {
-            val jobPost = repository.jobs.first().find { it.id == jobId } ?: return@launch
-            val updated = jobPost.copy(
-                status = newStatus,
-                escrowStatus = newEscrowStatus
-            )
-            repository.insertJob(updated)
-            firebaseService.syncJobToFirestore(updated)
-        }
-    }
-
     // --- MODULE 2: KYC IDENTITY & GATED CAPABILITIES ---
-    fun isWorkerKycApproved(provider: ServiceProviderEntity?): Boolean {
-        if (provider == null) return false
-        return provider.kycStatus == "APPROVED"
+    /**
+     * REG-002: submit identity documents for admin review — the write that was missing.
+     *
+     * [photoPaths] are Storage paths under `users/{uid}/guarantors/`, which is the prefix the
+     * creation rule checks. The state is reported from the server's answer, never assumed: a
+     * submission the rules refused, or that the network dropped, must not tell the worker they are
+     * under review.
+     */
+    val kycSubmissionState = MutableStateFlow<KycSubmissionUiState>(KycSubmissionUiState.Idle)
+
+    fun submitKycDocuments(photoUris: List<android.net.Uri>) {
+        if (kycSubmissionState.value is KycSubmissionUiState.Submitting) return
+        viewModelScope.launch {
+            val uid = currentAuthenticatedUid()
+            if (uid == null) {
+                kycSubmissionState.value =
+                    KycSubmissionUiState.Failed("Sign in first — documents are filed against your account.")
+                return@launch
+            }
+            if (photoUris.isEmpty()) {
+                kycSubmissionState.value =
+                    KycSubmissionUiState.Failed("Attach at least one photo of your ID before submitting.")
+                return@launch
+            }
+            kycSubmissionState.value = KycSubmissionUiState.Submitting
+            // Upload first, submit second: a path only exists once the bytes are stored, and the
+            // document must never name a path that has nothing behind it. A failed upload aborts
+            // with nothing filed, rather than filing a partial application the reviewer cannot read.
+            val paths = photoUris.map { uri ->
+                firebaseService.uploadKycVerificationPhoto(uri)
+                    ?: run {
+                        kycSubmissionState.value = KycSubmissionUiState.Failed(
+                            "A document could not be uploaded. Nothing was submitted — try again."
+                        )
+                        return@launch
+                    }
+            }
+            val written = repository.submitWorkerKycApplication(paths)
+            if (!written) {
+                kycSubmissionState.value = KycSubmissionUiState.Failed(
+                    "Your documents were not submitted. Check your connection and try again — nothing was filed."
+                )
+                return@launch
+            }
+            // Only now is "submitted for review" true.
+            repository.recordWorkerKycSubmitted(uid)
+            kycSubmissionState.value = KycSubmissionUiState.Submitted
+        }
     }
 
-    fun submitWorkerKycVerification(
-        providerId: String,
-        nationalId: String,
-        idDocUrl: String,
-        selfieUrl: String
-    ) {
-        viewModelScope.launch {
-            val provider = providers.value.find { it.id == providerId } ?: return@launch
-            val updated = provider.copy(
-                nationalIdNumber = nationalId,
-                idDocumentUrl = idDocUrl,
-                selfieVerificationUrl = selfieUrl,
-                kycStatus = "PENDING_REVIEW"
-            )
-            repository.insertProvider(updated)
-            firebaseService.syncProviderToFirestore(updated)
-        }
+    fun resetKycSubmissionState() {
+        kycSubmissionState.value = KycSubmissionUiState.Idle
     }
 
     // --- MODULE 3: MOBILE MONEY (MOMO) PAYMENT ENGINE ---
@@ -2168,9 +3765,34 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    /** Retained polling path; the current service returns a local reconciliation warning. */
+    /**
+     * REM-061: the last settlement a push reported, or null.
+     *
+     * Read straight from [CollectionSettlementBus] rather than mirrored into a second flow. The bus
+     * exists because the messaging service cannot hold a ViewModel; a copy here would be a second
+     * source of truth that the poll and the sheet could disagree about.
+     */
+    private val collectionSettledByPush: StateFlow<CollectionSettlementBus.Settlement?> =
+        CollectionSettlementBus.settled
+
+    /**
+     * REM-061: the fallback poll, and only the fallback.
+     *
+     * The settlement push is the primary signal now (`MOMO_COLLECTION_SETTLED` arrives through
+     * [onCollectionSettledPush]) and this loop stops the moment one lands: there is no reason to ask
+     * the backend a question the answer to which is already in hand. It still exists because FCM is
+     * best-effort and a user can have notifications off, and a payment screen that silently stopped
+     * checking would leave a payer with no way to learn their money moved.
+     *
+     * The bound is 8 attempts 5 seconds apart -- forty seconds -- not a magic `repeat(8)`. Past that
+     * the provider has not told us anything, and the honest state is the "check it" message the
+     * caller already shows.
+     */
     private suspend fun pollTrustedMoMoCollectionStatus(transactionRef: String) {
         repeat(MOMO_STATUS_POLL_ATTEMPTS) {
+            // Abandoned the instant a push has already settled this transaction. Checked before the
+            // delay so a push arriving during a sleep is not followed by one more request.
+            if (collectionSettledByPush.value?.transactionRef == transactionRef) return
             delay(MOMO_STATUS_POLL_INTERVAL_MS)
             val statusResult = firebaseService.getMoMoCollectionStatus(transactionRef)
             if (statusResult.status == null) {
@@ -2196,6 +3818,35 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     /** PAY-002: drop the payment state when the payment sheet closes. */
     fun clearMoMoPaymentState() {
         _momoPaymentState.value = null
+        // REM-061: a settlement belongs to the payment that just closed. Leaving it on the bus would
+        // make the next collection read somebody else's outcome -- the ids are compared before use,
+        // but clearing here is what keeps "compared and equal" from ever being coincidental.
+        CollectionSettlementBus.clear()
+    }
+
+    /**
+     * REM-061: fold a settlement that arrived by push into the state the payment sheet renders.
+     *
+     * The mapping reuses [mapBackendStatusToPhase] rather than translating the four terminal strings
+     * again: a second translation is a second opinion about whether a payment succeeded, and this app
+     * has already been burned once by a screen that was more optimistic than the backend.
+     *
+     * A settlement for a DIFFERENT transaction than the one on screen is ignored -- two payment
+     * sheets can be open in a session, and adopting the wrong one would tell a payer their money
+     * moved when it did not.
+     */
+    fun adoptPushedSettlement() {
+        val settlement = CollectionSettlementBus.settled.value ?: return
+        val current = _momoPaymentState.value
+        // No sheet is open: the push is still evidence, so leave it on the bus for the sheet that
+        // opens next rather than discarding it.
+        if (current == null) return
+        if (current.transactionRef != null && current.transactionRef != settlement.transactionRef) return
+        _momoPaymentState.value = MoMoPaymentUiState(
+            phase = mapBackendStatusToPhase(settlement.status, settlement.status == "SUCCESSFUL"),
+            transactionRef = settlement.transactionRef,
+            message = safeMoMoStatusMessage(settlement.status, settlement.status == "SUCCESSFUL", null)
+        )
     }
 
     // --- MODULE 4: SMS FALLBACK DISPATCH ---
@@ -2361,6 +4012,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     /** Loading flag for the dispute queue refresh. */
     val isAdminDisputeLoading = MutableStateFlow(false)
 
+    /**
+     * Why the queue could not be loaded, or null.
+     *
+     * Added because the queue call used to fail silently: the screen showed an empty list, which is
+     * indistinguishable from "no disputes". A required-but-missing purpose made every load fail that
+     * way for as long as the contract omitted the field.
+     */
+    val adminDisputeError = MutableStateFlow<String?>(null)
+
     /** Outcome of an arbitration decision submission. */
     sealed class ArbitrationResult {
         object Success : ArbitrationResult()
@@ -2431,18 +4091,74 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         reportResolutionMessage.value = null
     }
 
-    /** REM-023: true only after the server confirms the signed-in account holds the admin claim. */
-    val isAdminVerified = MutableStateFlow(false)
+    /**
+     * REM-023 / GAP-006: what the server says this account may do.
+     *
+     * Started as a boolean that flipped only inside `verifyAdminAccess`. It is now the full model, because
+     * a boolean cannot express the difference between "not an administrator", "we could not reach the
+     * server", and "an administrator who may read KYC but not refund". `Loading` is the initial value on
+     * purpose: the console must not render from an unknown state.
+     */
+    val adminAccess = MutableStateFlow<com.example.data.remote.AdminAccess>(com.example.data.remote.AdminAccess.Loading)
+
+    /** True only after the server confirms the account is an operator. Kept for existing call sites. */
+    val isAdminVerified: kotlinx.coroutines.flow.StateFlow<Boolean> = adminAccess
+        .map { it is com.example.data.remote.AdminAccess.Granted && !it.malformed }
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, false)
 
     fun verifyAdminAccess() {
         viewModelScope.launch {
-            val verified = repository.checkAdminAccess()
-            isAdminVerified.value = verified
-            if (verified) {
+            val access = repository.checkAdminAccess()
+            adminAccess.value = access
+            if (access is com.example.data.remote.AdminAccess.Granted && !access.malformed) {
                 loadAdminVerificationQueue()
             }
         }
     }
+
+    /**
+     * Re-check after a suspected stale token.
+     *
+     * A role change made by another administrator does not reach this device until its ID token refreshes,
+     * so an operator can hold a token that says `super_admin` for up to an hour after being demoted. The
+     * server refuses the capability the moment the token is refreshed, and this asks it again on demand
+     * (a foreground, a failed call) rather than waiting for expiry. `adminAccess` goes back to `Loading`
+     * first so the console does not keep rendering the previous answer while the check is in flight.
+     */
+    fun refreshAdminAccess() {
+        adminAccess.value = com.example.data.remote.AdminAccess.Loading
+        verifyAdminAccess()
+    }
+
+    /**
+     * Check operator access when the drawer opens, if a check has not already answered.
+     *
+     * The check used to run ONLY when an operator pressed "unlock" inside a sheet, so `adminAccess` was
+     * `Loading` for the whole of a normal session and the drawer had nothing to render a subtitle from.
+     * Refreshing on drawer open is cheap (one callable), answers before the operator can act on the
+     * subtitle, and re-runs after a session change -- which is what makes a role change by another
+     * administrator visible without waiting for the ID token to expire.
+     *
+     * Deliberately NOT a silent background poll: a callable per foreground, per minute, for every
+     * ordinary user would be load for a console most accounts never open.
+     */
+    fun refreshAdminAccessOnDrawerOpen() {
+        if (!hasSignedInUser()) return
+        val current = adminAccess.value
+        // A resolved answer is re-used; `Unavailable` and `Loading` are retried, because the first is a
+        // failure that may now succeed and the second is an answer we never got.
+        if (current is com.example.data.remote.AdminAccess.Granted ||
+            current is com.example.data.remote.AdminAccess.NotAdmin
+        ) {
+            return
+        }
+        verifyAdminAccess()
+    }
+
+    /** Whether a signed-in account exists, without throwing if it does not. */
+    private fun hasSignedInUser(): Boolean =
+        runCatching { com.google.firebase.auth.FirebaseAuth.getInstance().currentUser != null }
+            .getOrDefault(false)
 
     fun loadAdminVerificationQueue() {
         // AUDIT-A-CONSOLE: guard overlapping refreshes; the callable stays the authorizer.
@@ -2480,15 +4196,44 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
     // ==================== AUDIT-A-ARBITRATE: Dispute Arbitration Methods ====================
 
-    /** Loads the dispute queue via the admin-gated Cloud Function. */
-    fun loadDisputesQueue(status: String? = null) {
+    /**
+     * Loads the dispute queue via the admin-gated Cloud Function.
+     *
+     * [purposeRef] is the reason this operator is opening other people's dispute records. The server
+     * requires it: the queue exposes both parties' statements and evidence references, so a read with
+     * no stated purpose is refused and recorded as a DENIED entry in the sensitive-read ledger. An
+     * earlier version of this method supplied no purpose at all, so every load failed and the screen
+     * showed an empty queue. A blank value is refused here for the same reason the server refuses it --
+     * sending one would write a meaningless rows into an audit trail that is supposed to answer "why".
+     */
+    /**
+     * The reason this operator last opened the queue with.
+     *
+     * Kept so a refresh after a decision reuses the SAME reason instead of inventing one or forcing the
+     * operator to retype it. The server writes every read to the sensitive-read ledger against a stated
+     * purpose, so a refresh with a made-up purpose would corrupt the trail just as surely as no purpose.
+     */
+    private var lastDisputePurpose: String = ""
+
+    fun loadDisputesQueue(purposeRef: String, status: String? = null) {
         if (isAdminDisputeLoading.value) return
+        val purpose = purposeRef.trim()
+        if (purpose.isEmpty()) {
+            adminDisputeError.value = "A reason is required to open the disputes queue."
+            return
+        }
+        lastDisputePurpose = purpose
         isAdminDisputeLoading.value = true
         arbitrationResult.value = null
+        adminDisputeError.value = null
         viewModelScope.launch {
             try {
-                val queue = repository.getDisputesQueue(status)
+                val queue = repository.getDisputesQueue(purpose, status)
                 adminDisputeQueue.value = queue
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                adminDisputeError.value = "Could not load the disputes queue. Try again."
             } finally {
                 isAdminDisputeLoading.value = false
             }
@@ -2547,7 +4292,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             )
             if (success) {
                 arbitrationResult.value = ArbitrationResult.Success
-                loadDisputesQueue()
+                // Refresh with the purpose this queue was opened under. Passing nothing would not
+                // compile, and inventing a placeholder would write a false entry to the audit ledger.
+                // If no purpose was ever recorded the queue is simply left as it is; the operator sees
+                // the refresh's own error state rather than a silent empty list.
+                if (lastDisputePurpose.isNotEmpty()) {
+                    loadDisputesQueue(lastDisputePurpose)
+                }
                 onResult(ArbitrationResult.Success)
             } else {
                 val result = ArbitrationResult.Error("Failed to resolve dispute. Server may be unavailable.")
@@ -2557,14 +4308,28 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun resetArbitrationState() {
-        arbitrationResult.value = null
-        selectedDispute.value = null
-    }
 
-    fun setWorkerActivation(userId: String, activate: Boolean, onResult: (Boolean) -> Unit) {
+    /**
+     * Activate or suspend a worker, recording why.
+     *
+     * [reason] is required by the server, which refuses the decision and writes nothing without it. The
+     * check here is a courtesy so an operator sees the problem before a round trip rather than a generic
+     * failure after one; the server is still the authority and enforces its own minimum length. A blank
+     * or too-short reason is refused locally with [authError] set, matching the message the server would
+     * have returned.
+     */
+    fun setWorkerActivation(userId: String, activate: Boolean, reason: String, onResult: (Boolean) -> Unit) {
+        // The same rule the server enforces, in a pure-logic object both sides can be tested against.
+        // Refused locally only so the operator sees why before a round trip; the server is the authority
+        // and would refuse the decision anyway.
+        if (!ActivationReasonLogic.isSubmittable(reason)) {
+            authError.value = ActivationReasonLogic.guidance()
+            onResult(false)
+            return
+        }
+        val normalized = ActivationReasonLogic.normalize(reason)
         viewModelScope.launch {
-            val success = repository.setWorkerActivation(userId, activate)
+            val success = repository.setWorkerActivation(userId, activate, normalized)
             onResult(success)
         }
     }
@@ -2591,18 +4356,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun activateWorkerWithGate(userId: String, onResult: (Boolean, String) -> Unit) {
-        viewModelScope.launch {
-            when (val result = repository.activateWorker(userId)) {
-                is SkillsExchangeRepository.ActivationResult.Success -> {
-                    onResult(true, "Worker activated successfully")
-                }
-                is SkillsExchangeRepository.ActivationResult.Failure -> {
-                    onResult(false, result.reason)
-                }
-            }
-        }
-    }
 
     fun submitRecurringProposal(jobId: String, proposedRate: Double, terms: String) {
         // C2-2 Fix #3 (F7): worker-gated action — identity is the authenticated Firebase UID, and a
@@ -2610,7 +4363,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         if (!canAccessWorkerFeatures()) return
         viewModelScope.launch {
             val userId = currentAuthenticatedUid() ?: return@launch
-            repository.submitRecurringProposal(jobId, userId, proposedRate, terms)
+            // R04: a refused rate writes nothing, so the job is not reloaded as though it changed.
+            if (!repository.submitRecurringProposal(jobId, userId, proposedRate, terms)) return@launch
             val updatedJob = repository.jobs.first().find { it.id == jobId }
             selectedJob.value = updatedJob
         }
@@ -2766,11 +4520,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
         viewModelScope.launch {
             // C2-2 Fix #3 (F7): notifications are read for the AUTHENTICATED uid only.
-            currentUserByUid.collect { user ->
-                val userId = user?.id ?: return@collect
-                repository.getNotificationsForUser(userId).collect { notifList ->
-                    notifications.value = notifList
-                }
+            notificationsForCurrentUser.collect { notifList ->
+                notifications.value = notifList
             }
         }
         viewModelScope.launch {
@@ -2781,11 +4532,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun enqueueOfflineAction(actionType: String, payloadJson: String) {
-        viewModelScope.launch {
-            repository.enqueueAction(actionType, payloadJson)
-        }
-    }
 
     /**
      * R13-P2-01: the queue now drains instead of being counted.
@@ -2796,6 +4542,29 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * publishes what is left, so the banner can say how much is waiting instead of the app quietly
      * holding work forever. A [Mutex] single-flight guard keeps reconnect triggers from overlapping.
      */
+    /**
+     * N11: clear one dead letter after the user has been told about it.
+     *
+     * Only `FAILED` rows can be discarded (the DAO scopes the delete), so acknowledging a loss can
+     * never remove work that might still be executed.
+     */
+    fun discardFailedAction(actionId: String) {
+        viewModelScope.launch {
+            try {
+                if (repository.discardFailedAction(actionId)) {
+                    // One read for both, so the count and the list can never disagree.
+                    val remaining = repository.getFailedActions().first()
+                    failedActions.value = remaining
+                    failedActionCount.value = remaining.size
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.e("SkillsExchangeViewModel", "failed-action discard failed", error)
+            }
+        }
+    }
+
     fun flushPendingActions() {
         viewModelScope.launch {
             if (!flushMutex.tryLock()) return@launch
@@ -2803,6 +4572,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 val report = repository.drainPendingActionQueue()
                 pendingActionCount.value = report.remaining
                 lastDrainReport.value = report
+                // N11: publish the abandoned count too. Reporting only `remaining` is what let the
+                // app show "0 queued" while silently holding work it had already given up on.
+                val failed = repository.getFailedActions().first()
+                failedActions.value = failed
+                // Prefer the live row count: `failedTotal` was counted inside the drain, and a row
+                // could have been discarded from another screen between then and now.
+                failedActionCount.value = failed.size
                 if (!report.didNothing) {
                     android.util.Log.d(
                         "SkillsExchangeViewModel",
@@ -2857,7 +4633,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 }
 
                 val dispute = DisputeEntity(
-                    id = "dispute_${System.currentTimeMillis()}",
+                    id = LocalIds.of("dispute"),
                     jobId = jobId,
                     reportedBy = currentUserId,
                     reportedUserId = reportedUserId,
@@ -2869,14 +4645,22 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     updatedAt = System.currentTimeMillis()
                 )
 
-                repository.createDispute(dispute)
+                // AUDIT-R20: a rejected mirror means the case never reached the admin desk, even
+                // though it is filed locally. Surface it rather than letting the filer believe the
+                // dispute was delivered.
+                val deliveredToDesk = repository.createDisputeWithRetry(dispute)
+                // F-24.1: `quickRequestError` was the wrong surface here -- it is rendered only by
+                // the quick-request sheet, which is not open on this path, so the message above was
+                // written and never shown. `disputeSubmissionState` is what the escrow sheet reads
+                // (`MainScreen:728` -> `disputeSubmissionError`), so the outcome goes there. The
+                // retry it promises is now real: the failure queued an ACTION_SYNC_DISPUTE.
 
                 // DISP-005: Notify both parties about new dispute
                 val jobPost = repository.jobs.first().find { it.id == jobId }
                 val otherPartyId = if (currentUserId == jobPost?.postedByResident) reportedUserId else currentUserId
                 repository.createNotification(
                     com.example.data.db.NotificationEntity(
-                        id = "notif_${System.currentTimeMillis()}_dispute",
+                        id = LocalIds.of("notif_dispute"),
                         userId = otherPartyId,
                         type = "DISPUTE_UPDATE",
                         title = "New Dispute Filed",
@@ -2895,7 +4679,18 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     repository.updateJobStatus(jobId, "DISPUTED")
                 }
 
-                disputeSubmissionState.value = DisputeSubmissionState.Success
+                // Only a delivered dispute is a success. Reporting Success here regardless is how a
+                // case that never reached the desk looked filed.
+                disputeSubmissionState.value = if (deliveredToDesk) {
+                    DisputeSubmissionState.Success
+                } else {
+                    DisputeSubmissionState.Error(
+                        "Saved on this device, but it has not reached the review desk yet. " +
+                            "It will be retried while you are online."
+                    )
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 disputeSubmissionState.value = DisputeSubmissionState.Error(e.message ?: "Failed to submit dispute")
             }
@@ -2906,11 +4701,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         disputeSubmissionState.value = DisputeSubmissionState.Idle
     }
 
-    fun getUserDisputes(): Flow<List<DisputeEntity>> {
-        // C2-2 Fix #3 (F7): the caller's own disputes are keyed by the authenticated uid.
-        val userId = currentAuthenticatedUid() ?: return flowOf(emptyList())
-        return repository.getDisputesForUser(userId)
-    }
 
     // ==================== AUTH-001: Phone Authentication Methods ====================
 
@@ -2950,6 +4740,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                         onResult(false, error)
                     }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 val error = e.message ?: "Failed to send OTP"
                 authState.value = AuthState.Error(error)
@@ -2999,6 +4791,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                         onResult(false, error)
                     }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 val error = e.message ?: "Verification failed"
                 authState.value = AuthState.Error(error)
@@ -3020,6 +4814,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
     /** R10-P2-02: the outcome of the last report, shown to the person who filed it. */
     val reportState = MutableStateFlow<ReportUiState>(ReportUiState.Idle)
+
+    /** INCIDENT-01: the safety report flow, kept separate from [reportState] so a failed report does
+     *  not overwrite the safety screen's message (or the reverse). */
+    val incidentState = MutableStateFlow<IncidentUiState>(IncidentUiState.Idle)
+    val reviewReportState = MutableStateFlow<ReviewReportUiState>(ReviewReportUiState.Idle)
+    val reviewModerationState =
+        MutableStateFlow<ReviewModerationUiState>(ReviewModerationUiState.Idle)
 
     fun resetReportState() {
         if (reportState.value is ReportUiState.Filing) return
@@ -3061,6 +4862,175 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 is ReportSubmissionOutcome.Rejected ->
                     reportState.value = ReportUiState.Failed(outcome.message)
             }
+        }
+    }
+
+    /**
+     * INCIDENT-01: report that someone is unsafe.
+     *
+     * Kept apart from [reportUser] because the server does something different with it: a HIGH
+     * severity freezes the named account at intake and a CRITICAL one also pages the safety officer.
+     * The screen shows [IncidentUiState.Filed.immediateAction] verbatim rather than composing its own
+     * sentence — telling a frightened person "we froze their account" when the server only queued the
+     * report would be the worst kind of lie.
+     */
+    fun reportSafetyIncident(
+        type: String,
+        severity: String,
+        narrative: String,
+        subjectUid: String? = null,
+        jobId: String? = null
+    ) {
+        if (incidentState.value is IncidentUiState.Filing) return
+        viewModelScope.launch {
+            if (currentAuthenticatedUid() == null) {
+                incidentState.value = IncidentUiState.Failed(
+                    "Sign in first — a safety report has to be attributable to reach the safety team."
+                )
+                return@launch
+            }
+            if (narrative.trim().length < 20) {
+                incidentState.value = IncidentUiState.Failed(
+                    "Describe what happened, in a sentence or two, so the safety team can act on it."
+                )
+                return@launch
+            }
+            incidentState.value = IncidentUiState.Filing
+            when (val outcome = repository.reportSafetyIncident(type, severity, narrative, subjectUid, jobId)) {
+                is IncidentSubmissionOutcome.Filed ->
+                    incidentState.value = IncidentUiState.Filed(outcome.immediateAction, outcome.message)
+                is IncidentSubmissionOutcome.Rejected ->
+                    incidentState.value = IncidentUiState.Failed(outcome.message)
+            }
+        }
+    }
+
+    /**
+     * T43: file a bug report and hand back the reference number.
+     *
+     * WHY THIS IS A SUSPEND FUNCTION RETURNING A PAIR rather than a UiState flow like the safety-incident
+     * reporter above.
+     *
+     * The bug sheet needs the reference number *in the same interaction* that submitted it -- it renders
+     * the reference as the sheet's final content, and the person may copy it before dismissing. A state
+     * flow would make the sheet observe a value that could be reset by navigating away, and the one thing
+     * that must not be lost is the reference. Returning it directly also lets the sheet decide what to
+     * show on failure without a second screen of state.
+     *
+     * `FirebaseService.submitBugReport` already refuses to report success when the server returns no
+     * reference -- a 200 without one means nothing was stored -- so the `null` half of this pair is
+     * genuinely "not filed", never "filed but we forgot the number".
+     *
+     * Sign-in is checked here rather than in the sheet so there is exactly one place that decides what
+     * "cannot report" means.
+     */
+    suspend fun submitBugReport(
+        category: String,
+        title: String,
+        description: String,
+        screen: String
+    ): Pair<String?, String> {
+        if (currentAuthenticatedUid() == null) {
+            return null to "Sign in first so we can reach you about the report."
+        }
+        return firebaseService.submitBugReport(category, title, description, screen)
+    }
+
+    /**
+     * T44: send a suggested improvement, returning its reference.
+     *
+     * Same shape as [submitBugReport] and for the same reason -- the sheet renders the reference as its
+     * final content, so it must be held by the interaction rather than by an observable state that a
+     * navigation could reset.
+     */
+    suspend fun submitSuggestion(
+        title: String,
+        description: String,
+        area: String,
+        screen: String
+    ): Pair<String?, String> {
+        if (currentAuthenticatedUid() == null) {
+            return null to "Sign in first so we can credit the idea to you."
+        }
+        return firebaseService.submitSuggestion(title, description, area, screen)
+    }
+
+    /**
+     * INCIDENT-01: clear the last safety-report outcome.
+     *
+     * Separate from opening the sheet: the outcome is shown *on* the sheet, so dismissing it closes the
+     * sheet too, and a stale "your report was filed" must not greet the next person to open it.
+     */
+    fun resetIncidentState() {
+        incidentState.value = IncidentUiState.Idle
+    }
+
+    /**
+     * REVIEW-MOD: report a review that should not be public.
+     *
+     * [ReviewReportUiState.Filed] means the report is recorded, not that the review is hidden — those
+     * are different sentences and the screen must not merge them.
+     */
+    fun reportReviewForModeration(reviewId: String, reason: String) {
+        if (reviewReportState.value is ReviewReportUiState.Filing) return
+        viewModelScope.launch {
+            if (currentAuthenticatedUid() == null) {
+                reviewReportState.value = ReviewReportUiState.Failed("Sign in to report a review.")
+                return@launch
+            }
+            reviewReportState.value = ReviewReportUiState.Filing
+            when (val outcome = repository.reportReviewForModeration(reviewId, reason)) {
+                is ReviewReportOutcome.Filed ->
+                    reviewReportState.value = ReviewReportUiState.Filed(outcome.message)
+                is ReviewReportOutcome.Rejected ->
+                    reviewReportState.value = ReviewReportUiState.Failed(outcome.message)
+            }
+        }
+    }
+
+    /** REVIEW-MOD: clear a review-report outcome once the user has read it. */
+    fun resetReviewReportState() {
+        reviewReportState.value = ReviewReportUiState.Idle
+    }
+
+    /** REVIEW-MOD: decide a review report. The server refuses this for anyone who is not an admin. */
+    fun decideReviewModeration(reportId: String, outcome: String, rationale: String) {
+        if (reviewModerationState.value is ReviewModerationUiState.Deciding) return
+        viewModelScope.launch {
+            if (rationale.trim().length < 10) {
+                reviewModerationState.value = ReviewModerationUiState.Failed(
+                    "A moderation has to be explainable afterwards — write at least a sentence."
+                )
+                return@launch
+            }
+            reviewModerationState.value = ReviewModerationUiState.Deciding
+            when (val result = repository.decideReviewModeration(reportId, outcome, rationale)) {
+                is ReviewModerationOutcome.Decided ->
+                    reviewModerationState.value =
+                        ReviewModerationUiState.Decided(result.visibility, result.message)
+                is ReviewModerationOutcome.Rejected ->
+                    reviewModerationState.value = ReviewModerationUiState.Failed(result.message)
+            }
+        }
+    }
+
+    /**
+     * R15-P2-01: opening ONE notification clears ONE badge.
+     *
+     * The drawer's only read path was `markAllNotificationsRead()`, called from the click handler,
+     * so tapping a single "your quote was accepted" cleared the badge on every other unread message
+     * too -- including the ones the user had not seen. The per-row repository call already existed
+     * (`markNotificationRead`) and had no caller, which is how a correct primitive goes unused.
+     *
+     * Scoped to the authenticated uid: a notification id from another account must not be editable
+     * here, so the row is marked read only if it belongs to the current user.
+     */
+    fun markNotificationRead(notificationId: String) {
+        viewModelScope.launch {
+            val userId = currentAuthenticatedUid() ?: return@launch
+            val owned = notifications.value.any { it.id == notificationId && it.userId == userId }
+            if (!owned) return@launch
+            repository.markNotificationRead(notificationId)
         }
     }
 
@@ -3107,6 +5077,28 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             currentTraining.value = null
             fcmToken.value = null
             hasNotificationPermission.value = false
+            // AUDIT-R39: operator state is session state and was never cleared. `isAdminVerified`
+            // is a plain `MutableStateFlow(false)` that only ever flips inside `verifyAdminAccess`,
+            // so after an administrator signed out the flag stayed true: the next account to sign in
+            // on that device saw the Operator badge in the navigation drawer and a console unlocked
+            // for decisions on the previous operator's queue. The callables behind the buttons check
+            // the `admin` claim, so nothing was authorized that should not be -- but a non-admin was
+            // shown another operator's masked IDs and private document paths, and was told they had
+            // operator access.
+            //
+            // The same leak ran through every other operator queue, so they are cleared together:
+            // the SOS queue holds live emergency incidents with their locations, the dispute queue
+            // holds two other people's arbitration, and `selectedDispute`/`arbitrationResult` hold a
+            // decision in progress. None of it belongs to the next account on the device.
+            // GAP-006: the whole model is cleared, not just the boolean. The capability set and the role
+            // names belong to the previous operator and must not survive into the next account's session.
+            adminAccess.value = com.example.data.remote.AdminAccess.Loading
+            adminVerificationQueue.value = emptyList()
+            _adminSosQueue.value = emptyList()
+            _adminSosError.value = null
+            adminDisputeQueue.value = emptyList()
+            selectedDispute.value = null
+            arbitrationResult.value = null
         }
     }
 
@@ -3127,28 +5119,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
     // ==================== NOTIF-002: FCM Methods ====================
 
-    fun initFcm() {
-        com.example.data.remote.SkillsExchangeMessagingService.getToken { token ->
-            fcmToken.value = token
-            // R05-P2-02: hand the token to the backend; it is never logged.
-            if (token != null) com.example.data.remote.PushTokenRegistrar.registerInBackground(token)
-        }
-    }
-
-    fun onFcmTokenRefreshed(token: String) {
-        fcmToken.value = token
-        // R05-P2-02: a refreshed token must reach the backend too, otherwise pushes stop silently.
-        com.example.data.remote.PushTokenRegistrar.registerInBackground(token)
-        // AUTH-002: Persist FCM token
-        viewModelScope.launch {
-            sessionManager.saveFcmToken(token)
-        }
-    }
-
-    fun clearFcmToken() {
-        com.example.data.remote.SkillsExchangeMessagingService.deleteToken()
-        fcmToken.value = null
-    }
+    // DELETED: initFcm / onFcmTokenRefreshed / clearFcmToken.
+    //
+    // None had a caller, and keeping them was not neutral. Push registration already happens on
+    // every sign-in (`syncPushTopic` -> PushTokenRegistrar.registerCurrentToken), and a refreshed
+    // token is registered by `SkillsExchangeMessagingService.onNewToken`. A second, unreferenced
+    // implementation of the same three steps reads like the authority on push and is not: if it
+    // ever acquired a caller it would register tokens on a path that does not save them to the
+    // session, and a "clear" that only forgot the local value would leave the server still
+    // addressing a device that had opted out.
 
     // ==================== RATE-002/RATE-003: Rating Methods ====================
 
@@ -3182,6 +5161,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     is com.example.data.repository.SkillsExchangeRepository.RatingResult.NotRecorded ->
                         RatingSubmissionState.Error(result.message)
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 ratingSubmissionState.value = RatingSubmissionState.Error(e.message ?: "Failed to submit rating")
             }
@@ -3208,6 +5189,51 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
 
 
+    /**
+     * R10-P2-06: the reputation shown on a provider card, loaded from the server.
+     *
+     * Kept in a map keyed by uid rather than on the provider row: the row is seed catalogue data and
+     * the aggregate is server-owned, so mixing them in one object is how the seeded 4.9 came to be
+     * displayed as a review average in the first place. Absent from the map means "not loaded yet",
+     * and a null value means "loaded, no reviews" -- the card must distinguish them.
+     */
+    val workerStats = MutableStateFlow<Map<String, FirebaseService.WorkerStats?>>(emptyMap())
+
+    /** Fetch one worker's reputation. Safe to call per visible card; the map deduplicates display. */
+    fun loadWorkerStats(userId: String) {
+        if (userId.isBlank() || workerStats.value.containsKey(userId)) return
+        viewModelScope.launch {
+            val stats = repository.fetchWorkerStats(userId)
+            workerStats.value = workerStats.value + (userId to stats)
+        }
+    }
+
+    /**
+     * Requirement 40: the fuller record, for the detail sheet.
+     *
+     * A separate map from `workerStats` because the two are loaded at different moments for different
+     * reasons: the rating is needed for every card in a scrolling list, while completions and
+     * cancellations are only worth a server round-trip once somebody opens a worker's profile. Keeping
+     * them apart means opening a profile cannot slow down the feed.
+     */
+    val workerPerformance =
+        MutableStateFlow<Map<String, FirebaseService.WorkerPerformance?>>(emptyMap())
+
+    fun loadWorkerPerformance(userId: String) {
+        if (userId.isBlank() || workerPerformance.value.containsKey(userId)) return
+        viewModelScope.launch {
+            val performance = firebaseService.getWorkerPerformance(userId)
+            workerPerformance.value = workerPerformance.value + (userId to performance)
+        }
+    }
+
+    /**
+     * REG-006: the written reviews a given worker has received, for the detail sheet.
+     *
+     * The same shape as `getEndorsementsForProvider` beside it: the composable keys the collection on
+     * the selected provider id, so a provider change re-subscribes instead of leaking the previous
+     * worker's reviews onto the next one's sheet.
+     */
     fun getUserRatings(userId: String): Flow<List<com.example.data.db.RatingEntity>> {
         return repository.getRatingsForUser(userId)
     }
@@ -3223,6 +5249,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
          */
         const val MOMO_STATUS_POLL_ATTEMPTS = 8
         const val MOMO_STATUS_POLL_INTERVAL_MS = 5_000L
+
+
 
         /**
          * Legacy/seed placeholder profile id. It is never an authenticated account and must never
@@ -3270,6 +5298,32 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
          * or `NOT_APPLIED` (CLIENT), `isWorkerActivated = false`, `trainingCompleted = false`; the
          * admin-approved `worker_kyc/{uid}` record remains the gate (see [isWorkerAuthorized]).
          */
+        /**
+         * N6: merge the server's admin-granted worker privileges into the restored row.
+         *
+         * Only `workerKycStatus` and `isWorkerActivated` are touched, and only in the UPGRADE
+         * direction: the local row already fails closed (new and restored identities are
+         * `UNVERIFIED` / `false`), so the only reachable change is the one the admin actually made.
+         * A row that does not belong to [privileges]' owner, or an already-granted row, is returned
+         * unchanged -- this never revokes state the surrounding restore decided to keep, and never
+         * manufactures a grant.
+         *
+         * Deliberately pure: the decision is testable without Firebase, and the caller decides
+         * whether to persist it.
+         */
+        fun resolveWorkerPrivileges(
+            row: UserProfileEntity,
+            privileges: FirebaseService.WorkerPrivileges
+        ): UserProfileEntity {
+            if (row.id.isBlank() || row.id == DEMO_PROFILE_ID) return row
+            // The server's answer already collapses anything that is not exactly APPROVED, so this
+            // only has to guard against a locally-held grant being downgraded by a failed read.
+            val kyc = if (privileges.kycStatus == "APPROVED") "APPROVED" else row.workerKycStatus
+            val activated = row.isWorkerActivated || privileges.isActivated
+            if (kyc == row.workerKycStatus && activated == row.isWorkerActivated) return row
+            return row.copy(workerKycStatus = kyc, isWorkerActivated = activated)
+        }
+
         fun resolveAuthenticatedProfile(
             authenticatedUid: String,
             existing: UserProfileEntity?,
@@ -3410,8 +5464,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
  */
 enum class PrivacyConsentState { IDLE, RECORDING, RECORDED, FAILED }
 
-/** R09-P2-03: the subject-access export's state. */
-enum class DataExportState { IDLE, WORKING, DONE, FAILED }
+/**
+ * Requirement 50: the state of a personal-data ACCESS REQUEST.
+ *
+ * There is no `READY` and no payload on purpose. The old enum had a `DONE` that meant "a file exists in
+ * this app's cache, ready to share", and that state is exactly the general-purpose export the brief
+ * removes. `RECORDED` means the request exists and has a deadline -- nothing has been handed over yet,
+ * because an officer has to confirm who is asking first.
+ */
+enum class DataAccessRequestState { IDLE, WORKING, RECORDED, FAILED }
 
 /** R10-P2-03: how long the app keeps asking the server for a dispatch outcome (5 × 3s). */
 private const val SOS_DISPATCH_POLLS = 5
@@ -3423,4 +5484,35 @@ sealed interface ReportUiState {
     data object Filing : ReportUiState
     data class Filed(val message: String) : ReportUiState
     data class Failed(val message: String) : ReportUiState
+}
+
+/** INCIDENT-01: where a safety report has got to. [immediateAction] is the server's word, not ours. */
+sealed interface IncidentUiState {
+    data object Idle : IncidentUiState
+    data object Filing : IncidentUiState
+    data class Filed(val immediateAction: String, val message: String) : IncidentUiState
+    data class Failed(val message: String) : IncidentUiState
+}
+
+sealed interface ReviewReportUiState {
+    data object Idle : ReviewReportUiState
+    data object Filing : ReviewReportUiState
+    data class Filed(val message: String) : ReviewReportUiState
+    data class Failed(val message: String) : ReviewReportUiState
+}
+
+/** REG-002: where an identity submission has got to. */
+sealed interface KycSubmissionUiState {
+    data object Idle : KycSubmissionUiState
+    data object Submitting : KycSubmissionUiState
+    /** The server accepted the write; the documents are in the admin queue. */
+    data object Submitted : KycSubmissionUiState
+    data class Failed(val message: String) : KycSubmissionUiState
+}
+
+sealed interface ReviewModerationUiState {
+    data object Idle : ReviewModerationUiState
+    data object Deciding : ReviewModerationUiState
+    data class Decided(val visibility: String, val message: String) : ReviewModerationUiState
+    data class Failed(val message: String) : ReviewModerationUiState
 }

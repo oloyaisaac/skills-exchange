@@ -20,9 +20,25 @@ import * as crypto from "crypto";
  * `CM90012345678ABC`. The digit run is required so ordinary words ("identity") are never matched and
  * masked in a log.
  */
-const NIN_PATTERN = /\b[A-Z]{2}[0-9]{6,}[A-Z0-9]{0,10}\b/gi;
-/** Ugandan phone numbers in the shapes the app stores. */
-const PHONE_PATTERN = /(\+?256|0)7\d{8}\b/g;
+// AUDIT-R33: the patterns tolerate the grouping people (and providers) actually use.
+//
+// Both were written for the compact form only -- `CM90012345678AB` and `+256772198420` -- so a value
+// typed the way a human types it slipped through `scrubForLog` entirely:
+//
+//   "CM 90012345678 AB"   -> unredacted
+//   "+256 772 198 420"    -> unredacted
+//
+// `scrubForLog` is the last line of defence on provider error bodies (MTN, Africa's Talking, Gemini),
+// which echo the submitted number or ID back verbatim. A miss here writes a national ID or a phone
+// number to the operator log, which is the exact outcome the masking exists to prevent.
+// The optional separator is positioned carefully. It is allowed only BETWEEN the letter prefix and
+// the digits, so `CM90012…`, `CM 90012…` and `CM-90012…` all match. The trailing alphanumerics take
+// NO separator: with one there, `AB123456 in provider response` was matched as far as the next word
+// and masked ordinary prose. Requiring the trailing part to be contiguous keeps `CM90012345678AB`
+// intact while every bare code still matches exactly its own token.
+const NIN_PATTERN = /\b[A-Z]{2}[ \t-]?[0-9]{6,}[A-Z0-9]{0,10}\b/gi;
+/** Ugandan phone numbers, compact or grouped (`+256 772 198 420`, `0771 234 567`). */
+const PHONE_PATTERN = /(\+?256|0)[ \t-]?7(?:[ \t-]?\d){8}\b/g;
 
 /**
  * Mask a NIN for display: keep the leading check letters and the last three characters, hide the

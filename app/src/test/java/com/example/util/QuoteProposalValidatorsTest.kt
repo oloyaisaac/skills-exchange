@@ -80,9 +80,39 @@ class QuoteProposalValidatorsTest {
     }
 
     @Test
-    fun `total formats as UGX with grouping`() {
-        assertEquals("UGX 45,000", QuoteProposalValidators.formatUgxTotal(45000.0))
+    fun `total formats from minor units with grouping`() {
+        assertEquals("UGX 45,000.00", QuoteProposalValidators.formatUgxTotal(4_500_000L))
+        assertEquals("UGX 80.25", QuoteProposalValidators.formatUgxTotal(8_025L))
         assertEquals("UGX —", QuoteProposalValidators.formatUgxTotal(null))
+    }
+
+    @Test
+    fun `preview uses the storage rounding rule, not truncation`() {
+        // R04: the preview used to truncate. 1.125 x 1 h previewed as "UGX 1" while the repository
+        // stored 113 minor units and announced UGX 1.13. The preview must be the stored amount.
+        assertEquals(113L, QuoteProposalValidators.previewMinor("1.125", "1"))
+        assertEquals("UGX 1.13", QuoteProposalValidators.formatUgxTotal(QuoteProposalValidators.previewMinor("1.125", "1")))
+        // Binary-exact half away from zero, the same rule migration 27->28 and Money.toMinorUnits use.
+        assertEquals(10_050L, QuoteProposalValidators.previewMinor("100.5", "1"))
+        assertEquals(4_500_000L, QuoteProposalValidators.previewMinor("15,000", "3"))
+        // A total that cannot be represented must be refused, not rounded into a plausible number.
+        assertNull(QuoteProposalValidators.previewMinor("1e300", "2"))
+        assertNull(QuoteProposalValidators.previewMinor("", "3"))
+        assertNull(QuoteProposalValidators.previewMinor("15000", "0"))
+        // The repository refuses a total below one minor unit; the preview must agree rather than
+        // render "UGX 0.00" for a pair Submit would reject.
+        assertNull(QuoteProposalValidators.previewMinor("0.001", "0.1"))
+    }
+
+    @Test
+    fun `preview and stored conversion agree for every value the sheet can produce`() {
+        val rates = listOf("0.29", "1.005", "1.125", "2.675", "3333.33", "12345.6", "999.99")
+        val hours = listOf("0.1", "0.3", "1", "2.5", "3", "7")
+        for (rate in rates) for (hour in hours) {
+            val preview = QuoteProposalValidators.previewMinor(rate, hour)
+            val stored = Money.toMinorUnits(rate.toDouble() * hour.toDouble())
+            assertEquals("rate $rate hours $hour", stored, preview)
+        }
     }
 
     @Test

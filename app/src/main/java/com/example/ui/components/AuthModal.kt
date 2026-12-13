@@ -13,6 +13,9 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.example.R
+import com.example.util.UgandaAdminUnits
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,10 +29,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.res.stringResource
 import com.example.util.LocationHelper
 import com.example.util.GoogleSignInHelper
 import com.example.util.ProfileValidators
 import com.example.ui.theme.*
+import androidx.compose.material3.MaterialTheme
 
 /**
  * AUTH-001: Phone Authentication with OTP
@@ -48,7 +53,7 @@ enum class AuthStep {
 @Composable
 fun AuthModal(
     pendingActionReason: String? = null,
-    initialDistrict: String = "Sunnyside",
+    initialDistrict: String = "",
     onLoginSuccess: (phoneNumber: String, fullName: String, district: String) -> Unit,
     onDismiss: () -> Unit,
     onSendOtp: ((phoneNumber: String, onResult: (Boolean, String?) -> Unit) -> Unit)? = null,
@@ -61,13 +66,23 @@ fun AuthModal(
     onRetry: (() -> Unit)? = null,
     onGoogleSignIn: ((idToken: String, onComplete: (Boolean) -> Unit) -> Unit)? = null
 ) {
-    var fullName by remember { mutableStateOf("") }
-    var phoneNumber by remember { mutableStateOf("") }
-    var otpCode by remember { mutableStateOf("") }
-    var selectedDistrict by remember { mutableStateOf(initialDistrict) }
-    var currentStep by remember { mutableStateOf(AuthStep.PHONE_ENTRY) }
-    var resendCooldown by remember { mutableStateOf(0) }
-    var isGoogleSigningIn by remember { mutableStateOf(false) }
+    // REM-054: the sign-in flow is a *sequence*, and its state is the whole point of the screen. Held
+    // in plain `remember`, a rotation during phone entry emptied the number, and a rotation after the
+    // OTP was sent dropped the user back to phone entry — the code they were waiting for would arrive
+    // for a screen that was no longer asking for it.
+    //
+    // The step is stored as its name rather than the enum: `rememberSaveable` can round-trip a String
+    // into a bundle without a custom Saver, and `valueOf` is guarded below so a value written by a
+    // previous version of this enum cannot crash the app on open.
+    var fullName by rememberSaveable { mutableStateOf("") }
+    var phoneNumber by rememberSaveable { mutableStateOf("") }
+    var otpCode by rememberSaveable { mutableStateOf("") }
+    var selectedDistrict by rememberSaveable { mutableStateOf(initialDistrict) }
+    var stepName by rememberSaveable { mutableStateOf(AuthStep.PHONE_ENTRY.name) }
+    val currentStep = AuthStep.entries.firstOrNull { it.name == stepName } ?: AuthStep.PHONE_ENTRY
+    val setCurrentStep: (AuthStep) -> Unit = { stepName = it.name }
+    var resendCooldown by rememberSaveable { mutableStateOf(0) }
+    var isGoogleSigningIn by rememberSaveable { mutableStateOf(false) }
     // R06-P2-06: reason Google sign-in cannot start in this build (unset client id), if any.
     var googleConfigMessage by remember { mutableStateOf<String?>(null) }
 
@@ -81,10 +96,14 @@ fun AuthModal(
             LocationHelper.getCurrentLocation(
                 context = context,
                 onLocationReceived = { locResult ->
-                    selectedDistrict = locResult.neighborhoodName
+                    // R13-P2-01: only a resolved name may replace the user's choice.
+                    locResult.neighborhoodName?.let { selectedDistrict = it }
                 },
                 onError = {
-                    selectedDistrict = "Sunnyside"
+                    // R13-P2-01: a failed GPS read is not a place. This used to write the literal
+                    // "Sunnyside" into the district field, which the user then submitted as their
+                    // real district -- an account created in a neighbourhood nobody chose, silently.
+                    // Keep whatever the user had already picked and let them correct it.
                 }
             )
         }
@@ -106,7 +125,7 @@ fun AuthModal(
                         onGoogleSignIn?.invoke(token) { needsOnboarding ->
                             isGoogleSigningIn = false
                             if (needsOnboarding) {
-                                currentStep = AuthStep.PROFILE_SETUP
+                                setCurrentStep(AuthStep.PROFILE_SETUP)
                             }
                             // AUTH-006: needsOnboarding == false means the account was already
                             // recognised; the ViewModel closes this modal via closeAuthModal().
@@ -132,10 +151,14 @@ fun AuthModal(
             LocationHelper.getCurrentLocation(
                 context = context,
                 onLocationReceived = { locResult ->
-                    selectedDistrict = locResult.neighborhoodName
+                    // R13-P2-01: only a resolved name may replace the user's choice.
+                    locResult.neighborhoodName?.let { selectedDistrict = it }
                 },
                 onError = {
-                    selectedDistrict = "Sunnyside"
+                    // R13-P2-01: a failed GPS read is not a place. This used to write the literal
+                    // "Sunnyside" into the district field, which the user then submitted as their
+                    // real district -- an account created in a neighbourhood nobody chose, silently.
+                    // Keep whatever the user had already picked and let them correct it.
                 }
             )
         } else {
@@ -148,18 +171,15 @@ fun AuthModal(
         }
     }
 
-    val popularDistricts = listOf(
-        "Sunnyside",
-        "Kampala Central",
-        "Nakawa",
-        "Makindye",
-        "Kawempe",
-        "Rubaga",
-        "Entebbe",
-        "Mukono",
-        "Wakiso",
-        "Jinja"
-    )
+    // T5 / OBS-001: this picker used to lead with "Sunnyside" -- an invented place -- followed by
+    // nine hand-picked names, so a real resident of, say, Gulu, Kitgum or Mbarara could not enter
+    // their own district when signing up. It is now the full register, Kampala first.
+    // (`context` is already declared above in this composable, at the permission launcher.)
+    val popularDistricts = remember {
+        val all = UgandaAdminUnits.allDistricts(context)
+        val capital = all.firstOrNull { it.equals("Kampala", ignoreCase = true) }
+        if (capital != null) listOf(capital) + all.filterNot { it == capital } else all
+    }
 
     LaunchedEffect(resendCooldown) {
         if (resendCooldown > 0) {
@@ -170,7 +190,7 @@ fun AuthModal(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Slate900.copy(alpha = 0.65f)
     ) {
         Column(
@@ -262,7 +282,7 @@ fun AuthModal(
                                     )
                                 } else {
                                     Text(
-                                        text = "${step.ordinal + 1}",
+                                        text = stringResource(R.string.auth_step_ordinal_1),
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White
@@ -275,7 +295,7 @@ fun AuthModal(
                                     AuthStep.OTP_VERIFICATION -> "Verify"
                                     AuthStep.PROFILE_SETUP -> "Profile"
                                 },
-                                fontSize = 9.sp,
+                                fontSize = 10.sp,
                                 color = if (isCurrent) SignalBlue else Slate500
                             )
                         }
@@ -319,7 +339,7 @@ fun AuthModal(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(imageVector = Icons.Default.Lock, contentDescription = "Lock", tint = AmberUrgent, modifier = Modifier.size(16.dp))
-                        Text(text = "Required for: $pendingActionReason", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AmberUrgent)
+                        Text(text = stringResource(R.string.auth_required_for_pendingactionreason), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AmberUrgent)
                     }
                 }
             }
@@ -347,7 +367,7 @@ fun AuthModal(
                     onClick = onRetry,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(text = "Retry", fontSize = 12.sp, color = SignalBlue)
+                    Text(text = stringResource(R.string.auth_retry), fontSize = 12.sp, color = SignalBlue)
                 }
             }
 
@@ -424,7 +444,7 @@ fun AuthModal(
                     ) {
                         HorizontalDivider(modifier = Modifier.weight(1f), color = Slate200)
                         Text(
-                            text = "OR CONTINUE WITH PHONE",
+                            text = stringResource(R.string.auth_or_continue_with_phone),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = Slate500,
@@ -439,7 +459,7 @@ fun AuthModal(
                     OutlinedTextField(
                         value = phoneNumber,
                         onValueChange = { phoneNumber = it },
-                        label = { Text("Mobile Phone Number", fontSize = 12.sp) },
+                        label = { Text(stringResource(R.string.auth_mobile_phone_number), fontSize = 12.sp) },
                         leadingIcon = { Icon(imageVector = Icons.Default.PhoneAndroid, contentDescription = "Phone", tint = SignalBlue, modifier = Modifier.size(18.dp)) },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp),
@@ -453,7 +473,7 @@ fun AuthModal(
                             if (phoneNumber.isNotBlank() && phoneNumber.length >= 10) {
                                 onSendOtp?.invoke(phoneNumber) { success, _ ->
                                     if (success) {
-                                        currentStep = AuthStep.OTP_VERIFICATION
+                                        setCurrentStep(AuthStep.OTP_VERIFICATION)
                                         resendCooldown = 60
                                     }
                                 }
@@ -479,7 +499,7 @@ fun AuthModal(
                     OutlinedTextField(
                         value = otpCode,
                         onValueChange = { if (it.length <= 6) otpCode = it },
-                        label = { Text("6-Digit Code", fontSize = 12.sp) },
+                        label = { Text(stringResource(R.string.auth_6_digit_code), fontSize = 12.sp) },
                         leadingIcon = { Icon(imageVector = Icons.Default.Sms, contentDescription = "OTP", tint = SignalBlue, modifier = Modifier.size(18.dp)) },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(8.dp),
@@ -492,7 +512,7 @@ fun AuthModal(
                         onClick = {
                             if (otpCode.length == 6) {
                                 onVerifyOtp?.invoke(otpCode) { success, _ ->
-                                    if (success) currentStep = AuthStep.PROFILE_SETUP
+                                    if (success) setCurrentStep(AuthStep.PROFILE_SETUP)
                                 }
                             }
                         },
@@ -525,8 +545,8 @@ fun AuthModal(
                         )
                     }
 
-                    TextButton(onClick = { currentStep = AuthStep.PHONE_ENTRY; otpCode = "" }) {
-                        Text(text = "Change phone number", fontSize = 11.sp, color = Slate500)
+                    TextButton(onClick = { setCurrentStep(AuthStep.PHONE_ENTRY); otpCode = "" }) {
+                        Text(text = stringResource(R.string.auth_change_phone_number), fontSize = 11.sp, color = Slate500)
                     }
                 }
 
@@ -534,11 +554,11 @@ fun AuthModal(
                     OutlinedTextField(
                         value = fullName,
                         onValueChange = { fullName = it },
-                        label = { Text("Your Full Name", fontSize = 12.sp) },
-                        placeholder = { Text("Enter your legal name", fontSize = 12.sp, color = Slate500) },
+                        label = { Text(stringResource(R.string.auth_your_full_name), fontSize = 12.sp) },
+                        placeholder = { Text(stringResource(R.string.auth_enter_your_legal_name), fontSize = 12.sp, color = Slate500) },
                         supportingText = {
                             Text(
-                                text = "Use the full name on your National ID. Your Google account name is not used.",
+                                text = stringResource(R.string.auth_use_the_full_name_on_your),
                                 fontSize = 10.sp,
                                 color = Slate500
                             )
@@ -569,18 +589,18 @@ fun AuthModal(
                         onValueChange = { newValue ->
                             if (newValue.length <= 15) phoneNumber = newValue
                         },
-                        label = { Text("Mobile Phone Number", fontSize = 12.sp) },
+                        label = { Text(stringResource(R.string.auth_mobile_phone_number), fontSize = 12.sp) },
                         placeholder = { Text("+256 7XX XXX XXX", fontSize = 12.sp, color = Slate500) },
                         supportingText = {
                             if (isPhoneFormatInvalid) {
                                 Text(
-                                    text = "Enter a valid phone number (9-15 digits).",
+                                    text = stringResource(R.string.auth_enter_a_valid_phone_number_9),
                                     fontSize = 10.sp,
                                     color = MaterialTheme.colorScheme.error
                                 )
                             } else {
                                 Text(
-                                    text = "Required for Mobile Money escrow payments & client contact.",
+                                    text = stringResource(R.string.auth_required_for_mobile_money_escrow_payments),
                                     fontSize = 10.sp,
                                     color = Slate500
                                 )
@@ -611,14 +631,14 @@ fun AuthModal(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(text = "Your Neighborhood / District", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Slate700)
+                            Text(text = stringResource(R.string.auth_your_neighborhood_district), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Slate700)
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier.clickable { triggerLocationFlow() }
                             ) {
                                 Icon(imageVector = Icons.Default.MyLocation, contentDescription = "GPS", tint = SignalBlue, modifier = Modifier.size(14.dp))
-                                Text(text = "Auto GPS", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SignalBlue)
+                                Text(text = stringResource(R.string.auth_auto_gps), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = SignalBlue)
                             }
                         }
 
@@ -652,7 +672,7 @@ fun AuthModal(
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
                     ) {
-                        Text(text = "Complete Setup", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        Text(text = stringResource(R.string.auth_complete_setup), fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -661,12 +681,12 @@ fun AuthModal(
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Default.Shield, contentDescription = null, tint = Slate400, modifier = Modifier.size(12.dp))
-                    Text("Zero Spam Guarantee", fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.auth_zero_spam_guarantee), fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Medium)
                 }
                 Text("•", fontSize = 10.sp, color = Slate400)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = Slate400, modifier = Modifier.size(12.dp))
-                    Text("100% Escrow Protection", fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Medium)
+                    Text(stringResource(R.string.auth_100_escrow_protection), fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Medium)
                 }
             }
         }

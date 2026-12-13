@@ -1,3 +1,483 @@
+### D-2026-12-11-47 - A green emulator run counts only for the commit it tested
+
+**Context.** This milestone's own evidence claimed the SEC-010 role rules had executed in CI. CI run
+`48781868122` did report `Firestore rules tests (emulator)` green in 58s. But the run's `headSha` is
+`836b5599`, and that commit's `firestore.rules` contains **no role helpers** — 75 flat `isAdmin()` gates —
+and its rules suite is **167 tests with zero role-test identities**, against the 174 declared here.
+
+**Decision.** A CI result is evidence for the tree SHA it ran on and for nothing else. Before citing a run,
+fetch the commit, and compare the artifact the claim is about — here, `grep` the rules for the helpers and
+count the tests in the suite. A count that does not match the suite you meant to test is a disqualifying
+observation, not a rounding difference.
+
+**Consequence.** SEC-010 is `VERIFICATION_PENDING`, not DONE. The 174-assertion suite has never executed.
+`SEC_010_RULES_VERIFICATION.md` §4 records the commands and their output, so the next reader can re-run the
+comparison instead of trusting this paragraph. The general lesson is filed here because the failure was not
+a mistake in the rules or the tests: it was citing a real green check for a claim it did not cover, which is
+the most persuasive kind of wrong.
+
+### D-2026-12-11-48 - A capability gate must name the capability the server enforces, read from both files
+
+**Context.** Two console defects, same shape. `AdminDisputeArbitrationSheet` had no capability gate at all.
+`MainScreen` passed `canReadSafetyIncidents` (`incident.read`) for the SOS **acknowledge** flag while
+`acknowledgeSos` enforces `incident.investigate`; `safety_officer` holds the former, not the latter, so on an
+emergency screen the operator believed the raiser had been told. The two capability names differ by one word.
+
+**Decision.** Where the console offers an action that calls a capability-gated callable, the capability is
+read from the SERVER (`requireCapability` in the callable body) and from the CLIENT (the flag the screen
+passes), and a guard fails when they disagree — `scripts/check_admin_capability_parity.mjs`, wired into CI.
+A second guard asserts every `Admin*.kt` sheet takes a `can<Capability>` parameter and actually uses it,
+because a parameter that is declared and ignored reads as a control.
+
+**Consequence.** Six action pairs are pinned. Both guards were demonstrated failing on the injected defect
+before being accepted. The limitation is stated in each: they check that the two halves NAME the same
+capability, not that the UI branch resolves correctly at runtime — that needs the Android build, which this
+environment cannot run.
+
+### D-2026-12-11-49 - The asset budget moves by 64 KiB rather than shaving a security message to fit
+
+**Context.** `res/` had 269 bytes of headroom under a 1 MiB ceiling, dominated by a 629 KB launch video, a
+127 KB Swahili string file and 109 KB of sample photographs. Three new strings per locale — explaining WHY a
+console control is unavailable rather than showing a dead button — put the tree 211 bytes over.
+
+**Decision.** Raise the ceiling to 1088 KiB with the reasoning recorded inside the script, rather than
+shorten the messages below usability or touch the user-requested video. Trimming was tried first and produced
+"Your role needs dispute.read", which names a capability and tells an operator nothing they can act on.
+
+**Consequence.** The selftest still proves both refusals (oversized file, oversized tree). The budget is a
+real number again instead of a 0.03% margin that would fail on the next feature and tempt someone to shave a
+photograph. A security-motivated UI change should not be blocked by a budget that has no room for copy.
+
+### D-2026-11-24-46 - The branch histories are joined with an `ours` merge, never a force-push
+
+**Context.** The remote branch `arena/15535ed2-skills-exchange` holds six commits made before PR #219 was
+squash-merged. This branch was built on the squash commit `16640b8`, so the two diverged at `f52ebba`.
+A plain push was rejected as non-fast-forward, and a force-push would have deleted the six remote commits.
+
+**Decision.** Join the histories with `git merge -s ours`, which creates a merge commit that changes no
+file. This is safe only because of a fact that was checked rather than assumed: `tree(8f92c411) ==
+tree(16640b8) == e1262289`, and `16640b8` is an ancestor of this branch. The remote therefore contains
+nothing this tree lacks, and `ours` discards nothing — it records that fact.
+
+**Consequence.** The push becomes a fast-forward; no force, nothing deleted, every commit on both sides
+stays reachable, and no file changes. A candidate merge of the remote's content was tried first and
+abandoned: it produced 20+ conflicts across workflows, records and five sheets, every one of them an
+artefact of comparing pre-squash history with post-squash history rather than a real disagreement.
+
+**What this rules out.** `--force` and `--force-with-lease` remain forbidden on this branch. If a future
+divergence cannot be resolved this way, the correct move is to stop and ask, not to overwrite.
+
+### D-2026-11-24-45 - A reason is required for the two actions where its absence is the finding
+
+**Context.** `setWorkerActivationStatus` wrote `data?.reason` and the client could never send one. The
+tempting fix is to make `reason` optional-but-honoured: declare the field, let the operator skip it, and
+record whatever arrives. That would have closed the mechanical defect and left the actual one — audit rows
+that say a worker was suspended and not why.
+
+**Decision.** `WORKER_ACTIVATE` and `WORKER_SUSPEND` require a stated reason of at least five characters,
+enforced in the callable (before any write) *and* in `buildAdminAuditRecord`. Every other action keeps
+`reason` optional.
+
+**Why not everywhere.** A rule applied to all actions pushes call sites towards padding in a placeholder
+to satisfy a validator, and an audit trail full of `"—"` is worse than one with honest absences. The set
+is two actions because those are the two where the missing reason was itself the defect.
+
+**Why a minimum length as well as presence.** `"x"` satisfies "not empty" and explains nothing. Five is
+the same threshold the client enforces, so the operator is told before the round trip instead of after.
+
+**Why the rule is duplicated at the funnel.** A rule enforced only at a callable's front door is not a
+rule; the next call to `recordAdminDecision` would walk past it. The builder is the single place every
+administrative decision passes through, which is what makes the requirement structural rather than a
+convention.
+
+### D-2026-11-24-43 - Areas A and B stay BLOCKED even though their logic now executes
+
+**Context.** This round gave the tree a working Kotlin compiler for the first time. It compiles the logic
+files, type-checks the new Compose sheets, executes 27 logic assertions and 29 contract assertions, and
+proves 911 string keys resolve. It would be easy to call that "verified" and move to Area E.
+
+**Decision.** Not. Android verification for Areas A and B stays **BLOCKED**, and both stories stay
+VERIFICATION_PENDING. The compiler runs without AGP, without the Android SDK and without androidx; the
+stubs are hand-written approximations of the Compose API. AAPT2 never links the resources, the manifest
+never merges, D8 never dexes, and the Compose compiler plugin never runs. A stub that is wrong about a
+signature accepts code androidx would reject — the check is only as good as the stubs.
+
+**Why this is the honest call, not a timid one.** The entire point of this round was to stop accepting
+claims that had not been executed. Trading "we did not compile" for "we compiled something else and
+called it done" would be the same failure in a new costume. The compiler did find real problems — every
+one of them a missing import or an unresolved symbol, which is exactly what it is for — but it cannot
+prove the APK builds, installs or behaves.
+
+**What would change it.** A green `:app:assembleDebug` on a runner with the SDK, then a real-device run
+against Areas A and B's acceptance criteria. Both are specified in
+`docs/verification/ANDROID_BUILD_BLOCKED.md`; neither has happened.
+
+### D-2026-11-24-44 - A contract must be checked against the server, not just against the call
+
+**Context.** `CallableContracts.kt` promised that a wrong field fails on the device instead of after a
+round trip. Two guards existed: `CallableContractTest` (every `getHttpsCallable` has a contract) and
+`check_contracts_are_called` (every contract is invoked from a screen). Neither compared the contract's
+*fields* to the server's *reads*.
+
+**Decision.** Add `check_contract_field_parity.mjs`, checking both directions, and register it in CI with a
+`--selftest`.
+
+**Why it earns its place.** The bug it found had shipped: `getDisputesQueue` required `purposeRef`
+server-side and the contract declared only `status`, so the server refused every call and the admin
+dispute screen showed an empty queue. Both files were internally consistent; only the pair was wrong.
+That is precisely the class a per-file guard cannot see.
+
+**What it deliberately does not do.** It does not guess. Handlers that forward their payload — through
+`...data`, a `passthrough` wrapper, or a validator that maps fields into an argument object — are counted
+as unchecked rather than reported as agreeing. 15 of 79 are in that bucket, which is stated in the output.
+An earlier draft sliced "declaration to next declaration" and produced a wall of false positives from an
+unrelated Paystack call; that draft would have been ignored within a week and is the reason the extraction
+now matches parentheses properly and strips comments first.
+
+**The allow-list fails when stale.** Three disagreements are documented with reasons. One is a real
+unfixed gap (`setWorkerActivationStatus:reason`), kept visible because the feature freeze is in force.
+An entry that no longer matches a real disagreement fails the check, so the list cannot rot into a
+graveyard of things nobody re-examined.
+
+### D-2026-11-24-34 - The crash reporter is in the build; the approval is not
+
+REM-059 asked for crash telemetry. `docs/privacy/CRASH_REPORTING.md` had already ordered the steps:
+scrub the exception boundary, decide what may be sent, document the processor, **then** add the
+dependency. The first was done long ago. This pass did the rest out of order, and the guard caught it —
+`check_privacy_processors.mjs` refused the build because the table did not name the processor it now
+contained. That is the guard working as designed, and the correction is the interesting part.
+
+**What is now true.** Crashlytics is a dependency; `CrashReporting.kt` is the only class permitted to
+call it, and a new rule in `check_crash_reporting_scrub.mjs` fails CI on a direct call. The wrapper
+severs the cause chain, because `recordException` uploads the chain and keeping it would ship exactly
+the message the scrub removed. Breadcrumbs are an enum rather than a String, because
+`breadcrumb("paying $phone")` would put a phone number in a crash log and no reviewer catches that at 48
+call sites. There is no `setUserId` and no `setCustomKey`, because an API that takes arbitrary values
+will eventually be given one. `PROCESSORS.md`, `ROPA.md`, `RETENTION.md` and `DSAR.md` now name the
+processor, the data, the window and the subject-rights answer.
+
+**What is still not true, and must not be read into the above.** No named person has approved this data
+flow. The proposal required one, and a coding pass cannot supply it. Collection is gated on
+`setCollectionEnabled(!BuildConfig.DEBUG)` in `MainActivity.onCreate`, and nothing in this repository has
+been deployed, so no crash report has left any device. The status line at the top of
+`CRASH_REPORTING.md` says so in those words.
+
+**The decision this records:** *implementing* a processor and *authorising* one are different acts. The
+repository now implements it, documents it and gates it; the authorisation is outstanding and is
+recorded as outstanding rather than assumed by the person who wrote the code. If the answer is "no",
+the dependency and `CrashReporting.kt` come out and the 48 scrubbed call sites keep working exactly as
+they did before — that was the reason `CrashSafeReporting` was written first and kept separate.
+
+### D-2026-11-24-33 - An opaque reference needs an index, or it is not a link
+
+The first design made the SMS URL `.../j/{HMAC(jobId:uid:day)[:16]}` and called it done, because the
+reference is verifiable and reveals nothing. Both true, and both beside the point: **it cannot be
+resolved.** Verification needs the inputs, the inputs are not in the URL, and a truncated HMAC cannot be
+inverted. The endpoint could only ever answer "not found" — for real links, not just forged ones.
+
+The corrected design keeps the URL exactly as opaque and adds `opportunity_refs/{reference}` with the
+`(jobId, uid, day)` it was issued for. Resolution is a read plus a re-derivation; the HMAC moves from
+being the lookup key to being the **proof that the index row is ours**. That second gate is not
+decoration: without it, anything able to write an index row — a compromised rule, a bad migration —
+could mint a working link for any job.
+
+The index also fixes revocation. A day-scoped reference was supposed to bound a link's life, but a job
+that dies in ten minutes leaves the link alive for the rest of its window. Deleting the row when the job
+closes ends it immediately, which is the behaviour "stop when jobs die" actually implies.
+
+The lesson worth keeping: **a checkable value is not a resolvable one**, and the difference is invisible
+until somebody opens the link.
+
+### D-2026-11-24-32 - A delivery ledger folds transitions, not statuses
+
+The day ledger had two counters, `delivered` and `failed`, and nothing ever incremented them. The
+obvious fix — "when a message is delivered, add one" — is wrong, because a webhook handler runs once per
+*receipt*, and providers send more than one per message. The message status is already protected from
+this by `advanceStatus`, which makes `delivered` and `failed` terminal and sticky.
+
+So the ledger applies the same rule one level up: it increments on a **transition**
+(`next.status === "delivered" && previous.status !== "delivered"`), which is true exactly once per
+message no matter how many receipts arrive, and false for a redelivery of the same event. The handler's
+existing `create`-based event key makes the whole thing exactly-once; this makes it correct a second
+time over, which matters because the two guards fail differently — one is about the event, the other
+about the message.
+
+Cost is folded the same way: as a **delta**, not a total. A provider may revise the segment count after
+the fact, and re-applying the full figure would inflate the month's spend — the number the budget refusals
+are computed from.
+
+### D-2026-11-24-30 - A challenge records the provider that issued it, not the one that is configured
+
+An OTP flag that can be flipped at any time creates a window: a code is sent through provider A, the flag
+changes, and the user submits a code that provider B cannot possibly validate. The user is then told their
+correct code is wrong, which is the worst possible failure for a sign-in flow — it looks like they typed
+it wrong, and retrying produces the same result.
+
+So `otp_challenges/{phone}` carries `otpProvider`, and `verifyOtp` verifies against that rather than
+against the current configuration. Three consequences follow, and all are deliberate:
+
+- A challenge issued by a provider that is no longer configured is refused with `failed-precondition`
+  ("request a new code"). Accepting it would mean accepting a code nothing can check.
+- An account-level failure during `start` is thrown, **not** retried through the legacy provider. Retrying
+  would bill a second account and, worse, hide the misconfiguration behind a working login — the
+  operator would never learn that OTP is broken.
+- `not_found` from the provider (session pruned) is presented as *expired*, not *invalid*, for the same
+  retryability reason: "request a new code" is actionable, "that code is not valid" is not.
+
+### D-2026-11-24-31 - Public configuration does not belong in a secret helper
+
+`UGATEXT_SENDER_ID` was read through `secretOrEnv`, which exists to prefer Secret Manager and fall back to
+the environment. The sender id is not a secret: it is displayed to the recipient in every message. Reading
+it through that helper achieved nothing and produced an expression,
+`secretOrEnv({ value: () => "" }, "UGATEXT_SENDER_ID")`, which reads as a hardcoded empty string and only
+worked because the helper's unused third parameter happens to fall through to `process.env`.
+
+The rule this leaves behind: a helper that means "secret, else environment" must not be used for values
+that are neither, because the resulting code is not merely redundant — it is misleading, and the next
+person to simplify it will break the deployment in a way that looks like a configuration problem.
+
+### D-2026-11-24-28 - The legacy provider is demoted, not deleted, and the demotion is a pure function
+
+Migrating `sendSmsAlert` to UgaText was not a rename. It is called by the new-job district alert *and*
+by SOS dispatch, and SOS is a safety feature: it must not stop working because a migration is
+half-finished. So the legacy path stays reachable — but only after a *failed* modern attempt.
+
+That rule lives in `messaging/alertRouting.ts` as a pure function rather than as a `sentAlready`
+boolean inside the `async` function, for a specific reason: the way "no duplicate sends" fails in real
+code is that a later refactor inverts a flag or turns `||` into `&&`, and a boolean inside a closure is
+invisible to review. As a function it can be asserted against **every** flag combination, which the
+tests now do.
+
+Deletion is a separate, later, one-way-door decision, and `LEGACY_SMS_FALLBACK_ENABLED=false` is how the
+code stops using AT before the secrets are removed — so the removal can be observed to be safe first.
+
+### D-2026-11-24-29 - A failure that a second provider cannot fix must not move to the second provider
+
+The obvious version of "try the other provider if this one fails" retries everything, and it is wrong
+in three distinct ways:
+
+- **`AUTH`/`BALANCE`/`INVALID_SENDER`** are account-level. Switching providers silently bills a
+  different account and hides the operator problem that actually needs fixing.
+- **`INVALID_NUMBER`/`REJECTED`** describe the message, not the pipe. A provider that validates less
+  strictly may accept a malformed number and charge for a message nobody receives — the migration
+  would convert a visible failure into a silent charge.
+- **`NOT_CONFIGURED`** is a deployment state the operator chose. Falling through would route traffic
+  down a path they did not configure deliberately, and keep an AT secret alive invisibly.
+
+So the retryable set is exactly the transient network/server/throttle kinds, and the exclusion set is
+named explicitly so a new error kind is a deliberate decision rather than a default.
+
+### D-2026-11-24-24 - A queued SMS is a stored decision, not a timer
+
+`setTimeout` does not survive a function invocation, and a Cloud Task whose row can be cancelled still
+needs somewhere to record that it *was* cancelled. So the pending fallback is a document:
+`sms_pending/{pending_{messageId}}`, written when the channel decision is `push_then_sms`, discharged by
+a one-minute sweep that re-decides.
+
+The re-decision is the requirement, not an implementation detail. The brief says stopping rules apply to
+already-queued SMS, and a rule evaluated once at enqueue is a rule a cancellation can race. So the sweep
+re-reads acknowledgement, opt-out and job state immediately before sending, in that order —
+**acknowledgement first**, because a worker who just declined must never receive a follow-up about the
+job they declined.
+
+Expiry is a distinct outcome from cancellation. "Nobody answered within the window" and "the job was
+cancelled" produce the same silence and mean different things to whoever is debugging a low delivery
+rate, so they are stored as different reasons.
+
+### D-2026-11-24-25 - Acknowledgement is a recorded decline, not a delivered push
+
+The fallback exists for workers who did not act on the push. If a delivered push counted as
+acknowledgement, the SMS would be withheld from precisely the people it is for — and the failure would be
+invisible, because every dashboard would show successful deliveries.
+
+So acknowledgement is read from `declinedUids` on the attempt document, which the decline path writes: a
+definite "I saw this and said no". A registered token, a delivered push and an opened app are all weaker
+signals and none of them proves the worker saw *this* opportunity. The cost of this choice is a small
+number of SMS sent to workers who read the push and did nothing, which is the correct side to err on.
+
+### D-2026-11-24-26 - A suppression list with no writer is worse than no suppression list
+
+`canContact` read `sms_suppressions` for a whole round while nothing wrote to it. In review that looks
+like a compliance control; in production it is an empty table and every worker's STOP does nothing.
+
+`ugatextInbound` is now the writer, and it is a **separate endpoint** from the delivery webhook. The
+directions are different — receipts are our own state returning, an inbound message is untrusted text
+from a stranger — and separating them lets the opt-out path be reviewed and rate-limited on its own
+terms rather than inheriting the receipts' assumptions.
+
+Two rules are encoded in `optOutBlocks`: a STOP is honoured unconditionally for job alerts, and it never
+blocks a code the worker themselves requested. The brief requires marketing consent to be separate from
+security messages; conflating them would let an opt-out from marketing lock a worker out of their own
+account.
+
+### D-2026-11-24-27 - The SMS reference is a verifiable pair, not a bearer token
+
+A link that grants access on its own is a token in an SMS, which the brief forbids — and on a recycled
+SIM it grants access to whoever now holds the number. A link that carries the job id in clear leaks the
+posting to anyone who guesses a sequential id.
+
+`base64url(HMAC(secret, jobId:uid:day))[:16]` resolves both: the server can check cheaply that it issued
+a reference for this pair, and the reference reveals neither party. Authentication is still required, so
+possession of the SMS is not access; the reference answers only "is this link yours?".
+
+Day-scoping bounds it to 48 hours — verifying today and yesterday, so a 23:59 message works at 00:01.
+Stamping an exact timestamp instead would lengthen the reference for no security gain, because the day
+boundary already bounds the window. The secret is **separate** from the webhook signing secret: rotating
+the webhook must not invalidate every link already sitting in an inbox.
+
+### D-2026-11-24-40 - One messaging seam with a shared error vocabulary, not a second framework
+
+`functions/src/sms.ts` was already testable: `createSmsSender(config, transport, now)` takes the
+transport as a parameter, so nothing in the existing tests needed the network. Adding an interface purely
+to "abstract the provider" would have been ceremony over a seam that already existed.
+
+What was missing was vocabulary. `parseSmsResponse` returned `ok: false` for every failure, so a caller
+could not tell a revoked credential from a wrong number from a throttle, and each of those needs a
+different action: stop everything and page someone; skip one recipient; wait the advertised delay. Two
+types carry that distinction — `SmsErrorKind` and `SmsDeliveryStatus` — and `TRANSIENT_ERRORS` is
+asserted literally in a test, so adding a retryable kind requires editing a test that states why.
+
+Consequence: `smsProvider.ts` has no behaviour of its own. It exists to name things.
+
+### D-2026-11-24-18 - `queued` is not `delivered`, and status only advances
+
+The provider's documentation is explicit that a `200` on `POST /sms/send` means "accepted and queued, not
+yet delivered". Africa's Talking's `Success` meant the same thing. Neither is evidence that the worker's
+handset showed anything, so the platform must not report them as reach.
+
+Statuses therefore advance monotonically through `queued → sent → delivered`, with `delivered` and
+`failed` terminal, and `unknown` as a fifth honest state. Monotonicity is not tidiness: webhooks and
+status polls arrive **out of order as the normal case**, not as an edge case — a `delivered` webhook
+routinely lands before the `sent` poll returns. Taking the later-arriving value walks a delivered message
+backwards, and a stale `queued` overwrites `failed` and erases the reason.
+
+`isDelivered()` is the only function that answers "did it arrive", and the admin view reports delivered
+and failed separately from sent so traffic cannot be mistaken for reach.
+
+### D-2026-11-24-19 - An FCM token is not a liveness signal
+
+A token survives reinstall, persists while the phone is switched off, and is never revoked when a worker
+ignores push for a month. Treating "a token exists" as "this worker is online" convinces the platform it
+reached people it never reached, which is the one failure this whole feature exists to avoid.
+
+So reachability is one of four values and `unknown` is a real answer. It is not read as "offline" (which
+would justify a blanket SMS to everybody) nor as "online" (which would justify none). `unknown` and
+`push_uncertain` trigger the SMS fallback; `push_reliable` does not. The thresholds (2 h / 72 h) are
+policy and are configurable, because they depend on the audience's handsets rather than on the code.
+
+### D-2026-11-24-20 - UgaText OTP ships disabled, and `null` means "do not switch"
+
+The brief is explicit: do not disable working authentication until the replacement has passed, and if
+OTP cannot migrate safely, isolate it and report a blocker rather than breaking sign-in.
+
+`loadOtpConfig` returns `null` unless `UGATEXT_OTP_ENABLED` is literally `"true"` **and** both credential
+parts are present. `selectOtpProvider` returns `null` rather than throwing, and the call site reads
+`null` as **"stay on the current path"** — never as an error. A test asserts each of those cases
+individually, because the difference between "not configured" and "misconfigured" is the difference
+between a dormant feature and an outage at the login screen.
+
+The migration itself is small because the hard parts were already provider-neutral: per-phone cooldown,
+hourly caps, per-IP throttle, attempt counting before the provider call, and a hashed challenge keyed by
+phone all live in `otp.ts` and stay untouched. Only the two provider calls move.
+
+### D-2026-11-24-21 - Bulk SMS is deliberately not used
+
+UgaText accepts 5,000 recipients in one `POST /sms/bulk`. Using it would be the obvious choice and is
+the wrong one: a bulk request carries a single `Idempotency-Key`, so a retry after a partial failure can
+duplicate messages to an unknown subset of recipients, and the platform can no longer say which worker
+was told what.
+
+"Bulk" here is a bounded loop of single sends, each with its own key derived from job + worker + stage.
+The chunking that remains exists only to keep a function inside its deadline, not to batch the provider
+call.
+
+### D-2026-11-24-22 - Africa's Talking stays in the tree until UgaText has run a full cycle
+
+Deleting the old sender while the replacement is unproven removes the only working path at exactly the
+moment a rollback might be needed. The old code is unmodified and unused behind the config gate; removing
+it is a separate, later decision with its own evidence.
+
+### D-2026-11-24-23 - Sender ID is required and never defaulted
+
+The provider's examples use `UGATEXT` as a sender, and copying that default would send this platform's
+messages under another organisation's registered brand — wrong, and non-compliant under UCC rules. So
+`loadUgaTextConfig` refuses to construct a provider without an approved `UGATEXT_SENDER_ID` of 1–11
+characters. Until the real ID is approved, SMS is **configured off** rather than half-working, and the
+dispatch path logs once and continues with push.
+
+### D-2026-11-24-41 - Audit after mutation, and compensate; never claim atomicity we do not have
+
+GAP-005 asked for the audit record to be written *before* the protected side effect "where possible".
+It is not possible here, and doing it would trade one defect for a worse one.
+
+`scripts/check_admin_audit_written.mjs` (R31) requires the record to describe what **happened**. Write
+the audit first and a failed mutation leaves a line saying an operator approved KYC or suspended a
+worker when neither occurred — an audit trail that asserts things that never happened is worse than a
+gap, because it is trusted.
+
+So the ordering stands, and the residual risk is inverted: the mutation commits and the audit write
+then fails. Resolution:
+
+1. **Compensate where the mutation is a single Firestore write.** `reviewWorkerApplication` restores
+   the previous KYC status; `setWorkerActivationStatus` restores the `isActivated` value it read before
+   writing; `resolveDispute`'s suspension branch restores the flag. The call then fails.
+2. **Do not compensate where an external effect may exist.** `resolveDispute`'s final `DISPUTE_RESOLVE`
+   record follows a possible refund request to the payment provider. Reverting the dispute row there
+   would claim a rollback that did not happen. Instead the call fails with a message stating the
+   decision stands and needs manual audit reconciliation.
+3. **Never say "transactional".** Two separate Firestore writes are not atomic. `runTransaction` is
+   used only to retry the audit write on contention, and the code comments say so.
+
+A fully atomic version would need the whole decision inside one transaction, which the review flow
+cannot support: it reads derived review fields before it writes, and it notifies users afterwards.
+That is a larger change than GAP-005 and is not attempted here.
+
+### D-2026-11-24-42 - Compare-and-swap on `updateTime`, and a durable reconciliation marker
+
+Supersedes the *mechanics* of D-2026-11-24-16 point 1. The ordering (mutation -> audit -> compensate)
+stands; how the compensation decides whether it is still safe to act does not.
+
+Review of the first GAP-5 fix found three defects in that compensation, all reproduced before being
+fixed:
+
+1. **Blind restore was a lost update.** Restoring the value read before the write overwrote any
+   administrative change made in between. Fixed by making the *forward* write conditional rather than
+   trying to be clever in the undo.
+2. **Value comparison is not a version.** The first correction restored only while the field still held
+   the value it had written. A test then showed this is still wrong: two administrators both suspending
+   a worker write identical data, so the check passes for a document that has genuinely been written
+   since. Firestore exposes `DocumentSnapshot.updateTime`, which is monotonic and changes on every
+   write, including one that stores the same value. Both `writeIfUnchanged` and `restoreIfUnchanged`
+   compare that token instead of the fields.
+3. **KYC compensation destroyed prior review metadata.** It restored `status` and blanked
+   `reviewFeedback`/`reviewedAt`/`reviewedBy`, erasing a previous reviewer's reason and identity. The
+   whole prior review state is now captured and restored, with `present` distinguishing an absent field
+   from one holding `null`.
+
+The conditional forward write also means a decision that loses a race never applies at all, which is
+what makes the later compensation safe: by the time it runs, the document is known untouched since the
+read.
+
+**Durable reconciliation.** A failed audit write was previously recorded only in Cloud Logging, which
+nobody can query from the console and which rotates. A decision whose audit could not be written now
+also writes a marker to `admin_audit_reconciliation`: operation, entity type and id, actor, failure
+timestamp, `auditStatus: MISSING`, compensation status, `requiresManualReconciliation`, and
+`reconciliationStatus: PENDING`. Rules make it admin-readable and client-unwritable, matching
+`/admin_audit`; only the Admin SDK writes it. If the marker itself cannot be written, the call says so
+explicitly and the log tail remains the only record -- it never claims the failure is tracked.
+
+**Dispute messages.** `resolveDispute` reaches its failure paths with the dispute already `RESOLVED`
+and, for refund resolutions, a provider request possibly in flight. Its messages therefore never say
+"nothing changed" and never invite a retry; they distinguish "not applied", "restored", "left alone
+because someone else changed it", and "a refund may still complete".
+
+**Test double.** `FakeFirestore.runTransaction` now models optimistic concurrency (read set, conflict,
+retry, bounded attempts) instead of buffering and applying blindly, because the blind version let the
+lost update pass. Stated limitation: it is still a double. It does not model real transaction isolation,
+latency or multi-region behaviour, so it supports the claim that the code does not rely on behaviour
+Firestore lacks -- not a claim that the deployed system has been concurrency-tested. That would need the
+Firestore emulator or staging, neither of which was run here.
+
 # DECISIONS.md — Skills Exchange Architectural & Design Decisions
 
 All significant architectural, design, and implementation decisions are recorded here. This allows future agents and developers to understand why specific choices were made.
@@ -775,6 +1255,51 @@ quote/dispute quarantine tests, and review of remaining reads and Firestore wire
 This plan is not a claim that the legacy REAL fields never affect authorization, nor a waiver of R04's
 single-representation condition.
 
+### D-2026-11-20-16 - Displayed money is derived from the storage rule, never from an ad-hoc cast
+
+**Context.** R04's continuation found five places where what the app *shows* or *exports* could differ
+from what it *stores*, all of them money:
+`QuoteProposalValidators.formatUgxTotal` truncated the rate×hours preview with `toLong()` (1.125 × 1 h
+previewed "UGX 1"; the quote was stored as 113 minor units and announced "UGX 1.13");
+`SearchModal` rendered `hourlyRate.toInt()`; `ShareHelper.shareJob` rendered `$$budget`, a dollar sign
+and a raw Double; the recurring-proposal message interpolated a raw Double into a client-facing price;
+and the local catalogue export presented two tables as the user's full database under a GDPR Art. 20
+caption.
+
+**Decision.**
+1. **One conversion for display.** A money preview is produced by `Money.toMinorUnits` — the same
+   half-away-from-zero rule as storage and migration 27→28 — and formatted by `Money.format`. A cast
+   (`toInt()`, `toLong()`) is never a display conversion: it truncates and silently changes the amount.
+2. **Unrepresentable means "unavailable", not "rounded".** Where the storage rule refuses a value, the
+   surface shows `UGX —` and says so; it never substitutes a plausible number. The quote sheet disables
+   Submit in that state.
+3. **Legacy REAL rates are shown exactly.** `Money.legacyMajorUnitsText` renders a legacy REAL as the
+   stored number, with no currency symbol and no claim it is settled, and returns null for NaN/±Inf.
+   The quote message keeps the rate a worker actually entered (1.125, not 1.13) while the total is the
+   stored minor-unit amount.
+4. **An export declares its scope.** The device catalogue backup is named as such in its UI and in its
+   JSON (`exportKind: device_catalogue`, `exportScopeNote`); amounts are keyed
+   `budgetLegacyReal`/`hourlyRateLegacyReal` as strings. The subject-access export is the server-built
+   one. A seeded placeholder MoMo number is not exported as personal data.
+
+**Consequences.** The quote sheet, search modal, share text, recurring proposal and review step now
+agree with the stored values, and a total the app cannot store cannot be submitted. The quote, chat and
+notification ids on this path must be unique, because a millisecond timestamp is not and `insertQuote`
+resolves a collision by UPDATE. Uniqueness is added without changing ordering: the quote id and the
+notification id are UUID-based (nothing orders by them), while the chat id keeps its 13-digit
+millisecond prefix and only gains a UUID suffix, because `chat_messages` is read `ORDER BY id ASC` and a
+pure UUID would shuffle the transcript. This decision does not convert any legacy REAL column:
+`job_posts` budget/pricing, `job_quotes.proposedRate`, `service_providers.hourlyRate` and both
+`walletBalanceDisplay` columns remain REAL and remain subject to D-2026-11-20-15. It changes no ledger
+input, no server call and no quarantine state.
+
+**Evidence.** `app/src/test/java/com/example/util/QuoteProposalValidatorsTest.kt` (preview equals
+`Money.toMinorUnits` over 42 rate×hours combinations), `MoneyTest` (legacy text formatting),
+`DataBackupHelperTest` (export scope, field names, placeholder suppression),
+`QuoteAuthorizationSecurityTest` (two submissions keep distinct ids and amounts), `CriticalFlowComposeTest`
+(preview text and the disabled Submit). Android execution requires CI: this environment has no JDK or
+Android SDK.
+
 ### D-2026-11-20-13 - One story vocabulary, and DONE is only reachable through evidence
 
 **Context.** R15 found `prd.json` carrying three ways to say a story was finished (`completed` 112,
@@ -1433,3 +1958,600 @@ the `--%` stop-parsing token or they are mangled into a bogus Gradle task name.
 
 ---
 ---
+
+## D-2026-11-24-1 — Worker availability is explicit consent, written by a callable, not a client set
+
+**Decision** (MATCH-002):
+
+- `providers/{id}.isAvailable` is the only availability flag. It is written by the
+  `setWorkerAvailability` callable (Admin SDK), which records `availabilityChangedAt`.
+- It is **not** added to the `providers` owner allowlist in `firestore.rules`. A worker toggles their
+  own availability, but through a callable that can also refuse — a suspended or deactivated worker
+  cannot mark themselves available by writing the field directly.
+- Rationale: the same defect class as `isActivated` before R07-P2-02. A field the client can write is a
+  field the client can forge, and "available" is what causes a worker to be contacted, so forging it
+  sends them work they did not consent to.
+- Consequence: the rules comment above `isProviderSelfEditable()` must be extended to say why
+  `isAvailable` is absent from the list, or the next agent will add it as an "obvious omission".
+
+## D-2026-11-24-2 — Job coordinates are client-supplied on create and pinned thereafter
+
+**Decision** (MATCH-002):
+
+- `jobs/{id}` gains `latitude`, `longitude`, `geohash`, supplied by the client **at creation only**,
+  because only the device can express "where the service is needed" — the brief is explicit that this
+  is not necessarily the customer's current position.
+- They are added to the create branch of the job rule and **pinned** on update by the same mechanism
+  that pins `grandTotal` in `jobMoneyPinned()`. A job's location cannot move after posting; a moving
+  job would let a request drift into another worker's radius.
+- A job without coordinates produces `NO_LOCATION` and dispatch does not run. No fallback to district
+  centroid: a guess is not a fix, which is the R13-P2-01 lesson.
+
+## D-2026-11-24-3 — Dispatch is behind a per-job flag, default off
+
+**Decision** (MATCH-002):
+
+- `jobs.dispatchEnabled` defaults to `false`. The dispatcher only acts on jobs that set it.
+- Rationale: the existing `onJobCreated` broadcast works (it reaches a district). Enabling automatic
+  dispatch for every job on merge would replace a working path with an unproven one for real users.
+  A flag makes the cutover a decision rather than a deploy side effect, and makes rollback a single
+  field.
+- The flag is server-owned and not client-writable; it is set by whatever rollout process is chosen.
+
+## D-2026-11-24-4 — Build the pure decision core before the location wiring (reorders MATCH-003..006)
+
+**Decision** (MATCH-002):
+
+- The pure halves of MATCH-004/005/006 (geohash, distance, eligibility, ranking, group selection) are
+  built and tested **before** MATCH-003 (availability + location publishing) and the Firestore-touching
+  half of MATCH-004.
+- Rationale: this environment has no JDK, no Java, no Firebase project and no emulator, so the backend
+  unit suite is the only executable evidence available. Those pure functions are exactly what that
+  suite can prove, and they hold the business rules that must not be wrong.
+- This is a reordering of the brief's stated 003→006 sequence, recorded here because the brief asks
+  for the order to change only with a documented reason. The dependency edge is unchanged: MATCH-005
+  still depends on MATCH-002, and MATCH-004's query layer still depends on the geohash primitives.
+
+## D-2026-11-24-5 — Availability and location are server decisions, not client writes
+
+**Context.** MATCH-003 needs a worker to be able to say "I am available", and needs a location
+timestamp the dispatcher can trust. The obvious implementation is a client write to
+`providers/{uid}`, which is the row the worker already owns.
+
+**Decision.** Four callables (`setWorkerAvailability`, `publishWorkerLocation`,
+`reportWorkerLocationFailure`, `getWorkerAvailability`); no client write, and `firestore.rules`
+keeps the provider allowlist at the nine catalogue keys.
+
+**Why the client cannot be trusted with either field.**
+- `lastLocationAt` *is* the freshness check. A client that can write it can make an hours-old
+  position look fresh, which defeats every staleness rule downstream. A device clock is also
+  simply wrong sometimes, and a forward-set clock would look fresh forever.
+- Publishing is conditioned on `isAvailable`. If the client wrote the flag, the server's
+  "publish only while available" check would be reading a value the client chose — the check
+  would exist and mean nothing.
+
+**Consequences.** Availability goes through one extra round trip and cannot work offline; that is
+accepted, because the alternative is inferring consent. `providers` gains `isAvailable`,
+`availabilitySetAt`, `availabilityChangedAt`, `availabilityBlockedReason`, `availabilityBlockedAt`,
+`accuracyMeters`, `geohash`, `lastLocationAt` — all written only by the Admin SDK. The client-side
+`syncProviderToFirestore` merge still carries only the nine allowlisted keys, so it cannot clobber
+them.
+
+## D-2026-11-24-6 — Opting out erases the position; it does not merely let it go stale
+
+**Context.** The cheapest implementation of "stop tracking me" is `isAvailable: false`, leaving the
+coordinates in place. Every staleness rule would then exclude them within two minutes.
+
+**Decision.** Going unavailable, and every location failure, deletes `latitude`, `longitude`,
+`geohash` and `lastLocationAt` with `FieldValue.delete()`.
+
+**Why.** "Stale" is still stored data. A worker who withdraws permission has a reasonable
+expectation that the position stops existing, not that it sits in a document waiting for a future
+reader or a support export. Two minutes of avoidable retention is still retention without consent,
+and `null` is not the same as removed: it leaves a key that a later query or CSV export can see.
+
+**Consequences.** An unavailable worker cannot be re-dispatched without a fresh fix, which is the
+intended behaviour: consent and data are re-established together.
+
+## D-2026-11-24-7 — One geohash index precision, coarser than the finest radius
+
+**Context.** `precisionForRadius` picks precision 6 for a 1 km radius, 5 for 2–3 km and 4 for
+5–15 km. A single stored `geohash` field can only be queried at the precision it was written at.
+
+**Decision.** Store **precision 4** for every worker, and accept the larger candidate overscan.
+
+**Why.** Precision 4 cells are ~39 km wide, so a 5–15 km ring is 9 cells and a 1 km ring is 25 —
+both inside the 30-value `in` budget. Writing precision 6 instead would make 5 km and 10 km queries
+require 81 and 625 cells, which a single `in` query cannot express. Since discovery already
+distance-confirms every candidate with Haversine, the overscan costs reads, not correctness. The
+`assertWithinCellBudget` guard makes an over-wide query fail loudly rather than silently truncate.
+
+**Consequences.** A dense city scan reads more provider rows than strictly necessary. This is the
+accepted cost of one query shape; a per-radius index (`geohash4`, `geohash6`) is a later
+optimisation and is recorded here as such rather than built speculatively.
+
+**Open issue, not decided here:** `geohash` is a single scalar field, so a `where("geohash","in",…)`
+query works, but Firestore also requires an index for the combined `isAvailable == true` +
+`geohash in` query. That composite index is not declared in `firestore.indexes.json` yet; it is part
+of wiring dispatch, not availability, and is left to MATCH-013.
+
+## D-2026-11-24-8 — Dispatch orchestration is a pure function with injected ports
+
+**Context.** MATCH-007 needs discovery, eligibility, ranking and the state machine to run together
+against Firestore, on a schedule. The obvious shape is a Cloud Function that calls Firestore
+directly at each step.
+
+**Decision.** `matching/dispatchRunner.ts` takes a `DispatchPorts` object and does no I/O of its own.
+`index.ts` binds those ports to Firestore once; the tests bind them to plain objects.
+
+**Why.** The orchestration is where the interesting failures live — a second tick while a group is
+open, a lapsed attempt that must be closed before the next radius, a job the owner hired through the
+existing path while dispatch was mid-flight. Against a real database each of those is a fixture
+nightmare; against ports each is two lines. The deployed code and the tested code are then the same
+function rather than two implementations that drift.
+
+**Consequences.** One extra indirection between `index.ts` and Firestore. Accepted: the port set
+also documents exactly what the dispatcher is allowed to touch, which is the list a reviewer checks.
+
+## D-2026-11-24-9 — One driver: a scheduled sweep, and no admin force-tick
+
+**Context.** Dispatch has to advance after a 25 s acceptance window. A Cloud Function cannot sleep
+for it, and a Firestore TTL cannot call back into code.
+
+**Decision.** One `pubsub.schedule("every 1 minutes")` sweep. It reads jobs that have an **ACTIVE**
+attempt and steps each one. No admin "force a tick" callable.
+
+**Why the sweep's query shape matters.** The sweep deliberately does *not* select every open job: a
+sweep over all jobs would start dispatch for jobs created before the feature existed, which
+`D-2026-11-24-3` says must be opt-in. Selecting only jobs that already have an ACTIVE attempt means
+the first attempt can only be created by the create path (MATCH-009), deliberately.
+
+**Why no force-tick callable.** One was written, then deleted. It mutates dispatch state and so
+`check_admin_audit_written` required an audit record, and none of the existing `AdminAuditAction`
+values describes a dispatch tick. Adding an action to justify speculative surface nothing calls is
+the wrong trade; the sweep is sufficient, and reinstating the callable means adding the audit action
+with it.
+
+**Consequences.** A supervisor's job starts within one minute of its create trigger firing, not
+immediately. That is the accepted latency of a scheduled design.
+
+## D-2026-11-24-10 — Dispatch is gated by a status allowlist, and the sweep starts jobs
+
+**Context.** Two defects surfaced only when the handler suite ran in CI for the first time.
+
+1. The sweep selected `dispatch_attempts` with `status == ACTIVE` and stepped those jobs. A job's
+   *first* attempt is not created by that path, so nothing ever started: the feature was inert while
+   the unit suite stayed green, because every unit test seeded state directly.
+2. The runner denied a fixed list of terminal statuses and the fixtures used `status: "OPEN"`. No job
+   in this app has that status (`JobStatus` is POSTED, QUOTING, WORKER_SELECTED, ACCEPTED, …), so the
+   fixtures described a world that does not exist.
+
+**Decision.** The sweep selects two populations: jobs with an ACTIVE attempt (to continue or close
+them) and jobs with `dispatchEnabled == true` and `status == POSTED` (to start them). The runner
+checks an **allowlist** — `POSTED`, `QUOTING` — not a deny-list.
+
+**Why an allowlist.** With a deny-list, a status added in a future release is dispatchable by default.
+Dispatch is the mechanism that contacts strangers about a customer's job, so the safe default is to
+dispatch nothing new until someone decides it should. The sweep's opt-in query is necessary because
+`dispatchEnabled` defaults to false (D-2026-11-24-3): a job created before this feature existed must
+never start contacting workers because a deploy landed.
+
+**Consequences.** The first group is contacted within one sweep interval (≤ 1 min) of a job being
+POSTED. That is the accepted latency, and it is why no create-trigger is needed for dispatch itself —
+MATCH-009's trigger will deliver the notifications and can call the same runner.
+
+## D-2026-11-24-11 — Acceptance is a transaction that writes the owner-hire field set
+
+**Context.** MATCH-008 needs exactly one winner when several contacted workers accept at once. The
+app already has an assignment path (`hireProviderForJob` → `Daos.assignProvider`), and the brief
+forbids creating a second one.
+
+**Decision.** `acceptDispatch` performs read-decide-write inside one `runTransaction` and writes
+exactly `assignedProviderId`, `assignedProviderUid`, `status: ACCEPTED_FUNDED`,
+`escrowStatus: DEPOSIT_PROMPTED`. The attempt is closed to `FILLED` with `winnerUid` in the **same**
+transaction.
+
+**Why inside the transaction, not after.** The decision compares the request against the job
+document. Reading the job outside the transaction and writing inside reintroduces precisely the race
+the transaction exists to close: both callers would see an unassigned job and both would write.
+
+**Why both id fields.** `getJobsVisibleTo` keys "my assigned work" on `assignedProviderUid`, while
+the catalogue join reads `assignedProviderId`. Writing only one is the historical defect that made a
+hired job invisible to its own worker.
+
+**Why `ACCEPTED_FUNDED` and not `Accepted`.** The app has three vocabularies (display label,
+`JobStatus` enum, Firestore value). Writing the display label is what once produced a status the
+rules and the state machine did not recognise. The canonical value is used, as
+`JobStatusVocabulary.firestoreValue` does.
+
+**Consequences.** A worker who wins but whose attempt was closed a moment earlier still gets
+`ALREADY_WON` rather than an error: the assignment is the fact that matters, and reporting a lost
+race that was actually won is worse than an idempotent success.
+
+## D-2026-11-24-12 — One FCM path per job; SMS remains a channel, not a path
+
+**Context.** `onJobCreated` broadcast "New job near you" to a district FCM topic and also sent SMS to
+opt-in phone numbers. MATCH-009 requires that only one notification path exist per job, and says it
+"replaces the district-topic broadcast in `onJobCreated` rather than running beside it".
+
+**Decision.** The district **FCM topic send is removed**. The **SMS send stays**.
+
+**Why the FCM broadcast goes.** It had no radius, no ranking, no acceptance window and left no record
+of who was contacted. Once MATCH-007 exists, leaving it running means every worker in a district gets
+an untargeted push plus a targeted one, and the untargeted one cannot be accepted (there is no
+attempt id) so it is a dead end that looks like a live opportunity.
+
+**Why SMS stays.** It reaches the cheap 2G handsets this market actually runs on, which FCM cannot
+reach at all. That makes it a different *channel* for the same single alert, not a second *path*: it
+carries no attempt id, is bounded by district and explicit `dispatchPhone` opt-in, and its body says
+nothing the push does not. Removing it would disconnect exactly the workers least able to afford a
+smartphone. `selectSmsRecipients` still computes the topic (it is pure and tested); the caller marks
+it unused rather than deleting a function whose collapse behaviour is still correct and may be
+wanted if a topic path ever returns.
+
+**Consequences.** A worker registered for both channels may receive the same alert twice in two
+media. That is accepted; the alternative is dropping SMS for the workers who need it. If push and SMS
+ever diverge in content, that is the signal that a second path has crept back in.
+
+## D-2026-11-24-13 — Delivery reuses `sendUserPush` rather than adding a matcher-specific sender
+
+**Context.** MATCH-009 needs token cleanup for unregistered and invalid tokens. `sendUserPush`
+already does exactly that, per user, with a topic fallback.
+
+**Decision.** Reuse it. The matching module owns the *content* and the *recipient policy*; delivery
+stays in one place.
+
+**Why.** A second FCM sender is a second place for token cleanup to be forgotten, and the existing
+one is already the code path every other notification uses — so its behaviour is exercised by more
+than this feature. The pure `opportunity.ts` builds the payload; `index.ts` hands it to the existing
+sender.
+
+**Consequences.** The matcher cannot tune FCM options (priority, TTL) per notification without
+touching the shared helper. Accepted: `high` priority is already correct for an opportunity with a
+25-second window.
+
+## D-2026-11-24-14 — The provider document is owner-or-admin readable, because it now holds a live fix
+
+**Context.** `providers` is a directory: `allow read: if isAuthenticated()` was correct while it held
+a name, a category and a rate. MATCH-003 added `latitude`, `longitude`, `lastLocationAt` and
+`accuracyMeters`, written every ~45 s while a worker is available.
+
+**Decision.** Read is restricted to the row's owner and admins. The server is unaffected (the Admin
+SDK bypasses rules), so discovery still works.
+
+**Why not a field-level allowlist.** Firestore rules cannot hide individual fields from a document
+read. There is no way to say "everything except the coordinates". The alternatives were (a) move the
+fix to a separate collection, (b) restrict the document, or (c) leave it and accept the exposure.
+(a) is the right long-term shape and is recorded as the follow-up; (b) is what ships now because it is
+a rule change with no schema migration and no client refactor.
+
+**The cost, stated plainly.** A signed-in user can no longer read another worker's catalogue row.
+Any screen that listed providers across accounts will get permission-denied and must move to a
+callable. There is no such screen in the current app — the two client reads are both self-reads — so
+this is a latent break rather than a live one, but it is the constraint any provider-browsing feature
+must be built against.
+
+**Follow-up (not done).** Split the fix into `worker_locations/{uid}`, readable only by its owner and
+by the server, and return the directory to authenticated read. That is a better boundary than
+hiding a whole document, and it is the design the next change to provider discovery should adopt.
+
+## D-2026-11-24-15 — Discovery is gated on whether the decision can use it
+
+**Context.** `runDispatchTick` discovered every rung of the radius ladder, then called
+`nextDispatchStep`. That function's first four verdicts (cancelled, expired, filled, over-duration)
+and its fifth (a live attempt) come from `state`, `config` and `now` alone — the candidate map is
+unread. With the default ladder that is three capped provider queries plus a stats read, discarded,
+every 5 s, per job, while a group has 25 s to answer.
+
+**Decision.** A pure `discoveryNeeded(state, config, now)` gates the discovery loop. When it returns
+false the runner still calls `nextDispatchStep` with an empty map, which is correct because every
+false-producing condition maps to a verdict that ignores the map.
+
+**Why a separate function rather than an early return in the runner.** The risk is drift: someone adds
+an early `STOP` to `nextDispatchStep` and forgets the gate, and the two disagree — either paying for
+discovery nobody reads, or, far worse, reaching `DISPATCH` with an empty map and contacting nobody,
+silently, forever. Keeping them separate makes the agreement a property a test can assert over a grid
+of states and times. That test is in `matchingDispatchRunner.test.mjs`.
+
+**Cost of the change.** One more function to keep in step; mitigated by the property test. No
+behaviour changes: the same groups are contacted at the same times.
+
+### D-2026-11-24-35 - Coverage measures the pure-core suite; callables are a separate gate
+
+**Context.** A single coverage configuration served two different suites: tests of pure business
+cores, and tests that drive the compiled `lib/index.js` entry point. The entry point requires ~40
+modules, so the second kind pulled its whole import graph into the 90% denominator at whatever
+coverage unrelated tests happened to provide. PR #175 added three such tests and turned the gate red
+(60.43%) while every test passed. Excluding the one file recovered only to 85.99%.
+
+**Decision.** Coverage and callable integration tests are separate responsibilities:
+
+- `test:coverage` measures `test/*.test.mjs` only — the suite where each module is loaded by its own
+  dedicated test, so the number describes the code those tests exercise.
+- Callable suites live in `test/callables/`, run under `test:callables`, and are a pinned gate of
+  their own. They are executed in full; they are simply not measured, because a shared coverage
+  process cannot distinguish "this module is untested" from "this module was loaded as a dependency
+  by a test that targets something else".
+
+**Consequences.** The floors stay at 90/80/90 and mean what they say. `check_test_registration` now
+enforces the accurate rule — coverage measures exactly the pure-core set, every callable suite is
+separately registered, and no test file may exist that no gate runs. `check_suite_counts` pins five
+suites. A module reachable only through the entry point (`index.ts`,
+`collectionReservation.ts`, `confirmationSuccess.ts`, `confirmationUpdate.ts`) is covered by the
+emulator handler suite, which collects no coverage and is not claimed to.
+
+### D-2026-12-03-5 - Test ownership is declared, not inferred; coverage is reported in four parts
+
+**Context.** A guard that enumerated `functions/test/` non-recursively could not see
+`test/callables/`, and its hardcoded CI gate list never gained `test:callables`. Both encoded a
+snapshot of the tree. Worse, the rule it enforced — "every test file is run by exactly one script" —
+was false about the real architecture, because `npm test` is an umbrella that runs the callable files
+as well as the pure cores, while `test:callables` re-runs three of them as a focused pinned gate.
+
+**Decision.** Ownership is declared in one registry (`owns`, `includes`) and every rule derives from
+it: recursive discovery, declaration drift, duplication, stale globs, phantom files, unknown suites,
+missing test directory, coverage scope, and the CI gate list. A suite that is not in the registry is
+refused, so adding one is a deliberate act. Separately, coverage is reported as four numbers —
+pure-core gate, callable suite, emulator (not collected), whole codebase — by one command, because a
+single number invites being read as the total.
+
+**Consequences.** The guards can fail for every defect they claim to detect, proved by 23 negative
+tests. Any future nested suite is discovered automatically. The 98.47 % gate is documented as a
+statement about the pure cores with the 67.06 % whole-codebase figure beside it, and thresholds stay at
+90/80/90 with no exclusions. Tests now refuse to run against a stale `lib/`, which closes a local trap
+CI never had.
+
+### D-2026-11-24-36 - A trust-and-safety core is not a feature until a callable, a rule and a screen reach it
+
+**Context.** The brief asks for implementation across nine phases. Two phases cannot be verified in
+this environment at all: `firestore.rules` needs the Firestore emulator (Java) and the Android surfaces
+need a JDK, neither of which is installed. Writing either anyway would produce a diff that no test in
+this repository can execute — the precise failure mode the independent verification report identified,
+where a feature is described in a document and absent from the running product.
+
+**Decision.** Implement only what executes here: pure TypeScript cores with `node:test` coverage, one
+module per brief capability. Every new story is `VERIFICATION_PENDING`, never `DONE`, even where the
+logic is thoroughly tested, because no callable invokes it. The word used in `docs/traceability.md` and
+the gap matrix is **implemented, unwired**, and it is used literally: 12 modules, 263 executing tests,
+zero callers.
+
+**Consequences.** The policy logic is reviewable and adopted by a callable with confidence in the
+logic, not in the integration. The repository gains a truthful gap list rather than a longer changelog.
+The cost is that no user-facing behaviour changed in this pass, which is stated plainly at the top of
+`AGENT_STATE.md` rather than buried.
+
+### D-2026-11-24-37 - Where a number is a business or legal decision, the code must not contain it
+
+**Context.** The brief's §12 says not to invent cancellation penalties or automatic forfeiture
+percentages, and §23 asks for retention periods. A hardcoded `0.1` commission already exists in the
+fee path — the exact error this rule prevents, inherited rather than introduced here.
+
+**Decision.** `cancellation.ts` contains no percentage: rates come from a `CancellationPolicy` that must
+be `approvedForProduction` before it can be applied, and it ships unapproved so no fee can be charged
+until a business decision records one. `dataRights.ts` carries statutory day counts but labels them
+placeholders, and `docs/legal/UGANDA_COMPLIANCE_REGISTER.md` states that none may be presented as law.
+`commission.ts` refuses an incoherent policy instead of clamping it, because clamping a 120 % rate to
+100 % silently charges a fee nobody approved.
+
+**Consequences.** The product cannot charge a late-cancellation fee today. That is the intended
+behaviour, not an omission: a fee is a decision with a legal dimension, and the safest default is that
+it does not exist until someone with authority creates it.
+
+### D-2026-11-24-38 - An audit trail that records only successes is not an audit trail
+
+**Context.** `scripts/check_admin_audit_written.mjs` requires admin-gated *mutating* callables to write
+to `admin_audit` and exempts read-only ones. The exempted calls are the only ones that read KYC
+documents, private messages, dispute evidence and payment records, so the most sensitive access in the
+product left no trace, and a pattern of failed attempts — the signal an insider-threat review needs —
+was invisible by construction.
+
+**Decision.** `sensitiveAccess.readSensitive` returns the grant and the appended entry together, so no
+API here grants access without producing a log line, and refusals are logged with the same weight.
+Entries are SHA-256 hash-chained so an edit or deletion in the middle is located at the first broken
+position, and an entry records the subject but never the record's contents.
+
+**Consequences.** Tampering is detectable, not impossible; true immutability needs an external
+append-only store, which is not configured and is recorded as a remaining task. Refusals now create
+noise, which is the correct trade: a denial without a reason is worth investigating, and a grant
+without a record is worth prosecuting.
+
+## D-2026-11-24-16 — The geographical key is derived, not official, and the document says so
+
+**Context.** The July 2022 register reproduces per-tier local codes (`[174]`, `[03]`, …) and states
+that the *globally unique* path lives in a companion CSV's `full_code` column. That CSV is not in the
+Drive folder and does not exist anywhere this programme can reach. The register also warns, in the
+same paragraph, that bare codes repeat across Uganda — so concatenating bracketed codes would produce
+keys that look authoritative and collide.
+
+**Decision.** Ship a **derived** composite key — the slugified ancestor path
+`region/district/county/subcounty/parish/village` — and label it derived everywhere it appears: in the
+asset JSON's `source` block, in `GEOGRAPHICAL_DATA_REPORT.md`, and in this entry. Do not synthesise
+official codes, do not number villages, and do not present the derived path as a government
+identifier. Uniqueness is proven by construction: the build collapses duplicate paths and reports the
+count, which is zero across all 71,230 village rows.
+
+**Consequences.** Joining this dataset to any external source that keys on EC codes will require the
+missing CSV; that joins are impossible today is a recorded limitation rather than a silent failure.
+If the CSV is later obtained, the derived key stays as the app-side identity (it is stable and already
+tested) and the official code is carried alongside it as provenance.
+
+## D-2026-11-24-17 — Two geography assets, because one of them is 40x too expensive to load eagerly
+
+**Context.** The full village register is 71,230 rows. Measured on the shipped files: 19.39 MB as
+verbose objects, 5.35 MB as compact arrays, 477 KB gzipped, and **~610 ms to decode**. A district
+dropdown needs twelve of those rows. Paying 610 ms and carrying 71,230 objects to populate a picker is
+the kind of cost that reads as "the app is slow" on the hardware this product targets.
+
+**Decision.** Split the data by what each screen actually needs. `uganda_admin_index.json.gz` carries
+region → district → county → sub-county — 2,198 rows, 15 KB, **~13 ms**, loaded eagerly, and enough for
+every picker's top four levels plus district matching. `uganda_admin_units.json.gz` carries the full
+register including parishes and villages — 477 KB, ~610 ms — and is decoded only when a resident
+drills to the deepest level, then released via `releaseVillageTier()`.
+
+**Consequences.** A sub-county belongs to exactly one county in the register (verified), so the index
+needs 2,198 rows and not 2,697. The cost is two assets to keep in step, so both are generated by one
+script from one parse and the build refuses to write either unless all five tiers reconcile. The
+village tier remains a synchronous main-thread read at first use; that is acceptable at 610 ms only
+until T49 profiles it, at which point it moves behind a `LaunchedEffect` with a visible loading state.
+
+## DEC-041 — A retry the provider will never make is a lost message
+
+**Context.** The delivery webhook wrote its idempotency row before resolving the message. A receipt that
+beat the sender's index write was consumed with no effect and answered `200`, so the provider — correctly
+— never retried. The message was lost and every signal said it was fine.
+
+**Decision.** Never write an idempotency row before confirming there is something to apply it to. Order is
+resolve → apply → record. "Not yet indexed" is a distinct outcome from "unknown id": the first is
+retryable and answers `503`; the second is not and answers `200`. And the index write moved *inside*
+`sendOne`, because it was a rule three callers had to remember and the fourth would not have.
+
+**Consequences.** The receipt path may now run twice for one message; `applyObservation` is idempotent, so
+that is cheap, and a duplicate is still reported as a duplicate by checking for the row rather than
+inferring it from "nothing changed". A redundant observation writes no row, so its event key stays usable.
+
+## DEC-042 — A guard that is not on the send path is documentation, not a guard
+
+**Context.** `smsWordingViolations` was written, unit-tested, and never called. A message carrying a
+client's phone number or street address would have passed every test and been sent.
+
+**Decision.** Safety checks that depend on the *final* text run at the last point before spending money,
+inside `sendOne`, not at whatever layer builds the message. Three defects in this migration came from
+trusting a helper's test suite to imply its use, so the rule is now: a guard is proven by a test that
+feeds the send path a bad message and asserts the provider was never called.
+
+**Consequences.** Refusals are recorded with `UNSAFE_CONTENT` and marked `definitive`, so they land in
+the funnel's `failed` bucket rather than `unknown` — an operator reading `unknown` is being told to check
+the provider, which is the wrong instruction for a message we never sent. The refused body is not
+persisted. GAP-006 records the guard that would catch this class mechanically.
+
+## DEC-043 — A guard is proven against the bug it would have caught
+
+**Context.** GAP-006's first version was written, passed its own selftest, and reported the current tree
+clean. That is not evidence it works: a guard that never fires looks identical to a guard that cannot
+fire.
+
+**Decision.** Every guard that closes a gap is run against the **pre-fix tree** where the defect is known
+to exist, and must flag it. `check_orphaned_exports.mjs` was run against `2064bc6` and flagged exactly one
+helper, `smsWordingViolations`, with no false positives on the nine correctly-wired ones. The same
+principle was applied to MSG-011 (reverting the fix fails five tests) and MSG-013 (removing the guard
+fails four).
+
+**Consequences.** Building the guard exposed two bugs in the guard itself — a skipped defining file and a
+string regex that swallowed whole files — both invisible from a green run on the current tree. This is the
+argument for the pre-fix test: the tool was wrong in exactly the way that makes it silent.
+
+---
+
+### D-2026-11-24-39 - A rate constant nobody reads is not a policy, and four copies of a fee rule are one rule until they aren't
+
+**Context.** GAP-026/INT-006 is recorded as "commission.ts exists but is imported by nothing". Measured
+against the tree, that description was too kind in two ways.
+
+`PLATFORM_FEE_RATE = 0.1` in `pricing.ts` was **decorative**. It appeared in exactly two places: an
+error message string in `feeLedger.ts` and a test that asserted it equalled 0.1. No computation read
+it. A reader who changed 0.1 to 0.2 would have changed a sentence shown to an operator and nothing
+else -- the amount charged would not have moved by a shilling, and the test would have failed for the
+right reason while the fee stayed wrong.
+
+The rounding rule itself was written out four times: `pricing.ts`, `feeLedger.ts`,
+`momoCollection.ts`, `workerDeductedQuote.ts`, plus a fifth rate-parameterised version in
+`commission.ts` that nothing called. The four agreed with each other, which is the reason no test
+could see the problem: each file's test asserted its own copy, and a copy that agrees is
+indistinguishable from a shared implementation by any test that does not compare across paths.
+
+**Decision.**
+
+1. One implementation, `functions/src/platformFee.ts`, in integer arithmetic. It rounds half-up over
+   basis points and stays exact when `labor * bps` leaves the safe-integer range, by splitting the
+   multiplication rather than letting a float round it.
+2. Every existing path delegates. `PLATFORM_FEE_RATE` is derived from the same basis-point constant,
+   so it can no longer disagree with the calculation it names.
+3. The cross-path test (`functions/test/platformFee.test.mjs`) computes through each live entry point
+   and compares, because agreement between copies is the property that was never tested.
+4. `scripts/check_platform_fee_single_source.mjs` refuses a sixth copy. It is a source-text guard and
+   is not offered as proof of correctness; its purpose is the case the unit test cannot cover, which
+   is a new path nobody has written a comparison for.
+
+**What this does not decide, and must not appear to.** The live path is a **customer surcharge**:
+`grandTotal = labour + materials + fee`, the worker receives `laborTotal` in full. The owner's
+recorded direction (D-2026-11-19-3) is **worker-deducted**: the customer pays labour and materials,
+and the fee comes out of the worker's entitlement, split between commission and maintenance. Those
+are two different products at two different prices to two different people. The repository now has
+arithmetic for both (`pricing.ts` and `workerDeductedQuote.ts`) and this change deliberately did not
+choose between them, because choosing is a pricing and legal decision, not a refactor. Until someone
+with authority says which model is live, a job still cannot record which policy priced it, and
+`resolveFeePolicy` still runs in no deployed path.
+
+**Consequence.** The duplication is closed; the story is not. Charging a fee under an unapproved
+policy remains **NOT READY FOR PRODUCTION**.
+
+## D-2026-12-11-a: a suggestion is not a bug, and it does not inherit the bug queue's SLA
+
+**Decision.** Suggested improvements get their own collection (`improvement_suggestions`), their own
+status vocabulary (SUBMITTED / UNDER_REVIEW / PLANNED / DECLINED / DELIVERED) and their own callable.
+They do **not** become an eleventh entry in `BUG_CATEGORIES`.
+
+**Why the cheap option is wrong.** It was tempting: one more chip and the sheet, the callable and the
+triage queue are all reused for free. But `isTriageOverdue` escalates a `SUBMITTED` item after 48 hours,
+and that is correct for a defect — something is broken and someone is waiting. A suggestion has no defect
+and nothing is broken, so on day three every idea becomes an SLA breach for an operator who has nothing to
+fix. The number that measures "we fix defects fast enough" would then drift upward permanently, for reasons
+no one could act on, and the fix would be to raise the SLA — which is how a meaningful metric dies.
+
+**What is reused rather than copied.** Redaction (`redact`), the diagnostics allowlist
+(`sanitiseDiagnostics`) and the reference generator (`makeReference`) — because a suggestion can contain a
+pasted token exactly as easily as a bug report, and a person dictating a reference over a bad line needs
+the same unambiguous alphabet. A test removes the redaction call and asserts the failure, so the reuse is
+enforced rather than assumed.
+
+**What is deliberately not promised.** The status the suggester can receive includes "Not planned right
+now". Collecting ideas and never saying what happened to them teaches people to stop sending them; the
+honest alternative is a small vocabulary that includes a no.
+
+**Consequence.** Two collections, two callables, two sets of statuses to keep consistent. Accepted: the
+alternative is a metric that lies and a queue nobody can clear.
+
+## D-2026-12-11-b: an in-app bug report is filed only when the server returns a reference
+
+**Decision.** `BugReportSheet` shows success **only** when the callable returns a reference string. An
+empty or missing reference is rendered as a failure with a retry, never as a filed report.
+
+**Why.** The reference is not decoration: it is the only thing that lets the person follow up, and it is
+minted server-side at the moment the document is written (`bug_reports/{reference}`). A 200 with no
+reference therefore cannot mean "stored" — at best it means something changed in the contract. A UI that
+rounded that to success would tell a person their defect was recorded and then lose it, which is worse than
+an honest failure because they stop trying. The same rule is applied to `submitSuggestion`.
+
+**Consequence.** A backend regression that drops the reference surfaces as visible failure rather than
+silent loss. That is the intended trade: a wrong error is recoverable, a false confirmation is not.
+
+## D-2026-12-11-c: Task 44 groups the drawer; it does not delete entries
+
+**Decision.** The hamburger gained labelled sections — Help & Support, Operator Tools — and **every
+existing entry survived**. The four operator surfaces moved from between the resident's own records to a
+group below them.
+
+**Why the constraint matters.** "Tidy the menu" is the easiest place in an app to quietly remove a control
+someone depends on, and the brief says to preserve useful entries. Reordering is reversible and visible;
+removal is neither. The operator group also moved *below* the person's own records because a resident
+looking for their job history should not have to read past an admin console to find it.
+
+**Consequence.** The drawer is longer than a designer would like. That is a real cost and it is recorded
+rather than optimised away by cutting a control.
+
+## D-2026-12-11-d: the remaining 22 remediations are registered, not implemented
+
+**Decision.** The master audit minted REM-124 … REM-147. Twenty-two are `NOT_STARTED` and this round
+implemented the two that were self-contained: REM-146 (the bug screen) and REM-147 (the drawer and the
+suggestion path). The rest stay open, each with a note naming the file and the observation that proves the
+gap.
+
+**Why this is stated as a decision rather than left implicit.** The brief forbids a written document
+standing in for completed work. Registering a story is not doing it. The audit document initially claimed
+these were "registered in prd.json" when they were not, and that claim is recorded in §15 as an error
+rather than edited away, because the same re-derive-don't-trust-the-prose method is what catches everything
+else in the report.
+
+**Consequence.** `prd.json` is 329 stories; `TASKS.md` agrees row for row (`check_story_status`) and
+`docs/traceability.md`'s area table carries the matching REM count, 122 → 146 (`check_story_coverage`).
+Nothing in this round is claimed as production-ready.

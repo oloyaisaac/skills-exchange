@@ -1,5 +1,7 @@
 package com.example.data.remote
 
+import com.example.util.CustomerMatchingState
+import com.example.util.CustomerMatchingStateReader
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -94,6 +96,55 @@ class JobSyncPolicyTest {
                     .contains(status)
             )
         }
+    }
+
+    @Test
+    fun `the job mirror opts the job into dispatch`() {
+        // The dispatcher matches only a job whose document says `dispatchEnabled === true`, and
+        // CustomerMatchingStateReader otherwise renders "Turn on matching to have workers near you
+        // contacted" -- a control that does not exist anywhere in the app. Nothing wrote the field, so
+        // every job this app created was silently excluded from dispatch while its own card claimed it
+        // was waiting. This pins the write, in the one place the mirror is built.
+        val service = repoFile("app/src/main/java/com/example/data/remote/FirebaseService.kt").readText()
+        val sync = service.substring(
+            service.indexOf("suspend fun syncJobToFirestore"),
+            service.indexOf("suspend fun syncProviderToFirestore")
+        )
+        assertTrue(
+            "the job mirror must write dispatchEnabled, or no job is ever matched",
+            sync.contains("\"dispatchEnabled\" to true")
+        )
+        // Whatever the mirror sends must survive the client-write policy: a field withheld here would be
+        // written by a payload that never arrives.
+        val payload = JobSyncPolicy.clientPayload(
+            mapOf("id" to "job_1", "title" to "Fix the tap", "dispatchEnabled" to true),
+            "REQUESTED",
+            "QUOTE_PENDING"
+        )
+        assertTrue("the opt-in survives clientPayload", payload["dispatchEnabled"] == true)
+    }
+
+    @Test
+    fun `an unset dispatch opt-in is reported to the customer instead of a fake search`() {
+        // The counterpart: if the flag is ever missing again, the reader must NOT claim the job is
+        // searching. That state is what turned a silent dispatch failure into a lie about progress.
+        val notDispatched = CustomerMatchingStateReader.read(
+            status = "REQUESTED",
+            assignedProviderUid = null,
+            assignedProviderName = null,
+            dispatchEnabled = false,
+            dispatchOutcome = null
+        )
+        assertEquals(CustomerMatchingState.NotDispatched, notDispatched)
+
+        val searching = CustomerMatchingStateReader.read(
+            status = "REQUESTED",
+            assignedProviderUid = null,
+            assignedProviderName = null,
+            dispatchEnabled = true,
+            dispatchOutcome = null
+        )
+        assertEquals(CustomerMatchingState.Searching, searching)
     }
 
     private fun repoFile(relative: String): File {

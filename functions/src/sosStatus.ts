@@ -16,6 +16,8 @@ export type SosDispatchState =
   | "PARTIAL"
   | "FAILED"
   | "NO_RECIPIENTS"
+  /** REM-038: the raise was throttled or deduplicated, so no message was sent at all. */
+  | "SUPPRESSED"
   | "STALE"
   | "UNKNOWN";
 
@@ -90,12 +92,43 @@ export function describeSosDispatch(dispatch: unknown, now: number): SosDispatch
     };
   }
 
+  if (status === "SUPPRESSED") {
+    // REM-038: the raise was throttled or recognised as a duplicate of an incident already open on
+    // this job. Saying "SENT" here would be the exact lie this module exists to prevent, and saying
+    // nothing would leave the person believing help is on its way. The incident that was already
+    // dispatched IS being handled, which is the fact worth stating.
+    const reason = typeof record.suppressed === "string" ? record.suppressed.toUpperCase() : "";
+    return {
+      state: "SUPPRESSED",
+      message:
+        reason === "DUPLICATE"
+          ? "This alarm repeats one already open on this job and already sent to operators, so no " +
+            "second message was sent. " + DIRECT_CALL
+          : "Too many alerts were raised from this account in the last hour, so this one was not " +
+            "sent to operators. The earlier alert stands. " + DIRECT_CALL,
+      recipients: 0,
+      delivered: 0,
+      attemptedAt,
+      // Always true: a suppressed alert reached nobody new, so the person must not wait for one.
+      adviseDirectCall: true,
+    };
+  }
+
   if (status === "NO_RECIPIENTS") {
     return {
       state: "NO_RECIPIENTS",
+      // Two corrections live in this string. First it said "add an emergency contact in your
+      // profile" while no such control existed -- so it pointed, mid-emergency, at a screen that
+      // could not do what it said; it was then reduced to stating only what happened. But the
+      // control does exist, under a different name: ProfileSettingsSheet collects a backup contact
+      // (`backupContactPhone`), and REM-040 fixed the dispatch to read that field instead of the
+      // never-written `emergencyContactPhone`. So the original instruction was RIGHT about the fix
+      // and wrong about where it lived. It names the control now, because during an emergency the
+      // difference between "nothing is on file" and "here is the one field to fill in" is the whole
+      // point of the message.
       message:
-        "No emergency contact is configured for your account, so no SMS was sent. Add an emergency " +
-        "contact in your profile — and " + DIRECT_CALL.toLowerCase(),
+        "No SMS was sent: no backup contact is on file for this account, and the platform's " +
+        "alert numbers are not configured. " + DIRECT_CALL,
       recipients: 0,
       delivered: 0,
       attemptedAt,
@@ -161,6 +194,7 @@ export function dispatchChatMessage(description: SosDispatchDescription, clock: 
     case "PARTIAL":
     case "FAILED":
     case "NO_RECIPIENTS":
+    case "SUPPRESSED":
     case "STALE":
     case "UNKNOWN":
       return `Emergency dispatch: ${description.message} (${clock})`;

@@ -110,8 +110,6 @@ class ChatSenderIdentityF5SecurityTest {
 
     private suspend fun attemptToSend(): Boolean = repository.sendChatMessage(
         jobId = "job_1",
-        senderName = "You (Nakawa)",
-        isFromUser = true,
         text = "hello"
     )
 

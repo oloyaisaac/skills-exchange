@@ -139,6 +139,8 @@ class GeminiMapsGroundingService {
         } catch (error: FirebaseFunctionsException) {
             Log.w(TAG, "Nearby place search failed (${error.code})")
             MapsGroundingResult(summary = "", error = messageFor(error.code))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             Log.w(TAG, "Nearby place search failed (${error::class.java.simpleName})")
             MapsGroundingResult(

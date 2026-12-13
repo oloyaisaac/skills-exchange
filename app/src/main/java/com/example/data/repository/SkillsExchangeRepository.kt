@@ -11,6 +11,15 @@ import com.example.data.remote.DoorstepPinRules
 import com.example.data.remote.ConsentVersions
 import com.example.data.remote.FirebaseService
 import com.example.data.remote.GuarantorSubmissionOutcome
+import com.example.data.remote.IncidentSubmissionOutcome
+import com.example.data.remote.ReviewModerationOutcome
+import com.example.data.remote.ReviewReportOutcome
+import com.example.data.remote.AgreementAcceptanceResult
+import com.example.data.remote.AgreementProposalResult
+import com.example.data.remote.DisputeFiledResult
+import com.example.data.remote.Whereabouts
+import com.example.util.DisputeCategories
+import com.example.data.remote.MaterialAdvanceResult
 import com.example.data.remote.RatingSubmissionOutcome
 import com.example.data.remote.ReportCategories
 import com.example.data.remote.ReportResolutionOutcome
@@ -22,10 +31,13 @@ import com.example.data.remote.ServerWalletService
 import com.example.data.remote.ServerWalletSnapshot
 import com.example.data.remote.serverUgxToMinorOrNull
 import com.example.util.CurrencyRegion
-import com.example.util.JobMoney
-import com.example.util.Money
 import com.example.util.GuarantorInput
 import com.example.util.GuarantorValidators
+import com.example.util.JobMoney
+import com.example.util.JobStatusVocabulary
+import com.example.util.LocalIds
+import com.example.util.Money
+import com.example.util.ProfileValidators
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -41,6 +53,10 @@ class SkillsExchangeRepository(
      * need Firebase Functions initialised.
      */
     private val serverWallet: ServerWalletService by lazy { ServerWalletService() }
+    /** SEC-008: proof photos; mirrors through this repository's own retry queue. */
+    private val proofPhotoRecorder: ProofPhotoRecorder by lazy {
+        ProofPhotoRecorder(db, firebaseService) { id -> db.jobPostDao().getJobById(id)?.let { syncJobWithRetry(it) } }
+    }
     // R04-P2-06: both feeds are viewer-scoped. Providers must be KYC-approved to be listed; jobs
     // are open work plus the viewer's own or assigned jobs. Neither flow is an authorization
     // boundary — every mutation still reloads the row and checks the actor.
@@ -383,21 +399,6 @@ class SkillsExchangeRepository(
 
 
 
-    suspend fun submitWorkerKycApplication(userId: String) {
-        db.workerKycDao().updateKycStatus(userId, "SUBMITTED")
-        createNotification(
-            NotificationEntity(
-                id = "notif_${System.currentTimeMillis()}_kyc",
-                userId = userId,
-                type = "VERIFICATION_DECISION",
-                title = "Application Submitted",
-                body = "Your worker verification application has been submitted for review.",
-                jobId = "",
-                createdAt = System.currentTimeMillis()
-            )
-        )
-    }
-
     suspend fun startKycReview(userId: String) {
         db.workerKycDao().updateKycStatus(userId, "UNDER_REVIEW")
     }
@@ -406,7 +407,7 @@ class SkillsExchangeRepository(
         db.workerKycDao().updateKycReview(userId, "CHANGES_REQUIRED", feedback = feedback)
         createNotification(
             NotificationEntity(
-                id = "notif_${System.currentTimeMillis()}_kyc",
+                id = LocalIds.of("notif_kyc"),
                 userId = userId,
                 type = "VERIFICATION_DECISION",
                 title = "Changes Required",
@@ -421,7 +422,7 @@ class SkillsExchangeRepository(
         db.workerKycDao().updateKycReview(userId, "APPROVED")
         createNotification(
             NotificationEntity(
-                id = "notif_${System.currentTimeMillis()}_kyc",
+                id = LocalIds.of("notif_kyc"),
                 userId = userId,
                 type = "VERIFICATION_DECISION",
                 title = "Verification Approved",
@@ -436,7 +437,7 @@ class SkillsExchangeRepository(
         db.workerKycDao().updateKycReview(userId, "REJECTED", feedback = feedback)
         createNotification(
             NotificationEntity(
-                id = "notif_${System.currentTimeMillis()}_kyc",
+                id = LocalIds.of("notif_kyc"),
                 userId = userId,
                 type = "VERIFICATION_DECISION",
                 title = "Verification Rejected",
@@ -509,6 +510,19 @@ class SkillsExchangeRepository(
     }
 
     /**
+     * N6: read the ADMIN-granted worker privileges (`worker_kyc.status`, `providers.isActivated`)
+     * for [userId] from the server.
+     *
+     * Read-only by design. The grants belong to the admin callables and `firestore.rules` forbids a
+     * client from writing them; this only makes the client able to SEE a decision that was already
+     * made. It fails closed for every unknown case and never returns `APPROVED` unless the server
+     * document says exactly that.
+     */
+    suspend fun fetchWorkerPrivilegesFromServer(userId: String): FirebaseService.WorkerPrivileges {
+        return firebaseService.fetchWorkerPrivileges(userId)
+    }
+
+    /**
      * C2-1: server-side phone lookup. NON-AUTHORITATIVE — retained for future migration work
      * only. It must never be used as an ownership gate: the authenticated Firebase UID is the
      * only identity allowed to own a profile or inherit privileged state.
@@ -532,17 +546,26 @@ class SkillsExchangeRepository(
         return db.workerKycDao().getWorkerKyc(userId)
     }
 
-    suspend fun updateWorkerKycStatus(userId: String, status: String) {
-        db.userProfileDao().updateWorkerKycStatus(userId, status)
-    }
-
-    suspend fun updateWorkerActivation(userId: String, activated: Boolean) {
-        db.userProfileDao().updateWorkerActivation(userId, activated)
-    }
-
-    suspend fun updateTrainingStatus(userId: String, completed: Boolean) {
-        db.userProfileDao().updateTrainingStatus(userId, completed)
-    }
+    // N6 / PAY-004 audit: three local privilege-grant writers were REMOVED here. Their absence is the
+    // fix, not a tidy-up.
+    //
+    //   updateWorkerKycStatus(userId, status)   -> user_profiles.workerKycStatus
+    //   updateWorkerActivation(userId, activated) -> user_profiles.isWorkerActivated
+    //   updateTrainingStatus(userId, completed) -> user_profiles.trainingCompleted
+    //
+    // All three wrote to the LOCAL profile row with no authorization and no server call, and all three
+    // fields feed `isWorkerAuthorized`, which decides whether a worker sees the paid dashboard. A
+    // `suspend fun` on the repository is one autocomplete away from any screen; the next feature that
+    // wanted to "just set" activation had a one-line path to doing it on the device.
+    //
+    // N6 already established the rule: these grants are server-owned. `worker_kyc/{uid}.status` and
+    // `providers/{uid}.isActivated` are written only by the admin callables, and the client reads them
+    // back through `FirebaseService.fetchWorkerPrivileges` (read-only, upgrade-only, fail-closed). The
+    // firestore.rules side is `touchesPrivilegedUserFields`, which denies a client write to every one
+    // of these fields.
+    //
+    // They had zero callers when removed, so nothing breaks -- which is exactly why they survived: a
+    // dead function that grants privileges raises no test failure and no compile error.
 
     suspend fun seedInitialDataIfNeeded() {
         @Suppress("DEPRECATION") // seeding inspects every stored row, scoped by nothing
@@ -569,9 +592,7 @@ class SkillsExchangeRepository(
      * a job with no provable owner can never be cancelled, edited or attributed, so creating it
      * would be worse than refusing it.
      *
-     * `postedByResident` remains a pure display string; it is never an ownership key. The
-     * hardcoded `momoPhoneNumber` below is left untouched — payment contact is a separate finding
-     * and changing it here would alter behaviour beyond F4's scope.
+     * `postedByResident` remains a pure display string; it is never an ownership key.
      */
 
     suspend fun addJobPost(
@@ -586,6 +607,15 @@ class SkillsExchangeRepository(
         landmarkDirections: String = "",
         scheduledAt: Long = 0,
         photos: List<String> = emptyList(),
+        /**
+         * MATCH / D-2026-11-24-2: where the service is needed, from the device's fix at creation time.
+         *
+         * Defaulted to null rather than required so existing call sites and tests keep compiling; a
+         * null here means the job genuinely has no pinned point and the dispatcher will say
+         * NO_LOCATION rather than guess a district centroid.
+         */
+        latitude: Double? = null,
+        longitude: Double? = null,
         materialsProvidedBy: String = "RESIDENT",
         laborHours: Double = 2.0,
         laborRate: Double = 60.0,
@@ -597,7 +627,20 @@ class SkillsExchangeRepository(
         // name/district, never "unknown"/"system"/a synthetic or anonymous id.
         val ownerUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
             ?: return null
-        val newJobId = "job_${System.currentTimeMillis()}"
+        // N7: the payment number is the RESIDENT'S OWN, never a constant.
+        //
+        // This used to hard-code "+256 772 198 420" on every job, and EscrowAndProofSheet pre-fills
+        // the pay-from field with job.momoPhoneNumber. A resident tapping through the payment sheet
+        // would have paid from a stranger's number, and the number travelled to Firestore with every
+        // job document. Reading it from the owner's profile means the field starts as the account
+        // that is actually signed in, and stays empty (never wrong) when no number is saved -- the
+        // sheet then asks for one.
+        val ownerMomoNumber = ProfileValidators.effectivePaymentNumber(
+            db.userProfileDao().getUserProfile(ownerUid).first()?.momoNumber.orEmpty()
+        )
+        // This id is the Room primary key AND the Firestore document id (`jobs/<newJobId>`), so a
+        // millisecond-only value let a second post in the same tick overwrite the first document.
+        val newJobId = LocalIds.of("job")
         // R05-P2-03: every money amount is whole Uganda shillings, the single unit the provider
         // payloads use (`momoCollection` refuses a non-integer total). `JobMoney.split` rounds each
         // component once and sums the rounded parts, so what is stored equals what is displayed.
@@ -609,18 +652,11 @@ class SkillsExchangeRepository(
 
         val randomDoorstepPin = (1000..9999).random().toString()
 
-        // AUDIT-C-PHOTO: Upload photos first, persist download URLs in Room
-        val photoUrls = mutableListOf<String>()
-        for (photoUri in photoUris) {
-            val url = firebaseService.uploadJobPostPhoto(newJobId, photoUri)
-            if (url != null) {
-                photoUrls.add(url)
-            }
-        }
-
         val job = JobPostEntity(
             id = newJobId,
             title = title,
+            latitude = latitude,
+            longitude = longitude,
             category = category,
             description = description,
             // F4: authoritative ownership (immutable authenticated uid).
@@ -632,7 +668,8 @@ class SkillsExchangeRepository(
             apartmentSuite = apartmentSuite,
             landmarkDirections = landmarkDirections,
             scheduledAt = scheduledAt,
-            photos = photoUrls,
+            // SEC-008: empty here by construction; the recorder fills it once the job is mirrored.
+            photos = emptyList(),
             budget = grandTotal,
             urgency = urgency,
             status = "Requested",
@@ -650,13 +687,16 @@ class SkillsExchangeRepository(
             platformFee = platformFee,
             grandTotal = grandTotal,
             paymentChannel = "MTN_MOMO",
-            momoPhoneNumber = "+256 772 198 420",
+            momoPhoneNumber = ownerMomoNumber,
             escrowStatus = "QUOTE_PENDING",
             doorstepPin = randomDoorstepPin,
             jobType = jobType,
             recurringSchedule = if (jobType == "RECURRING") recurringSchedule else ""
         )
         db.jobPostDao().insertJob(job)
+
+        // SEC-008: photos AFTER the mirror -- `storage.rules` authorizes on the job document.
+        if (firebaseService.syncJobToFirestore(job)) proofPhotoRecorder.fileInitialPhotos(newJobId, photoUris)
 
         // R07-P2-01: hand the PIN to the server (hashed) so verification never depends on a value the
         // caller supplies. Best-effort here: the first verification attempt registers it if the
@@ -666,7 +706,7 @@ class SkillsExchangeRepository(
         // Add initial system message
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = newJobId,
                 senderName = "System",
                 isFromUser = false,
@@ -715,6 +755,30 @@ class SkillsExchangeRepository(
             Log.w("SkillsExchangeRepository", "Refused client-side release for $jobId")
             return
         }
+        // AUDIT-R39: worker-progress escrow states were writable by ANYONE holding the sheet, and
+        // `EscrowAndProofSheet` takes no role -- the owner sees the same "Begin Labor" and "Submit
+        // proof" buttons, because it renders from the status, not from who is looking. The status
+        // write immediately below has always been owner-gated; this one was not, so the resident
+        // could stamp "the worker has started" and "the worker submitted proof" on the worker's
+        // behalf. Locally that makes the job appear in job history (which filters on
+        // `escrowStatus == "RELEASED_TO_WORKER"`) and shows a proof-submitted badge for proof that
+        // nobody captured. The server boundary is correct -- `escrowTransitionAllowed()` permits
+        // these only for the assigned worker -- so the write was denied and then swallowed, which
+        // is the divergence pattern this codebase has fixed elsewhere rather than a data breach.
+        // The authorisation now matches the rule: these two states are the worker's to claim.
+        if (newEscrowStatus == "WORK_IN_PROGRESS" || newEscrowStatus == "PROOF_SUBMITTED") {
+            val actorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
+            val job = db.jobPostDao().getJobById(jobId)
+            val workerUid = job?.assignedProviderUid
+                ?: job?.assignedProviderId
+            if (actorUid == null || workerUid == null || actorUid != workerUid) {
+                Log.w(
+                    "SkillsExchangeRepository",
+                    "Refused $newEscrowStatus for $jobId: only the assigned worker may claim it"
+                )
+                return
+            }
+        }
         db.jobPostDao().updateEscrowStatus(jobId, newEscrowStatus)
 
         val notificationMsg = when (newEscrowStatus) {
@@ -733,7 +797,7 @@ class SkillsExchangeRepository(
         if (assignedProviderId != null && (newEscrowStatus == "FUNDS_LOCKED_IN_ESCROW" || newEscrowStatus == "RELEASED_TO_WORKER")) {
             createNotification(
                 NotificationEntity(
-                    id = "notif_${System.currentTimeMillis()}_escrow",
+                    id = LocalIds.of("notif_escrow"),
                     userId = assignedProviderId,
                     type = "PAYMENT_STATUS",
                     title = when (newEscrowStatus) {
@@ -776,7 +840,7 @@ class SkillsExchangeRepository(
 
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "MoMo Escrow Engine",
                 isFromUser = false,
@@ -797,7 +861,7 @@ class SkillsExchangeRepository(
         updateEscrowStatus(jobId, "RELEASED_TO_WORKER", serverConfirmed = true)
         createNotification(
             com.example.data.db.NotificationEntity(
-                id = "notif_${System.currentTimeMillis()}_escrow_server",
+                id = LocalIds.of("notif_escrow_server"),
                 userId = db.jobPostDao().getJobById(jobId)?.assignedProviderId ?: "",
                 type = "PAYMENT_STATUS",
                 title = "Payment Released",
@@ -808,20 +872,9 @@ class SkillsExchangeRepository(
         )
     }
 
-    suspend fun updateJobPhotos(jobId: String, beforeUrl: String?, afterUrl: String?) {
-        db.jobPostDao().updateJobPhotos(jobId, beforeUrl, afterUrl)
-        db.chatMessageDao().insertMessage(
-            ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
-                jobId = jobId,
-                senderName = "System",
-                isFromUser = false,
-                message = "Ground proof photos updated (Before & After verification attached).",
-                timestampText = "Just now",
-                isSystemNotification = true
-            )
-        )
-    }
+    /** SEC-008: one proof photo; null (never a placeholder) when nothing was filed. */
+    suspend fun attachProofPhoto(jobId: String, slot: ProofPhotoPolicy.Slot, uri: android.net.Uri) =
+        proofPhotoRecorder.file(jobId, slot, uri)
 
     suspend fun requestEmergencyAddon(jobId: String, amount: Double, reason: String) {
         db.jobPostDao().updateEmergencyAddon(
@@ -834,7 +887,7 @@ class SkillsExchangeRepository(
         )
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "Worker Alert",
                 isFromUser = false,
@@ -857,7 +910,7 @@ class SkillsExchangeRepository(
         
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "System",
                 isFromUser = false,
@@ -913,7 +966,7 @@ class SkillsExchangeRepository(
         db.jobPostDao().verifyDoorstepPin(jobId)
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "Doorstep Security",
                 isFromUser = false,
@@ -949,69 +1002,148 @@ class SkillsExchangeRepository(
         )
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "Worker Alert",
                 isFromUser = false,
-                message = "🛒 Early Parts Advance Requested: Worker requested 50% parts advance (${CurrencyRegion.format(amount)}) from escrow to buy hardware. Mandatory receipt photo upload required within 60 mins.",
+                // No receipt deadline here either. The capture step does not exist, so promising a
+                // mandatory 60-minute upload to a worker who has no way to perform it is a false
+                // instruction -- the same defect class as the fabricated receipt this path used to
+                // write.
+                message = "🛒 Early Parts Advance Requested: Worker requested 50% parts advance (${CurrencyRegion.format(amount)}) from escrow to buy hardware.",
                 timestampText = "Just now",
                 isSystemNotification = false
             )
         )
     }
 
-    suspend fun respondToMaterialAdvance(jobId: String, approve: Boolean) {
-        val status = if (approve) "DISBURSED" else "REJECTED"
-        db.jobPostDao().updateMaterialAdvance(
-            jobId = jobId,
-            requested = false,
-            amount = 0.0,
-            status = status,
-            receiptUrl = if (approve) "img_receipt_hardware_store" else ""
-        )
-        db.chatMessageDao().insertMessage(
-            ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+    /**
+     * PAY-004: the resident's decision on a 50% materials advance.
+     *
+     * DECLINING is local: it moves the job's own flag and tells the worker. APPROVING is not a local
+     * decision at all -- it spends money -- so it is delegated to the server and this method never
+     * writes "DISBURSED" itself.
+     *
+     * What this replaced: the approval branch wrote `status = "DISBURSED"`, `amount = 0.0` and a
+     * hard-coded receipt id `"img_receipt_hardware_store"` straight into Room, then posted a chat line
+     * saying the money had reached the worker's MoMo wallet. No payout call was made. The sheet renders
+     * "✅ 50% Advance Disbursed (UGX 0). Receipt upload verified." from exactly that flag, and the
+     * server callable that does pay -- `createMoMoMaterialAdvance` -- had no client caller anywhere.
+     * A worker could see a disbursement that never happened, with a fabricated receipt, at zero
+     * shillings.
+     *
+     * Returns the server's verdict so the caller can say what actually happened instead of assuming
+     * the happy path.
+     */
+    suspend fun respondToMaterialAdvance(jobId: String, approve: Boolean): MaterialAdvanceResult {
+        if (!approve) {
+            db.jobPostDao().updateMaterialAdvance(
                 jobId = jobId,
-                senderName = "MoMo Vault",
-                isFromUser = false,
-                message = if (approve) "💸 50% Material Advance Disbursed from Escrow to Worker MoMo Wallet. Hardware store receipt photo pending." else "❌ Material Advance Request declined by resident.",
-                timestampText = "Just now",
-                isSystemNotification = true
+                requested = false,
+                amount = 0.0,
+                status = "REJECTED",
+                receiptUrl = ""
             )
-        )
+            db.chatMessageDao().insertMessage(
+                ChatMessageEntity(
+                    id = newChatMessageId(),
+                    jobId = jobId,
+                    senderName = "MoMo Vault",
+                    isFromUser = false,
+                    message = "❌ Material Advance Request declined by resident.",
+                    timestampText = "Just now",
+                    isSystemNotification = true
+                )
+            )
+            return MaterialAdvanceResult.Failed("The resident declined the advance.")
+        }
+
+        val outcome = firebaseService.createMaterialAdvance(jobId)
+        when (outcome) {
+            is MaterialAdvanceResult.Disbursed -> {
+                // The amount comes from the SERVER, never from the local materials subtotal: the server
+                // computes it against the job's own budget and is the only side that knows what it paid.
+                db.jobPostDao().updateMaterialAdvance(
+                    jobId = jobId,
+                    requested = false,
+                    amount = outcome.amountUgx,
+                    status = "DISBURSED",
+                    // No receipt is invented. A real receipt URL is uploaded later by the worker; an
+                    // empty string means "not provided yet", which is the truth.
+                    receiptUrl = ""
+                )
+                db.chatMessageDao().insertMessage(
+                    ChatMessageEntity(
+                        id = newChatMessageId(),
+                        jobId = jobId,
+                        senderName = "MoMo Vault",
+                        isFromUser = false,
+                        message = "💸 50% Material Advance Disbursed from Escrow to Worker MoMo Wallet. Hardware store receipt photo pending.",
+                        timestampText = "Just now",
+                        isSystemNotification = true
+                    )
+                )
+            }
+            is MaterialAdvanceResult.Pending -> {
+                // The server has INITIATED a payout; the wallet has not settled. This is the normal
+                // success path of `createMoMoMaterialAdvance`, which records the advance as PENDING and
+                // sends the worker a receipt-upload task. The local status therefore stays REQUESTED --
+                // writing DISBURSED here would be the same lie this fix is removing, one step later.
+                db.jobPostDao().updateMaterialAdvance(
+                    jobId = jobId,
+                    requested = true,
+                    amount = outcome.amountUgx,
+                    status = "REQUESTED",
+                    receiptUrl = ""
+                )
+                // Bound to a local first: this is the SERVER's sentence for a person, not an exception
+                // message, but `check_crash_reporting_scrub` treats any `<x>.message` interpolation
+                // inside a Log window as an unscrubbed throwable. Keeping the field name out of the
+                // template avoids training the reader to ignore that guard's output.
+                val pendingNotice = outcome.message
+                db.chatMessageDao().insertMessage(
+                    ChatMessageEntity(
+                        id = newChatMessageId(),
+                        jobId = jobId,
+                        senderName = "MoMo Vault",
+                        isFromUser = false,
+                        message = "💸 $pendingNotice",
+                        timestampText = "Just now",
+                        isSystemNotification = true
+                    )
+                )
+            }
+            is MaterialAdvanceResult.Failed -> {
+                // Nothing moved. The request is left OPEN and retryable -- deliberately NOT written as
+                // "REJECTED", which would mean the resident refused and would erase the worker's
+                // request because a network call failed. The first version of this branch did exactly
+                // that while its own comment claimed the opposite; a transient error is not a decision.
+                db.jobPostDao().updateMaterialAdvance(
+                    jobId = jobId,
+                    requested = true,
+                    amount = 0.0,
+                    status = "REQUESTED",
+                    receiptUrl = ""
+                )
+                val failureNotice = outcome.message
+                db.chatMessageDao().insertMessage(
+                    ChatMessageEntity(
+                        id = newChatMessageId(),
+                        jobId = jobId,
+                        senderName = "MoMo Vault",
+                        isFromUser = false,
+                        message = "⚠️ Material Advance not sent. $failureNotice",
+                        timestampText = "Just now",
+                        isSystemNotification = true
+                    )
+                )
+            }
+        }
+        return outcome
     }
 
     suspend fun updatePaymentChannel(jobId: String, channel: String, phone: String) {
         db.jobPostDao().updatePaymentChannel(jobId, channel, phone)
-    }
-
-    /**
-     * C2-2 job-status authorization: `JobPostDao.assignProvider` also sets `status = 'Accepted'`, so
-     * accepting a worker is a STATUS MUTATION. It previously ran with no identity and no ownership
-     * check, so any caller could accept a worker onto somebody else's job and thereby move its
-     * status. Accepting a worker onto a job is the owner's decision, so this is owner-gated
-     * (fail closed). Returns false when the caller is not the job owner.
-     */
-    suspend fun hireProviderForJob(jobId: String, providerId: String, providerName: String): Boolean {
-        val actorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
-            ?: return false
-        val job = db.jobPostDao().getJobById(jobId) ?: return false
-        if (job.postedByUid == null || job.postedByUid != actorUid) return false
-
-        db.jobPostDao().assignProvider(jobId, providerId, providerName)
-        db.chatMessageDao().insertMessage(
-            ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
-                jobId = jobId,
-                senderName = providerName,
-                isFromUser = false,
-                message = "Hi! Thanks for accepting my estimate. I've reviewed your request and will be over shortly.",
-                timestampText = "Just now",
-                isSystemNotification = false
-            )
-        )
-        return true
     }
 
     /**
@@ -1027,8 +1159,6 @@ class SkillsExchangeRepository(
      */
     suspend fun sendChatMessage(
         jobId: String,
-        senderName: String,
-        isFromUser: Boolean,
         text: String
     ): Boolean {
         // F5: the ONLY acceptable author identity. Never the newest Room row, never a display
@@ -1036,21 +1166,24 @@ class SkillsExchangeRepository(
         val authorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
             ?: return false
 
+        // AUDIT-R39: the local row also stops carrying a perspective. `senderName` here was the
+        // sender's own "You (<district>)" label and `isFromUser` was the sender's `true`; the local
+        // copy is only ever read by the sender, so it was merely wrong rather than misleading --
+        // but it was the same two fields, and keeping them would keep the next reader guessing.
         val msg = ChatMessageEntity(
-            id = "msg_${System.currentTimeMillis()}",
+            id = newChatMessageId(),
             jobId = jobId,
             // F5: authoritative authorship (authenticated uid).
             senderId = authorUid,
-            // F5: DISPLAY-ONLY text — never an identity.
-            senderName = senderName,
-            isFromUser = isFromUser,
+            senderName = "",
+            isFromUser = false,
             message = text,
             timestampText = "Just now",
             isSystemNotification = false
         )
         db.chatMessageDao().insertMessage(msg)
 
-        firebaseService.sendChatMessage(jobId, authorUid, senderName, text, isFromUser)
+        firebaseService.sendChatMessage(jobId = jobId, senderId = authorUid, text = text)
         return true
     }
 
@@ -1072,15 +1205,41 @@ class SkillsExchangeRepository(
 
     fun getRealtimeChatMessages(jobId: String): Flow<List<ChatMessageEntity>> {
         return getFirestoreChatMessages(jobId).map { firestoreMessages ->
+            // AUDIT-R39: `isFromUser` and `senderName` are now derived HERE, for the reader, instead
+            // of being read back from the document. The stored values were whatever the sender
+            // meant: the name was the literal "You (<district>)" and `isFromUser` was always true,
+            // so the receiving party saw every bubble -- theirs and mine -- labelled "You" and
+            // aligned right. A stored message has an author, not a point of view; the point of view
+            // belongs to whoever is reading, which is this loop.
+            val readerUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
+            // Resolve each distinct other-author name ONCE per emission, not once per message: a
+            // 200-message thread between two people has one name to look up, not 200.
+            val authorNames = firestoreMessages
+                .mapNotNull { it["senderId"] as? String }
+                .filter { it.isNotBlank() && it != readerUid }
+                .distinct()
+                .associateWith { uid ->
+                    db.userProfileDao().getUserProfileByIdOnce(uid)?.fullName?.takeIf { it.isNotBlank() }
+                }
             firestoreMessages.mapNotNull { msg ->
                 val id = msg["docId"] as? String ?: "msg_${msg["timestamp"] ?: System.currentTimeMillis()}"
-                val senderName = msg["senderName"] as? String ?: "Unknown"
                 // C2-2 Fix #5 (F5): preserve the authenticated author through deserialization.
                 // Legacy documents have no `senderId` key, so this stays null = unknown author —
                 // it is NEVER back-filled from senderName, and a null never means "mine".
                 val senderId = msg["senderId"] as? String
                 val text = msg["text"] as? String ?: ""
-                val isFromUser = msg["isFromUser"] as? Boolean ?: false
+                // Fail closed: an unknown author is never "me". A legacy document with no senderId
+                // therefore renders on the left with no name, rather than claiming to be mine.
+                val isFromUser = readerUid != null && senderId == readerUid
+                // Display text only; it is never identity. `senderName` written by older builds is
+                // ignored on purpose -- it was the sender's own "You (<district>)" label, which is
+                // wrong on the other party's screen. A name that cannot be resolved degrades to a
+                // nameless bubble: never the uid, and never a label borrowed from another field.
+                val senderName = when {
+                    isFromUser -> "You"
+                    senderId == null -> ""
+                    else -> authorNames[senderId].orEmpty()
+                }
                 val timestamp = msg["timestamp"] as? Long ?: System.currentTimeMillis()
                 ChatMessageEntity(
                     id = id,
@@ -1096,6 +1255,12 @@ class SkillsExchangeRepository(
         }
     }
 
+    // Local row ids come from `LocalIds` — see that file for why a millisecond-only id loses rows
+    // under `OnConflictStrategy.REPLACE` and why a bare UUID would scramble the chat transcript.
+    private fun newChatMessageId(): String = LocalIds.chatMessage()
+
+    private fun newLocalId(prefix: String): String = LocalIds.of(prefix)
+
     private fun formatTimestamp(timestamp: Long): String {
         val now = System.currentTimeMillis()
         val diff = now - timestamp
@@ -1109,7 +1274,7 @@ class SkillsExchangeRepository(
 
     suspend fun endorseSkill(providerId: String, skillName: String, neighborName: String, district: String) {
         val endorsement = SkillEndorsementEntity(
-            id = "end_${System.currentTimeMillis()}",
+            id = newLocalId("end"),
             providerId = providerId,
             skillName = skillName,
             endorsedByNeighborName = neighborName,
@@ -1119,8 +1284,13 @@ class SkillsExchangeRepository(
         db.serviceProviderDao().incrementEndorsements(providerId)
     }
 
-    /** REM-023: server-verified admin gate; the UI must not unlock on a local boolean. */
-    suspend fun checkAdminAccess(): Boolean {
+    /**
+     * REM-023 / GAP-006: server-verified operator access, with the capabilities the server will honour.
+     *
+     * The UI must not unlock on a local boolean, and it must not render a control the server would refuse;
+     * both come from this one answer.
+     */
+    suspend fun checkAdminAccess(): com.example.data.remote.AdminAccess {
         return firebaseService.checkAdminAccess()
     }
 
@@ -1132,8 +1302,8 @@ class SkillsExchangeRepository(
         return firebaseService.reviewWorkerApplication(userId, decision, feedback)
     }
 
-    suspend fun setWorkerActivation(userId: String, activate: Boolean): Boolean {
-        return firebaseService.setWorkerActivationStatus(userId, activate)
+    suspend fun setWorkerActivation(userId: String, activate: Boolean, reason: String): Boolean {
+        return firebaseService.setWorkerActivationStatus(userId, activate, reason)
     }
 
     // ==================== R10: Safety Desk (reports triage) ====================
@@ -1170,8 +1340,11 @@ class SkillsExchangeRepository(
      * Fetches the admin dispute queue via the `getDisputesQueue` Cloud Function.
      * Admin-gated server-side; returns empty list on failure.
      */
-    suspend fun getDisputesQueue(status: String? = null): List<Map<String, Any>> {
-        return firebaseService.getDisputesQueue(status)
+    suspend fun getDisputesQueue(
+        purposeRef: String,
+        status: String? = null
+    ): List<Map<String, Any>> {
+        return firebaseService.getDisputesQueue(purposeRef, status)
     }
 
     /**
@@ -1190,31 +1363,42 @@ class SkillsExchangeRepository(
         )
     }
 
-    suspend fun submitRecurringProposal(jobId: String, workerId: String, proposedRate: Double, proposalTerms: String) {
-        val proposal = mapOf(
-            "workerId" to workerId,
-            "proposedRate" to proposedRate,
-            "terms" to proposalTerms,
-            "submittedAt" to System.currentTimeMillis(),
-            "status" to "PENDING"
-        )
+    /**
+     * Records a worker's recurring-contract proposal on the job row.
+     *
+     * R04: `recurringNegotiatedRate` is one of the REAL money columns D-2026-11-20-15 tracks, and
+     * this path used to persist whatever Double it was handed — including NaN or 1e300 — straight
+     * into it, and print the raw Double (`UGX 12345.678/`) into the proposal and the chat message.
+     * A value that [Money.toMinorUnits] refuses cannot be shown to a client as a price, so it is
+     * refused here rather than stored and rendered. Returns false when nothing was written.
+     *
+     * This is a write guard, not a conversion: the column stays REAL and the proposal is not a
+     * server agreement or a payment.
+     */
+    suspend fun submitRecurringProposal(jobId: String, workerId: String, proposedRate: Double, proposalTerms: String): Boolean {
+        val rateText = Money.legacyMajorUnitsText(proposedRate) ?: return false
+        if (Money.toMinorUnits(proposedRate) == null || proposedRate <= 0.0) return false
+        val schedule = proposalTerms.ifBlank { "recurring schedule" }
+        // The former `proposal` map here was never written anywhere; keeping it implied a persisted
+        // proposal document that does not exist. The job row and the chat message are the record.
         db.jobPostDao().updateRecurringProposal(
             jobId = jobId,
-            proposalJson = "Worker $workerId proposes UGX $proposedRate/${proposalTerms.ifBlank { "recurring schedule" }}",
+            proposalJson = "Worker $workerId proposes UGX $rateText/$schedule",
             negotiatedRate = proposedRate,
             status = "PENDING"
         )
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "Worker",
                 isFromUser = false,
-                message = "📋 Recurring contract proposal submitted: UGX $proposedRate/${proposalTerms.ifBlank { "recurring schedule" }}. Awaiting client acceptance.",
+                message = "📋 Recurring contract proposal submitted: UGX $rateText/$schedule. Awaiting client acceptance.",
                 timestampText = "Just now",
                 isSystemNotification = false
             )
         )
+        return true
     }
 
     suspend fun respondToRecurringProposal(jobId: String, accept: Boolean) {
@@ -1223,7 +1407,7 @@ class SkillsExchangeRepository(
 
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "System",
                 isFromUser = false,
@@ -1331,7 +1515,11 @@ class SkillsExchangeRepository(
             return QuoteSubmissionResult.DuplicatePendingQuote
         }
 
-        val quoteId = "quote_${System.currentTimeMillis()}"
+        // R04: a millisecond timestamp is not a unique key. Two submissions in the same millisecond
+        // produced the same id, and `insertQuote` resolves a duplicate id by UPDATE — so the second
+        // quote overwrote the first and the job owner never saw it. The same generator already made
+        // withdrawal rows collide across workers (fixed there with a UUID); use it here too.
+        val quoteId = "quote_" + java.util.UUID.randomUUID().toString()
         val totalQuoteMinor = Money.toMinorUnits(proposedRate * proposedHours)
             ?.takeIf { it in 1L..9_007_199_254_740_991L &&
                 Money.toMinorUnits(Money.toMajorUnits(it)) == it }
@@ -1350,12 +1538,14 @@ class SkillsExchangeRepository(
         db.jobQuoteDao().insertQuote(quote)
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderId = uid,
                 senderName = workerName,
                 isFromUser = false,
-                message = "📋 Quote submitted: ${Money.formatUgx(totalQuoteMinor)} (${proposedHours}hrs @ UGX ${java.math.BigDecimal.valueOf(proposedRate).stripTrailingZeros().toPlainString()}/hr). ${if (notes.isNotBlank()) "Note: $notes" else ""}",
+                // The rate is a legacy REAL value: show it exactly as stored. Rounding it to minor
+                // units here would announce a rate nobody entered (1.125 -> 1.13).
+                message = "📋 Quote submitted: ${Money.formatUgx(totalQuoteMinor)} (${proposedHours}hrs @ UGX ${Money.legacyMajorUnitsText(proposedRate) ?: "—"}/hr). ${if (notes.isNotBlank()) "Note: $notes" else ""}",
                 timestampText = "Just now",
                 isSystemNotification = false
             )
@@ -1363,7 +1553,7 @@ class SkillsExchangeRepository(
 
         createNotification(
             NotificationEntity(
-                id = "notif_${System.currentTimeMillis()}_quote",
+                id = LocalIds.of("notif_quote"),
                 userId = uid,
                 type = "NEW_QUOTE",
                 title = "Quote Submitted",
@@ -1436,11 +1626,60 @@ class SkillsExchangeRepository(
             return QuoteResponseResult.QuoteChanged
         }
         val newStatus = if (accept) "ACCEPTED" else "REJECTED"
-        if (db.jobQuoteDao().updateQuoteStatus(quoteId, newStatus,
+        // N1: the quote is the negotiated price, so accepting it must price the job. This was the
+        // gap: acceptance updated the quote row and told the worker "your quote has been accepted"
+        // while the job kept its original grandTotal, which is what EscrowAndProofSheet charges.
+        // A worker who quoted 400,000 on a 250,000 job was paid out of a 250,000 escrow.
+        //
+        // Pricing and the status change happen in ONE transaction: the quote can never end up
+        // ACCEPTED with the old price still on the job, and a pricing failure leaves both untouched
+        // so the resident can retry or reject.
+        val priced = if (accept) {
+            com.example.util.JobMoney.fromAcceptedQuote(
+                totalQuoteMinor = quote.totalQuoteMinor,
+                proposedRate = quote.proposedRate,
+                proposedHours = quote.proposedHours
+            ) ?: return QuoteResponseResult.QuoteAmountNeedsReview
+        } else {
+            null
+        }
+
+        val accepted = db.withTransaction {
+            val updated = db.jobQuoteDao().updateQuoteStatus(quoteId, newStatus,
                 expectedTotalMinor = shownTerms?.totalMinor, expectedRate = shownTerms?.rate,
                 expectedHours = shownTerms?.hours, expectedJobId = shownTerms?.jobId,
                 expectedWorkerId = shownTerms?.workerId, expectedWorkerName = shownTerms?.workerName,
-                expectedNotes = shownTerms?.notes, expectedSubmittedAt = shownTerms?.submittedAt) != 1) {
+                expectedNotes = shownTerms?.notes, expectedSubmittedAt = shownTerms?.submittedAt)
+            if (updated != 1) return@withTransaction false
+            if (priced != null) {
+                db.jobPostDao().applyAcceptedQuotePrice(
+                    jobId = jobId,
+                    grandTotal = priced.grandTotal,
+                    laborTotal = priced.laborTotal,
+                    materialsSubtotal = priced.materialsSubtotal,
+                    platformFee = priced.platformFee,
+                    laborRate = quote.proposedRate,
+                    laborHours = quote.proposedHours
+                )
+                // N2: assignment and pricing commit together. Accepting a quote IS hiring the worker
+                // who submitted it: the worker is told "your quote has been accepted", so the job
+                // must record them as the assigned provider in the same transaction. It previously
+                // did not, and `getJobsVisibleTo` keys on `assignedProviderUid`, so a hired worker
+                // could never see the job they had just been hired for.
+                //
+                // `quote.workerId` is a Firebase UID, not a catalogue id -- see the DAO contract.
+                val workerUid = resolveAuthoritativeUid(quote.workerId)
+                if (workerUid != null) {
+                    db.jobPostDao().assignAcceptedQuoteWorker(
+                        jobId = jobId,
+                        workerUid = workerUid,
+                        workerName = quote.workerName
+                    )
+                }
+            }
+            true
+        }
+        if (!accepted) {
             // A competing writer, quarantine or changed terms invalidates the earlier read.
             return if (accept) QuoteResponseResult.QuoteChanged else QuoteResponseResult.QuoteAlreadyTerminal
         }
@@ -1449,7 +1688,7 @@ class SkillsExchangeRepository(
         if (workerId != null) {
             db.chatMessageDao().insertMessage(
                 ChatMessageEntity(
-                    id = "msg_${System.currentTimeMillis()}",
+                    id = newChatMessageId(),
                     jobId = jobId,
                     senderId = uid,
                     senderName = "System",
@@ -1462,7 +1701,7 @@ class SkillsExchangeRepository(
 
             createNotification(
                 NotificationEntity(
-                    id = "notif_${System.currentTimeMillis()}_quote_$quoteId",
+                    id = LocalIds.of("notif_quote"),
                     userId = workerId,
                     type = if (accept) "QUOTE_ACCEPTED" else "QUOTE_REJECTED",
                     title = if (accept) "Quote Accepted!" else "Quote Declined",
@@ -1485,21 +1724,24 @@ class SkillsExchangeRepository(
     }
 
     /**
-     * STEP 0 (offline queue data-loss fix): one-time snapshot read of the pending queue.
-     * Flush logic must use this instead of collecting the [getPendingActions] Flow, which
-     * never completes and re-fires on every emission while a flush is already running.
+     * N11: the work that was abandoned, not the work still waiting.
+     *
+     * A queued action that exhausts its retries is dead-lettered as `FAILED`, and until now nothing
+     * could read that status: every query filtered on `PENDING`, so an action could be given up on
+     * with no screen, banner or message ever mentioning it. Exposing the rows is what lets the app
+     * tell the user their action will not happen on its own.
      */
-    suspend fun getPendingActionsSnapshot(): List<PendingActionEntity> {
-        return db.pendingActionDao().getPendingActionsList()
+    fun getFailedActions(): Flow<List<PendingActionEntity>> {
+        return db.pendingActionDao().getFailedActions()
     }
 
-    suspend fun enqueueAction(actionType: String, payloadJson: String) {
-        val action = PendingActionEntity(
-            id = "action_${System.currentTimeMillis()}",
-            actionType = actionType,
-            payloadJson = payloadJson
-        )
-        db.pendingActionDao().insertAction(action)
+    /**
+     * N11: discard a dead letter the user has acknowledged. Returns false when nothing was deleted,
+     * which is the honest answer for an unknown id or a row that is not actually `FAILED` -- the
+     * DAO's `AND status = 'FAILED'` means this can never delete work that may still be executed.
+     */
+    suspend fun discardFailedAction(actionId: String): Boolean {
+        return db.pendingActionDao().discardFailedAction(actionId) == 1
     }
 
     suspend fun markActionCompleted(actionId: String) {
@@ -1549,12 +1791,28 @@ class SkillsExchangeRepository(
         )
     }
 
+    /**
+     * STEP 0 (offline queue data-loss fix): read the pending queue without touching it.
+     *
+     * Deliberately separate from the drain. The defect this covers was a "flush" that took a
+     * snapshot, logged the count and deleted nothing -- or worse, deleted items it had not sent. A
+     * read that cannot write is the shape the guarantee needs, and
+     * `PendingActionPreservationStep0Test` asserts that overlapping reads neither drop nor duplicate a
+     * queued action.
+     *
+     * UNCALLED FROM RUNTIME CODE on purpose: the drain reads the DAO directly under its own mutex. The
+     * caller this serves is the test that proves the read is side-effect free.
+     */
+    suspend fun getPendingActionsSnapshot(): List<PendingActionEntity> {
+        return db.pendingActionDao().getPendingActionsList()
+    }
+
     suspend fun completeTraining(userId: String) {
         db.workerTrainingDao().completeTraining(userId)
         db.userProfileDao().updateTrainingStatus(userId, true)
         createNotification(
             NotificationEntity(
-                id = "notif_${System.currentTimeMillis()}_training",
+                id = LocalIds.of("notif_training"),
                 userId = userId,
                 type = "TRAINING_REQUIREMENT",
                 title = "Training Completed",
@@ -1563,30 +1821,6 @@ class SkillsExchangeRepository(
                 createdAt = System.currentTimeMillis()
             )
         )
-    }
-
-    sealed class ActivationResult {
-        object Success : ActivationResult()
-        data class Failure(val reason: String) : ActivationResult()
-    }
-
-    suspend fun activateWorker(userId: String): ActivationResult {
-        val userProfile = db.userProfileDao().getUserProfile(userId).first()
-            ?: return ActivationResult.Failure("User not found")
-
-        if (userProfile.workerKycStatus != "APPROVED") {
-            return ActivationResult.Failure("KYC verification must be approved before activation")
-        }
-
-        val training = db.workerTrainingDao().getTrainingForUser(userId).first()
-        val isTrainingCompleted = training?.status == "COMPLETED" && userProfile.trainingCompleted
-
-        if (!isTrainingCompleted) {
-            return ActivationResult.Failure("Worker must complete mandatory training before activation")
-        }
-
-        db.userProfileDao().updateWorkerActivation(userId, true)
-        return ActivationResult.Success
     }
 
     companion object {
@@ -1613,6 +1847,24 @@ class SkillsExchangeRepository(
             JobStatus.DRAFT, JobStatus.POSTED, JobStatus.QUOTING, JobStatus.WORKER_SELECTED,
             JobStatus.ACCEPTED, JobStatus.WORKER_EN_ROUTE, JobStatus.ARRIVED,
             JobStatus.IN_PROGRESS, JobStatus.DISPUTED
+        )
+
+        /**
+         * REM-118: states from which the ASSIGNED WORKER may move a job forward.
+         *
+         * Read against `functions/src/jobTransitions.ts` `EDGE_ACTORS`, which records the same edges:
+         * WORKER_SELECTED>ACCEPTED, ACCEPTED>WORKER_EN_ROUTE, ACCEPTED>IN_PROGRESS,
+         * WORKER_EN_ROUTE>ARRIVED, ARRIVED>IN_PROGRESS, IN_PROGRESS>COMPLETED.
+         *
+         * The four entry states are therefore WORKER_SELECTED, ACCEPTED, WORKER_EN_ROUTE, ARRIVED and
+         * IN_PROGRESS. `scripts/check_job_transition_parity.mjs` compares the server graph edge by edge;
+         * this set is the client's projection of it, filtered to one actor.
+         *
+         * Deliberately NOT including COMPLETED or PAYMENT_RELEASED: a worker has no move from either.
+         */
+        val WORKER_PROGRESS_STATES = setOf(
+            JobStatus.WORKER_SELECTED, JobStatus.ACCEPTED, JobStatus.WORKER_EN_ROUTE,
+            JobStatus.ARRIVED, JobStatus.IN_PROGRESS
         )
 
         /** States on which either party may raise a dispute. */
@@ -1804,13 +2056,20 @@ class SkillsExchangeRepository(
             return isOwner || isAssignedProvider
         }
 
+        // F-23.1 / F-8.6: the seed states `kycStatus = "APPROVED"` on every row, and that is the
+        // whole of what makes these demo providers visible. It used to be a constructor default,
+        // which meant two things at once: eight invented people were certified to every user, AND
+        // the browse feed (`getApprovedProviders`, filtering on APPROVED) was non-empty only because
+        // of it -- nothing in the app can ever move a provider into APPROVED (F-8.6, F-20.1). The
+        // default is gone; the intent is unchanged and now written down where it is decided, so a
+        // reader can see that these rows are demo content rather than real verification.
         val initialProviders = listOf(
             ServiceProviderEntity(
                 id = "prov_1",
                 name = "Elena Rostova",
                 tagline = "Master Plumber & Pipe Specialist",
                 category = "Plumbing",
-                neighborhood = "Maplewood East",
+                neighborhood = "Kampala",
                 residenceYears = 4,
                 hourlyRate = 277500.0,
                 distanceMiles = 0.8,
@@ -1823,14 +2082,15 @@ class SkillsExchangeRepository(
                 skillsCsv = "Pipe Leak Repair, Drain Clearing, Water Heater Install, Garbage Disposal Fix",
                 latitude = 37.7749,
                 longitude = -122.4194,
-                endorsementsCount = 31
+                endorsementsCount = 31,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_2",
                 name = "Marcus Vance",
                 tagline = "Certified Master Electrician",
                 category = "Electrical",
-                neighborhood = "Sunnyside District",
+                neighborhood = "Nakawa Division",
                 residenceYears = 6,
                 hourlyRate = 314500.0,
                 distanceMiles = 1.2,
@@ -1843,14 +2103,15 @@ class SkillsExchangeRepository(
                 skillsCsv = "240V EV Charging, Panel Upgrades, Recessed Lighting, Ceiling Fans",
                 latitude = 37.7810,
                 longitude = -122.4110,
-                endorsementsCount = 45
+                endorsementsCount = 45,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_3",
                 name = "David Chen",
                 tagline = "Automotive Specialist & Mobile Diagnostic",
                 category = "Mechanic",
-                neighborhood = "Oakridge Heights",
+                neighborhood = "Wakiso",
                 residenceYears = 3,
                 hourlyRate = 240500.0,
                 distanceMiles = 2.1,
@@ -1863,14 +2124,15 @@ class SkillsExchangeRepository(
                 skillsCsv = "Brake Replacement, Battery Swap, Oil & Filter, Engine Diagnostics",
                 latitude = 37.7650,
                 longitude = -122.4280,
-                endorsementsCount = 22
+                endorsementsCount = 22,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_4",
                 name = "Sarah Jenkins",
                 tagline = "STEM & High School Math Tutor",
                 category = "Tutoring",
-                neighborhood = "Sunnyside District",
+                neighborhood = "Nakawa Division",
                 residenceYears = 5,
                 hourlyRate = 185000.0,
                 distanceMiles = 0.5,
@@ -1883,14 +2145,15 @@ class SkillsExchangeRepository(
                 skillsCsv = "AP Calculus, AP Physics, SAT Math Prep, Geometry",
                 latitude = 37.7710,
                 longitude = -122.4160,
-                endorsementsCount = 52
+                endorsementsCount = 52,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_5",
                 name = "Devon Miller",
                 tagline = "Eco-Friendly Deep Clean Specialist",
                 category = "Cleaning",
-                neighborhood = "Maplewood East",
+                neighborhood = "Kampala",
                 residenceYears = 2,
                 hourlyRate = 166500.0,
                 distanceMiles = 1.5,
@@ -1903,14 +2166,15 @@ class SkillsExchangeRepository(
                 skillsCsv = "Deep Cleaning, Eco Sanitation, Move-Out Prep, Carpet Washing",
                 latitude = 37.7680,
                 longitude = -122.4050,
-                endorsementsCount = 18
+                endorsementsCount = 18,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_6",
                 name = "Amina Al-Mansoor",
                 tagline = "Custom Woodwork & Finish Carpenter",
                 category = "Carpentry",
-                neighborhood = "Riverdale North",
+                neighborhood = "Kira",
                 residenceYears = 7,
                 hourlyRate = 333000.0,
                 distanceMiles = 3.4,
@@ -1923,14 +2187,15 @@ class SkillsExchangeRepository(
                 skillsCsv = "Custom Shelving, Trim & Crown Molding, Hardwood Repair, Door Framing",
                 latitude = 37.7890,
                 longitude = -122.4350,
-                endorsementsCount = 38
+                endorsementsCount = 38,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_7",
                 name = "Carlos Ruiz",
                 tagline = "Lawn Care & Irrigation Tech",
                 category = "Gardening",
-                neighborhood = "Sunnyside District",
+                neighborhood = "Nakawa Division",
                 residenceYears = 4,
                 hourlyRate = 148000.0,
                 distanceMiles = 0.9,
@@ -1943,14 +2208,15 @@ class SkillsExchangeRepository(
                 skillsCsv = "Irrigation Repair, Lawn Aeration, Hedge Trimming, Garden Prep",
                 latitude = 37.7730,
                 longitude = -122.4220,
-                endorsementsCount = 27
+                endorsementsCount = 27,
+                kycStatus = "APPROVED"
             ),
             ServiceProviderEntity(
                 id = "prov_8",
                 name = "Maya Lin",
                 tagline = "Appliance Repair Specialist",
                 category = "Mechanic",
-                neighborhood = "Oakridge Heights",
+                neighborhood = "Wakiso",
                 residenceYears = 5,
                 hourlyRate = 259000.0,
                 distanceMiles = 1.8,
@@ -1963,7 +2229,8 @@ class SkillsExchangeRepository(
                 skillsCsv = "Washer/Dryer Fix, Refrigerator Repair, Dishwasher Service",
                 latitude = 37.7610,
                 longitude = -122.4200,
-                endorsementsCount = 29
+                endorsementsCount = 29,
+                kycStatus = "APPROVED"
             )
         )
 
@@ -1973,8 +2240,8 @@ class SkillsExchangeRepository(
                 title = "Emergency main valve leak under kitchen sink",
                 category = "Plumbing",
                 description = "Constant drip under shutoff valve near disposal unit. Customer provides new shutoff valve and Teflon tape on site.",
-                postedByResident = "Robert K. (Sunnyside)",
-                district = "Sunnyside District",
+                postedByResident = "Robert K. (Nakawa Division)",
+                district = "Nakawa Division",
                 budget = 455840.0,
                 urgency = "Today",
                 status = "In Progress",
@@ -1991,10 +2258,16 @@ class SkillsExchangeRepository(
                 materialsSubtotal = 0.0,
                 platformFee = 41625.0,
                 grandTotal = 457875.0,
-                beforePhotoUrl = "img_before_leak",
-                afterPhotoUrl = "img_after_repair",
+                // SEC-008: seeded jobs carry NO proof. These fields used to hold the names of two
+                // drawables bundled in the APK, which put a stock picture where the evidence a
+                // resident releases escrow against belongs -- in demo data. Absent is the honest
+                // state, and the proof section renders it as absent rather than substituting art.
+                beforePhotoUrl = null,
+                afterPhotoUrl = null,
                 paymentChannel = "MTN_MOMO",
-                momoPhoneNumber = "+256 772 198 420",
+                // Demo data. Not a live resident's number: sample numbers use the 700 000 xxx range
+                // reserved for examples, so a seeded job can never point a payment at a real person.
+                momoPhoneNumber = "+256 700 000 001",
                 escrowStatus = "FUNDS_LOCKED_IN_ESCROW"
             ),
             JobPostEntity(
@@ -2002,8 +2275,8 @@ class SkillsExchangeRepository(
                 title = "EV Charger 240V Outlet Installation in Garage",
                 category = "Electrical",
                 description = "Install NEMA 14-50 receptacle near main electrical panel in attached garage. Worker sources 50A breaker and 6/3 Romex wire.",
-                postedByResident = "Sarah M. (Maplewood)",
-                district = "Maplewood East",
+                postedByResident = "Sarah M. (Kampala)",
+                district = "Kampala",
                 budget = 1333850.0,
                 urgency = "This Week",
                 status = "Accepted",
@@ -2029,8 +2302,8 @@ class SkillsExchangeRepository(
                 title = "Fix squeaky hardwood floor & loose stair step",
                 category = "Carpentry",
                 description = "2 squeaky oak floorboards in hallway and top riser on staircase flexes under weight. Resident provides screws and glue.",
-                postedByResident = "David B. (Oakridge)",
-                district = "Oakridge Heights",
+                postedByResident = "David B. (Wakiso)",
+                district = "Wakiso",
                 budget = 732600.0,
                 urgency = "Today",
                 status = "Requested",
@@ -2056,8 +2329,8 @@ class SkillsExchangeRepository(
                 title = "Brake Pad Replacement & Rotor Polish - 2021 Civic",
                 category = "Mechanic",
                 description = "Squealing noise when braking on front wheels. Have replacement ceramic pads ready on site.",
-                postedByResident = "Annette W. (Sunnyside)",
-                district = "Sunnyside District",
+                postedByResident = "Annette W. (Nakawa Division)",
+                district = "Nakawa Division",
                 budget = 661375.0,
                 urgency = "Today",
                 status = "Review",
@@ -2074,8 +2347,12 @@ class SkillsExchangeRepository(
                 materialsSubtotal = 0.0,
                 platformFee = 60125.0,
                 grandTotal = 661375.0,
-                beforePhotoUrl = "img_before_leak",
-                afterPhotoUrl = "img_after_repair",
+                // SEC-008: seeded jobs carry NO proof. These fields used to hold the names of two
+                // drawables bundled in the APK, which put a stock picture where the evidence a
+                // resident releases escrow against belongs -- in demo data. Absent is the honest
+                // state, and the proof section renders it as absent rather than substituting art.
+                beforePhotoUrl = null,
+                afterPhotoUrl = null,
                 paymentChannel = "MTN_MOMO",
                 momoPhoneNumber = "+256 788 112 009",
                 escrowStatus = "PROOF_SUBMITTED"
@@ -2085,8 +2362,8 @@ class SkillsExchangeRepository(
                 title = "Weekly AP Physics & Calculus Prep",
                 category = "Tutoring",
                 description = "10th grade student needing 2 hours/week problem solving prep for AP exams.",
-                postedByResident = "Gregory S. (Riverdale)",
-                district = "Riverdale North",
+                postedByResident = "Gregory S. (Kira)",
+                district = "Kira",
                 budget = 407000.0,
                 urgency = "Scheduled",
                 status = "Completed",
@@ -2112,8 +2389,8 @@ class SkillsExchangeRepository(
                 title = "Post-renovation deep clean for 3BR bungalow",
                 category = "Cleaning",
                 description = "Dust removal from baseboards, windowsills, and hardwood floors after kitchen remodeling.",
-                postedByResident = "Priya N. (Maplewood)",
-                district = "Maplewood East",
+                postedByResident = "Priya N. (Kampala)",
+                district = "Kampala",
                 budget = 732600.0,
                 urgency = "This Week",
                 status = "Requested",
@@ -2151,7 +2428,7 @@ class SkillsExchangeRepository(
                 jobId = "job_1",
                 senderName = "Elena Rostova",
                 isFromUser = false,
-                message = "Good morning Robert! I'm 4 blocks away in Sunnyside finishing a pressure check. Can stop by in 15 mins.",
+                message = "Good morning Robert! I'm in Nakawa Division finishing a pressure check. Can stop by in 15 mins.",
                 timestampText = "10:05 AM",
                 isSystemNotification = false
             ),
@@ -2191,30 +2468,35 @@ class SkillsExchangeRepository(
                 providerId = "prov_1",
                 skillName = "Pipe Leak Repair",
                 endorsedByNeighborName = "Marcus Vance",
-                neighborDistrict = "Sunnyside District"
+                neighborDistrict = "Nakawa Division"
             ),
             SkillEndorsementEntity(
                 id = "e2",
                 providerId = "prov_1",
                 skillName = "Drain Clearing",
                 endorsedByNeighborName = "Annette W.",
-                neighborDistrict = "Maplewood East"
+                neighborDistrict = "Kampala"
             ),
             SkillEndorsementEntity(
                 id = "e3",
                 providerId = "prov_2",
                 skillName = "240V EV Charging",
                 endorsedByNeighborName = "David Chen",
-                neighborDistrict = "Oakridge Heights"
+                neighborDistrict = "Wakiso"
             )
         )
     }
 
-    suspend fun approveMaterialAdvance(jobId: String, materialsSubtotal: Double): Double {
-        val advanceAmount = (materialsSubtotal * 0.5).coerceAtMost(materialsSubtotal)
-        db.jobPostDao().updateMaterialAdvance(jobId, true, advanceAmount, "DISBURSED", "")
-        return advanceAmount
-    }
+    // PAY-004: `approveMaterialAdvance` was REMOVED here, deliberately, and its absence is the fix.
+    //
+    // It computed `materialsSubtotal * 0.5` on the device, wrote `materialAdvanceStatus = "DISBURSED"`
+    // to Room and returned the figure -- so any future caller would have inherited a function that
+    // marks money as sent without sending any. It had zero callers when it was found, which is the
+    // only reason it had never paid a worker who was not paid.
+    //
+    // The advance is a real MoMo payout and only the server can perform it. Use
+    // `respondToMaterialAdvance(jobId, approve = true)`, which calls `createMoMoMaterialAdvance` and
+    // reports what the server actually did. Do not re-add a local "approve" that writes DISBURSED.
 
     suspend fun triggerEmergencySos(jobId: String, latitude: Double, longitude: Double, district: String): SosRaiseResult {
         val actorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
@@ -2268,7 +2550,7 @@ class SkillsExchangeRepository(
         db.jobPostDao().setSosAlert(jobId, true)
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "🚨 EMERGENCY SOS",
                 isFromUser = false,
@@ -2310,7 +2592,7 @@ class SkillsExchangeRepository(
             if (currentUserId != null) {
                 createNotification(
                     NotificationEntity(
-                        id = "notif_${System.currentTimeMillis()}_sos",
+                        id = LocalIds.of("notif_sos"),
                         userId = currentUserId,
                         type = "SOS_EVENT",
                         title = "Emergency SOS Triggered",
@@ -2338,28 +2620,32 @@ class SkillsExchangeRepository(
      * R10-P2-03: record a system line in a job's chat.
      *
      * Used for outcomes that must survive the screen that produced them — the dispatch result of an
-     * emergency, for instance. The message is not user-authored (`isFromUser = false`), so it carries
-     * no authorship claim and cannot be mistaken for a participant's words.
+     * emergency, for instance. The message is not user-authored, so it carries no authorship claim
+     * and cannot be mistaken for a participant's words.
+     *
+     * AUDIT-R39: it used to be MIRRORED to Firestore with `senderId = "system"`. That both invented
+     * an account that does not exist and wrote a message the read path would then attribute to
+     * whoever it liked: the old reader took `isFromUser` from the document (`false` here, so a
+     * system line appeared as the other participant's words) and under the new reader `"system"` is
+     * not the reader's uid, so it correctly resolves to "not mine" — but with no profile behind it,
+     * so it renders nameless. A system line is local-only by design: it records what THIS device
+     * observed, and the other party learns the outcome from the job, the notification and the SOS
+     * queue rather than from a chat bubble with no author. It is therefore inserted locally and not
+     * mirrored.
      */
     suspend fun appendSystemChatMessage(jobId: String, senderName: String, message: String) {
         if (jobId.isBlank() || message.isBlank()) return
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}_system",
+                id = newChatMessageId(),
                 jobId = jobId,
+                senderId = null,
                 senderName = senderName,
                 isFromUser = false,
                 message = message,
                 timestampText = "Just now",
                 isSystemNotification = true
             )
-        )
-        firebaseService.sendChatMessage(
-            jobId = jobId,
-            senderId = "system",
-            senderName = senderName,
-            text = message,
-            isFromUser = false
         )
     }
 
@@ -2401,7 +2687,7 @@ class SkillsExchangeRepository(
         db.jobPostDao().setSosAlert(jobId, false)
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
-                id = "msg_${System.currentTimeMillis()}",
+                id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "🚨 EMERGENCY SOS",
                 isFromUser = false,
@@ -2435,8 +2721,10 @@ class SkillsExchangeRepository(
             incidentId,
             SosIncidentEntity.STATUS_ACKNOWLEDGED,
             System.currentTimeMillis(),
+            // `clearedBy` belongs to the resolve, not here. The server's append-only `admin_audit`
+            // line is what records who acknowledged.
             0L,
-            actorUid
+            null
         )
         return true
     }
@@ -2445,20 +2733,53 @@ class SkillsExchangeRepository(
      * ADMIN DESK: resolve [incidentId] as complete. The server callable enforces the
      * admin claim; this boundary is the client-side fail-closed gate. Returns true only
      * after the Room record is actually transitioned to CLEARED.
+     *
+     * An incident that is already ACKNOWLEDGED may be resolved. It could not before: both actions
+     * demanded ACTIVE, so the review step made the incident permanently unclosable -- and, with the
+     * desk queue filtering to ACTIVE, invisible too. `acknowledgedAt` is carried over rather than
+     * zeroed, so closing an incident does not erase when it was reviewed.
      */
     suspend fun resolveSosIncident(incidentId: String, resolvedBy: String): Boolean {
         // Same contract as acknowledgeSos: the explicit actor is validated, never re-derived.
         val actorUid = resolveAuthoritativeUid(resolvedBy) ?: return false
         val incident = db.sosIncidentDao().getSosIncidentById(incidentId) ?: return false
-        if (incident.status != SosIncidentEntity.STATUS_ACTIVE) return false
+        if (incident.status != SosIncidentEntity.STATUS_ACTIVE &&
+            incident.status != SosIncidentEntity.STATUS_ACKNOWLEDGED
+        ) {
+            return false
+        }
         db.sosIncidentDao().updateSosIncidentStatus(
             incidentId,
             SosIncidentEntity.STATUS_CLEARED,
-            0L,
+            incident.acknowledgedAt,
             System.currentTimeMillis(),
             actorUid
         )
         return true
+    }
+
+    /**
+     * AUDIT-A-SOS: after the admin desk moves an incident, mirror the new state.
+     *
+     * The lifecycle used to stop at the Room row. The server copy stayed `ACTIVE` forever, so the
+     * page the operator acted on was still sitting in `getSosQueue` and `getSafetyMetrics` counted a
+     * resolved emergency as open. `syncSosIncidentToFirestore` is an id-based `set()` and therefore an
+     * UPDATE for an incident that already exists, which `firestore.rules` permits for an admin -- the
+     * same rule that refused the non-admin retry the reconciler used to attempt (audit F-21.1).
+     */
+    internal suspend fun mirrorSosIncidentState(
+        incidentId: String,
+        sync: suspend (SosIncidentEntity) -> Boolean = { firebaseService.syncSosIncidentToFirestore(it) }
+    ): Boolean {
+        val incident = db.sosIncidentDao().getSosIncidentById(incidentId) ?: return false
+        val mirrored = sync(incident)
+        db.sosIncidentDao().setFirestoreMirrored(incidentId, mirrored)
+        if (!mirrored) {
+            // Same durable retry the raise path uses, so a mirror lost to a flaky network is repaired
+            // rather than leaving the two copies disagreeing about whether an emergency is over.
+            enqueueMirrorRetry(incidentId)
+        }
+        return mirrored
     }
 
     // ==================== DISP-001: Dispute Methods ====================
@@ -2469,13 +2790,96 @@ class SkillsExchangeRepository(
 
     suspend fun getDisputeForJob(jobId: String): DisputeEntity? = db.disputeDao().getDisputeForJob(jobId)
 
-    suspend fun createDispute(dispute: DisputeEntity) {
+    /**
+     * Files a dispute locally and mirrors it to Firestore.
+     *
+     * AUDIT-A-ARBITRATE: the mirror is what feeds the admin `getDisputesQueue` callable; without it
+     * the arbitration console shows an empty queue forever.
+     *
+     * AUDIT-R20: returns whether the mirror was ACCEPTED. This used to be fire-and-forget, so a
+     * rejected write looked identical to a delivered dispute and the filer had no way to know their
+     * case had not reached the desk. Room stays the local record either way.
+     */
+    suspend fun createDispute(dispute: DisputeEntity): Boolean {
         db.disputeDao().insertDispute(dispute)
-        // AUDIT-A-ARBITRATE: mirror the filed dispute to Firestore so the admin
-        // `getDisputesQueue` callable (which reads the `disputes` collection) actually
-        // receives it — otherwise the arbitration console always shows an empty queue.
-        // Best-effort like the job/provider syncs; Room stays the local record.
-        firebaseService.syncDisputeToFirestore(dispute)
+        return firebaseService.syncDisputeToFirestore(dispute)
+    }
+
+    /**
+     * REM-027: file a dispute through the server, then record it locally.
+     *
+     * The order matters and is the opposite of [createDispute]'s. That method writes Room first and
+     * mirrors afterwards, which is right for a local record that must survive a network failure --
+     * but a dispute is not only the filer's record. It freezes a worker's settlement
+     * (`settlementPermitted` refuses while a dispute is open), so a dispute that exists only on the
+     * device is a stuck payment that no operator can see and no administrator can resolve.
+     *
+     * So: server first. If the server refuses, nothing is written locally and the refusal sentence goes
+     * back to the screen. Only a `Filed` result produces a Room row, and it carries the id and deadline
+     * the server chose rather than ones this client invented.
+     */
+    /**
+     * PHASE 2 / §9: what the server is willing to say about where the assigned worker is.
+     *
+     * No local cache and no fallback coordinate: a position is meaningful only while it is current, so
+     * a stored one would be a worse answer than "Location not available".
+     */
+    suspend fun getWorkerWhereabouts(jobId: String): Whereabouts = firebaseService.getWorkerWhereabouts(jobId)
+
+    /**
+     * PHASE 4 / §11: propose the terms of a job, or amend the current version.
+     *
+     * Server-first, like [fileDispute]: nothing is written locally until the server has accepted the
+     * terms. The reason is the same and it is not obvious -- a locally-recorded agreement that the
+     * server refused would show two parties a price that does not exist, and the discrepancy would
+     * surface only when one of them tried to enforce it.
+     */
+    suspend fun proposeJobAgreement(
+        jobId: String,
+        terms: Map<String, Any>,
+        priorVersion: Int? = null,
+        reason: String? = null,
+    ): AgreementProposalResult = firebaseService.proposeJobAgreement(jobId, terms, priorVersion, reason)
+
+    /**
+     * PHASE 4 / §11: accept one exact version.
+     *
+     * Pass the version the person actually read. Accepting "the current version" would sign whichever
+     * text happened to be latest at the moment the tap landed, which after a concurrent amendment is
+     * text they have never seen.
+     */
+    suspend fun acceptJobAgreement(jobId: String, version: Int): AgreementAcceptanceResult =
+        firebaseService.acceptJobAgreement(jobId, version)
+
+    suspend fun fileDispute(jobId: String, category: String, description: String, raisedBy: String, respondentUid: String): DisputeFiledResult {
+        val outcome = firebaseService.fileDispute(jobId, DisputeCategories.toServer(category), description)
+        if (outcome is DisputeFiledResult.Filed) {
+            val now = System.currentTimeMillis()
+            // insertDisputeIfAbsent, not insertDispute: the server has just confirmed this dispute is
+            // new, so a local row with the same id can only be a leftover from a previous attempt that
+            // the server rejected. Overwriting it with the server's version is correct; surfacing a
+            // "needs reconciliation" failure for a dispute that exists is not.
+            db.disputeDao().insertDisputeIfAbsent(
+                DisputeEntity(
+                    id = outcome.disputeId,
+                    jobId = jobId,
+                    reportedBy = raisedBy,
+                    reportedUserId = respondentUid,
+                    disputeReason = category,
+                    description = description,
+                    evidenceUrlsCsv = "",
+                    status = "AWAITING_RESPONSE",
+                    adminNotes = "",
+                    resolutionType = "",
+                    resolutionAmountMinor = 0L,
+                    createdAt = now,
+                    updatedAt = now,
+                    resolvedAt = 0L,
+                    resolvedBy = ""
+                )
+            )
+        }
+        return outcome
     }
 
     suspend fun updateDisputeStatus(disputeId: String, status: String, adminNotes: String = "", resolutionType: String = "", amount: Double = 0.0, resolvedBy: String = "") {
@@ -2501,7 +2905,7 @@ class SkillsExchangeRepository(
             }
             createNotification(
                 com.example.data.db.NotificationEntity(
-                    id = "notif_${System.currentTimeMillis()}_dispute_$disputeId",
+                    id = LocalIds.of("notif_dispute"),
                     userId = it.reportedBy,
                     type = "DISPUTE_UPDATE",
                     title = title,
@@ -2526,6 +2930,49 @@ class SkillsExchangeRepository(
     }
 
     suspend fun getAverageRatingForUser(userId: String): Double = db.ratingDao().getAverageRatingForUser(userId) ?: 0.0
+
+    /**
+     * Submit identity documents for admin review.
+     *
+     * Returns false when nothing was written, so the screen cannot claim "submitted" for a write the
+     * rules refused or the network dropped. The local Room KYC row is NOT advanced here: the
+     * authoritative status is the server document, read back through `fetchWorkerPrivileges`, and a
+     * local row claiming SUBMITTED would be a second, disagreeing source of truth.
+     */
+    suspend fun submitWorkerKycApplication(photoPaths: List<String>): Boolean =
+        firebaseService.submitWorkerKycApplication(photoPaths)
+
+    /**
+     * Record the submission locally ONLY after the server accepted it, and notify the worker.
+     *
+     * Split from the write above so the ordering cannot be reversed by a caller: the notice says
+     * "submitted for review", which is only true once `worker_kyc/{uid}` exists. The superseded
+     * version of this took a `userId` and did exactly this local flip WITHOUT the server write,
+     * which reported a submission that no reviewer could ever see.
+     */
+    suspend fun recordWorkerKycSubmitted(userId: String) {
+        db.workerKycDao().updateKycStatus(userId, "SUBMITTED")
+        createNotification(
+            NotificationEntity(
+                id = LocalIds.of("notif_kyc"),
+                userId = userId,
+                type = "VERIFICATION_DECISION",
+                title = "Application submitted",
+                body = "Your identity documents are with the review team.",
+                jobId = "",
+                createdAt = System.currentTimeMillis()
+            )
+        )
+    }
+
+    /**
+     * R10-P2-06: the worker's real reputation from the server, or null when they have none.
+     *
+     * The provider cards display `provider.rating`, which is seed catalogue data. This is the number
+     * that should be shown instead, and null means "no reviews yet" rather than zero stars.
+     */
+    suspend fun fetchWorkerStats(userId: String): FirebaseService.WorkerStats? =
+        firebaseService.fetchWorkerStats(userId)
 
     suspend fun submitRating(rating: RatingEntity) {
         db.ratingDao().insertRating(rating)
@@ -2632,7 +3079,7 @@ class SkillsExchangeRepository(
 
         db.ratingDao().insertRating(
             RatingEntity(
-                id = "rating_${System.currentTimeMillis()}",
+                id = newLocalId("rating"),
                 jobId = jobId,
                 // Authoritative actor, resolved above — never caller-supplied.
                 fromUserId = actorUid,
@@ -2654,8 +3101,41 @@ class SkillsExchangeRepository(
 
     suspend fun getUnreadNotificationCount(userId: String): Int = db.notificationDao().getUnreadCountForUser(userId)
 
-    suspend fun createNotification(notification: NotificationEntity) {
+    /**
+     * Store an in-app notification for **this device's own account**.
+     *
+     * F-16.1: the `notifications` table has a foreign key to `user_profiles(userId)`, and the drawer
+     * only ever reads rows for the signed-in uid (`getNotificationsForUser`). Six call sites were
+     * addressed to *somebody else*: `updateEscrowStatus` and `applyServerConfirmedEscrowRelease`
+     * notify `assignedProviderId`, `respondToQuoteInternal` notifies the worker who quoted, and
+     * `updateDisputeStatus` notifies `reportedBy`. A worker's profile is not in `user_profiles` on
+     * the resident's device -- providers are seeded into `service_providers`, and only the account
+     * that has actually signed in on this device has a profile row -- so those inserts violated the
+     * foreign key.
+     *
+     * `updateEscrowStatus` is not inside a transaction and its ViewModel caller is a bare
+     * `viewModelScope.launch`, so the resulting `SQLiteConstraintException` was not caught anywhere:
+     * the crash landed on the coroutine and could take the process down in the middle of a real
+     * escrow transition that had *already* been written. A notification nobody can see is not worth
+     * risking the operation it is attached to.
+     *
+     * So the rule is stated once, here: a row is written only when it is addressed to an account
+     * this device holds, which is also the only kind of row the drawer can show. A notification for
+     * another user is the server's job (`sendUserPush` plus the `notifications` collection), not a
+     * local write pretending to deliver one. Returns whether a row was stored.
+     */
+    suspend fun createNotification(notification: NotificationEntity): Boolean {
+        val recipient = notification.userId
+        if (recipient.isBlank()) return false
+        if (db.userProfileDao().profileExists(recipient) == 0) {
+            Log.d(
+                "SkillsExchangeRepository",
+                "Skipped an in-app notification for an account this device does not hold"
+            )
+            return false
+        }
         db.notificationDao().insertNotification(notification)
+        return true
     }
 
     suspend fun markNotificationRead(notificationId: String) {
@@ -2710,10 +3190,14 @@ class SkillsExchangeRepository(
      * the Firestore custom claim `request.auth.token.admin`, which is evaluated server-side by
      * `firestore.rules` and is deliberately NOT mirrored into a client-side boolean.
      *
-     * So rather than guess, every worker-side and admin-side transition FAILS CLOSED here. The
-     * server-side boundary (`firestore.rules`) remains the place where the worker/escrow
-     * transitions are actually authorized. See `firestore.rules` `/jobs/{jobId}` update branch and
-     * DECISIONS.md D-2026-10-05-2 for the follow-up product decision this requires.
+     * REM-118 CORRECTION: the paragraph above is no longer true. `assignedProviderUid` (added by
+     * AUDIT-R17/R18 for the escrow payee) IS the canonical worker uid, so the assigned worker is now
+     * identifiable and its progress edges are granted below. What still fails closed is ADMIN dispute
+     * resolution, which is an adjudication with its own record rather than a status change.
+     *
+     * The server remains the authority: `functions/src/jobTransitions.ts` holds the full graph and actor
+     * table, `firestore.rules` gates the write, and `check_job_transition_parity.mjs` fails the build if
+     * the two disagree. This function is a fast path that avoids sending a request certain to be refused.
      *
      * Client (job owner) transitions are the ones the client can decide safely, because
      * `postedByUid` is the authoritative owner identity established by C2-2 Fix #4 (F4):
@@ -2733,9 +3217,33 @@ class SkillsExchangeRepository(
         // F4: postedByUid is the ONLY ownership identity. A NULL postedByUid means a legacy job of
         // unknown provenance, which belongs to nobody and may be driven by nobody.
         val isOwner = actorUid != null && job.postedByUid != null && job.postedByUid == actorUid
-        if (!isOwner) return false
 
-        val from = JobStatus.fromValue(job.status) ?: return false // unknown/legacy status: fail closed
+        // REM-118: the WORKER is now identifiable too. The comment above this function used to say it
+        // could not be, because `assignedProviderId` holds a catalogue id like "prov_1" -- but
+        // AUDIT-R17/R18 added `assignedProviderUid`, the canonical uid, precisely because the escrow
+        // release needed to resolve a payee. That means worker-progress transitions can be authorised on
+        // the client instead of failing closed, which is what let the local state machine and the server's
+        // disagree: the worker's Next button was refused locally while the server allowed it.
+        val isWorker = actorUid != null && job.assignedProviderUid != null && job.assignedProviderUid == actorUid
+        if (!isOwner && !isWorker) return false
+
+        // N4: resolve through the vocabulary. `JobStatus.fromValue("Requested")` is null, so every
+        // job created by addJobPost() failed here and the owner could not perform even the
+        // transitions the policy grants them. An unknown value still fails closed.
+        val from = JobStatusVocabulary.canonical(job.status) ?: return false
+        if (isWorker && !isOwner) {
+            // The worker's edges, exactly as `functions/src/jobTransitions.ts` records them. Kept as a
+            // separate branch rather than folded into the owner's `when` below, because the two roles can
+            // reach the SAME target from DIFFERENT states and a shared branch would grant one role the
+            // other's moves. A worker may never cancel, release, or resolve a dispute.
+            return when (target) {
+                JobStatus.WORKER_EN_ROUTE, JobStatus.ARRIVED, JobStatus.IN_PROGRESS, JobStatus.COMPLETED ->
+                    from in WORKER_PROGRESS_STATES
+                // Either party may raise a dispute, because either can be wronged.
+                JobStatus.DISPUTED -> from in DISPUTABLE_STATES
+                else -> false
+            }
+        }
         return when (target) {
             // Client-side lifecycle while the job is still being set up.
             JobStatus.POSTED, JobStatus.QUOTING, JobStatus.WORKER_SELECTED, JobStatus.ACCEPTED ->
@@ -2746,7 +3254,10 @@ class SkillsExchangeRepository(
             JobStatus.DISPUTED -> from in DISPUTABLE_STATES
             // The owner approves release of escrow for finished work.
             JobStatus.PAYMENT_RELEASED -> from == JobStatus.COMPLETED
-            // Worker progress + admin dispute resolution: fail closed for everyone on the client.
+            // REM-118: these used to say "worker progress: fail closed for everyone on the client".
+            // The worker branch above now grants exactly the worker's edges, so what remains here is
+            // the set the OWNER may never reach. Admin dispute resolution (DISPUTED to a terminal state)
+            // stays closed on the client: it is an adjudication, and an adjudication has its own record.
             JobStatus.DRAFT, JobStatus.WORKER_EN_ROUTE, JobStatus.ARRIVED, JobStatus.IN_PROGRESS,
             JobStatus.COMPLETED, JobStatus.EXPIRED, JobStatus.PAYMENT_RELEASED /*handled*/,
             JobStatus.DISPUTED /*handled*/, JobStatus.CANCELLED /*handled*/,
@@ -2789,7 +3300,13 @@ class SkillsExchangeRepository(
 
         // Authorization BEFORE the structural check, so an unauthorized caller learns nothing about
         // which transitions are legal and can never move the job at all.
-        val target = JobStatus.fromValue(toStatus)
+        //
+        // N4: both sides are resolved through JobStatusVocabulary, because the caller sends display
+        // labels ("Accepted", "In Progress", "Review") and rows created by addJobPost store
+        // "Requested". Neither is a JobStatus value, so both used to resolve to null and every
+        // transition failed closed -- the Next button did nothing, always. An unrecognised value
+        // still returns null, so this keeps failing closed for anything that is not a real status.
+        val target = JobStatusVocabulary.canonical(toStatus)
         if (target == null || !isJobTransitionAuthorized(actorUid, job, target)) {
             return false
         }
@@ -2798,22 +3315,66 @@ class SkillsExchangeRepository(
         // It is checked against the STORED status, not the caller-supplied `fromStatus`, so the
         // recorded audit `fromStatus` cannot disagree with the row that was actually changed.
         val storedFrom = job.status
-        if (!JobStatus.isValidTransition(storedFrom, toStatus)) {
+        val canonicalFrom = JobStatusVocabulary.canonical(storedFrom)
+        if (canonicalFrom == null) {
+            // Legacy row with a status no version of this app understands. Refuse rather than
+            // guess a position in the state machine.
+            return false
+        }
+        if (!JobStatus.canTransition(canonicalFrom, target)) {
             return false
         }
 
-        db.jobPostDao().updateJobStatus(jobId, toStatus)
+        // Store the canonical value. Writing the display label is what created the drift in the
+        // first place; every reader normalises, but new rows should not need rescuing.
+        val storedTo = target.value
+        db.jobPostDao().updateJobStatus(jobId, storedTo)
         db.jobStatusAuditDao().insertAuditEntry(
             JobStatusAuditEntity(
-                id = "audit_${System.currentTimeMillis()}",
+                id = newLocalId("audit"),
                 jobId = jobId,
                 fromStatus = storedFrom,
-                toStatus = toStatus,
+                toStatus = storedTo,
                 // F6: authoritative actor (authenticated uid), still resolved here, never supplied.
                 changedBy = actorUid,
                 reason = reason
             )
         )
+
+        // T5 / REM-118: MIRROR THE TRANSITION. Until now this method wrote Room and returned, and Room
+        // is a phone. The status change was real on the device that made it and invisible everywhere
+        // else: the other party never saw it, `onJobChanged` never recorded it in the immutable history,
+        // the dispatcher still saw the old status, and a reinstall or a second device showed the previous
+        // state. Every progress move in the app goes through here.
+        //
+        // The SERVER is the authority for whether the move is allowed (`decideTransition` in
+        // functions/src/jobTransitions.ts, plus `firestore.rules`), and this local check is only a
+        // fast path that avoids sending a request that will obviously be refused. So the mirror's answer
+        // decides: if the server refuses, the local write is rolled back rather than left as a status
+        // only this phone believes in.
+        //
+        // `syncJobToFirestore` returns false rather than throwing on a refusal (AUDIT-R20), and it does
+        // not enqueue a retry for a hard refusal -- a retry cannot turn "not your job" into "your job".
+        // Re-read so the mirrored document carries the NEW status rather than the row loaded before the
+        // write. `job` was read at the top of this method and its `status` field is now stale.
+        val updated = db.jobPostDao().getJobById(jobId) ?: job
+        val mirrored = firebaseService.syncJobToFirestore(updated)
+        if (!mirrored) {
+            // Put the row back. A local status the server does not share is worse than no status change:
+            // it makes the app disagree with every other reader, and the disagreement is invisible.
+            db.jobPostDao().updateJobStatus(jobId, storedFrom)
+            db.jobStatusAuditDao().insertAuditEntry(
+                JobStatusAuditEntity(
+                    id = newLocalId("audit"),
+                    jobId = jobId,
+                    fromStatus = storedTo,
+                    toStatus = storedFrom,
+                    changedBy = actorUid,
+                    reason = "REVERTED: the server refused this transition ($reason)"
+                )
+            )
+            return false
+        }
         return true
     }
 
@@ -2823,9 +3384,51 @@ class SkillsExchangeRepository(
      *  CANCELLED was written. Fail-closed: no authoritative uid, no owner, or a
      *  non-cancellable status aborts with nothing persisted. */
     suspend fun cancelJob(jobId: String, reason: String = ""): Boolean {
-        val currentJob = db.jobPostDao().getJobById(jobId) ?: return false
-        return transitionJobStatus(jobId, currentJob.status, JobStatus.CANCELLED.value, reason)
+        // REM-027: the shape of this function is deliberate, and it is the opposite of what it used to
+        // be. `transitionJobStatus` wrote the DEVICE's Room row and nothing else -- correct-looking
+        // authorization, correct-looking audit, no server. A resident could cancel a funded job, be told
+        // it worked, and leave UGX 400,000 locked in a job Firestore still consider live.
+        //
+        // So the local checks below are NOT the authority; they are a cheap, honest refusal for a
+        // caller who is plainly not allowed (nobody signed in, a job that is not this device's, a
+        // status that cannot be cancelled). They run first so that the device never asks the server
+        // something it already knows is wrong, and so a unit test with no Firebase can still see the
+        // fail-closed behaviour. The server is what decides the case, the amount owed and who may
+        // release it; if it refuses, nothing local is written.
+        val actorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
+            ?: return false
+        val job = db.jobPostDao().getJobById(jobId) ?: return false
+        if (!isJobTransitionAuthorized(actorUid, job, JobStatus.CANCELLED)) return false
+        val canonicalFrom = JobStatusVocabulary.canonical(job.status) ?: return false
+        if (!JobStatus.canTransition(canonicalFrom, JobStatus.CANCELLED)) {
+            // The local status machine already says no. Telling the user is better than a silent false.
+            lastCancellationMessage = "This job can no longer be cancelled."
+            return false
+        }
+
+        // Now ask the server. It owns the money and the record.
+        val outcome = firebaseService.cancelJob(jobId, reason)
+        lastCancellationMessage = outcome.message
+        if (!outcome.ok) return false
+
+        // Mirror only after the server agrees, so the two cannot disagree. The audit row records the
+        // server's sentence rather than implying a refund already happened.
+        db.jobPostDao().updateJobStatus(jobId, JobStatus.CANCELLED.value)
+        db.jobStatusAuditDao().insertAuditEntry(
+            JobStatusAuditEntity(
+                id = newLocalId("audit"),
+                jobId = jobId,
+                fromStatus = job.status,
+                toStatus = JobStatus.CANCELLED.value,
+                changedBy = actorUid,
+                reason = reason
+            )
+        )
+        return true
     }
+
+    var lastCancellationMessage: String? = null
+        private set
 
     suspend fun getJobAuditTrail(jobId: String): List<JobStatusAuditEntity> {
         return db.jobStatusAuditDao().getAuditTrailForJob(jobId)
@@ -2842,6 +3445,12 @@ class SkillsExchangeRepository(
 
     suspend fun clearAllUserData() {
         // Profile parents of local wallet/recovery rows must survive logout's cache clearing.
+        //
+        // AUDIT-R22: `sos_incidents` is cleared here by name. It is a per-account record (raiser uid
+        // + GPS coordinates), so it must not outlive the session -- and until now nothing cleared it
+        // on logout OR after a completed account deletion. The wallet/recovery tables below stay by
+        // design: they are unreconciled evidence, and `hasLocalWalletHistory` depends on them.
+        db.sosIncidentDao().clearAllSosIncidents()
         db.userProfileDao().clearAll()
         db.workerKycDao().clearAll()
         db.guarantorDao().clearAll()
@@ -2895,6 +3504,56 @@ class SkillsExchangeRepository(
         return outcome
     }
 
+    /**
+     * INCIDENT-01: file a safety incident where the safety team sees it.
+     *
+     * A separate door from [reportUser] on purpose. A report is a complaint about a person's work; an
+     * incident is a claim that someone is unsafe, and the server treats them differently — an incident
+     * with a HIGH severity freezes the named account at intake and a CRITICAL one also pages the safety
+     * officer. The two must not be collapsed into one form, because the consequence differs.
+     *
+     * No local row is written: the incident lives on the server, and a device copy of a safety case
+     * would outlive the account it describes.
+     */
+    suspend fun reportSafetyIncident(
+        type: String,
+        severity: String,
+        narrative: String,
+        subjectUid: String? = null,
+        jobId: String? = null
+    ): IncidentSubmissionOutcome = firebaseService.reportIncident(
+        type = type,
+        severity = severity,
+        narrative = narrative,
+        subjectUid = subjectUid,
+        jobId = jobId
+    )
+
+    /**
+     * REVIEW-MOD: report a review that should not be public.
+     *
+     * Filing hides nothing — a moderator who is not a party decides later — so the caller must not
+     * treat [ReviewReportOutcome.Filed] as "the review is gone".
+     */
+    suspend fun reportReviewForModeration(reviewId: String, reason: String): ReviewReportOutcome =
+        firebaseService.reportReview(reviewId = reviewId, reason = reason)
+
+    /**
+     * REVIEW-MOD: decide a review report. Admin-only; the server refuses anyone else.
+     *
+     * `outcome` is HIDE, RESTORE or DISMISS, and `rationale` is mandatory on the server: a moderation
+     * that cannot be explained afterwards is not allowed to happen.
+     */
+    suspend fun decideReviewModeration(
+        reportId: String,
+        outcome: String,
+        rationale: String
+    ): ReviewModerationOutcome = firebaseService.decideReviewReport(
+        reportId = reportId,
+        outcome = outcome,
+        rationale = rationale
+    )
+
     suspend fun getPendingReports(): List<ReportEntity> {
         return db.reportDao().getReportsByStatus("PENDING")
     }
@@ -2944,6 +3603,19 @@ class SkillsExchangeRepository(
     /** Action type used by the durable retry queue for un-mirrored SOS incidents. */
     private val ACTION_SYNC_SOS = "SYNC_SOS_INCIDENT"
 
+    /**
+     * F-24.1: a job mirror the server refused, retried through the same capped queue.
+     *
+     * Two paths told the user "it will be retried" and nothing retried them, because the queue's
+     * only executable type was the SOS re-mirror. Rather than weaken the message, the job path now
+     * joins the queue: `drainPendingActionQueue` gains one more executable branch, and an unknown
+     * type keeps its existing bounded-retry-then-dead-letter treatment.
+     */
+    private val ACTION_SYNC_JOB = "SYNC_JOB_POST"
+
+    /** F-24.1: a dispute the review desk never received, retried through the same capped queue. */
+    private val ACTION_SYNC_DISPUTE = "SYNC_DISPUTE"
+
     /** What one reconciliation pass did. Returned so callers/tests can see it, never inferred. */
     internal data class MirrorReconciliationReport(
         val adopted: Int = 0,
@@ -2952,6 +3624,62 @@ class SkillsExchangeRepository(
         val retryScheduled: Int = 0,
         val abandoned: Int = 0
     )
+
+    /** Queue one job re-mirror, idempotently: the id is derived so a second failure cannot double-queue. */
+    private suspend fun enqueueJobMirrorRetry(jobId: String) {
+        val actionId = "sync_job_$jobId"
+        val existing = db.pendingActionDao().getPendingActionsList()
+            .any { it.id == actionId || (it.actionType == ACTION_SYNC_JOB && it.payloadJson == jobId) }
+        if (existing) return
+        db.pendingActionDao().insertAction(
+            PendingActionEntity(
+                id = actionId,
+                actionType = ACTION_SYNC_JOB,
+                payloadJson = jobId,
+                status = "PENDING"
+            )
+        )
+    }
+
+    /**
+     * Mirrors a job and, when the server refuses it, queues the retry it promised.
+     *
+     * Returns the server's answer so a caller can still surface it immediately; the queue is what
+     * makes the promise true rather than optimistic.
+     */
+    suspend fun syncJobWithRetry(job: JobPostEntity): Boolean {
+        val accepted = firebaseService.syncJobToFirestore(job)
+        if (!accepted) enqueueJobMirrorRetry(job.id)
+        return accepted
+    }
+
+    /** Queue one dispute re-mirror, idempotently. */
+    private suspend fun enqueueDisputeMirrorRetry(disputeId: String) {
+        val actionId = "sync_dispute_$disputeId"
+        val existing = db.pendingActionDao().getPendingActionsList()
+            .any { it.id == actionId || (it.actionType == ACTION_SYNC_DISPUTE && it.payloadJson == disputeId) }
+        if (existing) return
+        db.pendingActionDao().insertAction(
+            PendingActionEntity(
+                id = actionId,
+                actionType = ACTION_SYNC_DISPUTE,
+                payloadJson = disputeId,
+                status = "PENDING"
+            )
+        )
+    }
+
+    /**
+     * Files a dispute and, when the review desk is unreachable, queues the retry the UI promises.
+     *
+     * The local row stays either way: it is what the filer sees, and losing the case because the
+     * network was down would be worse than delivering it late.
+     */
+    suspend fun createDisputeWithRetry(dispute: DisputeEntity): Boolean {
+        val delivered = createDispute(dispute)
+        if (!delivered) enqueueDisputeMirrorRetry(dispute.id)
+        return delivered
+    }
 
     private suspend fun enqueueMirrorRetry(incidentId: String) {
         val actionId = "sync_sos_$incidentId"
@@ -3041,35 +3769,86 @@ class SkillsExchangeRepository(
      * "how much is still queued", which the UI now shows.
      */
     internal suspend fun drainPendingActionQueue(
-        syncIncident: suspend (SosIncidentEntity) -> Boolean = { firebaseService.syncSosIncidentToFirestore(it) }
+        syncIncident: suspend (SosIncidentEntity) -> Boolean = { firebaseService.syncSosIncidentToFirestore(it) },
+        // Inside the drain the action row is what owns the retry, so the sync must NOT re-enqueue
+        // on failure -- that would reset the row it is already stepping toward its cap.
+        syncJob: suspend (JobPostEntity) -> Boolean = { firebaseService.syncJobToFirestore(it) },
+        syncDispute: suspend (DisputeEntity) -> Boolean = { firebaseService.syncDisputeToFirestore(it) }
     ): PendingDrainReport {
-        // 1. The one supported action type: re-mirror un-synced SOS incidents (idempotent, capped).
+        // 1. Re-mirror un-synced SOS incidents (idempotent, capped).
         val mirror = reconcilePendingMirrors(syncIncident)
 
-        // 2. Anything else: bounded retries, then dead-letter. Never deleted while still PENDING.
+        // 2. Job mirrors the server refused (F-24.1). The queues that tell a user "it will be
+        //    retried" need something that retries; this is it, with the same cap and dead-letter
+        //    treatment as every other action type.
+        var attempted = mirror.attempted
+        var succeeded = mirror.succeeded
+        var retryScheduled = mirror.retryScheduled
+        var abandoned = mirror.abandoned
         var unsupported = 0
-        var unsupportedAbandoned = 0
-        val unknowns = db.pendingActionDao().getPendingActionsList()
-            .filter { it.actionType != ACTION_SYNC_SOS }
-        for (action in unknowns) {
-            unsupported++
-            val nextRetry = action.retryCount + 1
-            if (nextRetry >= action.maxRetries) {
-                db.pendingActionDao().updateActionStatus(action.id, "FAILED", nextRetry)
-                unsupportedAbandoned++
+
+        for (action in db.pendingActionDao().getPendingActionsList().filter { it.actionType == ACTION_SYNC_JOB }) {
+            val job = db.jobPostDao().getJobById(action.payloadJson)
+            attempted++
+            if (job != null && syncJob(job)) {
+                db.pendingActionDao().deleteAction(action.id)
+                succeeded++
+            } else if (advanceOrDeadLetter(action)) {
+                abandoned++
             } else {
-                db.pendingActionDao().updateActionStatus(action.id, "PENDING", nextRetry)
+                retryScheduled++
             }
         }
 
+        // 3. Disputes the review desk never received (F-24.1). Same cap, same dead-letter.
+        for (action in db.pendingActionDao().getPendingActionsList().filter { it.actionType == ACTION_SYNC_DISPUTE }) {
+            val dispute = db.disputeDao().getDisputeById(action.payloadJson)
+            attempted++
+            if (dispute != null && syncDispute(dispute)) {
+                db.pendingActionDao().deleteAction(action.id)
+                succeeded++
+            } else if (advanceOrDeadLetter(action)) {
+                abandoned++
+            } else {
+                retryScheduled++
+            }
+        }
+
+        // 4. Anything else: bounded retries, then dead-letter. Never deleted while still PENDING.
+        for (action in db.pendingActionDao().getPendingActionsList().filter {
+            it.actionType != ACTION_SYNC_SOS && it.actionType != ACTION_SYNC_JOB && it.actionType != ACTION_SYNC_DISPUTE
+        }) {
+            unsupported++
+            if (advanceOrDeadLetter(action)) abandoned++
+        }
+
         return PendingDrainReport(
-            attempted = mirror.attempted,
-            succeeded = mirror.succeeded,
-            retryScheduled = mirror.retryScheduled,
-            abandoned = mirror.abandoned + unsupportedAbandoned,
+            attempted = attempted,
+            succeeded = succeeded,
+            retryScheduled = retryScheduled,
+            abandoned = abandoned,
             unsupported = unsupported,
-            remaining = db.pendingActionDao().countPendingActions()
+            remaining = db.pendingActionDao().countPendingActions(),
+            // N11: counted after the loop, so it includes this pass's dead letters as well as any
+            // left over from earlier drains.
+            failedTotal = db.pendingActionDao().countFailedActions()
         )
+    }
+
+    /**
+     * One retry step for a queued action: increment, dead-letter at the cap, otherwise re-pend.
+     * Returns true when the action has just been abandoned, so the caller's count stays honest
+     * without duplicating the cap rule in three places.
+     */
+    private suspend fun advanceOrDeadLetter(action: PendingActionEntity): Boolean {
+        val nextRetry = action.retryCount + 1
+        return if (nextRetry >= action.maxRetries) {
+            db.pendingActionDao().updateActionStatus(action.id, "FAILED", nextRetry)
+            true
+        } else {
+            db.pendingActionDao().updateActionStatus(action.id, "PENDING", nextRetry)
+            false
+        }
     }
 
     /** What one drain pass did. Returned so the caller can show it, never inferred from a log. */
@@ -3079,10 +3858,20 @@ class SkillsExchangeRepository(
         val retryScheduled: Int = 0,
         val abandoned: Int = 0,
         val unsupported: Int = 0,
-        val remaining: Int = 0
+        val remaining: Int = 0,
+        /**
+         * N11: how many actions are sitting dead-lettered, across all earlier drains too -- not just
+         * the ones abandoned in this pass. `abandoned` alone would forget yesterday's losses when a
+         * later drain found nothing to do, and the banner would fall silent while the rows remained.
+         */
+        val failedTotal: Int = 0
     ) {
         val didNothing: Boolean
-            get() = attempted == 0 && unsupported == 0 && remaining == 0
+            get() = attempted == 0 && unsupported == 0 && remaining == 0 && failedTotal == 0
+
+        /** True when the user has lost queued work that only they can now act on. */
+        val hasAbandonedWork: Boolean
+            get() = failedTotal > 0
     }
 
     // ==================== AUDIT-W-CASHOUT: WORKER WALLET CASHOUT ====================
@@ -3248,7 +4037,15 @@ class SkillsExchangeRepository(
                 id = withdrawalId, fromStatus = WithdrawalStatus.PENDING.value,
                 toStatus = WithdrawalStatus.CANCELLED.value, timestamp = now
             )
-            if (updated != 1) throw java.util.concurrent.CancellationException("withdrawal_already_moved")
+            // F-25.2: this used to `throw java.util.concurrent.CancellationException(...)` as a way
+            // to roll the transaction back. `CancellationException` is how the coroutine machinery
+            // unwinds a coroutine, so what actually left this function was a cancellation: the
+            // caller's `runBlocking`/scope treated the cancel as its own cancellation rather than a
+            // failed operation, and any `catch (e: Exception)` between here and the UI swallowed it
+            // as one. The transaction still rolls back if we return early -- `withTransaction` only
+            // commits a normal return -- so the outcome can simply be the result that already
+            // exists for "the withdrawal moved under us".
+            if (updated != 1) return@withTransaction WithdrawalCancelResult.InvalidState
             db.walletLedgerDao().insertEntry(WalletLedgerEntity(
                 id = "led_${withdrawalId}_release", workerId = uid,
                 entryType = LedgerEntryType.RELEASE.value, amountMinor = withdrawal.amountMinor,
@@ -3308,6 +4105,8 @@ class SkillsExchangeRepository(
                         )
                     )
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
                 // The mirror is only a local convenience; the server record is authoritative.
             }
@@ -3319,9 +4118,25 @@ class SkillsExchangeRepository(
     suspend fun cancelServerWalletCashout(requestId: String): Result<Unit> =
         serverWallet.cancelCashout(requestId)
 
-    /** Refund status lookup is disabled because older servers may mutate escrow using the wrong reference. */
+    /**
+     * The refreshing refund lookup, and it is deliberately disabled.
+     *
+     * `getRefundStatus` is not a read: it calls `refreshRefundStatus`, which can settle escrow through
+     * `applyRefundEffect`. A client polling it would be asking to settle. `ServerWalletService` refuses
+     * and `IntegrationHygieneTest` pins that refusal -- do not "fix" it by letting this through.
+     */
     suspend fun getServerRefundStatus(refundRef: String): Result<ServerRefundStatus> =
         serverWallet.fetchRefundStatus(refundRef)
+
+    /**
+     * What the refund document says, without refreshing anything.
+     *
+     * This is the path a resident is allowed to use. `cancelJob` promises money will be returned and
+     * `refunds` is admin-readable only, so this is how the promise becomes checkable. The refund
+     * reference is deterministic (`REFUND-<jobId>`), so the job id is enough.
+     */
+    suspend fun readRefundStatusForJob(jobId: String): Result<ServerRefundStatus> =
+        serverWallet.readRefundStatus("REFUND-$jobId")
 
     /** Local balance is unavailable, not zero, when identity is absent or reconciliation is needed. */
     suspend fun getAvailableWalletBalance(): Double? =

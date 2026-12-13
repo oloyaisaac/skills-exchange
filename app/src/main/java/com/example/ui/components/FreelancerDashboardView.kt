@@ -19,8 +19,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.util.OpportunityLinkMessage
+import com.example.util.OpportunityState
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
 import com.example.data.db.JobPostEntity
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
@@ -35,7 +40,27 @@ fun FreelancerDashboardView(
     isAuthenticated: Boolean,
     onTriggerAuth: (String) -> Unit,
     modifier: Modifier = Modifier,
-    isAuthorized: Boolean = false
+    isAuthorized: Boolean = false,
+    /**
+     * MATCH-011: the offer this worker is currently looking at, if any.
+     *
+     * Nullable and defaulted so every existing call site keeps compiling; when present it is rendered
+     * above the feed, because an offer with a 25-second window is not something to scroll for.
+     */
+    opportunity: OpportunityState? = null,
+    opportunityResponsePending: Boolean = false,
+    onAcceptOpportunity: () -> Unit = {},
+    onDeclineOpportunity: () -> Unit = {},
+    /**
+     * Why an SMS deep link produced no offer, or null.
+     *
+     * Defaulted like the offer itself so every existing call site keeps compiling. This is the point
+     * where a tapped link becomes something the worker can read: the ViewModel decides *which* refusal
+     * it is, and this turns it into a sentence. Without it the state was set and never shown, so a
+     * worker whose link was refused saw an ordinary feed and no explanation.
+     */
+    opportunityLinkMessage: OpportunityLinkMessage? = null,
+    onDismissOpportunityLinkMessage: () -> Unit = {}
 ) {
     // SEC-009 / G3 / H1 / H8: Authoritative access-control boundary.
     // Fail closed: never display worker dashboard controls, job lists, or toggle
@@ -63,13 +88,13 @@ fun FreelancerDashboardView(
                         modifier = Modifier.size(48.dp)
                     )
                     Text(
-                        text = "Worker Dashboard Access Denied",
+                        text = stringResource(R.string.freelancerda_worker_dashboard_access_denied),
                         fontWeight = FontWeight.Bold,
                         fontSize = 18.sp,
                         color = Slate900
                     )
                     Text(
-                        text = "Worker registration, approved identity verification, and administrator activation are required to access this dashboard.",
+                        text = stringResource(R.string.freelancerda_worker_registration_approved_identity_verificati),
                         fontSize = 14.sp,
                         color = Slate600,
                         textAlign = TextAlign.Center
@@ -186,14 +211,14 @@ fun FreelancerDashboardView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "💼 Open Resident Requests Near You",
+                    text = stringResource(R.string.freelancerda_open_resident_requests_near_you),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onBackground
                 )
 
                 Text(
-                    text = "${jobs.size} available",
+                    text = stringResource(R.string.freelancerda_jobs_size_available),
                     fontSize = 11.sp,
                     color = Slate500,
                     fontWeight = FontWeight.Medium
@@ -219,12 +244,12 @@ fun FreelancerDashboardView(
                         modifier = Modifier.size(48.dp)
                     )
                     Text(
-                        text = "No open requests match your filter",
+                        text = stringResource(R.string.freelancerda_no_open_requests_match_your_filter),
                         fontWeight = FontWeight.Bold,
                         color = Slate700
                     )
                     Text(
-                        text = "New requests will appear as residents post in your district.",
+                        text = stringResource(R.string.freelancerda_new_requests_will_appear_as_residents),
                         fontSize = 12.sp,
                         color = Slate500
                     )
@@ -233,9 +258,34 @@ fun FreelancerDashboardView(
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                // OBS-009: the Scaffold's `+` FAB floats over this list. `vertical = 4.dp` reserved
+                // nothing at the bottom, so the last card sat underneath the button.
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 88.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                // A refused deep link, above the offer because it is a response to something the
+                // worker just did. The three cases read differently on purpose -- see the strings.
+                if (opportunityLinkMessage != null) {
+                    item(key = "opportunity_link_message") {
+                        OpportunityLinkNotice(
+                            message = opportunityLinkMessage,
+                            onDismiss = onDismissOpportunityLinkMessage
+                        )
+                    }
+                }
+
+                // MATCH-011: the live offer first. It is the only thing on this screen with a deadline.
+                if (opportunity != null) {
+                    item(key = "opportunity") {
+                        OpportunityCard(
+                            state = opportunity,
+                            onAccept = onAcceptOpportunity,
+                            onDecline = onDeclineOpportunity,
+                            isResponsePending = opportunityResponsePending
+                        )
+                    }
+                }
+
                 items(jobs, key = { it.id }) { job ->
                     WorkerJobFeedCard(
                         job = job,
@@ -284,10 +334,11 @@ private fun MetricCard(
                 )
                 Text(
                     text = title,
-                    fontSize = 9.sp,
+                    fontSize = 10.sp,
                     color = Slate500,
                     fontWeight = FontWeight.Medium,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
@@ -296,14 +347,16 @@ private fun MetricCard(
                 fontSize = 12.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = Color.White,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
 
             Text(
                 text = subtitle,
-                fontSize = 8.5.sp,
+                fontSize = 10.sp,
                 color = Slate500,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -348,7 +401,7 @@ private fun WorkerJobFeedCard(
                     ) {
                         Text(
                             text = if (job.urgency == "URGENT") "⚡ URGENT NEED" else "📅 SCHEDULED",
-                            fontSize = 9.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (job.urgency == "URGENT") RedDanger else SignalBlue,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -361,7 +414,7 @@ private fun WorkerJobFeedCard(
                     ) {
                         Text(
                             text = job.category.uppercase(),
-                            fontSize = 9.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = Slate700,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -390,7 +443,8 @@ private fun WorkerJobFeedCard(
                 text = job.description,
                 fontSize = 11.5.sp,
                 color = Slate600,
-                maxLines = 2
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
 
             Divider(color = Slate200, thickness = 0.8.dp)
@@ -412,7 +466,7 @@ private fun WorkerJobFeedCard(
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = "${job.district} • Resident Request",
+                        text = stringResource(R.string.freelancerda_job_district_resident_request),
                         fontSize = 10.5.sp,
                         color = Slate500,
                         fontWeight = FontWeight.Medium
@@ -449,6 +503,48 @@ private fun WorkerJobFeedCard(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * One sentence explaining why a job link did not open.
+ *
+ * Deliberately not a dialog: a dialog blocks the feed behind it for something the worker did not ask
+ * for in this session, and the feed is the useful next step in all three cases. It is a dismissible card
+ * at the top of the list, so "here are other jobs" is literally the next thing on screen.
+ */
+@androidx.compose.runtime.Composable
+private fun OpportunityLinkNotice(
+    message: OpportunityLinkMessage,
+    onDismiss: () -> Unit
+) {
+    val text = when (message) {
+        OpportunityLinkMessage.NOT_ELIGIBLE -> R.string.opportunity_link_not_eligible
+        OpportunityLinkMessage.JOB_CLOSED -> R.string.opportunity_link_job_closed
+        OpportunityLinkMessage.INVALID -> R.string.opportunity_link_invalid
+    }
+    androidx.compose.material3.Surface(
+        modifier = androidx.compose.ui.Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        color = androidx.compose.material3.MaterialTheme.colorScheme.secondaryContainer,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+    ) {
+        androidx.compose.foundation.layout.Row(
+            modifier = androidx.compose.ui.Modifier.padding(12.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+            androidx.compose.material3.Text(
+                text = androidx.compose.ui.res.stringResource(text),
+                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                modifier = androidx.compose.ui.Modifier.weight(1f)
+            )
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                androidx.compose.material3.Text(
+                    text = androidx.compose.ui.res.stringResource(R.string.opportunity_link_dismiss)
+                )
             }
         }
     }

@@ -55,7 +55,6 @@ class EscrowGatingComposeTest {
             EscrowAndProofSheet(
                 job = job().apply { escrowStatus = "QUOTE_PENDING" },
                 onUpdateEscrowStatus = {},
-                onUpdatePhotos = { _, _ -> },
                 onRequestEmergencyAddon = { _, _ -> },
                 onRespondEmergencyAddon = {},
                 onUpdatePaymentChannel = { _, _ -> },
@@ -101,7 +100,6 @@ class EscrowGatingComposeTest {
             EscrowAndProofSheet(
                 job = job(),
                 onUpdateEscrowStatus = {},
-                onUpdatePhotos = { _, _ -> },
                 onRequestEmergencyAddon = { _, _ -> },
                 onRespondEmergencyAddon = {},
                 onUpdatePaymentChannel = { _, _ -> },
@@ -122,7 +120,6 @@ class EscrowGatingComposeTest {
             EscrowAndProofSheet(
                 job = job(),
                 onUpdateEscrowStatus = {},
-                onUpdatePhotos = { _, _ -> },
                 onRequestEmergencyAddon = { _, _ -> },
                 onRespondEmergencyAddon = {},
                 onUpdatePaymentChannel = { _, _ -> },

@@ -230,3 +230,13 @@ export function describeRejections(rejections: IntakeRejection[]): string {
   const codes = [...new Set(rejections.map((rejection) => rejection.code))];
   return codes.join(",") || "NONE";
 }
+
+/**
+ * R15c: how many legacy guarantor records may be scanned to check reuse.
+ *
+ * Records written before `ninFingerprintHash` existed carry no hash (the field is absent, so an
+ * equality filter on "" matches them). They cannot be queried by fingerprint, so they must be read.
+ * The number is a refusal threshold rather than a silent cap: past it, the reuse rule cannot be
+ * answered honestly and the intake is refused for manual review instead of being allowed through.
+ */
+export const LEGACY_GUARANTOR_SCAN_LIMIT = 200;

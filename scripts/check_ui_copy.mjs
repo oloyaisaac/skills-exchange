@@ -30,10 +30,34 @@ const LOCALE_EXEMPT = new Set(["app_name"]);
 const DECORATIVE_GLYPHS = ['"•"', '"➔"', '"→"', '"·"'];
 
 /**
- * Sentences still built inline in the UI. R12 measured 472; nothing may raise it. Lowering it is the
- * remaining half of R12-P2-01 and the number should fall with every subsequent round.
+ * Sentences still built inline in the UI; nothing may raise it. Lowering it is the remaining half of
+ * R12-P2-01 and the number should fall with every subsequent round.
+ *
+ * Was 472 measured over two spellings, then 552 over seven. The rise is not new debt — it is the debt
+ * that was always there, made visible. The 472 figure was cited in `audit/REVIEWER_30.md` for several
+ * rounds as evidence of progress while the counter was blind to a fifth of the copy.
+ *
+ * Lowered 552 → 542 when the privacy policy moved to resources (#98). The first attempt left it at
+ * 552 with 10 units of slack, which defeats the ratchet: the guard exists to stop the number rising,
+ * and a baseline above the true count lets the next ten strings through unremarked. Whenever the real
+ * count drops, this drops with it in the same commit.
+ *
+ * 651 → 612 when the navigation drawer's 31 labels moved to resources. Note the drop is 39, not 31:
+ * the conditional form counts both branches of `subtitle = if (auth) "..." else "..."`, so draining a
+ * conditional site removes more than the labels you can see. That is correct — both branches were
+ * English-only and both are now translated.
+ *
+ * 651 → 607 when SEC-008 replaced the escrow sheet's fabricated proof cards: the two "before"/"after"
+ * captions, the "Upload 'After' Photo" prompt and the two tap-to-assign hints are gone, and the copy
+ * that replaced them (absence, attach, failure, read-only) is eight resources in both locales. The
+ * drop is 43 rather than the handful of literals in that one section because the conditional form
+ * counts both branches of the `text = if (...) "..." else "..."` sites this replaced.
+ *
+ * 542 → 651 when the conditional form was counted. Eight spellings assumed a literal sits immediately
+ * after `=`, so every button written `text = if (busy) "Submitting…" else "Submit"` was invisible —
+ * 111 literals, the single most common inline-copy shape in the app. See `countConditionalCopy`.
  */
-const HARDCODED_COPY_BASELINE = 472;
+const HARDCODED_COPY_BASELINE = 607;
 
 function readStringNames(file) {
   const text = fs.readFileSync(file, "utf8");
@@ -54,6 +78,64 @@ function localeDirs(resRoot) {
     .sort();
 }
 
+/**
+ * Copy spellings that hold user-facing text.
+ *
+ * The original counter knew two of them (`Text("` and `text = "`) and therefore certified a number that
+ * omitted every string passed through a named composable parameter. Measured across `ui/`, that was
+ * 93 misses: 41 `title =`, 30 `label =`, 12 `subtitle =`, 8 `body =`, 2 `message =`. The eight `body`
+ * strings are the entire privacy policy (audit/REVIEWER_30.md §5d).
+ *
+ * A guard that undercounts is worse than no guard, because it certifies the thing it measures.
+ */
+const COPY_SPELLINGS = [
+  /Text\(\s*"/g,
+  /text = "/g,
+  /title = "[^"]{2,}"/g,
+  /label = "[^"]{2,}"/g,
+  /subtitle = "[^"]{2,}"/g,
+  /body = "[^"]{2,}"/g,
+  /message = "[^"]{2,}"/g,
+];
+
+/**
+ * Copy literals written as an expression rather than directly after `=`.
+ *
+ * `text = if (busy) "Submitting…" else "Submit"` is the most common button shape in the app, and every
+ * spelling in `COPY_SPELLINGS` requires the quote to follow `=` immediately, so all of them were
+ * invisible — 111 literals across 58 lines.
+ *
+ * Scope is deliberately narrow. A literal only counts when:
+ *   - the line assigns to a parameter that holds copy, and
+ *   - no existing spelling already matches the line (so nothing is double-counted), and
+ *   - the literal is not an UPPER_CASE constant. `text = if (s) "NOT_STARTED" else "DRAFT"` is a
+ *     status token, not a sentence; counting it would put a number in the baseline that no translator
+ *     can ever remove.
+ *
+ * Counting every quoted literal in `ui/` would be 1,985 and meaningless — most are keys, routes and
+ * format fragments. This counts the ones a translator would have to touch.
+ */
+const CONDITIONAL_PARAMS = ["title", "label", "subtitle", "body", "message", "badgeText", "text"];
+const CONDITIONAL_ASSIGN = new RegExp(`\\b(?:${CONDITIONAL_PARAMS.join("|")}) = `);
+const LITERAL = /(?<![\w$])"((?:[^"\\\n]|\\.)*)"/g;
+const CONSTANT_TOKEN = /^[A-Z][A-Z0-9_]{2,}$/;
+
+function countConditionalCopy(source) {
+  let total = 0;
+  for (const line of source.split("\n")) {
+    if (!CONDITIONAL_ASSIGN.test(line)) continue;
+    const afterEquals = line.slice(line.indexOf("= ") + 2);
+    if (afterEquals.startsWith('"')) continue; // already counted by COPY_SPELLINGS
+    if (COPY_SPELLINGS.some((pattern) => new RegExp(pattern.source).test(line))) continue;
+    for (const match of afterEquals.matchAll(LITERAL)) {
+      if (match[1].length < 2) continue;
+      if (CONSTANT_TOKEN.test(match[1])) continue;
+      total += 1;
+    }
+  }
+  return total;
+}
+
 function countHardcodedCopy(uiRoot) {
   let total = 0;
   const walk = (dir) => {
@@ -62,8 +144,8 @@ function countHardcodedCopy(uiRoot) {
       if (entry.isDirectory()) walk(full);
       else if (entry.name.endsWith(".kt")) {
         const text = fs.readFileSync(full, "utf8");
-        total += (text.match(/Text\(\s*"/g) ?? []).length;
-        total += (text.match(/text = "/g) ?? []).length;
+        for (const pattern of COPY_SPELLINGS) total += (text.match(pattern) ?? []).length;
+        total += countConditionalCopy(text);
       }
     }
   };
@@ -261,6 +343,37 @@ function selftest() {
     throw new Error("selftest: a new hardcoded sentence was not refused");
   }
   fs.rmSync(path.join(ui, "Loud.kt"));
+
+  // 2b. the conditional form — invisible until this rule existed. `text = if (busy) "..." else "..."`
+  //     matches no spelling in COPY_SPELLINGS, so a whole screen of button labels could be added and
+  //     the guard would stay green.
+  write(
+    path.join(ui, "Conditional.kt"),
+    `class Conditional {\n  fun f(busy: Boolean) {\n${Array.from(
+      { length: HARDCODED_COPY_BASELINE + 1 },
+      () => '    B(text = if (busy) "Submitting the request" else "Submit the request")'
+    ).join("\n")}\n  }\n}\n`
+  );
+  const conditional = problems(tmp);
+  if (!conditional.some((problem) => problem.includes("hardcoded user-facing copy grew"))) {
+    throw new Error("selftest: copy inside an if/else was not counted");
+  }
+  fs.rmSync(path.join(ui, "Conditional.kt"));
+
+  // 2c. ...but an UPPER_CASE token in the same position is a status constant, not a sentence.
+  //     Counting it would put a number in the baseline that no translator can ever remove.
+  write(
+    path.join(ui, "Tokens.kt"),
+    `class Tokens {\n  fun f(done: Boolean) {\n${Array.from(
+      { length: HARDCODED_COPY_BASELINE + 1 },
+      () => '    B(text = if (done) "NOT_STARTED" else "DRAFT")'
+    ).join("\n")}\n  }\n}\n`
+  );
+  const tokens = problems(tmp);
+  if (tokens.some((problem) => problem.includes("hardcoded user-facing copy grew"))) {
+    throw new Error("selftest: an UPPER_CASE status token was counted as copy");
+  }
+  fs.rmSync(path.join(ui, "Tokens.kt"));
 
   // 3. graphics tint used as text colour
   write(path.join(ui, "Tinted.kt"), `class Tinted {\n  fun f() { Text("Cancel", color = Slate400) }\n}\n`);

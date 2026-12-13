@@ -267,6 +267,104 @@ object ServiceTaxonomyCatalog {
         return services.filter { it.skillFamily.equals(family, ignoreCase = true) }
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // T12: the product had three different, mutually inconsistent service vocabularies.
+    //
+    //   1. This catalogue: 125 services, 5 categories, 22 skill families.
+    //   2. The dashboard rail (`FilterBar.kt`): seven hardcoded chips -- "Plumbing", "Electrical",
+    //      "Mechanic", "Tutoring", "Cleaning", "Carpentry", "Gardening". Only "Cleaning" is a
+    //      category here; five are skill families; and "Mechanic" appears nowhere in this file, so
+    //      the chip could never match a service.
+    //   3. Worker/provider rows (`category = "Plumbing"`, `= "Mechanic"`, ...): the same seven
+    //      strings as the rail.
+    //
+    // The consequence was that only 53 of 125 services were reachable from the dashboard at all,
+    // and no chip could ever reach the "Technology", "Automotive" or "Personal" categories.
+    //
+    // These two functions are the bridge. They resolve *any* label the app might hold -- a legacy
+    // provider category, a rail chip, a family, a service name -- to a canonical category and
+    // family, so selecting a chip filters correctly instead of silently matching nothing.
+    // ---------------------------------------------------------------------------------------------
+
+    /** The five canonical categories, in the catalogue's own order of definition. */
+    val categories: List<String> = services.map { it.category }.distinct()
+
+    /** All 22 skill families, sorted. */
+    val families: List<String> = services.map { it.skillFamily }.distinct().sorted()
+
+    /** Families belonging to a category. */
+    fun familiesIn(category: String): List<String> =
+        services.filter { it.category.equals(category, ignoreCase = true) }
+            .map { it.skillFamily }
+            .distinct()
+            .sorted()
+
+    /**
+     * The canonical category for any label this app may hold.
+     *
+     * Accepts a category ("Construction"), a skill family ("Plumbing"), a service name
+     * ("Pipe Leak & Burst Repair"), or a legacy provider category ("Mechanic"). Returns null only
+     * for a label the catalogue genuinely does not describe.
+     */
+    fun resolveCategory(label: String?): String? {
+        val q = label?.trim().orEmpty()
+        if (q.isEmpty()) return null
+        // 1. exact category
+        categories.firstOrNull { it.equals(q, ignoreCase = true) }?.let { return it }
+        // 2. exact skill family
+        services.firstOrNull { it.skillFamily.equals(q, ignoreCase = true) }?.let { return it.category }
+        // 3. exact service name or id
+        findService(q)?.let { return it.category }
+        // 4. legacy provider vocabulary that is not a catalogue word at all
+        return LEGACY_ALIASES[q.lowercase()]
+    }
+
+    /**
+     * The canonical skill family for any label, or null.
+     *
+     * "Mechanic" is the interesting case: it is what the app's provider rows have always said, and
+     * what the dashboard chip says, but it is not a family in this catalogue. It is closest to
+     * VehicleRepair, so that is what it resolves to -- a deliberate mapping, recorded here rather
+     * than guessed at each call site.
+     */
+    fun resolveFamily(label: String?): String? {
+        val q = label?.trim().orEmpty()
+        if (q.isEmpty()) return null
+        families.firstOrNull { it.equals(q, ignoreCase = true) }?.let { return it }
+        findService(q)?.let { return it.skillFamily }
+        return LEGACY_ALIASES[q.lowercase()]?.let { category ->
+            LEGACY_FAMILY_ALIASES[q.lowercase()] ?: familiesIn(category).firstOrNull()
+        }
+    }
+
+    /**
+     * Legacy provider vocabulary -> canonical category.
+     *
+     * These are the strings already written into `service_provider` rows by every previous release,
+     * so they cannot simply be renamed: they must keep resolving, or existing providers vanish from
+     * a category filter. Recorded in DECISIONS.
+     */
+    private val LEGACY_ALIASES: Map<String, String> = mapOf(
+        "plumbing" to "Construction",
+        "electrical" to "Construction",
+        "carpentry" to "Construction",
+        "gardening" to "Cleaning",
+        "mechanic" to "Automotive",
+        "tutoring" to "Personal",
+        "cleaning" to "Cleaning"
+    )
+
+    /** Legacy vocabulary that names a family rather than a whole category. */
+    private val LEGACY_FAMILY_ALIASES: Map<String, String> = mapOf(
+        "plumbing" to "Plumbing",
+        "electrical" to "Electrical",
+        "carpentry" to "Carpentry",
+        "gardening" to "Gardening",
+        "mechanic" to "VehicleRepair",
+        "tutoring" to "Tutoring",
+        "cleaning" to "Housekeeping"
+    )
+
     private fun areFamiliesCompatible(familyA: String, familyB: String): Boolean {
         // Defined compatible crossover trades (e.g. Electrical + Computing networking, Carpentry + Painting)
         val compatiblePairs = setOf(

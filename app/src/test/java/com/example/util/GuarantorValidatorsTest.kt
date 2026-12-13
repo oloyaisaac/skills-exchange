@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.JUnit4
@@ -308,6 +309,35 @@ class GuarantorValidatorsTest {
         assertEquals(nin.length, masked.length)
         assertEquals("2E", masked.takeLast(2))
         assertFalse(GuarantorValidators.scrubIdentifiers("NIN CM31019880042E rejected").contains("31019880042"))
+    }
+
+    /**
+     * The 5+ consecutive-digit rule alone lets a grouped number straight through: `+256 772 198 420`
+     * is four runs of three. This is asserted at the root helper rather than only at the crash-report
+     * caller, because the two original call sites never had the workaround that fixed it elsewhere.
+     */
+    @Test
+    fun `grouped phone numbers are scrubbed at the root`() {
+        val formats = listOf(
+            "+256 772 198 420 refused",
+            "0772 198 420",
+            "256-772-198-420",
+            "reach me on 0772 198 420 please"
+        )
+        for (format in formats) {
+            val scrubbed = GuarantorValidators.scrubIdentifiers(format)
+            assertFalse(
+                "digits survived scrubbing of \"$format\": $scrubbed",
+                Regex("\\d{3,}").containsMatchIn(scrubbed)
+            )
+        }
+    }
+
+    @Test
+    fun `scrubbing keeps the words that make a failure diagnosable`() {
+        val scrubbed = GuarantorValidators.scrubIdentifiers("NIN CM31019880042E rejected")
+        assertTrue("the field name survives", scrubbed.contains("NIN"))
+        assertTrue("the reason survives", scrubbed.contains("rejected"))
     }
 }
 

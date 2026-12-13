@@ -72,7 +72,15 @@ class CallableContractTest {
     @Test
     fun `a wrongly typed field is refused`() {
         try {
-            CallableContracts.payload("setWorkerActivationStatus", "userId" to "u_1", "activate" to "yes")
+            // `reason` is required by this contract now, so the fixture supplies a VALID one. Without
+            // it the call would be refused for the missing reason and this test would pass for the
+            // wrong reason -- the deliberate type error would never be reached.
+            CallableContracts.payload(
+                "setWorkerActivationStatus",
+                "userId" to "u_1",
+                "activate" to "yes",
+                "reason" to "suspected fraud"
+            )
             fail("activate must be a boolean")
         } catch (error: CallableContractException) {
             assertTrue(error.message!!.contains("activate"))
@@ -82,18 +90,38 @@ class CallableContractTest {
     @Test
     fun `null optionals are dropped and real optionals are kept`() {
         assertEquals(
-            mapOf("status" to "OPEN"),
-            CallableContracts.payload("getDisputesQueue", "status" to "OPEN")
+            mapOf("purposeRef" to "ticket_1", "status" to "OPEN"),
+            CallableContracts.payload("getDisputesQueue", "purposeRef" to "ticket_1", "status" to "OPEN")
         )
+        // A null optional is dropped, not sent as a null -- but a REQUIRED field stays required.
         assertEquals(
-            emptyMap<String, Any>(),
-            CallableContracts.payload("getDisputesQueue", "status" to null)
+            mapOf("purposeRef" to "ticket_1"),
+            CallableContracts.payload("getDisputesQueue", "purposeRef" to "ticket_1", "status" to null)
         )
     }
 
     @Test
+    fun `the disputes queue cannot be opened without a stated purpose`() {
+        // The server refuses with NO_PURPOSE and records a DENIED sensitive read when no reason is given,
+        // because this queue returns both parties' statements and evidence references. The contract used
+        // to declare no `purposeRef` field at all, so `payload()` dropped the reason and the server refused
+        // EVERY call -- the admin screen was permanently empty in the shipped app. This test fails if the
+        // field is ever removed again.
+        try {
+            CallableContracts.payload("getDisputesQueue", "status" to "OPEN")
+            fail("getDisputesQueue must refuse a payload with no purpose")
+        } catch (error: CallableContractException) {
+            assertTrue(error.message!!.contains("purposeRef"))
+        }
+    }
+
+    @Test
     fun `payloads with no fields are allowed only for callables that take none`() {
-        assertEquals(emptyMap<String, Any>(), CallableContracts.payload("exportMyData"))
+        // Requirement 50 changed `exportMyData` from a no-field call to one that carries a requestId, so it
+        // is no longer an example of this. `getMyReferralCode` (Requirement 38) genuinely takes nothing:
+        // the code is derived server-side from the caller's uid, so a payload with fields would be a sign
+        // somebody had started passing an identity in.
+        assertEquals(emptyMap<String, Any>(), CallableContracts.payload("getMyReferralCode"))
         try {
             CallableContracts.payload("sendOtp")
             fail("sendOtp requires phoneNumber")

@@ -16,11 +16,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.data.db.ChatMessageEntity
 import com.example.data.db.JobPostEntity
 import com.example.ui.theme.*
+import androidx.compose.material3.MaterialTheme
 
 // Phone number masking helper
 fun maskPhoneNumbersInChat(text: String): String {
@@ -54,7 +58,7 @@ fun ChatDrawer(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Slate900.copy(alpha = 0.6f)
     ) {
         Column(
@@ -74,7 +78,7 @@ fun ChatDrawer(
             ) {
                 Column {
                     Text(
-                        text = "DIRECT NEIGHBOR CHAT",
+                        text = stringResource(R.string.chatdrawer_direct_neighbor_chat),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 1.sp,
@@ -85,7 +89,10 @@ fun ChatDrawer(
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = Slate900,
-                        maxLines = 1
+                        // T47 / OBS-002: a job title clipped with no ellipsis reads as a broken
+                        // string rather than a shortened one.
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -120,7 +127,7 @@ fun ChatDrawer(
                 ) {
                     Text(text = "🛡️", fontSize = 14.sp)
                     Text(
-                        text = "Safety Firewall: Keep contacts on-app. Off-app jobs have 0% escrow protection or insurance guarantee.",
+                        text = stringResource(R.string.chatdrawer_safety_firewall_keep_contacts_on_app),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
                         color = Color(0xFF1E40AF)
@@ -153,7 +160,7 @@ fun ChatDrawer(
                                 border = androidx.compose.foundation.BorderStroke(1.dp, Slate200)
                             ) {
                                 Text(
-                                    text = "🔔 ${msg.message}",
+                                    text = stringResource(R.string.chatdrawer_msg_message),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = Slate600,
@@ -170,7 +177,16 @@ fun ChatDrawer(
                             horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
                         ) {
                             Text(
-                                text = "${msg.senderName} • ${msg.timestampText}",
+                                // AUDIT-R39: the name is now resolved from the author's profile
+                                // and can legitimately be absent (a legacy message, or an author
+                                // with no local profile). Rendering the template anyway would put a
+                                // leading "• 14:32" under a nameless bubble, so the separator is
+                                // part of the conditional rather than the template.
+                                text = if (msg.senderName.isBlank()) {
+                                    msg.timestampText
+                                } else {
+                                    "${msg.senderName} • ${msg.timestampText}"
+                                },
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Slate500,
@@ -213,7 +229,7 @@ fun ChatDrawer(
                         .padding(bottom = 4.dp)
                 ) {
                     Text(
-                        text = "⚠️ Direct phone numbers are masked to prevent scam fraud. Escrow guarantees apply strictly inside the app.",
+                        text = stringResource(R.string.chatdrawer_direct_phone_numbers_are_masked_to),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = AmberUrgent,
@@ -259,7 +275,7 @@ fun ChatDrawer(
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    placeholder = { Text("Type message or response...", fontSize = 13.sp, color = Slate500) },
+                    placeholder = { Text(stringResource(R.string.chatdrawer_type_message_or_response), fontSize = 13.sp, color = Slate500) },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(6.dp),
                     colors = OutlinedTextFieldDefaults.colors(

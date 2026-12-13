@@ -23,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.data.db.ServiceProviderEntity
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
@@ -121,15 +123,14 @@ private fun MapUnavailableFallback(modifier: Modifier = Modifier) {
                 modifier = Modifier.size(48.dp)
             )
             Text(
-                text = "Map view unavailable",
+                text = stringResource(R.string.interactivem_map_view_unavailable),
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 16.sp,
                 color = Slate700,
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "A Google Maps API key has not been configured.\n" +
-                       "Add MAPS_API_KEY to your .env file to enable the map.",
+                text = stringResource(R.string.interactive_map_no_key),
                 fontSize = 12.sp,
                 color = Slate500,
                 textAlign = TextAlign.Center,
@@ -172,15 +173,14 @@ internal fun MapEmptyProvidersOverlay(
                 modifier = Modifier.size(48.dp)
             )
             Text(
-                text = "No providers nearby",
+                text = stringResource(R.string.interactivem_no_providers_nearby),
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 16.sp,
                 color = Slate700,
                 textAlign = TextAlign.Center
             )
             Text(
-                text = "No specialists match within ${radiusMiles.toInt()} mi right now.\n" +
-                    "Try widening your radius, adjusting filters, or switching to the List view.",
+                text = stringResource(R.string.interactive_map_no_matches, radiusMiles.toInt()),
                 fontSize = 12.sp,
                 color = Slate500,
                 textAlign = TextAlign.Center,
@@ -359,7 +359,7 @@ fun InteractiveMapView(
                         }
 
                         Text(
-                            text = "${provider.tagline} • ${provider.neighborhood}",
+                            text = stringResource(R.string.interactivem_provider_tagline_provider_neighborhood),
                             fontSize = 11.sp,
                             color = Slate600
                         )
@@ -377,20 +377,20 @@ fun InteractiveMapView(
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
-                                    text = " ${provider.rating}",
+                                    text = stringResource(R.string.interactivem_provider_rating),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Slate900
                                 )
                             }
                             Text(
-                                text = "${provider.distanceMiles} mi away",
+                                text = stringResource(R.string.interactivem_provider_distancemiles_mi_away),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = SignalBlue
                             )
                             Text(
-                                text = "${CurrencyRegion.format(provider.hourlyRate, activeRegion)}/hr",
+                                text = stringResource(R.string.interactivem_currencyregion_format_provider_hourlyrate_active),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = IndustrialEmeraldDark
@@ -405,7 +405,7 @@ fun InteractiveMapView(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Text(
-                            text = "View Profile",
+                            text = stringResource(R.string.interactivem_view_profile),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -434,7 +434,7 @@ fun InteractiveMapView(
                         .background(SignalBlue)
                 )
                 Text(
-                    text = "Proximity Filter: $radiusMiles mi • ${providers.size} Nearby Specialists",
+                    text = stringResource(R.string.interactivem_proximity_filter_radiusmiles_mi_providers_size),
                     fontSize = 11.sp,
                     color = Color.White,
                     fontWeight = FontWeight.SemiBold

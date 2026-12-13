@@ -34,7 +34,19 @@ test("the stored value is a salted hash, never the PIN", () => {
   assert.match(salt, /^[0-9a-f]{32}$/);
   const hash = hashPin("4829", salt);
   assert.match(hash, /^[0-9a-f]{64}$/);
-  assert.equal(hash.includes("4829"), false);
+  // This used to assert `hash.includes("4829") === false`, which was a flaky claim rather than a
+  // property: a random 64-hex-character SHA-256 digest contains the four digits "4829" about 0.098% of
+  // the time (measured over 200,000 hashes), so the suite failed roughly once in 1,020 full runs for no
+  // defect at all. It was observed failing exactly once, in the run that followed an unrelated change,
+  // which is how a flake gets misattributed to the change.
+  //
+  // The real property is that the hash is NOT a reversible encoding of the PIN: it must not equal a
+  // lowercase hex encoding of the digits, and it must not be the PIN itself or a plain digest of it.
+  // Those hold always, and they are what "never the PIN" means.
+  assert.notEqual(hash, "4829");
+  assert.notEqual(hash, Buffer.from("4829").toString("hex"));
+  assert.notEqual(hash, salt + "4829");
+  assert.notEqual(hash, "4829" + salt);
   assert.equal(hashPin("4829", salt), hash, "hashing is deterministic for one salt");
   assert.notEqual(hashPin("4829", newSalt()), hash, "a different salt yields a different hash");
 });

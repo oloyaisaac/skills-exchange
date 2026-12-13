@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.BuildConfig
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,9 +24,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
+import com.example.R
 import com.example.data.db.NotificationEntity
 import com.example.ui.theme.*
 import com.example.util.SystemNotificationHelper
+import androidx.compose.material3.MaterialTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,7 +66,7 @@ fun NotificationDrawer(
                 ) {
                     Icon(imageVector = Icons.Default.Notifications, contentDescription = "Alerts", tint = SignalBlue)
                     Text(
-                        text = "NEIGHBORHOOD ACTIVITY ALERTS",
+                        text = stringResource(R.string.notification_neighborhood_activity_alerts),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 1.sp,
@@ -126,7 +130,7 @@ fun NotificationDrawer(
                             shape = RoundedCornerShape(6.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
                         ) {
-                            Text("Enable", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.notification_enable), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     } else {
                         IconButton(
@@ -147,8 +151,15 @@ fun NotificationDrawer(
                 }
             }
 
-            // Test System Notification Button
-            if (hasSystemPermission) {
+            // R15-P2-02: a developer affordance that shipped to users.
+            //
+            // This button posts a hardcoded "Plumbing repair request in Nakawa Division with UGX 150,000
+            // budget in Escrow" as a system notification. For a resident in, say, Mbale it is a
+            // fabricated job alert about a place they are not in, and there is nothing to
+            // distinguish it from a real alert -- which is the failure mode this audit keeps
+            // finding. It is genuinely useful for checking that channels and the badge work, so it
+            // is kept where that is useful: debug builds only.
+            if (hasSystemPermission && BuildConfig.DEBUG) {
                 OutlinedButton(
                     onClick = {
                         SystemNotificationHelper.sendLocalNotification(
@@ -156,7 +167,7 @@ fun NotificationDrawer(
                             channelId = SystemNotificationHelper.CHANNEL_ID_JOBS,
                             notificationId = 101,
                             title = "🛠️ New Job Posted Nearby",
-                            body = "Plumbing repair request in Sunnyside with UGX 150,000 budget in Escrow.",
+                            body = "Plumbing repair request in Nakawa Division with UGX 150,000 budget in Escrow.",
                             actionLabel = "View Job"
                         )
                     },
@@ -167,7 +178,7 @@ fun NotificationDrawer(
                 ) {
                     Icon(imageVector = Icons.Default.NotificationsActive, contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Trigger Test OS Notification", fontSize = 11.sp)
+                    Text(stringResource(R.string.notification_trigger_test_os_notification), fontSize = 11.sp)
                 }
             }
 
@@ -191,7 +202,7 @@ fun NotificationDrawer(
                     }
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = if (!item.isRead) SignalBlueLight else Slate50,
+                        color = if (!item.isRead) SignalBlueLight else MaterialTheme.colorScheme.surfaceVariant,
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
                             if (!item.isRead) SignalBlue else Slate200

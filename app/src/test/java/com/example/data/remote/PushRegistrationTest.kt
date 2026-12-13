@@ -81,7 +81,18 @@ class PushRegistrationTest {
         val source = repoFile("app/src/main/java/com/example/data/remote/SkillsExchangeMessagingService.kt").readText()
         assertFalse(source.contains("Refreshed FCM token: \$token"))
         assertFalse("the old log-only uploader must be gone", source.contains("sendTokenToServer"))
-        assertTrue(source.contains("PushTokenRegistrar.registerInBackground(token)"))
+        // REM-052: the call now passes the service's own scope, which `onDestroy` cancels. Both
+        // halves are asserted, because passing a scope and never cancelling it is exactly the
+        // ad-hoc-scope defect this change removed.
+        assertTrue(source.contains("PushTokenRegistrar.registerInBackground(token, serviceScope)"))
+        assertTrue(
+            "the service must own a scope it can cancel, not borrow a singleton's",
+            source.contains("private val serviceScope = CoroutineScope(")
+        )
+        assertTrue(
+            "a scope that is never cancelled outlives the component that started it",
+            Regex("override fun onDestroy\\(\\)\\s*\\{[^}]*serviceScope\\.cancel\\(\\)").containsMatchIn(source)
+        )
         assertTrue(source.contains("PushTokenRegistrar.redacted(token)"))
     }
 
@@ -92,6 +103,38 @@ class PushRegistrationTest {
         assertEquals("", PushPayloadSanitiser.sanitiseJobId("../etc/passwd"))
         assertEquals("", PushPayloadSanitiser.sanitiseJobId("x".repeat(65)))
         assertEquals("", PushPayloadSanitiser.sanitiseJobId(null))
+    }
+
+    @Test
+    fun `an attempt number is parsed as a bounded positive integer or dropped`() {
+        // MATCH-011: the number selects which dispatch attempt document the offer screen reads. A
+        // payload carrying a path or a negative number must not reach the document reference.
+        assertEquals(1, PushPayloadSanitiser.sanitiseAttemptNumber("1"))
+        assertEquals(12, PushPayloadSanitiser.sanitiseAttemptNumber(" 12 "))
+        assertEquals(null, PushPayloadSanitiser.sanitiseAttemptNumber(null))
+        assertEquals(null, PushPayloadSanitiser.sanitiseAttemptNumber(""))
+        assertEquals(null, PushPayloadSanitiser.sanitiseAttemptNumber("0"))
+        assertEquals(null, PushPayloadSanitiser.sanitiseAttemptNumber("-1"))
+        assertEquals(null, PushPayloadSanitiser.sanitiseAttemptNumber("1/../../users/x"))
+        assertEquals(null, PushPayloadSanitiser.sanitiseAttemptNumber("1e3"))
+        // Beyond any configured ladder: an attempt number that cannot exist is not an offer.
+        assertEquals(null, PushPayloadSanitiser.sanitiseAttemptNumber("1001"))
+        assertEquals(1000, PushPayloadSanitiser.sanitiseAttemptNumber("1000"))
+    }
+
+    @Test
+    fun `an offer push carries the attempt number through to the Intent`() {
+        // Without this extra the notification opens the job but not the offer, and the worker spends
+        // the 25-second window looking for a button.
+        val source = repoFile("app/src/main/java/com/example/data/remote/SkillsExchangeMessagingService.kt").readText()
+        assertTrue(
+            "the attempt number must be read from the payload",
+            source.contains("sanitiseAttemptNumber(notificationData[\"attemptNumber\"])")
+        )
+        assertTrue(
+            "it must reach the Intent",
+            source.contains("putExtra(\"attemptNumber\", it)")
+        )
     }
 
     @Test

@@ -16,6 +16,9 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import com.example.R
+import com.example.util.UgandaAdminUnits
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
@@ -23,10 +26,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.GpsLocationState
+import androidx.compose.material3.MaterialTheme
 
 @Composable
 fun GpsLocationBanner(
@@ -158,7 +163,7 @@ fun GpsLocationBanner(
                             gpsState.errorMessage != null -> "Select district or retry"
                             else -> "Auto-match specialists near your street"
                         },
-                        fontSize = 9.sp,
+                        fontSize = 10.sp,
                         color = Slate600,
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
@@ -178,7 +183,7 @@ fun GpsLocationBanner(
                     modifier = Modifier.height(28.dp)
                 ) {
                     Text(
-                        text = "Edit",
+                        text = stringResource(R.string.gpslocationb_edit),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -221,7 +226,7 @@ fun GpsLocationBanner(
                         modifier = Modifier.height(28.dp)
                     ) {
                         Text(
-                            text = "Retry GPS",
+                            text = stringResource(R.string.gpslocationb_retry_gps),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -253,12 +258,13 @@ fun EditLocationDialog(
 ) {
     var searchQuery by remember { mutableStateOf("") }
     
-    val allDistricts = listOf(
-        "Kampala Central", "Nakawa", "Makindye", "Kawempe", "Rubaga", 
-        "Wakiso District", "Entebbe", "Mukono District", "Kira", "Nansana",
-        "Jinja", "Mbarara", "Gulu", "Mbale", "Masaka", "Fort Portal",
-        "Sunnyside District"
-    )
+    // T5 / OBS-001: this list mixed real places ("Wakiso District") with invented ones
+    // ("Sunnyside District") and with sub-county names ("Kira", "Nansana") that are not districts
+    // at all, then offered the whole mixture to a resident choosing where they live. It is now the
+    // register's 146 real districts and cities, with the stored value canonicalised so a legacy
+    // "Wakiso District" still selects "Wakiso".
+    val context = LocalContext.current
+    val allDistricts = remember { UgandaAdminUnits.allDistricts(context) }
 
     val filteredDistricts = allDistricts.filter {
         it.contains(searchQuery, ignoreCase = true)
@@ -266,14 +272,14 @@ fun EditLocationDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = MaterialTheme.colorScheme.surface,
         title = {
-            Text("Edit Location", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Slate900)
+            Text(stringResource(R.string.gpslocationb_edit_location), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Slate900)
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "Select your current operating district manually if GPS is inaccurate.",
+                    text = stringResource(R.string.gpslocationb_select_your_current_operating_district_manually),
                     fontSize = 12.sp,
                     color = Slate600,
                     modifier = Modifier.padding(bottom = 12.dp)
@@ -282,7 +288,7 @@ fun EditLocationDialog(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search districts...", fontSize = 13.sp) },
+                    placeholder = { Text(stringResource(R.string.gpslocationb_search_districts), fontSize = 13.sp) },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(8.dp),
                     singleLine = true,
@@ -331,7 +337,7 @@ fun EditLocationDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Slate600)
+                Text(stringResource(R.string.gpslocationb_cancel), color = Slate600)
             }
         }
     )
