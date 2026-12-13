@@ -5501,7 +5501,7 @@ enum class DataAccessRequestState { IDLE, WORKING, RECORDED, FAILED }
  * whether the person is old enough is decided by `decideAgeEligibility` on the server, from the
  * server clock. Re-implementing the leap-year arithmetic here would give two answers to one question.
  */
-private val ISO_DATE = Regex("^\d{4}-\d{2}-\d{2}$")
+private val ISO_DATE = Regex("""^\d{4}-\d{2}-\d{2}$""")
 
 private const val SOS_DISPATCH_POLLS = 5
 private const val SOS_DISPATCH_POLL_MS = 3_000L

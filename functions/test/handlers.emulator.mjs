@@ -3171,7 +3171,15 @@ test("a decline cannot beat an acceptance, and does not reopen a filled attempt"
 test("GAP5: reviewing an existing worker records the decision against that worker", async () => {
   await reset();
   await db.collection("users").doc("worker_1").set({ role: "worker" });
-  await db.collection("worker_kyc").doc("worker_1").set({ workerId: "worker_1", status: "PENDING_REVIEW" });
+  // GAP-008: an APPROVAL is refused below the minimum working age, so an approvable fixture must
+  // carry the date of birth the gate reads. This was the fixture's gap, not the gate's: the gate is
+  // fail-closed on purpose and a fixture that omits the DOB can never reach the code under test.
+  await db.collection("worker_kyc").doc("worker_1").set({
+    workerId: "worker_1",
+    status: "PENDING_REVIEW",
+    dateOfBirth: "1990-04-12",
+    adultConfirmed: true,
+  });
 
   await callable.reviewApplication(
     { userId: "worker_1", decision: "APPROVE", feedback: "documents verified" },
@@ -3208,6 +3216,52 @@ test("GAP5: a KYC decision about a nonexistent worker is refused and writes noth
   assert.equal((await db.collection("worker_kyc").doc("ghost_worker").get()).exists, false, "no phantom KYC row");
   assert.equal((await db.collection("admin_audit").get()).size, 0, "no audit row about a user that does not exist");
   assert.equal((await db.collection("admin_audit_reconciliation").get()).size, 0, "and nothing to reconcile");
+});
+
+test("GAP-008: an approval is refused when the worker is under the minimum working age", async () => {
+  await reset();
+  await db.collection("users").doc("worker_1").set({ role: "worker" });
+  // Same fixture as the happy path, one field changed. If this test passes for a reason other than
+  // the age gate, the happy-path test above would fail instead -- the two differ only in the DOB.
+  const minor = new Date(Date.now() - 16 * 365.25 * 24 * 60 * 60 * 1000);
+  await db.collection("worker_kyc").doc("worker_1").set({
+    workerId: "worker_1",
+    status: "PENDING_REVIEW",
+    dateOfBirth: minor.toISOString().slice(0, 10),
+    adultConfirmed: true,
+  });
+
+  await assert.rejects(
+    callable.reviewApplication({ userId: "worker_1", decision: "APPROVE", feedback: "verified" }, ADMIN),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      assert.match(error.message, /at least 18/);
+      return true;
+    }
+  );
+
+  const kyc = await db.collection("worker_kyc").doc("worker_1").get();
+  assert.equal(kyc.get("status"), "PENDING_REVIEW", "a refused approval writes nothing");
+  assert.equal((await db.collection("admin_audit").get()).size, 0, "and audits nothing");
+});
+
+test("GAP-008: rejecting a minor's application is not blocked by the age gate", async () => {
+  await reset();
+  await db.collection("users").doc("worker_1").set({ role: "worker" });
+  const minor = new Date(Date.now() - 16 * 365.25 * 24 * 60 * 60 * 1000);
+  await db.collection("worker_kyc").doc("worker_1").set({
+    workerId: "worker_1",
+    status: "PENDING_REVIEW",
+    dateOfBirth: minor.toISOString().slice(0, 10),
+    adultConfirmed: true,
+  });
+
+  // The gate runs only on APPROVE. Refusing a minor must never be blocked by the check meant to
+  // stop them being hired, or an administrator could not clear the queue.
+  await callable.reviewApplication({ userId: "worker_1", decision: "REJECT", feedback: "underage" }, ADMIN);
+
+  const kyc = await db.collection("worker_kyc").doc("worker_1").get();
+  assert.equal(kyc.get("status"), "REJECTED", "the rejection is recorded");
 });
 
 test("GAP5: a non-admin cannot review a worker", async () => {
