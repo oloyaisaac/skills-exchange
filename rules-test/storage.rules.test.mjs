@@ -6,6 +6,18 @@
  * file is that suite. It does not run by default, because in the environment these jobs actually have
  * the Storage emulator ACCEPTS reads and REJECTS every upload with a 400 and an empty body.
  *
+ * RE-MEASURED 2026-12-11 (CI run 48860487842, log published to `ci-logs-rules`). The note
+ * below was inherited for several milestones; it was checked rather than assumed, by un-gating
+ * this file and reading the result:
+ *
+ *     # tests 187   # pass 174   # fail 13   # skipped 0
+ *
+ * All 13 failures are these upload tests, every one with `storage/unknown`, and the 174
+ * Firestore assertions passed in the same run. So the claim still holds in the current
+ * environment with firebase-tools 15: reads and rule evaluation work, uploads are refused
+ * before any rule is consulted. The gate is therefore still correct, and REM-014's two
+ * acceptance criteria are still NOT verified.
+ *
  * WHAT WAS ESTABLISHED, so the next person does not repeat the eleven CI cycles it took:
  *
  *   1. The emulator is reachable. `GET /` answers 501 Not Implemented, which is a real response.

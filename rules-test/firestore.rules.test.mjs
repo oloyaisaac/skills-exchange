@@ -349,6 +349,39 @@ test("QUOTED can advance to ACCEPTED_FUNDED so hiring a selected worker is mirro
   );
 });
 
+// FOUND BY CI run 48863643737 (published to `ci-logs-rules`), and the reason this test exists is that
+// the suite could not see it: the emulator logged
+//
+//     evaluation error at L1276:24 for 'update' @ L1276, Property escrowStatus is undefined on object.
+//
+// A bare `resource.data.<field>` on a document that lacks the field RAISES rather than comparing. A
+// rule that raises DENIES, so every `assertFails` assertion around the jobs-update path kept passing --
+// the suite was green while the rule was throwing on an ordinary document shape. The defect was only
+// visible because an operation that must SUCCEED was performed against a document with the field absent.
+//
+// So the assertion here is a must-succeed, not a must-fail. A must-fail would pass on an error too.
+test("a job with no escrowStatus is decided by the rules, not thrown on", async () => {
+  // The shape: priced and QUOTED, but never deposited, so `escrowStatus` is absent entirely.
+  // Before the fix, `jobMoneyPinned()` read `resource.data.escrowStatus` directly and raised.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "jobs", "job_no_escrow"), {
+      postedByUid: OWNER,
+      status: "QUOTED",
+      budget: 50000,
+      grandTotal: 55000,
+      platformFee: 5000,
+      laborTotal: 50000,
+      materialsSubtotal: 0,
+    });
+  });
+  const db = as(OWNER, freshAuth());
+  // Moving QUOTED -> ACCEPTED_FUNDED carrying an escrowStatus is a legal owner edge. If the absent field
+  // on the EXISTING document still raises, this is refused and the test fails by name.
+  await assertSucceeds(
+    updateDoc(doc(db, "jobs", "job_no_escrow"), { status: "ACCEPTED_FUNDED", escrowStatus: "QUOTE_PENDING" })
+  );
+});
+
 test("a QUOTED job still cannot be advanced by anyone but its owner", async () => {
   // Seed via the rules-admin context: the create rule pins status to REQUESTED, and an unrelated
   // account cannot move the job to QUOTED either.
