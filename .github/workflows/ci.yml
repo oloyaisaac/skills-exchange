@@ -963,6 +963,11 @@ jobs:
       - run: node scripts/check_moderation_marker_is_server_owned.mjs --selftest
       - run: node scripts/check_moderation_marker_is_server_owned.mjs
       - run: node scripts/secret_scan.mjs
+      # REM-011: the scan is only as good as what it EXCUSES. A file-level exemption for
+      # google-services.json let a real credential through, and a minimum-length pattern missed a
+      # partial key quoted in a review report. This runs the scanner against synthetic probes.
+      - run: node scripts/check_secret_scan_is_narrow.mjs --selftest
+      - run: node scripts/check_secret_scan_is_narrow.mjs
 
   secret-scan:
     name: Secret scan
