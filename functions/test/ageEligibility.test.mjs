@@ -1,8 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-const { decideAgeEligibility, MINIMUM_WORK_AGE_YEARS, MAX_PLAUSIBLE_AGE_YEARS } =
-  await import("../lib/ageEligibility.js");
+const {
+  decideAgeEligibility,
+  decideRegistrationAge,
+  AGE_POLICY_VERSION,
+  MINIMUM_WORK_AGE_YEARS,
+  MAX_PLAUSIBLE_AGE_YEARS,
+} = await import("../lib/ageEligibility.js");
 
 const on = (y, m, d) => Date.UTC(y, m - 1, d);
 const at = (dob, now, adultConfirmed = true) => decideAgeEligibility({ dateOfBirth: dob, now, adultConfirmed });
@@ -107,4 +112,70 @@ test("GAP-008: a clearly adult worker is allowed and the reported age is right",
 test("GAP-008: the constants are what the messages claim", () => {
   assert.equal(MINIMUM_WORK_AGE_YEARS, 18);
   assert.equal(MAX_PLAUSIBLE_AGE_YEARS, 120);
+});
+
+// ================== GAP-008 AC2: the confirmation captured at registration ==================
+// These cover the shape that decides whether a resident may transact at all. The failure they guard
+// is asymmetric: admitting somebody who never affirmed is a safety defect, while refusing somebody
+// who did is an annoyance. So every unknown resolves to a refusal, and the tests say so.
+
+const reg = (over = {}) =>
+  decideRegistrationAge({
+    adultConfirmed: true,
+    confirmedAt: 1_000,
+    policyVersion: AGE_POLICY_VERSION,
+    now: 2_000,
+    ...over,
+  });
+
+test("GAP-008: a complete, current affirmation is accepted", () => {
+  const decision = reg();
+  assert.equal(decision.kind, "ALLOW");
+  assert.equal(decision.confirmedAt, 1_000);
+});
+
+test("GAP-008: no affirmation is a refusal, and says what to do", () => {
+  for (const value of [undefined, null, false, "true", 1, {}]) {
+    const decision = reg({ adultConfirmed: value });
+    assert.equal(decision.kind, "REFUSE", `adultConfirmed=${JSON.stringify(value)} must refuse`);
+    assert.equal(decision.reason, "MISSING");
+  }
+});
+
+test("GAP-008: an affirmation with no timestamp cannot be relied on", () => {
+  // This is the difference between "we have a record" and "we have a claim". A boolean with no
+  // recorded time is not evidence that anything was confirmed.
+  for (const value of [undefined, null, 0, -1, "1000", NaN]) {
+    const decision = reg({ confirmedAt: value });
+    assert.equal(decision.kind, "REFUSE", `confirmedAt=${value} must refuse`);
+  }
+});
+
+test("GAP-008: a timestamp in the future is a forgery or a skewed clock, and is refused", () => {
+  assert.equal(reg({ confirmedAt: 2_001 }).kind, "REFUSE");
+  // ...and exactly now is fine: the boundary is exclusive.
+  assert.equal(reg({ confirmedAt: 2_000 }).kind, "ALLOW");
+});
+
+test("GAP-008: an affirmation against an older policy must be made again", () => {
+  const decision = reg({ policyVersion: "2020-01-01" });
+  assert.equal(decision.kind, "REFUSE");
+  assert.equal(decision.reason, "STALE_POLICY");
+  // The message tells the person what to do rather than implying they did something wrong.
+  assert.match(decision.message, /confirm again/i);
+});
+
+test("GAP-008: a missing or malformed policy version is a refusal, never a pass", () => {
+  for (const value of [undefined, null, "", "   ", 42, {}]) {
+    assert.equal(reg({ policyVersion: value }).kind, "REFUSE", `policyVersion=${value} must refuse`);
+  }
+});
+
+test("GAP-008: this function does not pretend to measure age", () => {
+  // There is no date of birth at registration (AC4 forbids collecting one), so no age can be
+  // computed. -1 rather than 18 or 0: a caller that needs an age must go to the KYC path, and a
+  // fabricated number would let a future caller believe this measured something it did not.
+  const decision = reg();
+  assert.equal(decision.kind, "ALLOW");
+  assert.equal(decision.ageYears, -1);
 });

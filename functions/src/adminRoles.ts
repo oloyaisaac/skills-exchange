@@ -282,6 +282,12 @@ export type SensitiveRecord =
   // be answerable. Added rather than reusing `kyc_document`: a licence is not an identity document,
   // and stamping the wrong type into a hash-chained trail is the defect the SOS case above records.
   | "trade_licence"
+  // GAP-008 AC3: an age-eligibility refusal. Nothing was disclosed -- the entry exists because the
+  // ledger is the only tamper-evident store, and "this account was turned away, and why" is the
+  // record an age-policy review reads. Distinct from `admin_capability`, which records a REFUSED
+  // CAPABILITY: this records a refused PERSON, and collapsing them would make "how many people were
+  // stopped for age" unanswerable.
+  | "age_eligibility"
   // GAP-006 §3: an authorization refusal. Not a record that was read -- nothing was disclosed -- but the
   // ledger is the only tamper-evident store the console has, and an attempt to use a capability an actor
   // does not hold is exactly the event an insider-threat review goes looking for.
@@ -315,6 +321,9 @@ const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   // is a distinct grant from `verification.review` precisely so that approving a passport does not
   // imply certifying a gas fitter.
   trade_licence: "verification.licence",
+  // A refusal is not a read, so this mapping is never consulted for an access decision -- same
+  // reasoning as `admin_capability` below. It exists because the union must stay total.
+  age_eligibility: "user.read",
   // NOTE: the invoice view reuses `payment_record` rather than adding a type. An invoice IS a payment
   // record, and a second type for the same fact would split the trail an auditor reads.
 

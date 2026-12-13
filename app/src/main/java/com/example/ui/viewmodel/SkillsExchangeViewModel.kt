@@ -2193,6 +2193,20 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // AUTH-002/AUTH-006: Mirror the identity record to Firestore so this account can
             // be recognised again after logout or on another device.
             repository.saveUserIdentityToServer(profile)
+            // GAP-008 AC2: record the age confirmation at REGISTRATION, not at KYC. It has to happen
+            // here because `firestore.rules` now requires it before a resident may post a job, and a
+            // resident may never touch KYC at all -- so anywhere later would leave every new account
+            // unable to post. The client cannot write these fields itself: the rule refuses them, and
+            // the callable stamps the server's clock.
+            //
+            // A failure is deliberately NOT fatal to registration. A caller offline at signup would
+            // otherwise lose their whole sign-in over a field; instead they are registered and the
+            // job-create rule refuses until `confirmAgeEligibility` succeeds, which is the safe
+            // direction -- the gate holds, and the person can retry.
+            val ageRefusal = firebaseService.confirmAgeEligibility()
+            if (ageRefusal != null) {
+                Log.w("SkillsExchangeViewModel", "Age confirmation not recorded at signup: $ageRefusal")
+            }
             if (district.isNotBlank()) {
                 setDistrict(district)
             }

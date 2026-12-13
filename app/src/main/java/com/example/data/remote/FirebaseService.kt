@@ -3734,6 +3734,37 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * GAP-008 AC2: record the age confirmation, server-stamped.
+     *
+     * THE TIMESTAMP IS THE SERVER'S, deliberately. `users/{uid}` is client-writable, but the three
+     * fields this callable writes are refused to a client by `firestore.rules` -- a client-writable
+     * confirmation could be stamped before the policy it agrees to, which is a record that says the
+     * person accepted terms that did not exist yet.
+     *
+     * Returns null on success and the server's sentence on refusal, matching the other callables in
+     * this file: the refusal names what to do, and replacing it with a generic message would turn
+     * "confirm you are 18 or older" into "something went wrong".
+     */
+    suspend fun confirmAgeEligibility(): String? {
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            functions.getHttpsCallable("confirmAgeEligibility")
+                .call(
+                    CallableContracts.payload(
+                        "confirmAgeEligibility",
+                        "adultConfirmed" to true
+                    )
+                )
+                .await()
+            null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            (e as? FirebaseFunctionsException)?.message ?: CrashSafeReporting.message(e)
+        }
+    }
+
+    /**
      * GAP-007 AC4: the reports THIS user filed, read from the server.
      *
      * WHY THE SERVER AND NOT THE LOCAL TABLE. The app has a Room `reports` table and a

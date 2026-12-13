@@ -172,6 +172,25 @@ test.beforeEach(async () => {
 });
 
 const as = (uid, token) => env.authenticatedContext(uid, token).firestore();
+
+/**
+ * GAP-008 AC3: give an account the server-stamped age confirmation that job creation now requires.
+ *
+ * `withSecurityRulesDisabled` because `confirmAgeEligibility` writes these fields through the Admin
+ * SDK -- the rules deliberately REFUSE a client write to any of the three, which the tests below
+ * assert separately. Seeding with rules disabled is therefore the same shape as the real write path,
+ * not a bypass invented for the test.
+ */
+const confirmAge = async (uid) => {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(
+      doc(context.firestore(), "users", uid),
+      { adultConfirmed: true, ageConfirmedAt: Date.now() - 60_000, agePolicyVersion: "2026-11-24" },
+      { merge: true }
+    );
+  });
+};
+
 const anon = () => env.unauthenticatedContext().firestore();
 
 test("reconciliation cases require fresh admin reads and are client-immutable", async () => {
@@ -466,6 +485,9 @@ test("canonical new request with validated price shape satisfies the create rule
     assignedProviderUid: null, budget: 27506, laborTotal: 25005, materialsSubtotal: 0,
     platformFee: 2501, grandTotal: 27506,
   })));
+  // GAP-008 AC3: the refusal below must be about the forged price, so the age precondition is met
+  // first -- otherwise this test would pass for the wrong reason.
+  await confirmAge(STRANGER);
   await assertFails(setDoc(doc(as(STRANGER, freshAuth()), "jobs", "forged_priced"), baseJob({
     status: "REQUESTED", escrowStatus: "QUOTE_PENDING",
   })));
@@ -1546,6 +1568,11 @@ test("a job may carry its dispatch location, but never half of one", async () =>
     budget: 50000,
     ...extra,
   });
+
+  // GAP-008 AC3: job creation now requires a recorded age confirmation, and this test is about the
+  // dispatch location. Confirming up front means a failure below is about the pin, not about a
+  // precondition that has nothing to do with what is being proven.
+  await confirmAge(OWNER);
 
   // Both present: allowed.
   await assertSucceeds(
@@ -3505,6 +3532,7 @@ test("Item C: a MISSING pausedCapabilities field means open, not closed", async 
     await setDoc(doc(context.firestore(), "platform_config", "features"), { flags: {} });
   });
 
+  await confirmAge("uid_owner");
   await assertSucceeds(
     setDoc(doc(as("uid_owner", freshAuth()), "jobs", "job_missing_field"), {
       postedByUid: "uid_owner",
@@ -3840,4 +3868,111 @@ test("SEC-010/G: refusal counters are readable by administrators and writable by
   await assertFails(
     updateDoc(doc(superAdmin, "capability_refusal_counts", "op_role.assign_2026-11-24"), { count: 0 })
   );
+});
+
+/**
+ * GAP-008 AC3: a resident who never confirmed their age cannot post a job.
+ *
+ * THE DEFECT THIS CLOSES. `adultConfirmed` and `dateOfBirth` were written only on `worker_kyc`, which
+ * exists only once a WORKER applies for verification. So "unconfirmed" was the default state of every
+ * resident, and nothing objected: a resident account that never touched KYC could post a job, and no
+ * line in this codebase would have noticed. `firestore.rules` contained no reference to either field.
+ *
+ * Each assertion below is paired with a control. A rule that refused every job would pass the
+ * refusals and break the product, which is exactly the mistake the GAP-010 tests are shaped against.
+ */
+test("GAP-008: a job cannot be posted by an account with no age confirmation", async () => {
+  const unconfirmed = "uid_unconfirmed_gap008";
+  const confirmed = "uid_confirmed_gap008";
+  await confirmAge(confirmed);
+
+  const draft = (owner) => ({
+    postedByUid: owner,
+    postedByResident: "Resident",
+    status: "REQUESTED",
+    escrowStatus: "QUOTE_PENDING",
+    budget: 50000,
+  });
+
+  // THE GATE: no confirmation record at all.
+  await assertFails(
+    setDoc(doc(as(unconfirmed, freshAuth()), "jobs", "job_gap008_unconfirmed"), draft(unconfirmed))
+  );
+
+  // CONTROL: the same draft from an account that DID confirm is accepted. Without this, a rule that
+  // denied every job creation would satisfy the assertion above.
+  await assertSucceeds(
+    setDoc(doc(as(confirmed, freshAuth()), "jobs", "job_gap008_confirmed"), draft(confirmed))
+  );
+});
+
+test("GAP-008: an affirmation with no timestamp does not count as confirmed", async () => {
+  // The difference between "we have a record" and "somebody typed a boolean". A client that writes
+  // `adultConfirmed: true` on its own document produces exactly this shape, and it must not work.
+  const noStamp = "uid_agestamp_missing";
+  const future = "uid_agestamp_future";
+  const zero = "uid_agestamp_zero";
+
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users", noStamp), { adultConfirmed: true });
+    await setDoc(doc(db, "users", future), {
+      adultConfirmed: true,
+      ageConfirmedAt: Date.now() + 86_400_000,
+      agePolicyVersion: "2026-11-24",
+    });
+    await setDoc(doc(db, "users", zero), {
+      adultConfirmed: true,
+      ageConfirmedAt: 0,
+      agePolicyVersion: "2026-11-24",
+    });
+  });
+
+  const draft = (owner) => ({
+    postedByUid: owner,
+    postedByResident: "Resident",
+    status: "REQUESTED",
+    escrowStatus: "QUOTE_PENDING",
+  });
+
+  for (const uid of [noStamp, future, zero]) {
+    await assertFails(setDoc(doc(as(uid, freshAuth()), "jobs", `job_gap008_${uid}`), draft(uid)));
+  }
+});
+
+test("GAP-008: the age confirmation is not client-writable, on create or on update", async () => {
+  // The whole gate rests on `confirmAgeEligibility` stamping this with the SERVER's clock. If a client
+  // could write the three fields, it could stamp a confirmation dated before the policy it accepts --
+  // or simply set one on an account that never confirmed.
+  const uid = "uid_agefields_gap008";
+
+  // Cannot be BORN carrying them: the create-side twin of the update check, because a field refused
+  // on update was previously accepted on create (AUDIT-R19 records exactly that asymmetry).
+  await assertFails(
+    setDoc(doc(as(uid, freshAuth()), "users", uid), {
+      uid,
+      adultConfirmed: true,
+      ageConfirmedAt: Date.now(),
+      agePolicyVersion: "2026-11-24",
+    })
+  );
+
+  // Create the document WITHOUT them, which is what onboarding legitimately does...
+  await assertSucceeds(
+    setDoc(doc(as(uid, freshAuth()), "users", uid), { uid, fullName: "Resident", district: "Kira" })
+  );
+
+  // ...and then every one of the three is refused on update, including one at a time, because a
+  // partial write is enough to forge the shape in the test above.
+  for (const [field, value] of [
+    ["adultConfirmed", true],
+    ["ageConfirmedAt", Date.now()],
+    ["agePolicyVersion", "2026-11-24"],
+  ]) {
+    await assertFails(updateDoc(doc(as(uid, freshAuth()), "users", uid), { [field]: value }));
+  }
+
+  // CONTROL: an ordinary profile field is still freely editable, so this is a field-level restriction
+  // rather than a lock on the whole document.
+  await assertSucceeds(updateDoc(doc(as(uid, freshAuth()), "users", uid), { district: "Mukono" }));
 });

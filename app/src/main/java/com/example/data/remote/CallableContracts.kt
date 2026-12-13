@@ -499,6 +499,12 @@ object CallableContracts {
                 "reference" to CallableValueType.STRING
             )
         ),
+        // GAP-008 AC2. The affirmation is an explicit boolean; the server refuses anything else rather
+        // than coercing it, because this is the record that says the person was asked and answered.
+        CallableContract(
+            name = "confirmAgeEligibility",
+            required = mapOf("adultConfirmed" to CallableValueType.BOOLEAN)
+        ),
         // GAP-010. The reviewer's worklist. `limit` is optional and the server clamps it, so a
         // caller cannot ask for the whole collection by passing a huge number.
         CallableContract(

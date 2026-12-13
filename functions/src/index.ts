@@ -232,7 +232,12 @@ import {
   DSAR_SLA_DAYS,
 } from "./compliance";
 import { moderationVerdict } from "./jobContentModeration";
-import { decideAgeEligibility } from "./ageEligibility";
+import {
+  AGE_POLICY_VERSION,
+  decideAgeEligibility,
+  decideRegistrationAge,
+  type AgeRefusal,
+} from "./ageEligibility";
 import { buildLicenceQueueRows, validateLicenceSubmission, requiresLicence } from "./tradeLicensing";
 import { quoteContactIsBlocked } from "./blockEnforcement";
 // MSG-029: `createSmsSender`/`loadSmsConfig` are no longer imported here. Both legs of
@@ -1277,6 +1282,58 @@ export const getMonthlyEarningsStatement = functions.runWith(callable()).https.o
  * because the client is the part an attacker controls, and because an old APK will keep sending whatever
  * it was built to send.
  */
+/**
+ * GAP-008 AC2: capture the age confirmation at REGISTRATION, server-stamped.
+ *
+ * WHY A CALLABLE AND NOT A FIELD THE CLIENT WRITES. `users/{uid}` is client-writable, so a client
+ * could write `adultConfirmed: true` with any timestamp it liked -- including one from before the
+ * policy it is agreeing to. The affirmation and its timestamp are therefore written HERE, with
+ * `Date.now()` on the server, and `firestore.rules` refuses any client write that touches these three
+ * fields. `requireAgeEligible` then reads the record and validates it again, so a document forged
+ * some other way still fails.
+ *
+ * WHAT THIS CANNOT DO, SAID PLAINLY. It records an affirmation; it does not establish an age. A
+ * minor who ticks the box is recorded as having ticked the box. AC4 forbids collecting identity
+ * documents for this purpose, so no date of birth is asked for here and none is stored. The KYC gate
+ * is where a date is checked; this is where everybody else is at least asked.
+ */
+export const confirmAgeEligibility = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to confirm your age.");
+  }
+  // The affirmation must be an explicit boolean true. A truthy string or 1 is refused rather than
+  // coerced: this is a legal affirmation, and "the client sent something truthy" is not a record
+  // that the person was asked and answered.
+  if (data?.adultConfirmed !== true) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "Confirm that you are 18 or older before continuing."
+    );
+  }
+
+  const now = Date.now();
+  // `merge` because the profile document is written by the client and may not exist yet; this must
+  // not clobber it, and it must not create a half-populated account either.
+  await db.collection("users").doc(context.auth.uid).set(
+    {
+      adultConfirmed: true,
+      ageConfirmedAt: now,
+      agePolicyVersion: AGE_POLICY_VERSION,
+    },
+    { merge: true }
+  );
+
+  return {
+    success: true,
+    confirmedAt: now,
+    policyVersion: AGE_POLICY_VERSION,
+    // The response states the limit rather than implying verification. A caller reading this cannot
+    // mistake the affirmation for a document check.
+    message:
+      "Your age confirmation is recorded. This records your confirmation; it does not verify your age.",
+  };
+});
+
 export const submitBugReport = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to report a problem.");
@@ -5724,6 +5781,66 @@ function isAdmin(context: functions.https.CallableContext): boolean {
  * The refusal names the capability rather than saying "permission-denied", because an operator needs to
  * know which grant is missing, and a vague refusal gets escalated as a bug.
  */
+/**
+ * GAP-008 AC3: may this account transact, given the age confirmation on `users/{uid}`?
+ *
+ * WHY THIS EXISTS. The audit that produced this helper found that `decideAgeEligibility` had exactly
+ * one caller -- the KYC-APPROVE branch -- so AC3's "a direct callable invocation from an unconfirmed
+ * account is rejected" was true of one callable out of eighty-four. More importantly, `adultConfirmed`
+ * and `dateOfBirth` were written ONLY on `worker_kyc`, which exists only once a WORKER applies for
+ * verification: a resident who never touches KYC was unconfirmed by default and nothing objected.
+ * This is the shared check those callables were missing.
+ *
+ * THE RECORD IS READ, NOT TRUSTED FROM THE CALLER. `users/{uid}` is written by the client, so this
+ * reads it as a claim and validates the claim: the timestamp must be present and not in the future,
+ * and the policy version must be the current one. A client that writes `adultConfirmed: true` with
+ * no timestamp produces a refusal, which is the difference between "we have a record" and "somebody
+ * typed a boolean".
+ *
+ * THE LIMIT, STATED IN CODE RATHER THAN ONLY IN A DOC. An affirmation is self-reported: a minor who
+ * ticks the box passes this. It raises the floor from "nobody was asked" to "everybody was asked and
+ * the answer is recorded", which is what AC2 asks for; it does not prove an age, which is what the
+ * KYC gate above does against a date of birth. Neither check is redundant, and neither is complete.
+ *
+ * EVERY REFUSAL IS RECORDED. The audit trail answers "was anyone turned away, and why" -- and the
+ * ledger is the only tamper-evident store that can, which is why a refusal is written as well as a
+ * grant (the same reasoning as the sensitive-read ledger).
+ */
+async function requireAgeEligible(
+  context: functions.https.CallableContext,
+  purpose: string
+): Promise<void> {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to continue.");
+  }
+  const uid = context.auth.uid;
+  const snapshot = await db.collection("users").doc(uid).get();
+  const record = snapshot.exists ? (snapshot.data() || {}) : {};
+
+  // `Date.now()` on the SERVER. A device clock would let a caller appear to have confirmed before
+  // the policy they are agreeing to existed.
+  const decision = decideRegistrationAge({
+    adultConfirmed: record["adultConfirmed"],
+    confirmedAt: record["ageConfirmedAt"],
+    policyVersion: record["agePolicyVersion"],
+    now: Date.now(),
+  });
+
+  if (decision.kind === "ALLOW") return;
+
+  // Recorded before throwing, deliberately: a refusal that is only thrown is a refusal nobody can
+  // audit afterwards, and this is the check whose whole purpose is to answer "who was stopped".
+  await recordSensitiveRead({
+    actorUid: uid,
+    recordType: "age_eligibility",
+    outcome: "DENIED",
+    purposeRef: purpose,
+    denialReason: decision.reason.slice(0, 200),
+    resultCount: 0,
+  });
+  throw new functions.https.HttpsError("failed-precondition", decision.message);
+}
+
 async function requireCapability(
   context: functions.https.CallableContext,
   capability: AdminCapability

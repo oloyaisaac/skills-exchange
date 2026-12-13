@@ -568,6 +568,47 @@ service cloud.firestore {
         .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted', 'phoneVerified', 'momoNumberVerified', 'momoNumber', 'momoNumberUpdatedAt', 'phoneNumberVerifiedAt']);
     }
 
+    // GAP-008 AC2: the age confirmation is SERVER-WRITTEN, so it is protected separately from the
+    // privileged list above.
+    //
+    // It cannot join `touchesPrivilegedUserFields()`: that list is for fields a client may NEVER
+    // write, and its narrowness is deliberate (SEC-1). These three fields are equally unwritable by a
+    // client, but for a different reason -- `confirmAgeEligibility` writes them through the Admin SDK
+    // with the SERVER's clock, and the only thing a client-writable timestamp could achieve is a
+    // confirmation dated before the policy it agrees to.
+    //
+    // The three are treated as ONE unit: a document carrying `adultConfirmed: true` without matching
+    // timestamp and version is exactly the forged shape `requireAgeEligible` refuses, so allowing the
+    // client to write any of them would be the whole bypass.
+    function touchesAgeConfirmation() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+        .hasAny(['adultConfirmed', 'ageConfirmedAt', 'agePolicyVersion']);
+    }
+
+    // A new account must not be BORN carrying an age confirmation -- the create-side twin of the
+    // helper above, for the reason AUDIT-R19 records: create and update are separate rules, and a
+    // field refused on update was previously accepted on create.
+    function createsAgeConfirmation() {
+      return request.resource.data.keys()
+        .hasAny(['adultConfirmed', 'ageConfirmedAt', 'agePolicyVersion']);
+    }
+
+    // GAP-008 AC3: has this person confirmed they are old enough, in a form the server can rely on?
+    //
+    // Read from the caller's OWN document. Rules cannot query, but this is a get() by id, which is
+    // allowed. The check matches `decideRegistrationAge`: a boolean with no timestamp is not a
+    // record, and a timestamp in the future is a forgery. The policy-version comparison is
+    // deliberately NOT duplicated here -- the version constant lives in TypeScript, and a rule
+    // carrying a second copy of it would go stale silently the first time the policy is bumped.
+    // A stale version is therefore refused by the callable path; this rule answers the blunter and
+    // still-necessary question, "was this person asked at all".
+    function hasConfirmedAgeEligibility(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid)) &&
+        get(/databases/$(database)/documents/users/$(uid)).data.get('adultConfirmed', false) == true &&
+        get(/databases/$(database)/documents/users/$(uid)).data.get('ageConfirmedAt', 0) > 0 &&
+        get(/databases/$(database)/documents/users/$(uid)).data.get('ageConfirmedAt', 0) <= request.time.toMillis();
+    }
+
     // SEC-006: Rules for worker_kyc collection
       // TASK-19: whether this account has been VERIFIED, which is what makes its identity field frozen.
     //
@@ -1162,14 +1203,19 @@ service cloud.firestore {
       // Item C: ONBOARDING. Stops NEW people joining -- a sign-up abuse wave, a broken verification
       // pipeline, a data-protection stop -- without touching the accounts already here. Existing users
       // keep working; a new sign-up is refused at the first write it makes.
+      // GAP-008: `!createsAgeConfirmation()` -- a brand-new account cannot be born carrying the age
+      // affirmation. `confirmAgeEligibility` writes it, server-stamped, immediately after signup.
       allow create: if !capabilityPaused('ONBOARDING') &&
-        isDocOwner(userId) && !createsPrivilegedUserFields() && !isVerifiedIdentity(userId);
+        isDocOwner(userId) && !createsPrivilegedUserFields() && !createsAgeConfirmation() &&
+        !isVerifiedIdentity(userId);
       // REG-002 / SEC-006: owner-managed profile fields, but the verification and
       // activation decisions are admin-owned. A worker can never flip their own
       // workerKycStatus / isWorkerActivated / admin flag through a profile write.
       // TASK-19: `changesIdentityField()` is the narrow half -- the blanket list above protects
       // fields a client may NEVER write; this one protects fields it may write only while unverified.
-      allow update: if isDocOwner(userId) && !touchesPrivilegedUserFields()
+      // GAP-008: `!touchesAgeConfirmation()` -- the affirmation and its server timestamp are not
+      // owner-writable. See the helper for why this is a separate list rather than the privileged one.
+      allow update: if isDocOwner(userId) && !touchesPrivilegedUserFields() && !touchesAgeConfirmation()
         && (!changesIdentityField() || !isVerifiedIdentity(userId));
       // R07-P2-02: there was no delete rule at all, so erasing an account from the client was
       // impossible by construction. The owner may now delete their own profile document, and only
@@ -1420,9 +1466,14 @@ service cloud.firestore {
       // refusal reaches the person as "Reading the platform's status failed..." style permission-denied
       // from Firestore; the app shows the paused reason from `getMaintenanceStatus`, which is why that
       // query is public to signed-in accounts.
+      // GAP-008 AC3: the ONE place that can refuse a resident who never confirmed their age, because
+      // the client writes jobs directly. Before this, `adultConfirmed` existed only on `worker_kyc`,
+      // which only a WORKER applying for verification ever has -- so "unconfirmed" was the default
+      // state of every resident and nothing objected. See `hasConfirmedAgeEligibility`.
       allow create: if !describesProhibitedService() &&
         !capabilityPaused('NEW_WORK') &&
         isAuthenticated() &&
+        hasConfirmedAgeEligibility(request.auth.uid) &&
         request.resource.data.status == 'REQUESTED' &&
         request.resource.data.escrowStatus == 'QUOTE_PENDING' &&
         !request.resource.data.keys().hasAny(['activeCollectionId', 'escrowLockedAt', 'escrowLockedByTransactionId']) &&
