@@ -430,7 +430,16 @@ test("invalid or legacy jobs retain provider success without locking escrow", as
   for (const overrides of [
     { activeCollectionId: null }, { grandTotal: 1 }, { currency: "USD" },
     { escrowStatus: "REFUND_PENDING" }, { postedByUid: "stranger" }, { status: "CANCELLED" },
-    { laborTotal: 40000, materialsSubtotal: 10000, platformFee: 0 },
+    // D-2026-11-24-48: a job still carrying a CUSTOMER SURCHARGE must not lock escrow. This case used
+    // to read `platformFee: 0`, which was inconsistent under the old model (labour + materials + a 10%
+    // fee had to equal the total) and is a perfectly valid job under the approved policy -- so it
+    // started succeeding, and CI caught it. The surcharge shape is the one that is now invalid, and it
+    // is the more important assertion: collecting it would charge the customer the fee AND deduct it
+    // from the worker.
+    { laborTotal: 40000, materialsSubtotal: 10000, platformFee: 5000 },
+    // ...and a total that does not equal labour + materials is still refused. This is the same class
+    // the old case was testing, expressed under the approved arithmetic.
+    { laborTotal: 40000, materialsSubtotal: 20000 },
     { escrowAmount: 50001 }, { escrowAmount: null, budget: 50001 },
   ]) {
     await reset();
