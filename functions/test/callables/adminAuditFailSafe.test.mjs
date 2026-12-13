@@ -33,7 +33,17 @@ function seeded(extra = {}) {
       [WORKER]: { role: "worker" },
     },
     worker_kyc: {
-      [WORKER]: { status: "PENDING_REVIEW", workerId: WORKER },
+      // GAP-008: a KYC record carries the age evidence, because `reviewWorkerApplication` refuses to
+      // APPROVE without it. A fixture with no date of birth is not modelling a real review -- it is
+      // modelling a submission the app cannot produce, since `submitWorkerKycApplication` now writes
+      // both fields. Supplying them here keeps these tests about the audit trail, which is what they
+      // are for.
+      [WORKER]: {
+        status: "PENDING_REVIEW",
+        workerId: WORKER,
+        dateOfBirth: "1990-04-12",
+        adultConfirmed: true,
+      },
     },
     worker_training: {
       [WORKER]: { status: "COMPLETED" },

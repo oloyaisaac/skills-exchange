@@ -232,6 +232,7 @@ import {
   DSAR_SLA_DAYS,
 } from "./compliance";
 import { moderationVerdict } from "./jobContentModeration";
+import { decideAgeEligibility } from "./ageEligibility";
 // MSG-029: `createSmsSender`/`loadSmsConfig` are no longer imported here. Both legs of
 // `sendSmsAlert` go through `messaging/legacyProvider.ts`, which owns that construction, so this module
 // cannot accidentally grow a second, unaccounted Africa's Talking call site. The helpers remain exported
@@ -6225,6 +6226,32 @@ export const reviewWorkerApplication = functions.runWith(callable()).https.onCal
         "No such worker. A KYC decision needs an existing user; nothing was changed."
       );
     }
+
+  // GAP-008: a worker may not be APPROVED below the minimum working age.
+  //
+  // This is the trusted boundary, not the KYC form. The client collects the date of birth, but a
+  // modified client can send any date and can send none at all, so the decision is computed HERE,
+  // from the record on file, with the SERVER clock -- a device clock would let a minor move the
+  // boundary. It runs only on APPROVE: rejecting a minor's application must never be blocked by the
+  // very check that is meant to stop them being hired.
+  if (newStatus === "APPROVED") {
+    const kycForAge = await db.collection("worker_kyc").doc(userId).get();
+    const kycAgeData = (kycForAge.data() || {}) as Record<string, unknown>;
+    const ageDecision = decideAgeEligibility({
+      dateOfBirth: kycAgeData.dateOfBirth,
+      adultConfirmed: kycAgeData.adultConfirmed === true,
+      now: Date.now(),
+    });
+    if (ageDecision.kind === "REFUSE") {
+      // The reason is returned to the reviewing administrator, because they have to tell the worker
+      // something. The MATCHED DATE is not echoed back.
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        `This application cannot be approved: ${ageDecision.message}`
+      );
+    }
+  }
+
     const priorData = (priorKyc.data() || {}) as Record<string, unknown>;
     const previousKycStatus = priorData.status !== undefined ? priorData.status : "NOT_STARTED";
     const priorReview = {

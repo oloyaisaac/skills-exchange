@@ -3050,7 +3050,11 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
-    suspend fun submitWorkerKycApplication(photoPaths: List<String>): Boolean {
+    suspend fun submitWorkerKycApplication(
+        photoPaths: List<String>,
+        dateOfBirth: String,
+        adultConfirmed: Boolean
+    ): Boolean {
         val db = firestore ?: return false
         val uid = auth?.currentUser?.uid
         if (uid.isNullOrBlank()) return false
@@ -3067,7 +3071,13 @@ class FirebaseService(private val context: Context? = null) {
                     "kycStatus" to "SUBMITTED",
                     "workerId" to uid,
                     "submissionTimestamp" to System.currentTimeMillis(),
-                    "photos" to photoPaths
+                    "photos" to photoPaths,
+                    // GAP-008: the age decision is made SERVER-SIDE in reviewWorkerApplication, and it
+                    // can only be made if the evidence is on the record. These two fields are the
+                    // evidence. A client that omits them is refused at approval time, which is the
+                    // correct direction to fail.
+                    "dateOfBirth" to dateOfBirth,
+                    "adultConfirmed" to adultConfirmed
                 )
             ).await()
             true

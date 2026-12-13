@@ -3656,13 +3656,34 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      */
     val kycSubmissionState = MutableStateFlow<KycSubmissionUiState>(KycSubmissionUiState.Idle)
 
-    fun submitKycDocuments(photoUris: List<android.net.Uri>) {
+    fun submitKycDocuments(
+        photoUris: List<android.net.Uri>,
+        dateOfBirth: String,
+        adultConfirmed: Boolean
+    ) {
         if (kycSubmissionState.value is KycSubmissionUiState.Submitting) return
         viewModelScope.launch {
             val uid = currentAuthenticatedUid()
             if (uid == null) {
                 kycSubmissionState.value =
                     KycSubmissionUiState.Failed("Sign in first — documents are filed against your account.")
+                return@launch
+            }
+            // GAP-008: refuse to FILE an application the server will refuse to approve. The decision
+            // that counts is server-side in `reviewWorkerApplication`; this is the same rule applied
+            // early so the worker learns now rather than after a review. It is deliberately a copy of
+            // the SHAPE (format and affirmation), not of the age arithmetic -- duplicating the
+            // leap-year logic in Kotlin is how two implementations start disagreeing.
+            if (!ISO_DATE.matches(dateOfBirth)) {
+                kycSubmissionState.value = KycSubmissionUiState.Failed(
+                    "Enter your date of birth as YYYY-MM-DD."
+                )
+                return@launch
+            }
+            if (!adultConfirmed) {
+                kycSubmissionState.value = KycSubmissionUiState.Failed(
+                    "You must confirm that you are 18 or older to work through Skills Exchange."
+                )
                 return@launch
             }
             if (photoUris.isEmpty()) {
@@ -3683,7 +3704,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                         return@launch
                     }
             }
-            val written = repository.submitWorkerKycApplication(paths)
+            val written = repository.submitWorkerKycApplication(paths, dateOfBirth, adultConfirmed)
             if (!written) {
                 kycSubmissionState.value = KycSubmissionUiState.Failed(
                     "Your documents were not submitted. Check your connection and try again — nothing was filed."
@@ -5475,6 +5496,13 @@ enum class PrivacyConsentState { IDLE, RECORDING, RECORDED, FAILED }
 enum class DataAccessRequestState { IDLE, WORKING, RECORDED, FAILED }
 
 /** R10-P2-03: how long the app keeps asking the server for a dispatch outcome (5 × 3s). */
+/**
+ * GAP-008: the shape of a date of birth. Deliberately only the SHAPE -- whether the date exists and
+ * whether the person is old enough is decided by `decideAgeEligibility` on the server, from the
+ * server clock. Re-implementing the leap-year arithmetic here would give two answers to one question.
+ */
+private val ISO_DATE = Regex("^\d{4}-\d{2}-\d{2}$")
+
 private const val SOS_DISPATCH_POLLS = 5
 private const val SOS_DISPATCH_POLL_MS = 3_000L
 

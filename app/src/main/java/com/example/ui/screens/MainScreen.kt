@@ -1547,10 +1547,21 @@ fun MainScreen(
     // can request more. The URI is uploaded then submitted by the view model, so a path in the
     // document always has bytes behind it.
     val kycSubmissionState by viewModel.kycSubmissionState.collectAsStateWithLifecycle()
+    // GAP-008: carried from the sheet's date-of-birth field to the picker callback, which fires
+    // after the sheet lambda has returned. Empty/false until the worker supplies them, and the
+    // server refuses an approval without them.
+    var pendingKycDateOfBirth by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf("")
+    }
+    var pendingKycAdultConfirmed by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(false)
+    }
     val kycPhotoPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
     ) { uri ->
-        if (uri != null) viewModel.submitKycDocuments(listOf(uri))
+        if (uri != null) {
+            viewModel.submitKycDocuments(listOf(uri), pendingKycDateOfBirth, pendingKycAdultConfirmed)
+        }
     }
     IdentityVerificationSheet(
         isOpen = isIdentitySheetOpen,
@@ -1559,7 +1570,12 @@ fun MainScreen(
         onManageGuarantors = {
             viewModel.openGuarantorVerification(myWorkerKyc?.groupPhotoStoragePath.orEmpty())
         },
-        onSubmitDocuments = {
+        onSubmitDocuments = { dateOfBirth, adultConfirmed ->
+            // GAP-008: the sheet collects these before the picker opens, and they travel to the
+            // server with the submission. They are held in a local here because the picker callback
+            // fires later, after this lambda has returned.
+            pendingKycDateOfBirth = dateOfBirth
+            pendingKycAdultConfirmed = adultConfirmed
             viewModel.resetKycSubmissionState()
             kycPhotoPicker.launch("image/*")
         },

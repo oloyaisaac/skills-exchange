@@ -334,7 +334,7 @@ fun IdentityVerificationSheet(
      * this sheet holds no upload path, and a callback that took a list would let a caller submit
      * paths nothing uploaded. One tap -> picker -> upload -> submit is owned by one place.
      */
-    onSubmitDocuments: () -> Unit = {},
+    onSubmitDocuments: (dateOfBirth: String, adultConfirmed: Boolean) -> Unit = { _, _ -> },
     /** True while the submission is in flight, so the button cannot be double-tapped. */
     isSubmittingDocuments: Boolean = false,
     /** The server's answer, shown verbatim; null while there is nothing to say. */
@@ -352,6 +352,18 @@ fun IdentityVerificationSheet(
     val guarantorStatus = workerKyc?.guarantorStatus ?: "NOT_STARTED"
     val isWorkerMode = userProfile?.initialRole == "WORKER" ||
         userProfile?.currentActiveMode == "WORKER"
+
+    // GAP-008: the date of birth and the age affirmation are collected HERE, before the document
+    // picker opens, because the server refuses to approve a worker whose record carries neither.
+    // Capturing them after the picker would mean uploading documents for an application that cannot
+    // be approved -- the worker would wait on a review that must fail.
+    //
+    // The server makes the decision (`decideAgeEligibility`, server clock, leap-year aware); this
+    // field only collects the evidence, and the format check is a shape check, not an age check.
+    var dateOfBirthInput by remember { mutableStateOf(workerKyc?.dateOfBirth.orEmpty()) }
+    var adultConfirmed by remember { mutableStateOf(false) }
+    val dateOfBirthLooksValid = Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(dateOfBirthInput.trim())
+    val canSubmitDocuments = dateOfBirthLooksValid && adultConfirmed && !isSubmittingDocuments
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -444,9 +456,30 @@ fun IdentityVerificationSheet(
                     // upload path. This control therefore asks for documents rather than sending an
                     // empty list -- an empty submission is refused by the caller's guard and would
                     // have been a button that always failed.
+                    OutlinedTextField(
+                        value = dateOfBirthInput,
+                        onValueChange = { dateOfBirthInput = it },
+                        label = { Text(stringResource(R.string.kyc_date_of_birth_label)) },
+                        placeholder = { Text("YYYY-MM-DD") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Checkbox(
+                            checked = adultConfirmed,
+                            onCheckedChange = { adultConfirmed = it }
+                        )
+                        Text(
+                            text = stringResource(R.string.kyc_age_affirmation),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                     OutlinedButton(
-                        onClick = onSubmitDocuments,
-                        enabled = !isSubmittingDocuments,
+                        onClick = { onSubmitDocuments(dateOfBirthInput.trim(), adultConfirmed) },
+                        enabled = canSubmitDocuments,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
