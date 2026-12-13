@@ -1504,6 +1504,23 @@ service cloud.firestore {
         request.resource.data.escrowStatus == 'QUOTE_PENDING' &&
         !request.resource.data.keys().hasAny(['activeCollectionId', 'escrowLockedAt', 'escrowLockedByTransactionId']) &&
         request.resource.data.postedByUid == request.auth.uid &&
+        // GAP-026: the fee-policy stamp cannot be forged onto a NEW job.
+        //
+        // The update branch above is protected by `serverOwnedJobFieldsTouched()`, which diffs
+        // `request.resource.data` against `resource.data` -- and on CREATE there is no
+        // `resource.data`, so that helper does not apply and the two stamp fields were simply not
+        // checked here. Reproduced by reading the rule: a client could create a job carrying
+        // `platformFeePolicyVersion` + `platformFeeBps: 0`, and `stampedFeePolicy` would then accept
+        // a zero-fee quote because `validateStoredQuote` honours a stamp it did not issue.
+        //
+        // Absent is allowed and is the normal case: a job is created as REQUESTED, before any quote
+        // exists, so the shipped client sends neither field. Present must be the one policy this
+        // build can honour -- the same clause the `job_quotes` create rule already carries.
+        (!request.resource.data.keys().hasAny(['platformFeePolicyVersion', 'platformFeeBps'])
+          || (request.resource.data.platformFeePolicyVersion is string
+            && request.resource.data.platformFeePolicyVersion == 'legacy-customer-surcharge-v1'
+            && request.resource.data.platformFeeBps is int
+            && request.resource.data.platformFeeBps == 1000)) &&
         hasPinnedJobLocation();
 
       // State Machine Enforcement on Updates.

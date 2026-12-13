@@ -4113,3 +4113,42 @@ test("GAP-026: the fee stamp cannot be edited onto a job after it is priced", as
     updateDoc(doc(owner, "jobs", jobId), { status: "QUOTED", escrowStatus: "QUOTE_PENDING" })
   );
 });
+
+test("GAP-026: a fee stamp cannot be forged onto a NEW job", async () => {
+  // The test above guards the UPDATE door. The CREATE door was open: `serverOwnedJobFieldsTouched()`
+  // diffs `request.resource.data` against `resource.data`, and on create there is no `resource.data`,
+  // so the helper does not apply and the two stamp fields were unchecked on the one write that makes
+  // a job exist. A client could create a job stamped `platformFeeBps: 0`, which `stampedFeePolicy`
+  // then trusts -- `validateStoredQuote` honours a stamp it did not issue, so a zero-fee quote would
+  // validate.
+  const owner = as(OWNER, freshAuth());
+  await confirmAge(OWNER);
+  const requestShape = {
+    status: "REQUESTED",
+    escrowStatus: "QUOTE_PENDING",
+    assignedProviderUid: null,
+    assignedProviderId: null,
+  };
+
+  // CONTROL FIRST: an ordinary create still succeeds, so every refusal below is about the stamp and
+  // not about some other precondition of the create rule (age, maintenance, prohibited services).
+  await assertSucceeds(setDoc(doc(owner, "jobs", "job_stamp_create_ok"), baseJob(requestShape)));
+
+  // The attack: claim a rate that charges no fee at all.
+  for (const [label, stamp] of [
+    ["0 bps", { platformFeePolicyVersion: "made-up", platformFeeBps: 0 }],
+    ["half rate", { platformFeePolicyVersion: "made-up", platformFeeBps: 500 }],
+    ["legacy version, forged rate", { platformFeePolicyVersion: "legacy-customer-surcharge-v1", platformFeeBps: 0 }],
+    ["version only, no rate", { platformFeePolicyVersion: "legacy-customer-surcharge-v1" }],
+    ["rate only, no version", { platformFeeBps: 1000 }],
+  ]) {
+    await assertFails(setDoc(doc(owner, "jobs", `job_stamp_create_${label.replace(/\W+/g, "_")}`), baseJob({ ...requestShape, ...stamp })));
+  }
+
+  // And the one stamp this build can honour is still accepted, so the rule is a gate and not a wall.
+  await assertSucceeds(setDoc(doc(owner, "jobs", "job_stamp_create_legacy"), baseJob({
+    ...requestShape,
+    platformFeePolicyVersion: "legacy-customer-surcharge-v1",
+    platformFeeBps: 1000,
+  })));
+});

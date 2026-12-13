@@ -129,7 +129,10 @@ test("feeLedger still rejects a fee that is not the shared one", () => {
     platformFeeModel: LEGACY_PLATFORM_FEE_MODEL,
   });
   assert.equal(wrong.ok, false);
-  assert.match(wrong.message, /not the quoted 10%/);
+  // The message now names the policy and the two amounts rather than a bare "not the quoted 10%":
+  // GAP-026 made the admissible rate a property of the entry, so the refusal has to say WHICH rate
+  // it checked and what that rate yields. The assertion still pins that a wrong fee is refused.
+  assert.match(wrong.message, /is not 10% of labour 400000 \(expected 40000 under policy "legacy-customer-surcharge-v1"\)/);
 });
 
 // ==================== GAP-026: the policy stamp on a new job ====================

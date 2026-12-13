@@ -13,6 +13,7 @@
 
 import {
   LEGACY_PLATFORM_FEE_BPS,
+  platformFeeFromBps,
   LEGACY_PLATFORM_FEE_MODEL,
   LEGACY_PLATFORM_FEE_POLICY_VERSION,
   legacyPlatformFee,
@@ -25,6 +26,19 @@ export interface FeeQuote {
   materialsSubtotal: number;
   platformFee: number;
   grandTotal: number;
+  /**
+   * REM-099's stamp, carried THROUGH to the ledger.
+   *
+   * This interface deliberately did not have these fields, and that omission was the defect: a
+   * `pricing.Quote` stamped at 800 bps was assignable to `FeeQuote` and the stamp was silently
+   * dropped, so `buildFeeLedger` wrote `legacy-customer-surcharge-v1` on every entry regardless of
+   * the rate that actually priced it, and `validateFeeLedger` then re-derived the fee with the
+   * hardcoded 10% constant and refused the entry. `recordPlatformFee` treats a refused entry as a
+   * `console.warn` and returns, so the platform recorded NO revenue for that job and every test was
+   * green. Undefined means "priced before the stamp existed", which is legacy and stays accepted.
+   */
+  platformFeePolicyVersion?: string;
+  platformFeeBps?: number;
 }
 
 export interface FeeLedgerEntry {
@@ -56,6 +70,18 @@ export interface FeeLedgerEntry {
    * 20,000 UGX on a 100,000-labour job.
    */
   platformFeePolicyVersion: string;
+  /**
+   * The rate this entry was actually charged at, in basis points.
+   *
+   * Recorded beside the version because the version alone cannot be checked against the arithmetic
+   * unless a reader also holds the policy schedule that version belongs to. `validateFeeLedger` is a
+   * pure function over one entry, so without this field it had exactly one rate it could verify
+   * against -- the compiled-in constant -- and every other rate was rejected as "not the quoted 10%".
+   *
+   * Absent on entries written before this field existed; those fall back to the legacy constant,
+   * which is what they were written under.
+   */
+  platformFeeBps?: number;
   /** The model, named separately from the version, so a query can group by it without parsing. */
   platformFeeModel: string;
   /**
@@ -117,7 +143,11 @@ export function buildFeeLedger(input: {
     workerPayoutUgx: laborTotal,
     collectionTransactionId: input.collectionTransactionId ?? null,
     payoutId: input.payoutId ?? null,
-    platformFeePolicyVersion: LEGACY_PLATFORM_FEE_POLICY_VERSION,
+    // The quote's own stamp, not a hardcoded "legacy". A quote that was priced under a recorded
+    // policy must be written down under that policy, or the ledger cannot answer the one question a
+    // rate change makes urgent: which rate did this job actually pay?
+    platformFeePolicyVersion: input.quote.platformFeePolicyVersion ?? LEGACY_PLATFORM_FEE_POLICY_VERSION,
+    ...(input.quote.platformFeeBps === undefined ? {} : { platformFeeBps: input.quote.platformFeeBps }),
     platformFeeModel: LEGACY_PLATFORM_FEE_MODEL,
     authorisedBy: input.authorisedBy,
     authorisationBasis: input.authorisationBasis ?? "RESIDENT_RELEASE",
@@ -182,9 +212,43 @@ export function validateFeeLedger(entry: FeeLedgerEntry): FeeLedgerCheck {
       message: `Fee ledger does not add up: ${entry.laborUgx} + ${entry.materialsUgx} + ${entry.platformFeeUgx} != ${entry.grandTotalUgx}.`,
     };
   }
-  const expectedFee = legacyPlatformFee(entry.laborUgx);
+  // Verify against the rate this entry RECORDS, not against a compiled-in constant.
+  //
+  // The constant was the only rate this function could check, so it silently defined the ledger's
+  // admissible rate set as exactly {1000 bps}. Any job priced under a different (equally valid)
+  // policy produced an entry that failed here and was therefore never written at all -- and because
+  // the failure path is a warning, not an exception, the loss was invisible.
+  //
+  // Being explicit about the two shapes:
+  //   * `platformFeeBps` present  -> the entry states its rate; check the arithmetic against it.
+  //   * absent                    -> a pre-field entry, written under the legacy rate; check that.
+  // A version with no rate is NOT treated as legacy-by-default: that would let a writer label an
+  // arbitrary fee with an arbitrary version string and have it accepted because the rate was missing.
+  let expectedFee: number;
+  if (entry.platformFeeBps === undefined) {
+    if (entry.platformFeePolicyVersion !== LEGACY_PLATFORM_FEE_POLICY_VERSION) {
+      return {
+        ok: false,
+        message:
+          `Fee ledger entry names policy "${entry.platformFeePolicyVersion}" but records no rate; ` +
+          `only the legacy policy may omit it, because that is the one rate older entries were written under.`,
+      };
+    }
+    expectedFee = legacyPlatformFee(entry.laborUgx);
+  } else {
+    if (!Number.isSafeInteger(entry.platformFeeBps) || entry.platformFeeBps < 0 || entry.platformFeeBps > 10_000) {
+      return { ok: false, message: `Fee ledger records an impossible rate: ${String(entry.platformFeeBps)} bps.` };
+    }
+    expectedFee = platformFeeFromBps(entry.laborUgx, entry.platformFeeBps);
+  }
   if (entry.platformFeeUgx !== expectedFee) {
-    return { ok: false, message: `Platform fee is not the quoted ${LEGACY_PLATFORM_FEE_BPS / 100}% of labour.` };
+    const rate = entry.platformFeeBps === undefined ? `${LEGACY_PLATFORM_FEE_BPS / 100}%` : `${entry.platformFeeBps / 100}%`;
+    return {
+      ok: false,
+      message:
+        `Platform fee ${entry.platformFeeUgx} is not ${rate} of labour ${entry.laborUgx} ` +
+        `(expected ${expectedFee} under policy "${entry.platformFeePolicyVersion}").`,
+    };
   }
   if (entry.workerPayoutUgx !== entry.laborUgx) {
     return { ok: false, message: "The worker payout must equal the labour component." };

@@ -1,3 +1,81 @@
+## 2026-11-24 — GAP-026/INT-006: the ledger now records the rate, so a rate change moves money
+
+**Change commit `68f8502` on `arena/15535ed2-skills-exchange`. Nothing deployed, no rate changed, no
+commission setting touched, no real financial transaction executed.**
+
+### Read this first: my earlier report on this story was wrong about the cause
+
+I had recorded the blocker as a hardcoded 10% that needed replacing. It was not. The **ledger** refused
+every job not priced at exactly 10%, and refused it quietly. Executed against the compiled tree:
+
+```
+computeStampedQuote(100000,0,{platformFeeBps:800}) -> platformFee 8000
+validateStoredQuote(...)                            -> ok
+validateFeeLedger(<correct 8% entry>)               -> {"ok":false,
+   "message":"Platform fee is not the quoted 10% of labour."}
+recordPlatformFee(...)                              -> console.warn + return
+```
+
+`FeeQuote` had no field for REM-099's stamp, so `buildFeeLedger` wrote `legacy-customer-surcharge-v1` on
+every entry and `validateFeeLedger` re-derived the fee from the constant. Any job priced at another rate
+recorded **no revenue**, with no alert and all tests green. Editing the constant would have moved nothing.
+
+### State now
+
+- `FeeQuote` carries the stamp; `FeeLedgerEntry` records `platformFeeBps`; `validateFeeLedger` checks
+  against the rate **the entry records**. Non-legacy version with no rate -> refused; bps must be a safe
+  integer 0..10000; pre-stamp entries keep the legacy fallback.
+- `recordPlatformFee` writes a durable `admin_audit_reconciliation` marker on rejection
+  (`PLATFORM_FEE_REJECTED`, `status: PENDING`). That collection is `allow write: if false`.
+- `priceJobQuote` prices a job **on the server** for the first time; ignores a caller-supplied fee and
+  refuses non-number amounts before coercion. It writes nothing.
+- The jobs **create** rule refuses a forged fee stamp. It had none: `serverOwnedJobFieldsTouched()` diffs
+  against `resource.data`, which does not exist on create.
+
+### Numbers
+
+| Suite | Was | Now |
+| --- | --- | --- |
+| `functions` (node:test) | 2339 | **2351** |
+| `functions/test/callables` | 304 | **310** |
+| `rules-test` declarations | 203 | **204** |
+| `functions` coverage floor | 2035 | **2041** |
+
+All pins in `.github/workflows/ci.yml` and `docs/qa/TEST_STRATEGY.md` were updated to match — that is the
+`check_suite_counts` guard working, not a count being fudged to pass.
+
+### CI has now executed what this sandbox could not (run `49137599712`, head `924a87d7`)
+
+**All 11 checks pass.** The two I had recorded as unverified are now verified, by CI rather than here:
+
+- **`Firestore rules tests (emulator)` — pass, 1m15s.** This executes
+  `GAP-026: a fee stamp cannot be forged onto a NEW job`, so the create-door fix is proven by a real
+  emulator, not by reading the rule. It also ran 195 other rule assertions unchanged.
+- **`Compile and unit tests` / `Release build (R8 + shrink)` — pass.** Android compiles with no Kotlin
+  changed. This is **not** evidence that `JobMoney.kt` agrees with the new callable; it is evidence that I
+  did not break the build.
+- **`Backend build and tests` — pass on the second attempt.** The first run failed on
+  `report_coverage_transparency.mjs --check-docs`, which I had called green locally. It needs instrumented
+  coverage (`npm run test:coverage`) and I had run it against a plain build, so it reported OK while CI
+  reported four disagreements. Reproduced and fixed in `924a87d7`; the lesson is in that commit message.
+
+### Next, in order
+
+1. **Android still has not been aligned.** `JobMoney.kt` computes the fee locally at lines 61 and 114 and
+   is still what the customer is actually charged until the client calls `priceJobQuote`. Nothing in this
+   round makes the client use the server's number, and no Kotlin was changed.
+3. **The model is undecided and must stay undecided by me.** Three models exist in writing: the live
+   customer surcharge, D-2026-11-19-3's worker-deducted direction, and PAY-005's two distinct 5% charges.
+   `commission.ts` records one composite rate and cannot express PAY-005. The rate remains 10%.
+4. `resolveFeePolicy` is still off the live path because no approved policy row exists, and no
+   `fee_policies` reader or admin callable has been written. Publishing one is the owner's decision.
+
+### Still not ready
+
+Charging under an unapproved policy remains **NOT READY FOR PRODUCTION** (D-2026-11-24-39). This change
+makes the next step *safe* — a rate change will record revenue on the first job instead of silently
+recording none — but it does not take that step.
+
 ## 2026-12-11 — CI verification milestone: the emulator ran, and it found what reading could not
 
 **HEAD of record: `fd1927b6` on `arena/15535ed2-skills-exchange` (PR #222). Nothing deployed, no claims

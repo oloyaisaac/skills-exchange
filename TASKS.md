@@ -1,3 +1,61 @@
+## GAP-026 / INT-006 — the ledger records the rate it charged, and the server prices a job (2026-11-24)
+
+**Nothing deployed, no rate changed, no commission setting touched, no real financial transaction
+executed. Change commit `68f8502`.**
+
+| Story | Status | Why |
+| --- | --- | --- |
+| GAP-026 (commission on the live price path) | **IN_PROGRESS** | The rate-recording defect is fixed and mutation-checked. The story's AC1 is only **partly** met: the server can now price a job (`priceJobQuote`), but the client still prices first and nothing yet persists that stamp, so `resolveFeePolicy` is still off the live path. |
+| INT-006 (replace the hardcoded 10% with `resolveFeePolicy`) | **IN_PROGRESS** | AC1/AC3 are now supported by the ledger work; AC4 stays **blocked** on Bank of Uganda / MTN answers; AC2 was already done. Still cannot be closed without an approved policy row, which is a pricing decision. |
+
+### The defect, and why it was not the constant
+
+I previously reported the obstacle as a hardcoded 10%. Measured, it was the **ledger**. A correctly-priced
+8% job:
+
+```
+validateStoredQuote        -> ok
+validateFeeLedger          -> {"ok":false,"message":"Platform fee is not the quoted 10% of labour."}
+recordPlatformFee          -> console.warn + return
+```
+
+`FeeQuote` had no field to carry REM-099's stamp, so every entry was written as
+`legacy-customer-surcharge-v1` and validated against the compiled constant. Jobs not priced at exactly 10%
+recorded **no commission at all** -- silently, with no failing test. An owner rate change would not have
+mispriced work; it would have stopped booking it.
+
+### Fixed
+
+| Area | Change |
+| --- | --- |
+| `feeLedger.ts` | The entry carries the quote's stamp; validation checks the arithmetic against the rate the entry records. A non-legacy version with no rate is refused; bps must be a safe integer 0..10000; pre-stamp entries keep the legacy fallback. |
+| `recordPlatformFee` | A rejected fee now writes a durable `admin_audit_reconciliation` marker (`PLATFORM_FEE_REJECTED`) instead of a warning. `allow write: if false`, so a client cannot forge or clear it. |
+| `priceJobQuote` | The server prices a job for the first time. Derives the fee from the policy, ignores a caller-supplied `platformFee`, refuses non-number amounts before coercion. Writes nothing. |
+| `firestore.rules` | The jobs **create** branch now refuses a forged fee stamp. `serverOwnedJobFieldsTouched()` diffs against `resource.data` and so never applied on create. |
+
+### Evidence
+
+- `functions`: **2351/2351** (was 2339). `rules-test`: **204** declarations (+1, with a control).
+- **146 of 148** entry points that `check_guard_wiring.mjs` counts as guards pass, with every selftest that exists. The two that do not: `check_lint_report.mjs` reads a Gradle lint report that cannot be produced in this sandbox, and `verify_restore.mjs` is a CLI that requires `--expectation`/`--evidence` and exits with usage when run bare — it is admitted to the count by the `process.exit(1)` heuristic, not because it is a build gate. Neither is a regression from this change. (148 is the count by capability; the `check_*.mjs` prefix alone would undercount.)
+- Mutation: restoring the old ledger fails 4 of 6 new tests; restoring the fix passes 21/21.
+
+### Verified on CI (run `49137599712`, head `924a87d7`) — 11/11 checks pass
+
+- **`Firestore rules tests (emulator)` passed**, so the create-door forged-stamp test executed and the
+  refusal is proven in a real emulator, not just reviewed.
+- **Android compiled and the release build passed** with no Kotlin changed — the build is intact, which is
+  not the same as the client agreeing with the new callable.
+- The first backend run failed on `report_coverage_transparency.mjs --check-docs`, a check I had called green
+  locally because it needs instrumented coverage and I ran it against a plain build. Fixed in `924a87d7`.
+
+### Not verified, and not claimed
+
+- **Android is not aligned with the server price.** `JobMoney.kt` still computes the fee locally and is still
+  what the customer is charged; the client does not call `priceJobQuote`.
+- **The model is still undecided.** Live = customer surcharge; `D-2026-11-19-3` = worker-deducted;
+  PAY-005 = two distinct 5% charges. `commission.ts` records one composite rate and cannot express PAY-005.
+  The rate is unchanged at 10% and I did not choose one.
+
 ## GAP-006 administrator security milestone — final state (2026-12-11)
 
 **Nothing deployed. No claims changed, no migration flag set, no account provisioned, nothing pushed.**
