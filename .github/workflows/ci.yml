@@ -968,6 +968,12 @@ jobs:
       # partial key quoted in a review report. This runs the scanner against synthetic probes.
       - run: node scripts/check_secret_scan_is_narrow.mjs --selftest
       - run: node scripts/check_secret_scan_is_narrow.mjs
+      # A policy module that nothing imports still passes its own tests. That is how a 36-term
+      # prohibited-services policy, an age policy and a fee-policy resolver all shipped dead in this
+      # repository. This does not forbid it -- staged work is legitimate -- it requires the decision
+      # to be written down, and fails when the list goes stale.
+      - run: node scripts/check_policy_modules_are_reachable.mjs --selftest
+      - run: node scripts/check_policy_modules_are_reachable.mjs
 
   secret-scan:
     name: Secret scan
