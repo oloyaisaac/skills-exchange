@@ -630,6 +630,13 @@ jobs:
       # failure looked like an empty queue. Neither file is wrong on its own; only the pair is.
       - run: node scripts/check_contract_field_parity.mjs --selftest
       - run: node scripts/check_contract_field_parity.mjs
+      # A malformed escape in a Kotlin string literal is a hard compile error, and one of them took
+      # down BOTH Android jobs on 2026-11-24: Regex("^\d{4}-\d{2}-\d{2}$") in a 5,500-line file,
+      # where `\d` is not a legal Kotlin escape. It looked correct -- it is the Python/JS spelling --
+      # and nothing here compiles that file: kotlin-check covers six hand-listed sources. This is the
+      # cheap total check that CI can run on every Kotlin file in the app.
+      - run: node scripts/check_kotlin_escapes.mjs --selftest
+      - run: node scripts/check_kotlin_escapes.mjs
       # One layer up from the code: does a task marked COMPLETED have code behind it? REG-001 was
       # marked done with the note "documentation-only; no code changed" while its own acceptance
       # criterion was that the registration UI communicates the UGX 20,000 fee -- a string that
