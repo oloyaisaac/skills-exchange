@@ -14987,14 +14987,49 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
     }
   };
 
+    // REM-128: messages that are the evidence of an open moderation report do NOT get purged.
+  //
+  // Erasure and moderation pull in opposite directions, and the answer is not that either silently
+  // wins. A message under an open report is what a decision is about; deleting it mid-investigation
+  // destroys the evidence, and it is the first thing someone would do on learning they had been
+  // reported. It is kept, AND the deletion notice names it (see accountDeletion.messagesHeldForModeration)
+  // -- a silent exception would be indistinguishable from a bug.
+  //
+  // A failure to READ the reports queue must not silently become "nothing is held": if this query
+  // fails, the whole purge is counted as pending rather than deleting evidence by omission.
+  const heldForModeration = new Set<string>();
+  try {
+    const openReports = await db
+      .collection("reports")
+      .where("status", "in", [REPORT_STATUS.open, REPORT_STATUS.triaging])
+      .limit(200)
+      .get();
+    for (const report of openReports.docs) {
+      const ref = (report.data() as { messageRef?: { messageId?: unknown } }).messageRef;
+      const messageId = typeof ref?.messageId === "string" ? ref.messageId : "";
+      if (messageId) heldForModeration.add(messageId);
+    }
+  } catch {
+    firestorePending += 1;
+  }
+  const heldMessageIds = [...heldForModeration];
+
   for (const jobId of jobIds) {
     try {
       const messages = await db.collection("jobs").doc(jobId).collection("messages").get();
-      for (const message of messages.docs) await deleteRef(message.ref);
+      for (const message of messages.docs) {
+        // REM-128: a job this account posted is purged wholesale -- including the OTHER party's
+        // messages, which is correct (it is their conversation), but NOT the evidence of an open
+        // moderation report. This loop was the gap: the scoped purge below honoured the hold and
+        // this one, which deletes everything, deleted right through it.
+        if (heldForModeration.has(message.id)) continue;
+        await deleteRef(message.ref);
+      }
     } catch {
       firestorePending += 1;
     }
   }
+
 
   // R09-P2-01: this account's own words in jobs it did NOT post. The old purge keyed chat by job id
   // only, so a worker's messages survived in the resident's job — still that worker's personal data.
@@ -15009,7 +15044,9 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
       const messages = await job.ref.collection("messages").get();
       const mine = messagesToPurge(
         messages.docs.map((doc) => ({ id: doc.id, data: doc.data() as Record<string, unknown> })),
-        uid
+        uid,
+        // REM-128: evidence of an open moderation report is not erased.
+        heldMessageIds
       );
       for (const messageId of mine) {
         await deleteRef(job.ref.collection("messages").doc(messageId));
