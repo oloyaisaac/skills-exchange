@@ -648,7 +648,12 @@ class SkillsExchangeRepository(
         val money = JobMoney.split(laborHours, laborRate, budget, materialsProvidedBy) ?: return null
         val laborTotal = money.laborTotal
         val materialsSubtotal = money.materialsSubtotal
-        val platformFee = money.platformFee
+        // D-2026-11-24-48: the job document records NO customer platform fee. The fee the worker
+        // bears is decided by the server at payout time and never stored as a customer charge --
+        // `momoCollection` refuses a job whose stored `platformFee` is non-zero, precisely so a stale
+        // surcharge cannot be collected. `money.platformFee` is still computed for the worker-facing
+        // breakdown, but persisting it here would describe a charge the resident does not pay.
+        val platformFee = 0.0
         val grandTotal = money.grandTotal
 
         val randomDoorstepPin = (1000..9999).random().toString()
@@ -1669,7 +1674,9 @@ class SkillsExchangeRepository(
                     grandTotal = priced.grandTotal,
                     laborTotal = priced.laborTotal,
                     materialsSubtotal = priced.materialsSubtotal,
-                    platformFee = priced.platformFee,
+                    // D-2026-11-24-48: no customer platform fee is stored (see `createJobRequest`).
+                    // The agreed total IS labour + materials; the worker's deduction is server-side.
+                    platformFee = 0.0,
                     laborRate = quote.proposedRate,
                     laborHours = quote.proposedHours
                 )

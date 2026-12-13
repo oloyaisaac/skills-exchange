@@ -24,9 +24,11 @@ class JobMoneyTest {
     }
 
     @Test
-    fun `total is the sum of the rounded components`() {
+    fun `total is the sum of the rounded components, with no fee added`() {
         val split = JobMoney.split(laborHours = 3.0, laborRate = 33_333.0, budget = 150_000.0, materialsProvidedBy = "WORKER")!!
-        assertEquals(split.grandTotal, split.laborTotal + split.materialsSubtotal + split.platformFee, 0.0)
+        // D-2026-11-24-48: the customer's total is labour + materials. The fee is the WORKER's
+        // deduction and is deliberately NOT a term here -- adding it was the customer surcharge.
+        assertEquals(split.grandTotal, split.laborTotal + split.materialsSubtotal, 0.0)
     }
 
     @Test
@@ -45,18 +47,21 @@ class JobMoneyTest {
     }
 
     @Test
-    fun `the platform fee is ten percent of labour, rounded`() {
+    fun `the platform fee is ten percent of labour, rounded, and is not in the customer total`() {
         val split = JobMoney.split(laborHours = 1.0, laborRate = 25_005.0, budget = 100_000.0, materialsProvidedBy = "RESIDENT")!!
         assertEquals(2_501.0, split.platformFee, 0.0) // 2,500.5 rounds to 2,501
         assertEquals(25_005.0, split.laborTotal, 0.0)
-        assertEquals(27_506.0, split.grandTotal, 0.0)
+        // The fee is still computed (the worker's breakdown shows it) but the resident pays 25,005.
+        // This asserted 27,506 before D-2026-11-24-48, which is the surcharge the policy retired.
+        assertEquals(25_005.0, split.grandTotal, 0.0)
     }
 
     @Test
     fun `a fractional rate is rounded before anything is collected`() {
         val split = JobMoney.split(laborHours = 1.0, laborRate = 25_000.49, budget = 100_000.0, materialsProvidedBy = "RESIDENT")!!
         assertEquals(25_000.0, split.laborTotal, 0.0)
-        assertEquals(27_500.0, split.grandTotal, 0.0)
+        // No fee term in the customer's total (D-2026-11-24-48); this was 27,500.
+        assertEquals(25_000.0, split.grandTotal, 0.0)
     }
 
     @Test
@@ -79,6 +84,7 @@ class JobMoneyTest {
         val fee = labor / 10 + 1
         assertEquals(labor.toDouble(), split.laborTotal, 0.0)
         assertEquals(fee.toDouble(), split.platformFee, 0.0)
-        assertEquals((labor + fee).toDouble(), split.grandTotal, 0.0)
+        // The customer's total is the labour alone; the worker's net is labour - fee.
+        assertEquals(labor.toDouble(), split.grandTotal, 0.0)
     }
 }
