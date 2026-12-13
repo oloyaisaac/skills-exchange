@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { calculateWorkerDeductedQuote } from "../lib/workerDeductedQuote.js";
 
 import { buildFeeLedger, validateFeeLedger, feeLedgerId, platformRevenueUgx } from "../lib/feeLedger.js";
-import { computeQuote } from "../lib/pricing.js";
+import { computeQuote, computeStampedQuote } from "../lib/pricing.js";
 
 const QUOTE = computeQuote(120000, 40000); // fee 12000, total 172000
 
@@ -193,4 +193,108 @@ test("GAP-004: an unknown authorisation basis is rejected rather than treated as
   const check = validateFeeLedger(entry);
   assert.equal(check.ok, false, "a basis this writer does not implement must not silently pass");
   assert.match(check.message, /unknown authorisation basis/);
+});
+
+// ============================================================================================
+// GAP-026 / INT-006: the ledger must record the rate a job was actually charged at.
+//
+// THE DEFECT THESE PIN. `buildFeeLedger` hardcoded `platformFeePolicyVersion` to the legacy
+// version and never carried the quote's rate, and `validateFeeLedger` re-derived the expected fee
+// with `legacyPlatformFee` -- the 10% constant. So every entry was checked against 10% no matter
+// what rate had priced it, and a job priced under any other policy produced an entry that failed
+// validation. `recordPlatformFee` treated a failed validation as `console.warn` + `return`, so the
+// platform recorded NO revenue for that job while every test stayed green.
+//
+// The reproduction, before the fix, on a 100,000-labour job correctly priced at 800 bps:
+//   validateStoredQuote -> ok (stamped rates are honoured)
+//   validateFeeLedger   -> { ok: false, "Platform fee is not the quoted 10% of labour." }
+// ============================================================================================
+
+const ledgerFor = (laborUgx, quote) => buildFeeLedger({
+  jobId: "job_gap026",
+  quote: { laborTotal: laborUgx, materialsSubtotal: 0, ...quote },
+  collectionTransactionId: null,
+  payoutId: "payout_1",
+  authorisedBy: "admin_1",
+  now: 1_700_000_000_000,
+});
+
+test("GAP-026: a job priced at a NON-10% rate records its own rate, not the legacy one", () => {
+  const quote = computeStampedQuote(100_000, 0, { policyVersion: "owner-8pct-2027", platformFeeBps: 800 });
+  assert.equal(quote.platformFee, 8_000);
+
+  const entry = ledgerFor(100_000, quote);
+  // The stamp is CARRIED THROUGH, not replaced by the legacy constant.
+  assert.equal(entry.platformFeePolicyVersion, "owner-8pct-2027");
+  assert.equal(entry.platformFeeBps, 800);
+  assert.equal(entry.platformFeeUgx, 8_000);
+  assert.deepEqual(validateFeeLedger(entry), { ok: true });
+});
+
+test("GAP-026: changing the policy changes the fee the ledger records and validates", () => {
+  // The property the story exists for, stated as one test: the SAME labour amount under three
+  // policies produces three different recorded fees, each of which validates against its own rate.
+  // A ledger that still re-derived 10% would fail the 500 and 800 cases (and, before the fix,
+  // accepted only the 1000 one).
+  const rates = [500, 800, 1_000, 1_200];
+  const fees = rates.map((bps) => {
+    const quote = computeStampedQuote(200_000, 0, { policyVersion: `policy-${bps}`, platformFeeBps: bps });
+    const entry = ledgerFor(200_000, quote);
+    assert.deepEqual(validateFeeLedger(entry), { ok: true }, `policy at ${bps} bps must record cleanly`);
+    assert.equal(entry.platformFeePolicyVersion, `policy-${bps}`);
+    return entry.platformFeeUgx;
+  });
+  // 200,000 at 5 / 8 / 10 / 12 per cent exactly -- and strictly increasing, so no rate collapsed
+  // onto another.
+  assert.deepEqual(fees, [10_000, 16_000, 20_000, 24_000]);
+});
+
+test("GAP-026: an entry whose fee does not match its OWN recorded rate is refused", () => {
+  const quote = computeStampedQuote(100_000, 0, { policyVersion: "owner-8pct-2027", platformFeeBps: 800 });
+  const entry = ledgerFor(100_000, quote);
+
+  // Understated fee. The components must still add up, or the arithmetic check fires first and the
+  // rate check is never reached -- so the total is moved with the fee to isolate the rate rule.
+  const understated = { ...entry, platformFeeUgx: 5_000, grandTotalUgx: 105_000 };
+  const under = validateFeeLedger(understated);
+  assert.equal(under.ok, false);
+  assert.match(under.message, /is not 8% of labour 100000 \(expected 8000 under policy "owner-8pct-2027"\)/);
+
+  // Overstated, likewise.
+  const overstated = { ...entry, platformFeeUgx: 20_000, grandTotalUgx: 120_000 };
+  const over = validateFeeLedger(overstated);
+  assert.equal(over.ok, false);
+  assert.match(over.message, /expected 8000/);
+});
+
+test("GAP-026: a non-legacy policy version may not omit its rate", () => {
+  // Otherwise a writer could label any fee with any version string and have it accepted because the
+  // rate was simply missing -- the exact laundering the old code allowed by defaulting to 10%.
+  const entry = ledgerFor(100_000, { platformFee: 8_000, grandTotal: 108_000 });
+  const laundered = { ...entry, platformFeePolicyVersion: "made-up-0pct", platformFeeUgx: 0, grandTotalUgx: 100_000 };
+  const check = validateFeeLedger(laundered);
+  assert.equal(check.ok, false);
+  assert.match(check.message, /records no rate/);
+});
+
+test("GAP-026: an impossible recorded rate is refused, not coerced", () => {
+  const entry = ledgerFor(100_000, computeStampedQuote(100_000, 0, { policyVersion: "p", platformFeeBps: 1_000 }));
+  for (const bps of [20_000, -5, 800.5]) {
+    const check = validateFeeLedger({ ...entry, platformFeeBps: bps });
+    assert.equal(check.ok, false, `${bps} must be refused`);
+    assert.match(check.message, /impossible rate/);
+  }
+});
+
+test("GAP-026: a pre-stamp entry still validates against the legacy rate", () => {
+  // Every platform_fees document written before the rate field existed. Their behaviour must not
+  // change, or the migration breaks the records it was meant to protect.
+  const entry = ledgerFor(100_000, { platformFee: 10_000, grandTotal: 110_000 });
+  assert.equal(entry.platformFeePolicyVersion, "legacy-customer-surcharge-v1");
+  assert.equal(entry.platformFeeBps, undefined);
+  assert.deepEqual(validateFeeLedger(entry), { ok: true });
+
+  // ...and a wrong fee on a pre-stamp entry is still refused, so the fallback is not a hole.
+  const wrong = { ...entry, platformFeeUgx: 100, grandTotalUgx: 100_100 };
+  assert.equal(validateFeeLedger(wrong).ok, false);
 });

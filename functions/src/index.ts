@@ -300,7 +300,8 @@ import {
 } from "./wallet";
 import type { WalletEntry } from "./wallet";
 import { decideMaterialAdvance } from "./materialAdvance";
-import { validateStoredQuote } from "./pricing";
+import { computeStampedQuote, validateStoredQuote } from "./pricing";
+import { LEGACY_PLATFORM_FEE_BPS, LEGACY_PLATFORM_FEE_POLICY_VERSION } from "./platformFee";
 import { buildFeeLedger, validateFeeLedger, feeLedgerId } from "./feeLedger";
 import {
   RETENTION_POLICY,
@@ -2294,7 +2295,34 @@ async function recordPlatformFee(
   });
   const check = validateFeeLedger(entry);
   if (!check.ok) {
-    console.warn(`platform fee not recorded for ${jobId}: ${check.message}`);
+    // A refusal here is a REVENUE LOSS, and it used to be a `console.warn` and a `return` -- the
+    // quietest possible outcome for the loudest possible failure. Reproduced before this change: a
+    // job priced at 800 bps was accepted by `validateStoredQuote`, then refused by the ledger as
+    // "not the quoted 10%", and the platform booked no revenue for it while every test stayed green.
+    //
+    // The write-failure branch below already leaves a durable marker for "the row could not be
+    // written". This branch is the same class of event -- the row was never written -- so it gets the
+    // same treatment rather than a log line: `admin_audit_reconciliation` is client-unwritable and
+    // has an operator workflow that can close it out.
+    console.error(`platform fee NOT recorded for ${jobId}: ${check.message}`);
+    try {
+      await db.collection("admin_audit_reconciliation").add({
+        kind: "PLATFORM_FEE_REJECTED",
+        jobId,
+        payoutId,
+        // The entry that FAILED validation, not a corrected one: an operator needs to see the numbers
+        // that were refused, which are the numbers the job was priced at.
+        intendedEntry: entry,
+        failure: check.message,
+        recordedAt: admin.firestore.FieldValue.serverTimestamp(),
+        status: "PENDING",
+      });
+    } catch (markerError) {
+      console.error(
+        `platform fee rejected AND the reconciliation marker failed for ${jobId} ` +
+          `(payout ${payoutId}): ${scrubForLog((markerError as Error).message)}`
+      );
+    }
     return;
   }
   try {
@@ -3817,6 +3845,72 @@ export const readRefundStatus = functions.runWith(callable()).https.onCall(async
         : stored === "NEEDS_RECONCILIATION"
           ? "The refund status needs manual reconciliation; do not assume it succeeded or failed."
           : "The refund is recorded and still pending with the payment provider.",
+  };
+});
+
+/**
+ * Price a job on the server, stamping the policy in force.
+ *
+ * GAP-026's AC1 asks that "the live price path calls `commission.ts`, not a literal". It could not,
+ * because nothing on the server priced a job at all: the Android client computes the fee in
+ * `JobMoney.kt` and the backend only VALIDATED the result. That left two problems this callable is
+ * the first step toward closing:
+ *
+ *   * the client's arithmetic is the origin of the number the customer is charged; and
+ *   * `computeStampedQuote` -- the function that writes the stamp the ledger now records -- has had
+ *     no production caller since REM-099, so no job could ever carry one.
+ *
+ * What this deliberately does NOT do is let the client choose the rate. It takes the labour and
+ * materials amounts (which the client legitimately knows, because the customer agreed them) and
+ * derives the fee HERE, from the default policy. A caller that supplies `platformFee` is ignored,
+ * not trusted: the point of a server price is that the number does not come from the requester.
+ *
+ * The rate is the platform default (`LEGACY_PLATFORM_FEE_BPS` = 1,000 bps), because no approved
+ * policy schedule exists to resolve yet -- `resolveFeePolicy` needs a dated, approved schedule and
+ * `D-2026-11-19-3` / `D-2026-11-24-39` both record that publishing one is a pricing decision, not an
+ * engineering one. When a schedule exists, the resolver goes HERE and the client needs no change.
+ *
+ * Called rather than automatic, and safe to call as often as a screen likes: it computes and returns,
+ * and writes nothing.
+ */
+export const priceJobQuote = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to price a job.");
+  }
+  // Type-checked BEFORE coercion. `Number("1000")` is 1000, so coercing first would accept the
+  // string form of every amount and make this callable's contract a suggestion -- a caller sending
+  // `"100000"` would be priced successfully, and the next amount type nobody thought about would be
+  // coerced into something plausible. Money arrives as JSON numbers or it does not arrive.
+  const rawLabor = (data || {}).laborTotal;
+  const rawMaterials = (data || {}).materialsSubtotal ?? 0;
+  if (typeof rawLabor !== "number" || !Number.isSafeInteger(rawLabor) || rawLabor <= 0) {
+    throw new functions.https.HttpsError("invalid-argument", "laborTotal must be a positive whole UGX amount.");
+  }
+  if (typeof rawMaterials !== "number" || !Number.isSafeInteger(rawMaterials) || rawMaterials < 0) {
+    throw new functions.https.HttpsError("invalid-argument", "materialsSubtotal must be a nonnegative whole UGX amount.");
+  }
+  const laborTotal = rawLabor;
+  const materialsSubtotal = rawMaterials;
+
+  // One implementation of the arithmetic, in `platformFee.ts`, reached through `computeStampedQuote`.
+  // A second copy here is the defect `check_platform_fee_single_source` exists to refuse.
+  let quote;
+  try {
+    quote = computeStampedQuote(laborTotal, materialsSubtotal, {
+      policyVersion: LEGACY_PLATFORM_FEE_POLICY_VERSION,
+      platformFeeBps: LEGACY_PLATFORM_FEE_BPS,
+    });
+  } catch (error) {
+    throw new functions.https.HttpsError("invalid-argument", (error as Error).message);
+  }
+
+  return {
+    laborTotal: quote.laborTotal,
+    materialsSubtotal: quote.materialsSubtotal,
+    platformFee: quote.platformFee,
+    grandTotal: quote.grandTotal,
+    platformFeePolicyVersion: quote.platformFeePolicyVersion,
+    platformFeeBps: quote.platformFeeBps,
   };
 });
 
