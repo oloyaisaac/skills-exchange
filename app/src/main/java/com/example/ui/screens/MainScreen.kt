@@ -40,6 +40,7 @@ import com.example.ui.viewmodel.ReportUiState
 import com.example.ui.viewmodel.SkillsExchangeViewModel
 import com.example.ui.viewmodel.IncidentUiState
 import com.example.ui.viewmodel.KycSubmissionUiState
+import com.example.ui.viewmodel.TradeLicenceUiState
 import com.example.util.LocationHelper
 import com.example.util.NetworkConnectivityObserver
 import com.example.util.NotificationRouting

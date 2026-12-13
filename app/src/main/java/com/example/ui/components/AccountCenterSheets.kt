@@ -123,11 +123,6 @@ fun EscrowWalletSheet(
     isOpen: Boolean,
     onDismiss: () -> Unit
 ) {
-    // GAP-010: which trade this licence is for, and the reference. Which trade is a CHOICE, not a
-    // free-text field: a licence is issued per trade, and a typed trade that matched nothing would
-    // submit a reference no gate could ever use.
-    var licenceTradeInput by remember { mutableStateOf<String?>(null) }
-    var licenceReferenceInput by remember { mutableStateOf("") }
     if (!isOpen) return
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -364,6 +359,11 @@ fun IdentityVerificationSheet(
     onDismissLicenceMessage: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    // GAP-010: which trade this licence is for, and the reference. Which trade is a CHOICE, not a
+    // free-text field: a licence is issued per trade, and a typed trade that matched nothing would
+    // submit a reference no gate could ever use.
+    var licenceTradeInput by remember { mutableStateOf<String?>(null) }
+    var licenceReferenceInput by remember { mutableStateOf("") }
     if (!isOpen) return
 
     val phoneOnFile = userProfile?.phoneNumber.orEmpty()
