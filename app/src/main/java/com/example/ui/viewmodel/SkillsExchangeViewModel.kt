@@ -4840,6 +4840,14 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      *  not overwrite the safety screen's message (or the reverse). */
     val incidentState = MutableStateFlow<IncidentUiState>(IncidentUiState.Idle)
     val reviewReportState = MutableStateFlow<ReviewReportUiState>(ReviewReportUiState.Idle)
+    /**
+     * REM-128: the outcome of a MESSAGE report.
+     *
+     * Its own holder, not a reuse of [reportState]: a message report is opened from the chat bubble
+     * for a specific message, and the person-report form can be open in the same session. Sharing
+     * one state object would show "your report was filed" against the wrong form.
+     */
+    val messageReportState = MutableStateFlow<MessageReportUiState>(MessageReportUiState.Idle)
     val reviewModerationState =
         MutableStateFlow<ReviewModerationUiState>(ReviewModerationUiState.Idle)
 
@@ -5007,6 +5015,65 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     reviewReportState.value = ReviewReportUiState.Failed(outcome.message)
             }
         }
+    }
+
+    /**
+     * REM-128: report a specific message inside a job.
+     *
+     * Returns immediately while a report is in flight. That guard is the duplicate-submission
+     * protection: the sheet's button is disabled while `Filing`, but a fast double tap can land two
+     * calls before the first frame recomposes, and two identical reports in the moderation queue is
+     * a moderator's time spent on one incident twice. A second tap is dropped, not queued.
+     */
+    fun reportMessageForModeration(
+        jobId: String,
+        messageId: String,
+        authorUid: String,
+        authorName: String,
+        category: String,
+        details: String
+    ) {
+        if (messageReportState.value is MessageReportUiState.Filing) return
+        viewModelScope.launch {
+            if (currentAuthenticatedUid() == null) {
+                messageReportState.value =
+                    MessageReportUiState.Failed("Sign in to report a message.")
+                return@launch
+            }
+            if (jobId.isBlank() || messageId.isBlank()) {
+                messageReportState.value = MessageReportUiState.Failed(
+                    "We could not tell which message you meant. Close the chat and open it again."
+                )
+                return@launch
+            }
+            messageReportState.value = MessageReportUiState.Filing
+            when (
+                val outcome = repository.reportMessage(
+                    jobId = jobId,
+                    messageId = messageId,
+                    authorUid = authorUid,
+                    authorName = authorName,
+                    category = category,
+                    details = details
+                )
+            ) {
+                is ReportSubmissionOutcome.Filed ->
+                    messageReportState.value = MessageReportUiState.Filed(
+                        // The server's own acknowledgement, not a local "thanks": it names the
+                        // response target the operator committed to.
+                        message = outcome.message.takeIf { it.isNotBlank() }
+                            ?: "Your report is recorded. A moderator will review it."
+                    )
+                is ReportSubmissionOutcome.Rejected ->
+                    messageReportState.value = MessageReportUiState.Failed(outcome.message)
+            }
+        }
+    }
+
+    /** REM-128: clear a message-report outcome once the reporter has read it. */
+    fun resetMessageReportState() {
+        if (messageReportState.value is MessageReportUiState.Filing) return
+        messageReportState.value = MessageReportUiState.Idle
     }
 
     /** REVIEW-MOD: clear a review-report outcome once the user has read it. */
@@ -5527,6 +5594,20 @@ sealed interface ReviewReportUiState {
     data object Filing : ReviewReportUiState
     data class Filed(val message: String) : ReviewReportUiState
     data class Failed(val message: String) : ReviewReportUiState
+}
+
+/**
+ * REM-128: where a message report has got to.
+ *
+ * [Filed] means the report is recorded, NOT that the message has been removed. The two are
+ * different promises and the UI must not merge them: moderation decides afterwards, and a reporter
+ * told "the message is gone" would be told something no code has done yet.
+ */
+sealed interface MessageReportUiState {
+    data object Idle : MessageReportUiState
+    data object Filing : MessageReportUiState
+    data class Filed(val message: String) : MessageReportUiState
+    data class Failed(val message: String) : MessageReportUiState
 }
 
 /** REG-002: where an identity submission has got to. */

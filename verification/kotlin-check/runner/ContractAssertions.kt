@@ -89,6 +89,36 @@ fun main() {
         C.payload("setWorkerActivationStatus", "userId" to "u1", "activate" to false, "reason" to "safety hold") ==
             mapOf("userId" to "u1", "activate" to false, "reason" to "safety hold"))
 
+    println("CallableContracts — Area H (REM-128 message reports)")
+    // The regression this area exists for: `fileReport` did not declare a `message` field at all, so
+    // `payload()` threw on it and NO screen could file a report about a message. The server side was
+    // complete and tested; the client had no declared way to send one.
+    check("fileReport accepts a message reference",
+        C.payload(
+            "fileReport",
+            "subjectUid" to "u2",
+            "category" to "HARASSMENT",
+            "details" to "",
+            "jobId" to "j1",
+            "message" to mapOf("jobId" to "j1", "messageId" to "m1")
+        )["message"] == mapOf("jobId" to "j1", "messageId" to "m1"))
+    // A report about a person sends no message key at all rather than an empty map. The server treats
+    // "no message" and "a message with an empty id" differently: only the first is an account report.
+    check("fileReport without a message omits the key",
+        !C.payload("fileReport", "subjectUid" to "u2", "category" to "FRAUD", "details" to "scam")
+            .containsKey("message"))
+    // `details` is still required by the contract even for a message report -- the SERVER relaxes the
+    // length rule when a message is attached, but the field must be present so the two stay in step.
+    check("fileReport still requires details",
+        throws("x") { C.payload("fileReport", "subjectUid" to "u2", "category" to "HARASSMENT") })
+    // A message map with the wrong shape is not the server's `{jobId, messageId}`; sending one would
+    // produce a report the server refuses as invalid-argument, one round trip too late.
+    check("fileReport accepts only a MAP for message",
+        throws("x") {
+            C.payload("fileReport", "subjectUid" to "u2", "category" to "HARASSMENT",
+                "details" to "", "message" to "just-a-string")
+        })
+
     println("CallableContracts — invariants")
     // An unregistered name must fail loudly; otherwise a typo becomes a call to a callable that may exist.
     check("unknown callable is refused",

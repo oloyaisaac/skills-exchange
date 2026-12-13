@@ -942,6 +942,30 @@
     <string name="review_report_ok">Report received</string>
     <string name="review_report_failed">Report not filed</string>
     <string name="review_report_dismiss">Dismiss</string>
+
+    <!--
+    REM-128: reporting one message in a job conversation.
+
+    Separate strings from the review-report block above on purpose. A review report and a message
+    report are different promises to the person tapping the button: a review is public and its
+    moderation changes a reputation, a message is private between two people and its moderation is
+    about a safety trail. Sharing the copy would make one of the two misleading.
+    -->
+    <string name="message_report_title">REPORT A MESSAGE</string>
+    <string name="message_report_heading">Report this message</string>
+    <string name="message_report_reason_label">Why are you reporting it?</string>
+    <string name="message_report_hint">We keep the message itself, so you do not have to describe it. Reporting does not delete or hide it — a moderator decides that, and nobody on this job decides it.</string>
+    <string name="message_report_send">Send report</string>
+    <string name="message_report_sending">Sending…</string>
+    <string name="message_report_cancel">Cancel</string>
+    <string name="message_report_dismiss">Dismiss</string>
+    <string name="message_report_action">Report this message</string>
+    <string name="report_reason_safety">Someone is unsafe</string>
+    <string name="report_reason_fraud">Fraud or scam</string>
+    <string name="report_reason_harassment">Harassment</string>
+    <string name="report_reason_no_show">Did not show up</string>
+    <string name="report_reason_payment_abuse">Payment abuse</string>
+    <string name="report_reason_other">Something else</string>
     <!-- REM-098: the optional consent purpose, offered separately from the required agreement. -->
     <string name="consent_stop_marketing">Stop marketing messages</string>
     <string name="consent_stop_marketing_note">This does not affect your account or your agreement to the terms.</string>

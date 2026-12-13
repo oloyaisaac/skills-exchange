@@ -3542,6 +3542,35 @@ class SkillsExchangeRepository(
         firebaseService.reportReview(reviewId = reviewId, reason = reason)
 
     /**
+     * REM-128: report a specific message inside a job.
+     *
+     * Deliberately NOT routed through [reportUser]. That path writes a local `ReportEntity` row
+     * keyed to a person and defaults the job to empty; a message report is keyed to a message, and
+     * the whole point of the feature is that the server's copy of the message -- not a local
+     * retelling -- is the evidence. A device row would be a second, weaker record of the same event,
+     * and it would survive the app that filed it.
+     *
+     * The `subjectUid`/`subjectName` sent here are the AUTHOR of the message, which is what the
+     * moderation queue groups by. The server overrides `subjectUid` with the message's own
+     * `senderId`, so a caller that lies about the author cannot redirect the report.
+     */
+    suspend fun reportMessage(
+        jobId: String,
+        messageId: String,
+        authorUid: String,
+        authorName: String,
+        category: String,
+        details: String
+    ): ReportSubmissionOutcome = firebaseService.fileReport(
+        subjectUid = authorUid,
+        subjectName = authorName,
+        jobId = jobId,
+        category = ReportCategories.normalise(category),
+        details = details,
+        reportedMessage = FirebaseService.ReportedMessage(jobId = jobId, messageId = messageId)
+    )
+
+    /**
      * REVIEW-MOD: decide a review report. Admin-only; the server refuses anyone else.
      *
      * `outcome` is HIDE, RESTORE or DISMISS, and `rationale` is mandatory on the server: a moderation

@@ -35,6 +35,7 @@ import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.data.remote.DeletionStep
 import com.example.data.remote.FirebaseService
+import com.example.ui.viewmodel.MessageReportUiState
 import com.example.ui.viewmodel.ReportUiState
 import com.example.ui.viewmodel.SkillsExchangeViewModel
 import com.example.ui.viewmodel.IncidentUiState
@@ -1227,11 +1228,41 @@ fun MainScreen(
 
     if (isChatOpen && selectedJob != null) {
         val chatMessages by viewModel.getChatMessagesForJob(selectedJob!!.id).collectAsStateWithLifecycle(initialValue = emptyList())
+        // REM-128: the message-report outcome is a real server round-trip, so the reporter has to
+        // see what the server said. Collected here rather than inside the sheet for the same reason
+        // the review report is: the state lives in the view model and outlives the drawer.
+        val messageReportState by viewModel.messageReportState.collectAsStateWithLifecycle()
         ChatDrawer(
             job = selectedJob!!,
             messages = chatMessages,
             onSendMessage = { msg -> viewModel.sendChatMessage(selectedJob!!.id, msg) },
-            onDismiss = { isChatOpen = false }
+            onDismiss = {
+                isChatOpen = false
+                viewModel.resetMessageReportState()
+            },
+            onReportMessage = { messageId, reason ->
+                // The author is resolved from the message the user tapped, not from the job: a
+                // conversation can have only two participants, but attributing a report to "the
+                // other party in this job" is a guess, and the server would correct it anyway.
+                // Sending the true author keeps the queue's grouping right on the first read.
+                val target = chatMessages.firstOrNull { it.id == messageId }
+                viewModel.reportMessageForModeration(
+                    jobId = selectedJob!!.id,
+                    messageId = messageId,
+                    authorUid = target?.senderId.orEmpty(),
+                    authorName = target?.senderName.orEmpty(),
+                    category = reason,
+                    details = ""
+                )
+            },
+            messageReportIsFiling = messageReportState is MessageReportUiState.Filing,
+            messageReportOutcome = when (val rs = messageReportState) {
+                is MessageReportUiState.Filed -> rs.message
+                is MessageReportUiState.Failed -> rs.message
+                else -> null
+            },
+            messageReportIsError = messageReportState is MessageReportUiState.Failed,
+            onDismissMessageReportOutcome = { viewModel.resetMessageReportState() }
         )
     }
 

@@ -1422,6 +1422,27 @@
     <string name="review_report_ok">Ripoti imepokelewa</string>
     <string name="review_report_failed">Ripoti haijatumwa</string>
     <string name="review_report_dismiss">Funga</string>
+    <!--
+    REM-128: reporting one message in a job conversation. Swahili, matching the review-report block
+    above. Flagged in the note below rather than silently machine-translated: the two strings that
+    carry a legal-shaped promise ("reporting does not delete or hide it") must be read by a translator
+    before release, exactly like the consent notice.
+    -->
+    <string name="message_report_title">RIPOTI UJUMBE</string>
+    <string name="message_report_heading">Ripoti ujumbe huu</string>
+    <string name="message_report_reason_label">Kwa nini unaripoti?</string>
+    <string name="message_report_hint">Tunahifadhi ujumbe wenyewe, kwa hiyo huhitaji kuueleza. Kuripoti hakufuti wala hakufichi ujumbe — msimamizi ndiye anayeamua hilo, na hakuna mhusika wa kazi hii anayeliamua.</string>
+    <string name="message_report_send">Tuma ripoti</string>
+    <string name="message_report_sending">Inatuma…</string>
+    <string name="message_report_cancel">Ghairi</string>
+    <string name="message_report_dismiss">Funga</string>
+    <string name="message_report_action">Ripoti ujumbe huu</string>
+    <string name="report_reason_safety">Mtu hana usalama</string>
+    <string name="report_reason_fraud">Ulaghai</string>
+    <string name="report_reason_harassment">Unyanyasaji</string>
+    <string name="report_reason_no_show">Hakufika</string>
+    <string name="report_reason_payment_abuse">Matumizi mabaya ya malipo</string>
+    <string name="report_reason_other">Jambo lingine</string>
     <!-- REM-098: the optional consent purpose, offered separately from the required agreement. -->
     <string name="consent_stop_marketing">Acha ujumbe wa matangazo</string>
     <string name="consent_stop_marketing_note">Hii haiathiri akaunti yako wala makubaliano yako na masharti.</string>

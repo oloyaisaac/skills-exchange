@@ -1351,32 +1351,59 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * REM-128: the message a report is about.
+     *
+     * Both halves are required. A job id alone would let a report name a conversation whose message
+     * is not the one reported, and a message id alone would be ambiguous across jobs.
+     */
+    data class ReportedMessage(val jobId: String, val messageId: String)
+
+    /**
      * R10-P2-02: file a report on the server, where an operator can see it.
      *
      * Returns the server's own acknowledgement (priority and response target) — the confirmation the
      * UI shows, rather than a local "thanks" for something no human will ever read.
+     *
+     * REM-128: [reportedMessage] names a specific message the report is ABOUT. The server does not
+     * take the reporter's word for what it says: it re-reads the message from Firestore, checks the
+     * reporter is a participant in that job, and replaces `subjectUid` with the message's real
+     * `senderId`. So a message report can neither quote a message the reporter invents, nor point at
+     * an innocent third party while carrying someone else's words as the evidence.
+     *
+     * The sender's name and uid are still sent, because they are what the moderation queue shows and
+     * what the audit row is attributed to; the SERVER's reading is what the evidence row records.
      */
     suspend fun fileReport(
         subjectUid: String,
         subjectName: String,
         jobId: String,
         category: String,
-        details: String
+        details: String,
+        reportedMessage: ReportedMessage? = null
     ): ReportSubmissionOutcome {
         val callable = "fileReport"
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
-            val result = functions.getHttpsCallable(callable)
-                .call(
-                    CallableContracts.payload(
-                        callable,
-                        "subjectUid" to subjectUid,
-                        "subjectName" to subjectName,
-                        "jobId" to jobId,
-                        "category" to category,
-                        "details" to details
+            val arguments = buildMap<String, Any> {
+                put("subjectUid", subjectUid)
+                put("subjectName", subjectName)
+                put("jobId", jobId)
+                put("category", category)
+                put("details", details)
+                // Absent, never a map of blanks: the server treats "no message" and "a message with
+                // an empty id" differently, and only the first is a report about a person.
+                if (reportedMessage != null) {
+                    put(
+                        "message",
+                        mapOf(
+                            "jobId" to reportedMessage.jobId,
+                            "messageId" to reportedMessage.messageId
+                        )
                     )
-                )
+                }
+            }
+            val result = functions.getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, *arguments.toList().toTypedArray()))
                 .await()
             val data = result.data as? Map<*, *>
             ReportSubmissionOutcome.Filed(
