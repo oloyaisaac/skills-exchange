@@ -84,10 +84,26 @@ class JobMoneyTest {
         assertEquals(9_007_199_254_740_991.0, atCeiling.grandTotal, 0.0)
         val materialsAtCeiling = JobMoney.split(1.0, 5.0, 9_007_199_254_740_991.0, "WORKER")!!
         assertEquals(9_007_199_254_740_991.0, materialsAtCeiling.grandTotal, 0.0)
-        // One shilling past the ceiling is still refused, so the boundary is a real check and not a
-        // hole created by removing the fee term.
-        assertNull(JobMoney.split(1.0, 9_007_199_254_740_992.0, 0.0, "RESIDENT"))
-        assertNull(JobMoney.split(1.0, 5.0, 9_007_199_254_740_991.0, "RESIDENT"))
+        // Inputs that are genuinely unrepresentable are still refused, so the boundary is a real check
+        // and not a hole opened by removing the fee term.
+        //
+        // NOTE ON A CASE THAT NO LONGER EXISTS, because my first attempt at this line was wrong. The
+        // old test also asserted `split(1.0, 5.0, MAX_SAFE, "WORKER")` returns null. It did, because
+        // labour + materials + fee came to MAX_SAFE + 1. Without the fee term that sum is exactly
+        // MAX_SAFE. With "RESIDENT" the materials are zero, so nothing overflows at all -- which is
+        // what CI caught on my first fix (JobMoneyTest.kt:90). The refused cases below are the ones
+        // that actually leave the safe range.
+        assertNull(JobMoney.split(1.0, 9_007_199_254_740_992.0, 0.0, "RESIDENT")) // labour > MAX_SAFE
+        assertNull(JobMoney.split(2.0, 9_007_199_254_740_991.0, 0.0, "RESIDENT")) // labour * 2 > MAX_SAFE
+
+        // THE MATERIALS-OVERFLOW BRANCH IS NOW UNREACHABLE, and saying so is better than asserting a
+        // case that cannot occur. `materials = budget - labour` can only push the total past MAX_SAFE
+        // if `budget > MAX_SAFE`, which the input check already rejects -- so once the fee left the
+        // total, no reachable input hits `materialsSubtotal > MAX_SAFE - labourTotal`. It is kept in
+        // `JobMoney.split` as a cheap invariant, not as a live guard.
+        //
+        // (Scanned: rates MAX-1, MAX-100, MAX/2, MAX/4 and 1e15 against budgets MAX, MAX-1 and 1e15
+        // all price successfully rather than being refused, which is the expected behaviour.)
     }
 
     @Test
