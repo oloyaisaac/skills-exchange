@@ -401,7 +401,15 @@ service cloud.firestore {
                  // here too -- `scripts/check_moderation_marker_is_server_owned.mjs` reads the
                  // trigger's own patch literal and fails if one is missing.
                  'moderationStatus', 'moderationCategory', 'moderationMatchedTerm', 'moderationReason',
-                 'moderationDecidedBy', 'moderationDecidedAt']);
+                 'moderationDecidedBy', 'moderationDecidedAt',
+                 // GAP-026 / REM-099: the fee policy a job was PRICED under. This is a fact about the
+                 // past that a receipt and a dispute are resolved against, so a client that could
+                 // write it could record a rate it was never charged -- or, worse, pair today's fee
+                 // with a version that carries no basis points, which makes `quoteUnderStampedPolicy`
+                 // throw and stops `recordPlatformFee` from ever recording the fee at all. Nothing
+                 // legitimate breaks: the stamp is written by the server, and every job predating it
+                 // simply has neither field.
+                 'platformFeePolicyVersion', 'platformFeeBps']);
     }
 
 
@@ -799,7 +807,25 @@ service cloud.firestore {
         && request.resource.data.proposedHours is number
         && request.resource.data.proposedHours > 0
         && request.resource.data.totalQuoteMinor is number
-        && request.resource.data.totalQuoteMinor > 0;
+        && request.resource.data.totalQuoteMinor > 0
+        // GAP-026: a quote that carries a fee-policy stamp must carry a VALID one.
+        //
+        // Why it is not REQUIRED. Nothing in the app writes `job_quotes` to Firestore -- quotes live
+        // in Room, and the customer's device never receives them (recorded at `QuoteSubmissionSheet`,
+        // with a sentence shown to the worker saying so). Requiring a stamp here would gate a write
+        // path no code uses, and every emulator test would have to fabricate one: the same "permanent
+        // deny dressed as a gate" this file already carries a comment about, from the job-status rule.
+        //
+        // What this DOES close is the live hazard. The two stamp fields were client-writable, and a
+        // version string with no matching basis points makes `quoteUnderStampedPolicy` throw -- which
+        // stops `recordPlatformFee` from recording the fee at all, so the platform collects nothing on
+        // the job. An ABSENT stamp is legacy data and stays allowed; a PRESENT one must be internally
+        // consistent, and `serverOwnedJobFieldsTouched` stops it being added to a job after the fact.
+        && (!request.resource.data.keys().hasAny(['platformFeePolicyVersion', 'platformFeeBps'])
+          || (request.resource.data.platformFeePolicyVersion is string
+            && request.resource.data.platformFeePolicyVersion == 'legacy-customer-surcharge-v1'
+            && request.resource.data.platformFeeBps is int
+            && request.resource.data.platformFeeBps == 1000));
       // N8: this branch used to read `hasOnly([])`, which is true only when NO field changed at
       // all. It therefore allowed exactly the writes that do nothing and denied every real edit --
       // the opposite of what its own comment claimed, so the "allowlist" protected nothing.
