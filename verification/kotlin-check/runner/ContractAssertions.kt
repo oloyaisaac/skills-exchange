@@ -119,6 +119,23 @@ fun main() {
                 "details" to "", "message" to "just-a-string")
         })
 
+    println("CallableContracts — Area I (GAP-007 blocking)")
+    // The regression: neither name was in this file, so `payload()` threw on both and NO screen could
+    // block or unblock anyone. The callables have existed server-side for milestones.
+    check("blockUser accepts a uid and a reason",
+        C.payload("blockUser", "blockedUid" to "u2", "reason" to "harassment") ==
+            mapOf("blockedUid" to "u2", "reason" to "harassment"))
+    check("blockUser accepts an optional note",
+        C.payload("blockUser", "blockedUid" to "u2", "reason" to "safety", "note" to "followed me")["note"] == "followed me")
+    // A block with no reason is refused HERE, before the round trip: the server's vocabulary is not
+    // free text, and the reason is what a moderator reads when the pair later disagree.
+    check("blockUser requires a reason",
+        throws("x") { C.payload("blockUser", "blockedUid" to "u2") })
+    check("unblockUser accepts a uid",
+        C.payload("unblockUser", "blockedUid" to "u2") == mapOf("blockedUid" to "u2"))
+    check("unblockUser refuses extra fields",
+        throws("x") { C.payload("unblockUser", "blockedUid" to "u2", "note" to "why") })
+
     println("CallableContracts — invariants")
     // An unregistered name must fail loudly; otherwise a typo becomes a call to a callable that may exist.
     check("unknown callable is refused",

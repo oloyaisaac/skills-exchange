@@ -927,6 +927,9 @@ fun MainScreen(
         // REVIEW-MOD: a review report is a real server round-trip; the outcome is only honest if the
         // reporter sees it. Before this the state was set and rendered by nobody.
         val reviewReportState by viewModel.reviewReportState.collectAsStateWithLifecycle()
+        // GAP-007: the block outcome, collected here for the same reason as the report outcomes --
+        // it is a server round-trip and the state outlives a recomposition of the profile sheet.
+        val blockState by viewModel.blockState.collectAsStateWithLifecycle()
         val districtJobStats = remember(selectedProvider, jobs) {
             selectedProvider?.let { viewModel.getDistrictJobStatsForProvider(it.id) } ?: emptyMap()
         }
@@ -950,6 +953,17 @@ fun MainScreen(
             },
             reviewReportIsError = reviewReportState is com.example.ui.viewmodel.ReviewReportUiState.Failed,
             onDismissReviewReport = { viewModel.resetReviewReportState() },
+            // GAP-007: blocking, wired to the callables that have existed since the gap was closed
+            // server-side. Before this the client could not call either of them: neither name was in
+            // CallableContracts, so `payload()` would have thrown and no screen offered the action.
+            onBlockUser = { uid, reason -> viewModel.blockUser(uid, reason) },
+            blockOutcome = when (val bs = blockState) {
+                is com.example.ui.viewmodel.BlockUiState.Done -> bs.message
+                is com.example.ui.viewmodel.BlockUiState.Failed -> bs.message
+                else -> null
+            },
+            blockIsError = blockState is com.example.ui.viewmodel.BlockUiState.Failed,
+            onDismissBlockOutcome = { viewModel.resetBlockState() },
             districtJobStats = districtJobStats,
             performance = workerPerformance[selectedProvider!!.id],
             onEndorseSkill = { skill -> viewModel.endorseSkill(selectedProvider!!.id, skill) },

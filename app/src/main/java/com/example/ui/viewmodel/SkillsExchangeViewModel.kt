@@ -4848,6 +4848,14 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * one state object would show "your report was filed" against the wrong form.
      */
     val messageReportState = MutableStateFlow<MessageReportUiState>(MessageReportUiState.Idle)
+    /**
+     * GAP-007: the outcome of the last block or unblock.
+     *
+     * Separate from every report state: blocking is not reporting. A report asks a moderator to act;
+     * a block is the user acting for themselves, immediately and without review. Sharing a state
+     * object would put "your report is filed" over a block that already took effect.
+     */
+    val blockState = MutableStateFlow<BlockUiState>(BlockUiState.Idle)
     val reviewModerationState =
         MutableStateFlow<ReviewModerationUiState>(ReviewModerationUiState.Idle)
 
@@ -5079,6 +5087,58 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     /** REVIEW-MOD: clear a review-report outcome once the user has read it. */
     fun resetReviewReportState() {
         reviewReportState.value = ReviewReportUiState.Idle
+    }
+
+    /**
+     * GAP-007: block a person.
+     *
+     * The guard on `Working` is the duplicate-submission protection, for the same reason as the
+     * message report: a fast double tap can land two calls before the first frame recomposes, and a
+     * second block would only re-write the same hashed document. Dropped, not queued.
+     */
+    fun blockUser(blockedUid: String, reason: String, note: String = "") {
+        if (blockState.value is BlockUiState.Working) return
+        viewModelScope.launch {
+            if (currentAuthenticatedUid() == null) {
+                blockState.value = BlockUiState.Failed("Sign in to block someone.")
+                return@launch
+            }
+            blockState.value = BlockUiState.Working
+            val failure = repository.blockUser(blockedUid = blockedUid, reason = reason, note = note)
+            blockState.value = if (failure == null) {
+                // The consequence is stated, not just "done": a block the user believes hides them
+                // from a person they can still see would be a false sense of safety.
+                BlockUiState.Done(
+                    "Blocked. You will not see their posts, and you cannot quote each other's jobs."
+                )
+            } else {
+                BlockUiState.Failed(failure)
+            }
+        }
+    }
+
+    /** GAP-007: remove a block. */
+    fun unblockUser(blockedUid: String) {
+        if (blockState.value is BlockUiState.Working) return
+        viewModelScope.launch {
+            if (currentAuthenticatedUid() == null) {
+                blockState.value = BlockUiState.Failed("Sign in to unblock someone.")
+                return@launch
+            }
+            blockState.value = BlockUiState.Working
+            val failure = repository.unblockUser(blockedUid)
+            blockState.value = if (failure == null) {
+                BlockUiState.Done("Unblocked. Their jobs and messages are visible again.")
+            } else {
+                BlockUiState.Failed(failure)
+            }
+        }
+    }
+
+    /** GAP-007: clear the block outcome once the user has read it. */
+    fun resetBlockState() {
+        if (blockState.value is BlockUiState.Working) return
+        blockState.value = BlockUiState.Idle
     }
 
     /** REVIEW-MOD: decide a review report. The server refuses this for anyone who is not an admin. */
@@ -5594,6 +5654,19 @@ sealed interface ReviewReportUiState {
     data object Filing : ReviewReportUiState
     data class Filed(val message: String) : ReviewReportUiState
     data class Failed(val message: String) : ReviewReportUiState
+}
+
+/**
+ * GAP-007: where a block or unblock has got to.
+ *
+ * [Working] covers both directions, because the UI only needs "the button is busy"; which one is in
+ * flight is already known by the screen that started it.
+ */
+sealed interface BlockUiState {
+    data object Idle : BlockUiState
+    data object Working : BlockUiState
+    data class Done(val message: String) : BlockUiState
+    data class Failed(val message: String) : BlockUiState
 }
 
 /**

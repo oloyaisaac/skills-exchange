@@ -1437,6 +1437,16 @@
     <string name="message_report_cancel">Ghairi</string>
     <string name="message_report_dismiss">Funga</string>
     <string name="message_report_action">Ripoti ujumbe huu</string>
+    <string name="block_user_action">Zuia mtu huyu</string>
+    <string name="block_user_sheet_heading">Zuia mtu huyu?</string>
+    <string name="block_user_sheet_body">%1$s hataonekana tena kwenye orodha yako, na nyote wawili hamtaweza kuwasilisha nukuu za kazi za mwenzake. Unaweza kuondoa hili baadaye.</string>
+    <string name="block_user_reason_label">Kwa nini unamzuia?</string>
+    <string name="block_reason_harassment">Unyanyasaji</string>
+    <string name="block_reason_safety">Sijisikii salama</string>
+    <string name="block_reason_spam">Uchafuzi au ulaghai</string>
+    <string name="block_reason_personal">Sababu binafsi</string>
+    <string name="block_user_confirm">Zuia</string>
+    <string name="block_user_cancel">Ghairi</string>
     <string name="report_reason_safety">Mtu hana usalama</string>
     <string name="report_reason_fraud">Ulaghai</string>
     <string name="report_reason_harassment">Unyanyasaji</string>

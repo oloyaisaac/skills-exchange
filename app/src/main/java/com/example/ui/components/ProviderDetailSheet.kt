@@ -49,6 +49,21 @@ fun ProviderDetailSheet(
     reviews: List<com.example.data.db.RatingEntity> = emptyList(),
     /** REVIEW-MOD: report a review that should not be public. */
     onReportReview: (reviewId: String, reason: String) -> Unit = { _, _ -> },
+    /**
+     * GAP-007: block this person. Defaulted to a no-op like every other action here, so a host that
+     * has not wired blocking still renders the profile rather than crashing on a missing lambda.
+     */
+    onBlockUser: (uid: String, reason: String) -> Unit = { _, _ -> },
+    /** GAP-007: what the last block attempt returned, or null while there is nothing to say. */
+    blockOutcome: String? = null,
+    blockIsError: Boolean = false,
+    /**
+     * GAP-007: clear a block outcome.
+     *
+     * A block outcome is shown ON this sheet, so it must be cleared when the profile closes --
+     * otherwise the next person the user opens greets them with "Blocked." about somebody else.
+     */
+    onDismissBlockOutcome: () -> Unit = {},
     /** The server's own answer about the last review report, shown verbatim. */
     reviewReportMessage: String? = null,
     reviewReportIsError: Boolean = false,
@@ -75,6 +90,9 @@ fun ProviderDetailSheet(
 ) {
     val context = LocalContext.current
     var isReportDialogOpen by remember { mutableStateOf(false) }
+    // GAP-007: scoped to this sheet. Closing the profile closes the block prompt, so a block cannot
+    // be left armed over the next person the user opens.
+    var isBlockSheetOpen by remember { mutableStateOf(false) }
     var reportReason by remember { mutableStateOf("") }
     var reportDescription by remember { mutableStateOf("") }
 
@@ -93,6 +111,23 @@ fun ProviderDetailSheet(
             confirmButton = {
                 Button(onClick = onDismissReportMessage) { Text("OK") }
             }
+        )
+    }
+
+    // GAP-007: the block confirmation.
+    //
+    // A sheet rather than an immediate action on the button, because a block is unilateral and takes
+    // effect at once: the person disappears from the user's feed and the two can no longer quote each
+    // other's jobs. A one-tap irreversible-feeling action on a profile screen is how people block
+    // someone by accident, so the reason is asked for and the consequence is stated before it lands.
+    if (isBlockSheetOpen) {
+        BlockUserSheet(
+            displayName = provider.name,
+            onConfirm = { reason ->
+                isBlockSheetOpen = false
+                onBlockUser(provider.id, reason)
+            },
+            onDismiss = { isBlockSheetOpen = false }
         )
     }
 
@@ -737,6 +772,49 @@ fun ProviderDetailSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(text = stringResource(R.string.provdet_report_user), fontSize = 12.sp, color = Color.Red)
+            }
+
+            // GAP-007: blocking, as its own action.
+            //
+            // Blocking is NOT reporting, and the two are offered separately on purpose. A report asks
+            // a moderator to decide something in the future; a block is the user deciding for
+            // themselves, now, with no review. Collapsing them into one button would make the faster,
+            // unilateral action look like it needed permission, and the slower, reviewed one look
+            // like it took effect immediately.
+            TextButton(
+                onClick = { isBlockSheetOpen = true },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(text = stringResource(R.string.block_user_action), fontSize = 12.sp, color = AmberUrgent)
+            }
+
+            if (blockOutcome != null) {
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = if (blockIsError) AmberUrgentLight else Color(0xFFE8F5E9),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (blockIsError) AmberUrgent else IndustrialEmeraldDark
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = blockOutcome,
+                            fontSize = 11.sp,
+                            color = if (blockIsError) AmberUrgent else IndustrialEmeraldDark,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = onDismissBlockOutcome) {
+                            Text(stringResource(R.string.block_user_cancel), fontSize = 11.sp)
+                        }
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))

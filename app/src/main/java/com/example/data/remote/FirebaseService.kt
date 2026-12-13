@@ -1351,6 +1351,58 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * GAP-007: block a person. Returns null on success, or a message to show the user.
+     *
+     * A callable rather than a direct write because the record has to be written under the Admin
+     * SDK: `blocked_users` is readable by its owner and writable by nobody, so the blocked party
+     * cannot clear a block against themselves.
+     */
+    suspend fun blockUser(blockedUid: String, reason: String, note: String): String? =
+        blockCall("blockUser", blockedUid) {
+            CallableContracts.payload(
+                "blockUser",
+                "blockedUid" to blockedUid,
+                "reason" to reason,
+                "note" to note
+            )
+        }
+
+    /** GAP-007: remove a block. Returns null on success, or a message to show the user. */
+    suspend fun unblockUser(blockedUid: String): String? =
+        blockCall("unblockUser", blockedUid) {
+            CallableContracts.payload("unblockUser", "blockedUid" to blockedUid)
+        }
+
+    /**
+     * Shared body of the two block callables.
+     *
+     * Both are "do it or explain", with no partial success to model, so they return a nullable
+     * message rather than an outcome type. `CancellationException` is rethrown, as everywhere else in
+     * this file: swallowing it would make a cancelled screen look like a failed block.
+     */
+    private suspend fun blockCall(
+        callable: String,
+        blockedUid: String,
+        payload: () -> Map<String, Any>
+    ): String? {
+        if (blockedUid.isBlank()) return "We could not tell which person you meant."
+        return try {
+            com.google.firebase.functions.FirebaseFunctions.getInstance()
+                .getHttpsCallable(callable)
+                .call(payload())
+                .await()
+            null
+        } catch (e: FirebaseFunctionsException) {
+            e.message?.takeIf { it.isNotBlank() } ?: "That did not work. Try again."
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            "We could not reach the server, so nothing changed."
+        }
+    }
+
+    /**
      * REM-128: the message a report is about.
      *
      * Both halves are required. A job id alone would let a report name a conversation whose message

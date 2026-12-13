@@ -3542,6 +3542,21 @@ class SkillsExchangeRepository(
         firebaseService.reportReview(reviewId = reviewId, reason = reason)
 
     /**
+     * GAP-007: block a person, server-side.
+     *
+     * No local row. A device copy of "people I have blocked" would be a second authority: it would
+     * survive a reinstall, it would be absent on a second device, and it could disagree with the
+     * record the server actually enforces. `blocked_users` is readable by its owner through Firestore,
+     * so the list has one source and the UI reads it.
+     */
+    suspend fun blockUser(blockedUid: String, reason: String, note: String = ""): String? =
+        firebaseService.blockUser(blockedUid = blockedUid, reason = reason, note = note)
+
+    /** GAP-007: remove a block. Returns null on success, or a message to show. */
+    suspend fun unblockUser(blockedUid: String): String? =
+        firebaseService.unblockUser(blockedUid = blockedUid)
+
+    /**
      * REM-128: report a specific message inside a job.
      *
      * Deliberately NOT routed through [reportUser]. That path writes a local `ReportEntity` row

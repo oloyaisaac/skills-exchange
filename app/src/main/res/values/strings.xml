@@ -960,6 +960,16 @@
     <string name="message_report_cancel">Cancel</string>
     <string name="message_report_dismiss">Dismiss</string>
     <string name="message_report_action">Report this message</string>
+    <string name="block_user_action">Block this person</string>
+    <string name="block_user_sheet_heading">Block this person?</string>
+    <string name="block_user_sheet_body">%1$s will no longer appear in your feed, and neither of you can quote the other\'s jobs. You can undo this later.</string>
+    <string name="block_user_reason_label">Why are you blocking them?</string>
+    <string name="block_reason_harassment">Harassment</string>
+    <string name="block_reason_safety">I feel unsafe</string>
+    <string name="block_reason_spam">Spam or scam</string>
+    <string name="block_reason_personal">Personal reasons</string>
+    <string name="block_user_confirm">Block</string>
+    <string name="block_user_cancel">Cancel</string>
     <string name="report_reason_safety">Someone is unsafe</string>
     <string name="report_reason_fraud">Fraud or scam</string>
     <string name="report_reason_harassment">Harassment</string>
