@@ -233,6 +233,7 @@ import {
 } from "./compliance";
 import { moderationVerdict } from "./jobContentModeration";
 import { decideAgeEligibility } from "./ageEligibility";
+import { quoteContactIsBlocked } from "./blockEnforcement";
 // MSG-029: `createSmsSender`/`loadSmsConfig` are no longer imported here. Both legs of
 // `sendSmsAlert` go through `messaging/legacyProvider.ts`, which owns that construction, so this module
 // cannot accidentally grow a second, unaccounted Africa's Talking call site. The helpers remain exported
@@ -16571,5 +16572,57 @@ export const onJobContentModeration = functions.firestore
       // Never throw: Firestore retries a failed trigger indefinitely, and a permission problem is not
       // fixed by retrying. The operator queue and the report path are the fallback.
       console.error(`onJobContentModeration: could not mark job ${jobId} as REFUSED`, error);
+    }
+  });
+
+/**
+ * GAP-007: refuse a quote between two people either of whom has blocked the other.
+ *
+ * Quotes are written by the client straight to `job_quotes`, and the create rule cannot answer this
+ * question: the block document id is a hash of the pair, which a rule cannot compute, and a rule
+ * cannot query a collection by field. So the check runs here, where both directions can be read.
+ *
+ * It DELETES rather than flags -- the opposite of the moderation trigger, and deliberately. Deciding
+ * what a person may not say needs a human; deciding that a quote from a blocked pair is unwanted
+ * needs none, because the counterparty already said so with an explicit action. Leaving it in place
+ * would keep it readable in the resident's quote list, which is the contact the block prevents.
+ */
+export const onJobQuoteCreated = functions.firestore
+  .document("job_quotes/{quoteId}")
+  .onCreate(async (snapshot, context) => {
+    const quoteId = context.params.quoteId as string;
+    const quote = snapshot.data() as Record<string, unknown>;
+    const workerUid = String(quote.workerId ?? "");
+    const jobId = String(quote.jobId ?? "");
+    if (!workerUid || !jobId) return;
+
+    try {
+      const jobSnap = await db.collection("jobs").doc(jobId).get();
+      const posterUid = String(jobSnap.data()?.postedByUid ?? "");
+      if (!posterUid) return;
+
+      // Both directions in one read: a block names either party, so two equality queries cover the
+      // pair and neither requires reading the other person's whole block list.
+      const [workerSide, posterSide] = await Promise.all([
+        db.collection("blocked_users").where("blockerUid", "==", workerUid).where("blockedUid", "==", posterUid).get(),
+        db.collection("blocked_users").where("blockerUid", "==", posterUid).where("blockedUid", "==", workerUid).get(),
+      ]);
+      const blocks = [...workerSide.docs, ...posterSide.docs].map((doc) => ({
+        blockerUid: String(doc.data().blockerUid ?? ""),
+        blockedUid: String(doc.data().blockedUid ?? ""),
+      }));
+
+      const check = quoteContactIsBlocked({ workerUid, posterUid, blocks });
+      if (!check.blocked) return;
+
+      await snapshot.ref.delete();
+      console.warn(
+        `onJobQuoteCreated: quote ${quoteId} on job ${jobId} was written between two people a block ` +
+          `separates (${check.reason}); removed.`
+      );
+    } catch (error) {
+      // Never throw: a retried trigger cannot fix a permission problem, and an infinite retry is
+      // worse than a logged miss. The quote stays, and the log names it.
+      console.error(`onJobQuoteCreated: could not check block state for quote ${quoteId}`, error);
     }
   });
