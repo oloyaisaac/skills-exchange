@@ -119,7 +119,35 @@ async function main() {
 
   const source = readFileSync(join(ROOT, KOTLIN), "utf8");
   const parsed = kotlinFeeExpressions(source);
-  const { legacyPlatformFee } = await import(SERVER);
+  // The comparison target is the COMPILED calculator, so this guard cannot run before
+  // `npm run build` in `functions/` -- and `functions/lib` is gitignored, so a fresh checkout has
+  // none. A bare `import` there throws ERR_MODULE_NOT_FOUND with a stack trace, which reads as a
+  // broken guard rather than a missing prerequisite (it failed the Documentation job exactly that
+  // way). Build when we can; otherwise say what to run.
+  let legacyPlatformFee;
+  try {
+    ({ legacyPlatformFee } = await import(SERVER));
+  } catch (error) {
+    if (error && error.code === "ERR_MODULE_NOT_FOUND") {
+      const { execFileSync } = await import("node:child_process");
+      try {
+        execFileSync("npm", ["run", "--silent", "build"], {
+          cwd: join(ROOT, "functions"),
+          stdio: "pipe",
+        });
+        ({ legacyPlatformFee } = await import(SERVER));
+      } catch {
+        console.error(
+          "check_client_server_fee_parity cannot run: functions/lib/platformFee.js is missing " +
+            "and building it failed. Run `npm ci && npm run build` in functions/ first -- this " +
+            "guard compares the Kotlin copy against the COMPILED server calculator, not the source."
+        );
+        process.exit(1);
+      }
+    } else {
+      throw error;
+    }
+  }
 
   if (parsed.problem) {
     problems.push(parsed.problem);

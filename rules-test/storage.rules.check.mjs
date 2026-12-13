@@ -59,24 +59,39 @@ check(
 // The bounded uploads above require `request.resource.contentType.matches('image/.*')`. That check
 // reads the `Content-Type` the uploader sends, and the Kotlin SDK's `putBytes(bytes)` without a
 // `StorageMetadata` sends `application/octet-stream` -- so a rule written to demand an image rejects
-// the very upload it was written to protect, and the failure appears in the APP (worker cannot submit
-// verification) rather than in CI. `putFile(uri)` derives the type from the file and is fine.
+// the very upload it was written to protect, and the failure appears in the APP (a worker who cannot
+// submit verification, a resident whose ground proof photos will not upload on the doorstep) rather
+// than in CI.
 //
 // This is checked statically because the Storage emulator cannot accept uploads here (see
 // `storage.rules.test.mjs`): the behavioural proof has to run in CI, but the contract can be pinned.
-const firebaseService = read("../app/src/main/java/com/example/data/remote/FirebaseService.kt");
-if (firebaseService) {
-  const putBytesCalls = [...firebaseService.matchAll(/\.putBytes\s*\(([^)]*)\)/g)];
-  check(putBytesCalls.length > 0, "expected the Kotlin upload surface to exist; its absence means this check is vacuous");
-  for (const call of putBytesCalls) {
-    const args = call[1];
+//
+// EVERY uploader, not just the one file where the defect was first found. The first version of this
+// check read only `FirebaseService.kt` and therefore certified four of the five byte-upload sites;
+// `JobProofPhotoUploader` had the same bug in a file nobody thought to look at.
+const KOTLIN_UPLOADERS = [
+  "../app/src/main/java/com/example/data/remote/FirebaseService.kt",
+  "../app/src/main/java/com/example/data/remote/JobProofPhotoUploader.kt",
+];
+let uploadSites = 0;
+for (const relative of KOTLIN_UPLOADERS) {
+  const source = read(relative);
+  check(Boolean(source), `expected the Kotlin upload surface at ${relative}; its absence makes this check vacuous`);
+  if (!source) continue;
+  const calls = [...source.matchAll(/\.putBytes\s*\(([^;]*?)\)\s*\.await\(\)/g)];
+  uploadSites += calls.length;
+  for (const call of calls) {
+    // A call that passes a second argument (StorageMetadata) declares its own content type.
+    const declaresType = /,\s*[A-Za-z_]/.test(call[1]);
     check(
-      args.includes(","),
-      `putBytes(${args.trim()}) must pass StorageMetadata with an image content type; without one the ` +
-        `SDK sends application/octet-stream and the image-only storage rule rejects the upload`
+      declaresType,
+      `${relative.split("/").pop()}: putBytes(${call[1].replace(/\s+/g, " ").trim().slice(0, 40)}) must pass ` +
+        `StorageMetadata with an image content type; without one the SDK sends application/octet-stream ` +
+        `and the image-only storage rule rejects the upload`
     );
   }
 }
+check(uploadSites > 0, "no putBytes upload sites were found at all -- this check would pass vacuously");
 
 // F-6.6: verification evidence must be append-only.
 //
