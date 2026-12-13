@@ -716,6 +716,16 @@ service cloud.firestore {
         // file already treats `REQUESTED` and `QUOTED` as the quotable pair (line 95).
         && get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.status in ['REQUESTED', 'QUOTED']
         && get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.postedByUid != request.auth.uid
+        // GAP-009: A JOB THE CONTENT MODERATOR REFUSED IS NOT QUOTABLE, and nothing above catches it.
+        // `onJobContentModeration` sets `moderationStatus: 'REFUSED'` and `isVisible: false` -- it
+        // does NOT change `status`, which stays 'REQUESTED'. So the check directly above is TRUE for
+        // a job whose title was screened out as a prohibited service, and the platform would have
+        // accepted a quote on it, giving a worker a financial stake in the refused posting. The
+        // marker is written by the Admin SDK inside a trigger, so a client cannot clear it. Both
+        //  missing-field cases default to the SAFE value (`''` and `true`), because every job that
+        // predates moderation has neither field and must keep working.
+        && get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.get('moderationStatus', '') != 'REFUSED'
+        && get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data.get('isVisible', true) == true
         && request.resource.data.proposedRate is number
         && request.resource.data.proposedRate > 0
         && request.resource.data.proposedHours is number

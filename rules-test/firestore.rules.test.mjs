@@ -2186,6 +2186,99 @@ test("a worker the admin review approved can quote, because the rule reads the f
   );
 });
 
+/**
+ * GAP-009: a job the content moderator refused is not quotable.
+ *
+ * `onJobContentModeration` marks a refused job with `moderationStatus: 'REFUSED'` and
+ * `isVisible: false`. It deliberately does NOT rewrite `status`, which stays 'REQUESTED' -- so the
+ * quote rule's own `status in ['REQUESTED','QUOTED']` check was TRUE for exactly the postings the
+ * platform had screened out as prohibited services. A worker could take a financial stake in a job
+ * the platform had refused to carry, and the resident would be quoted for work nobody should do.
+ *
+ * These fixtures are written WITH RULES BYPASSED, because that is the only way to produce the state:
+ * the marker is server-owned by design, and a client that could set it could also clear it.
+ */
+test("a refused job cannot be quoted on, and an ordinary job still can", async () => {
+  const openJob = "job_open_for_quote_gap009";
+  const refusedJob = "job_refused_gap009";
+  const quoter = "worker_gap009";
+
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "jobs", openJob), baseJob({
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+      assignedProviderUid: null,
+      assignedProviderId: null,
+    }));
+    await setDoc(doc(db, "jobs", refusedJob), baseJob({
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+      assignedProviderUid: null,
+      assignedProviderId: null,
+      // Exactly what the trigger writes.
+      moderationStatus: "REFUSED",
+      moderationCategory: "WEAPONS",
+      moderationMatchedTerm: "pistol",
+      moderationReason: "This posting offers a prohibited service.",
+      moderationDecidedBy: "policy",
+      isVisible: false,
+    }));
+    await setDoc(doc(db, "worker_kyc", quoter), { status: "APPROVED" });
+  });
+
+  const quote = (jobId) => ({
+    jobId,
+    workerId: quoter,
+    workerName: "Worker",
+    proposedRate: 20000,
+    proposedHours: 2,
+    totalQuoteMinor: 40000,
+    status: "PENDING",
+  });
+
+  // CONTROL: the same request against an ordinary open job is accepted. Without this, a rule that
+  // denied every quote would pass the assertion below and the test would prove nothing.
+  await assertSucceeds(
+    setDoc(doc(as(quoter, freshAuth()), "job_quotes", "quote_gap009_control"), quote(openJob))
+  );
+
+  // THE GAP: the refused job has status 'REQUESTED' too, so only the marker stops this.
+  await assertFails(
+    setDoc(doc(as(quoter, freshAuth()), "job_quotes", "quote_gap009_refused"), quote(refusedJob))
+  );
+});
+
+test("a job hidden without the REFUSED marker is also not quotable", async () => {
+  // Two independent fields, and the rule must read both: an operator can hide a posting for a reason
+  // that is not content policy (a dispute, a duplicate), and `isVisible: false` alone must close the
+  // quote path. Reading only `moderationStatus` would leave that job open to quotes.
+  const hiddenJob = "job_hidden_gap009";
+  const quoter = "worker_gap009b";
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "jobs", hiddenJob), baseJob({
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+      assignedProviderUid: null,
+      assignedProviderId: null,
+      isVisible: false,
+    }));
+    await setDoc(doc(db, "worker_kyc", quoter), { status: "APPROVED" });
+  });
+  await assertFails(
+    setDoc(doc(as(quoter, freshAuth()), "job_quotes", "quote_gap009_hidden"), {
+      jobId: hiddenJob,
+      workerId: quoter,
+      workerName: "Worker",
+      proposedRate: 20000,
+      proposedHours: 2,
+      totalQuoteMinor: 40000,
+      status: "PENDING",
+    })
+  );
+});
+
 test("the owner attaches posting photos only while the job is open", async () => {
   const photos = ["https://example.invalid/jobs/job_request/initial_photos/a.jpg"];
   await assertSucceeds(updateDoc(doc(as(OWNER, freshAuth()), "jobs", JOB_REQUEST), { photos }));
