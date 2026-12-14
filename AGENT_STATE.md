@@ -1,3 +1,75 @@
+## 2026-11-24 (CI attempt 3) — the billing block is STILL ACTIVE; payment-prep split-brain found and fixed anyway
+
+**Branch `arena/15535ed2-skills-exchange` at `d1def94`. Nothing merged, nothing deployed, no real
+financial transaction.** The owner reported billing as addressed. It is not, from this repository's
+point of view.
+
+### The block, measured three times on the current commit
+
+Re-ran the workflows at 07:04:48Z, 07:05:56Z and 07:07:07Z, then pushed `d1def94` and watched the
+fresh run at 07:14:43Z. All three attempts plus the new push: **`steps: []`** on every job, with the
+identical annotation --
+
+> The job was not started because recent account payments have failed or your spending limit needs to
+> be increased. Please check the 'Billing & plans' section in your settings
+
+`d1def94` → run `49233560009` (push) / `49233565517` (PR). Every job `steps=0`. So the repository is
+**unverified by CI**, not broken. This is the same blocker as the previous entry; nothing in the repo
+changed it and nothing in the repo can.
+
+### What WAS fixed, and it is a real money defect
+
+Payment preparation and payout were reading different fields for the same money:
+
+| Path | Field it trusted |
+|---|---|
+| `momoCollection` (what the customer is charged) | `job.grandTotal` |
+| `escrowRelease` (what the worker is paid, and the ceiling) | `job.customerTotalUgx`, `job.workerNetEarningsUgx` |
+
+A job whose snapshot said 60,000 and whose `grandTotal` said 65,000 would **collect 65,000 and then
+refuse to pay out** against a 60,000 ceiling: customer charged, no payout path, no error anywhere. The
+collection succeeds and the release simply never happens.
+
+Now `momoCollection` refuses to collect a figure that disagrees with a present snapshot. It does not
+recompute anything — the snapshot is the authority and `firestore.rules` keeps it server-owned. Jobs
+with no snapshot collect unchanged (documented release fallback; refusing them would strand every
+pre-policy job mid-service).
+
+The transaction-level `pinnedFields` list had the same hole: it re-checked only the fields the
+collection itself read, so a snapshot rewritten mid-collection was invisible. `customerTotalUgx`,
+`workerNetEarningsUgx` and `pricingSnapshotVersion` are now pinned (18 fields).
+
+### The test-double trap, again
+
+The double in `momoCollection.test.mjs` keeps its own copy of the pinned list and I had to extend it
+too. Un-extended it would **pass on input production refuses** — green suite, unprotected path. Its own
+comment already claimed it mirrored production and was wrong in the same commit that wrote it, so
+`check_pinned_fields_parity.mjs` now compares the two lists and fails in either drift direction
+(verified by removing the three fields: it went red and named all three).
+
+### Verified locally on this tree
+
+| Check | Result |
+|---|---|
+| Backend `npm test` | **2387/2387** (was 2383; +4 new) |
+| `test:coverage` | **96.99%** lines (floor 90) |
+| `test:callables` | 317/317 |
+| Documentation job, all steps in order | **251/251** |
+| New guards neutralised → tests fail | 3 of 4 red, so they are evidence |
+| `check_pinned_fields_parity` both directions | OK (18 fields) |
+
+Pinned counts were reconciled after the new guard moved them — `ci.yml` 2383→2387, `TEST_STRATEGY`
+2066→2070 pure-core, guard figures 149→150 in three documents. Each figure was reported by a failing
+guard first; none was guessed.
+
+### Still unverified
+
+Android compile, Android unit tests, release/R8 — no SDK and no reachable Gradle/Maven host. All four
+emulator suites — `storage.googleapis.com` unreachable, so no emulator can start. The reservation
+transaction itself is covered only by the emulator suite, so that specific pinning is **unexecuted**.
+
+`GAP-026` stays **IN_PROGRESS**; its Android half is `VERIFICATION_PENDING`.
+
 ## 2026-11-24 (later) — CI FAILURE INVESTIGATION: every current check is billing-blocked; the last real failures were mine and are already fixed
 
 **Branch `arena/15535ed2-skills-exchange` at `eb51ecd`. No workflow file was changed. Nothing merged or
