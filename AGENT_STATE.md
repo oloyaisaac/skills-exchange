@@ -1,3 +1,71 @@
+## 2026-11-24 (CI GREEN) — the repo went public, every check executed, and the compiler found my bug
+
+**Branch `arena/15535ed2-skills-exchange` at `3803c39`. Nothing merged, nothing deployed, no real
+financial transaction.** This supersedes the three "billing blocked" entries below, which are kept
+because they record what was actually true at the time.
+
+### The block cleared the moment the repository became public
+
+Private-repo Actions consume paid minutes, so a failed payment blocked every job. Public repos get free
+minutes on standard runners. `visibility: public` → the very next re-run executed: 258 steps in the
+Documentation job instead of 0, and every emulator suite started.
+
+### First real CI in this branch's history — three genuine defects, all fixed
+
+**1. Android did not compile.** The first honest Android build failed on my own code:
+
+```
+SkillsExchangeRepository.kt:1725:34 Argument type mismatch: actual type is 'Long?', but 'Long' was expected.
+SkillsExchangeRepository.kt:1726:41 Argument type mismatch: actual type is 'Long?', but 'Long' was expected.
+```
+
+`acceptedLaborUgx`/`acceptedMaterialsUgx` are nullable by design; acceptance passed them into
+`PriceSource.price(Long, Long)`. My earlier standalone Kotlin check covered `ServerPricing`,
+`PriceSource`, `AcceptedQuoteAmounts` and `FakePriceSource` — **not the repository** — which is exactly
+the gap I reported and could not close locally. Null is now a `PriceUnavailable` with an actionable
+sentence, never a zero and never a `JobMoney` fallback. Fixed in `3803c39`.
+
+**2. A coverage figure I had left stale.** `TEST_STRATEGY.md` quoted 97.02 %; the tree measured 96.99 %
+after the payment-prep tests landed. `report_coverage_transparency --check-docs` reads that paragraph
+rather than trusting it. Fixed in `7f1244d`.
+
+**3. (previously) the payment-prep split-brain** — see the entry below. Still fixed, now CI-verified.
+
+### Final state, measured from the runs
+
+| Workflow | Job | Result | Duration |
+|---|---|---|---|
+| CI | Auth emulator (OTP → real UID) | **pass** | 37 s |
+| CI | Backend build and tests | **pass** | 1 m 45 s |
+| CI | Backend handler tests (Firestore emulator) | **pass** | 1 m 31 s |
+| CI | Documentation checks | **pass** | 1 m 18 s |
+| CI | Firestore rules tests (emulator) | **pass** | 48 s |
+| CI | SOS dispatch trigger (emulator) | **pass** | 37 s |
+| CI | Secret scan | **pass** | 9 s |
+| CI | Supply chain (SBOM, licences, hygiene) | **pass** | 18 s |
+| Android build | Compile and unit tests | **pass** | — |
+| Android build | Release build (R8 + shrink) | **pass** | 3 m 39 s |
+
+Both the `push` and `pull_request` variants pass. Android steps that actually ran: *Compile debug
+Kotlin*, *Assemble debug APK (resource linking, manifest merge, dexing)*, *Run JVM unit tests*, *Android
+Lint*, *Gate on lint errors*, *Unit-test coverage (JaCoCo)*. So the Kotlin compiles, the APK links and
+dexes, R8 shrinks, and 985 Robolectric tests across 116 files pass.
+
+The pinned emulator counts held: handlers 224, rules 206/193, auth 7, SOS 6 — the counts I re-derived
+locally were right, and the runs confirm it.
+
+### What this does and does not prove
+
+Proves: the app builds and its unit tests pass; the four emulator suites execute; every documentation,
+secret and supply-chain guard passes on a real runner.
+
+Does **not** prove: no instrumented/device test was run (`app/src/androidTest` is the template only),
+and no real MoMo collection or payout has ever executed. Production readiness is not claimed.
+
+`GAP-026` remains **IN_PROGRESS** — not because the code is unverified any more, but because acceptance
+coverage and payment-prep consistency are the acceptance criteria and the device-level behaviour is
+still untested. See `prd.json`.
+
 ## 2026-11-24 (CI attempt 3) — the billing block is STILL ACTIVE; payment-prep split-brain found and fixed anyway
 
 **Branch `arena/15535ed2-skills-exchange` at `d1def94`. Nothing merged, nothing deployed, no real
