@@ -391,6 +391,18 @@ function moduleReachabilityProblems(files) {
  * and the guard's contract is that the number can only go DOWN by wiring.
  */
 const KNOWN_UNWIRED_MODULES = [
+  // RETIRED, and must never be wired: `pricing.ts` implements the CUSTOMER-SURCHARGE model the owner
+  // replaced (D-2026-11-24-48). `computeQuote` returns `grandTotal = labour + materials + fee`, which
+  // under the approved policy over-charges the customer by the whole fee -- and the fee is then also
+  // deducted from the worker, so the platform would take 20,000 on a 100,000 job.
+  //
+  // It became orphaned when the four dead imports of it were removed from `index.ts`: the functions
+  // were imported there and used by nothing, so wiring was never real. It is listed rather than
+  // deleted because deleting a tested module is a product decision, and because
+  // `decideFeeStamp` in it is still the reference for the stamp rules the Firestore rules enforce.
+  //
+  // A future reader must NOT "fix" this entry by importing it into a payment path.
+  "pricing.ts",
   // Requirement 43: operator tooling, not a deployed path. It is consumed by `scripts/verify_restore.mjs`,
   // which runs on an operator's machine against a scratch project, never inside a Cloud Function. Wiring it
   // into index.ts would export a callable that answers "is this restore good" to any authenticated caller --

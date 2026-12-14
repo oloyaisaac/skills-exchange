@@ -302,9 +302,14 @@ import {
 } from "./wallet";
 import type { WalletEntry } from "./wallet";
 import { decideMaterialAdvance } from "./materialAdvance";
-import { computeStampedQuote, validateStoredQuote } from "./pricing";
+// D-2026-11-24-48: `computeStampedQuote`, `validateStoredQuote`, `LEGACY_PLATFORM_FEE_BPS` and
+// `LEGACY_PLATFORM_FEE_POLICY_VERSION` were imported here and used by nothing. They are gone rather
+// than left in place, because an import of the retired surcharge calculator sitting beside the live
+// worker-deducted path is an invitation to call it: `validateStoredQuote` checks
+// `labour + materials + fee == grandTotal`, which is the WRONG identity under the approved policy and
+// refuses every correctly priced job. A comment at the call site already said so; the import made the
+// mistake one autocomplete away.
 import { calculateWorkerDeductedQuote } from "./workerDeductedQuote";
-import { LEGACY_PLATFORM_FEE_BPS, LEGACY_PLATFORM_FEE_POLICY_VERSION } from "./platformFee";
 import { buildFeeLedger, buildWorkerDeductedFeeLedger, validateFeeLedger, feeLedgerId, platformRevenueByStream } from "./feeLedger";
 import type { FeeLedgerEntry as FeeLedgerEntryRecord } from "./feeLedger";
 import {
@@ -604,6 +609,7 @@ import {
   approveRevision,
   billableLines,
   buildMonthlyStatement,
+  statementJobFields,
   canIssueInvoice,
   invoiceTotal,
   payoutNote,
@@ -1260,11 +1266,12 @@ export const getMonthlyEarningsStatement = functions.runWith(callable()).https.o
     const row = doc.data();
     const disputeOpen = row.disputeOpen === true;
     const refunded = row.refunded === true;
+    // The field mapping is a pure function in `jobInvoicing.ts` so it can be tested without Firestore.
+    // It was inline here, and it read two fields that no writer produces: see `statementJobFields`.
     return {
       jobId: doc.id,
       settledAt: Number(row.settledAt) || 0,
-      grossAmount: Number(row.grandTotal) || 0,
-      commission: Number(row.platformCommission) || 0,
+      ...statementJobFields(row),
       status: refunded
         ? ("REFUNDED" as const)
         : disputeOpen
@@ -3886,26 +3893,31 @@ export const readRefundStatus = functions.runWith(callable()).https.onCall(async
 });
 
 /**
- * Price a job on the server, stamping the policy in force.
+ * Price a job on the server under the APPROVED worker-deducted policy (D-2026-11-24-48).
  *
- * GAP-026's AC1 asks that "the live price path calls `commission.ts`, not a literal". It could not,
- * because nothing on the server priced a job at all: the Android client computes the fee in
- * `JobMoney.kt` and the backend only VALIDATED the result. That left two problems this callable is
- * the first step toward closing:
+ * GAP-026's AC1 asks that "the live price path calls the policy module, not a literal". It could not
+ * before, because nothing on the server priced a job at all: the Android client computed the fee in
+ * `JobMoney.kt` and the backend only VALIDATED the result. This callable is the server's own price.
  *
- *   * the client's arithmetic is the origin of the number the customer is charged; and
- *   * `computeStampedQuote` -- the function that writes the stamp the ledger now records -- has had
- *     no production caller since REM-099, so no job could ever carry one.
+ * THE POLICY IT APPLIES, stated here because this is the function a reader will open first:
+ *
+ *   customer pays    labour + materials, and no platform fee of any kind
+ *   commission       5% of LABOUR
+ *   maintenance      5% of LABOUR
+ *   total deduction  10% of LABOUR, rounded once half-up, odd shilling to maintenance
+ *   worker net       gross less that deduction
  *
  * What this deliberately does NOT do is let the client choose the rate. It takes the labour and
  * materials amounts (which the client legitimately knows, because the customer agreed them) and
- * derives the fee HERE, from the default policy. A caller that supplies `platformFee` is ignored,
- * not trusted: the point of a server price is that the number does not come from the requester.
+ * derives the fee HERE, from the policy module's constants. A caller that supplies `platformFee`,
+ * `commissionBps`, `workerNet` or a policy id is ignored, not trusted: a price the requester can set
+ * is not a price.
  *
- * The rate is the platform default (`LEGACY_PLATFORM_FEE_BPS` = 1,000 bps), because no approved
- * policy schedule exists to resolve yet -- `resolveFeePolicy` needs a dated, approved schedule and
- * `D-2026-11-19-3` / `D-2026-11-24-39` both record that publishing one is a pricing decision, not an
- * engineering one. When a schedule exists, the resolver goes HERE and the client needs no change.
+ * THIS COMMENT USED TO DESCRIBE THE OPPOSITE. It described a customer surcharge at
+ * `LEGACY_PLATFORM_FEE_BPS` (1,000 bps) added to the customer's total, which is the model the owner
+ * retired, and it sat directly above code implementing the worker deduction instead. The code was
+ * right and its documentation was wrong, which is the more dangerous arrangement of the two: the
+ * next person to change this function would have believed the prose.
  *
  * Called rather than automatic, and safe to call as often as a screen likes: it computes and returns,
  * and writes nothing.

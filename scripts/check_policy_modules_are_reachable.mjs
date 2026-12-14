@@ -38,10 +38,19 @@ const SRC = join(ROOT, "functions/src");
  * module, deleting it, or deciding against it should delete the line.
  */
 export const KNOWN_UNREACHABLE = {
+  "pricing.ts":
+    "RETIRED, and must never be wired. It implements the CUSTOMER-SURCHARGE model that D-2026-11-24-48 " +
+    "replaced: `computeQuote` returns labour + materials + fee, so importing it into a live path would " +
+    "over-charge the customer by the whole fee while the worker is still deducted -- the platform would " +
+    "take 20,000 on a 100,000 job. It became unreachable when four DEAD imports of it were removed from " +
+    "index.ts; `check_platform_fee_single_source` now refuses any live import of it. Kept rather than " +
+    "deleted because `decideFeeStamp` is still the reference for the stamp rules firestore.rules enforces.",
   "commission.ts":
-    "the configurable, effective-dated fee-policy resolver. The live money path uses platformFee.ts " +
-    "with LEGACY_PLATFORM_FEE_BPS, so a rate change is still a code change. Wiring it first requires " +
-    "the owner's decision between the customer-surcharge and worker-deducted models (INT-006).",
+    "the configurable, effective-dated fee-policy resolver. The MODEL question this used to block is " +
+    "ANSWERED (D-2026-11-24-48: worker pays 5% + 5% of labour, customer pays nothing). What remains is " +
+    "narrower: this module records ONE composite rate and cannot express two separately identifiable 5% " +
+    "charges, so wiring it would mean replacing it. The live path uses workerDeductedQuote.ts, whose " +
+    "rate is an owner-approved constant, so a rate change is still a code change -- by design.",
   "consentLedger.ts":
     "the version-addressed consent event ledger. Consent is recorded through compliance.ts " +
     "buildConsentRecord today; this module's history model is not wired (SAFETY-004).",

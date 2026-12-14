@@ -226,11 +226,27 @@ export function canIssueInvoice(input: {
 export interface EarningsLine {
   jobId: string;
   completedAt: number;
-  /** What the resident paid for the work. */
+  /** What the resident paid for the work: labour + materials, with NO platform fee added. */
   grossAmount: Ugx;
-  /** The platform's commission, as a negative number. */
+  /**
+   * The worker's TOTAL deduction (commission + maintenance), as a negative number.
+   *
+   * Kept because it is the single figure a statement row needs to go from gross to net, and because
+   * removing a field from a published statement shape would break every client reading it.
+   */
   commission: Ugx;
-  /** What the worker is owed for this job: gross + commission. */
+  /**
+   * The 5% worker commission, as a negative number.
+   *
+   * D-2026-11-24-48 requires the two charges to stay separately identifiable "in the requirements,
+   * the database, the ledger, reports and the admin dashboard". A statement that collapsed them into
+   * one `commission` total could not show a worker which half was which, and could not be reconciled
+   * against `platform_fees`, which records them in two fields.
+   */
+  commissionComponent: Ugx;
+  /** The 5% application maintenance fee, as a negative number. */
+  maintenanceComponent: Ugx;
+  /** What the worker actually received for this job: gross + commission. */
   netAmount: Ugx;
 }
 
@@ -239,7 +255,12 @@ export interface MonthlyStatement {
   period: string;
   jobsCompleted: number;
   grossTotal: Ugx;
+  /** Total deducted, as a negative number: commissionTotalComponent + maintenanceTotal. */
   commissionTotal: Ugx;
+  /** The 5% worker commission across the period, negative. */
+  commissionTotalComponent: Ugx;
+  /** The 5% application maintenance fee across the period, negative. */
+  maintenanceTotal: Ugx;
   netTotal: Ugx;
   lines: EarningsLine[];
   /**
@@ -262,18 +283,82 @@ export function periodOf(timestamp: number): string {
  * however long the work took. The boundary is UTC because the platform is not in one timezone and a
  * statement that shifts by an hour at a month edge cannot be reconciled against the ledger.
  */
+/**
+ * Map one stored `jobs/{id}` row onto the statement's own shape.
+ *
+ * WHY THIS IS A FUNCTION AND NOT THREE LINES INLINE AT THE CALL SITE. It was inline, and it was wrong
+ * twice in ways no test could see:
+ *
+ *   * it read `row.platformCommission`, which NOTHING in this repository writes, so every statement
+ *     reported a zero deduction and `netTotal == grossTotal`. A worker paid 90,000 on a 100,000 job was
+ *     told they had earned 100,000 with no fee taken.
+ *   * it read `row.grandTotal`, which a job priced under the approved policy does not have -- the
+ *     pricing snapshot writes `customerTotalUgx`. Those jobs produced a statement line of 0.
+ *
+ * Both survived because the mapping sat inside a Firestore callback, where only a real database could
+ * reach it. A pure function is reachable from a test, so the next version of this bug fails a build.
+ */
+export function statementJobFields(row: Record<string, unknown>): {
+  grossAmount: Ugx;
+  commission: Ugx;
+  commissionUgx: Ugx;
+  maintenanceUgx: Ugx;
+} {
+  const numeric = (value: unknown): number | undefined => {
+    if (value === null || value === undefined || value === "") return undefined;
+    const n = Number(value);
+    return Number.isFinite(n) ? n : undefined;
+  };
+
+  // The deduction: the snapshot's own total first, then the two components, then the legacy field.
+  // Explicit `undefined` tests rather than an `||` chain, because `||` cannot tell a missing field from
+  // a legitimate zero and on a zero-fee job those mean different things.
+  const snapshotTotal = numeric(row.platformFeeUgx);
+  const commissionRaw = numeric(row.commissionUgx);
+  const maintenanceRaw = numeric(row.maintenanceUgx);
+  const componentSum =
+    commissionRaw !== undefined || maintenanceRaw !== undefined
+      ? (commissionRaw ?? 0) + (maintenanceRaw ?? 0)
+      : undefined;
+  const deduction = snapshotTotal ?? componentSum ?? numeric(row.platformCommission) ?? 0;
+
+  return {
+    // The amount the resident paid, from the field the payment paths actually use: `momoCollection`
+    // collects against `customerTotalUgx` on snapshot jobs and `escrowRelease` bounds the payout by it.
+    // `grandTotal`/`budget` remain the fallback for rows priced before the snapshot existed.
+    grossAmount: numeric(row.customerTotalUgx) ?? numeric(row.grandTotal) ?? numeric(row.budget) ?? 0,
+    commission: deduction,
+    commissionUgx: commissionRaw ?? 0,
+    maintenanceUgx: maintenanceRaw ?? 0,
+  };
+}
+
 export function buildMonthlyStatement(
   period: string,
   jobs: Array<{
     jobId: string;
     settledAt: number;
     grossAmount: Ugx;
+    /**
+     * The total deduction for the job, in either sign (normalised below).
+     *
+     * When the caller can supply the two components it should; when it cannot, this remains the only
+     * figure available and the components are reported as zero rather than invented.
+     */
     commission: Ugx;
+    /** The 5% worker commission for this job, if the record states it. */
+    commissionUgx?: Ugx;
+    /** The 5% maintenance fee for this job, if the record states it. */
+    maintenanceUgx?: Ugx;
     status: "SETTLED" | "DISPUTED" | "NOT_YET_SETTLED" | "REFUNDED";
   }>
 ): MonthlyStatement {
   const lines: EarningsLine[] = [];
   const excluded: MonthlyStatement["excluded"] = [];
+
+  // Stored negative so a statement can be summed without a sign convention to remember -- and so a
+  // commission that was entered as positive by mistake cannot silently inflate a worker's total.
+  const asDebit = (value: Ugx): Ugx => (value > 0 ? -value : value);
 
   for (const job of jobs) {
     if (periodOf(job.settledAt) !== period) continue;
@@ -283,14 +368,27 @@ export function buildMonthlyStatement(
     }
     const gross = integer(job.grossAmount) ?? 0;
     const commission = integer(job.commission) ?? 0;
+
+    // The two components, when the record carries them. They are a DEBIT like the total, and they are
+    // reported separately because the approved policy requires it -- a worker must be able to see that
+    // 10% was 5% commission and 5% maintenance, and an operator must be able to reconcile a statement
+    // against `platform_fees`, which stores them in exactly these two fields.
+    //
+    // If only one component is present the line is still producible (the total is what pays the
+    // worker) but the missing one is reported as zero rather than back-filled by halving the other.
+    // Halving would invent an allocation, which is the same mistake `platformRevenueByStream` refuses
+    // to make for legacy surcharge revenue.
+    const commissionComponent = asDebit(integer(job.commissionUgx) ?? 0);
+    const maintenanceComponent = asDebit(integer(job.maintenanceUgx) ?? 0);
+
     lines.push({
       jobId: job.jobId,
       completedAt: job.settledAt,
       grossAmount: gross,
-      // Stored negative so a statement can be summed without a sign convention to remember -- and so a
-      // commission that was entered as positive by mistake cannot silently inflate a worker's total.
-      commission: commission > 0 ? -commission : commission,
-      netAmount: gross + (commission > 0 ? -commission : commission),
+      commission: asDebit(commission),
+      commissionComponent,
+      maintenanceComponent,
+      netAmount: gross + asDebit(commission),
     });
   }
 
@@ -302,6 +400,8 @@ export function buildMonthlyStatement(
     jobsCompleted: lines.length,
     grossTotal: lines.reduce((sum, line) => sum + line.grossAmount, 0),
     commissionTotal: lines.reduce((sum, line) => sum + line.commission, 0),
+    commissionTotalComponent: lines.reduce((sum, line) => sum + line.commissionComponent, 0),
+    maintenanceTotal: lines.reduce((sum, line) => sum + line.maintenanceComponent, 0),
     netTotal: lines.reduce((sum, line) => sum + line.netAmount, 0),
     lines,
     excluded,
