@@ -53,6 +53,31 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — local quote response revalidation and collection status mismatch
+
+**TASK 07 / 15 / 24: IN_PROGRESS.** Android's quote response parsed only enum spellings; a terminal
+Room display label such as `Review` or `Completed` parsed as null and bypassed the terminal-state
+guard. Unknown states also fell through. The response path now uses the shared vocabulary and refuses
+unknown states. It also rereads authorization, status, escrow, assignment and pricing facts inside the
+Room transaction after the server-pricing suspension, refusing to overwrite a locally changed job.
+New Robolectric tests cover terminal/unknown labels and changes during pricing. This is only a local
+Room boundary: it does not implement a server-side quote acceptance, prove Firestore consistency, or
+prevent changes by another device. Java is unavailable locally, so these tests await Android CI.
+
+**TASK 11 / 12 / 16: IN_PROGRESS — concrete status mismatch.** The confirmed collection path writes
+`momo_transactions.status = SUCCESSFUL`; `performEscrowRefund` selects `status == SUCCESS`, and
+`decideRefund` also requires `SUCCESS`. Consequently the current verified collection shape cannot
+satisfy that refund path even if the switches were changed. `recordPlatformFee` and the refund-effect
+funding lookup similarly query only `SUCCESS`. A `SUCCESSFUL` record may also explicitly have failed
+to lock escrow, so simply accepting the spelling would be unsafe. Verified provider evidence,
+transaction/job lock identity, historical `SUCCESS` provenance, duplicates and funding selection must
+be reconciled together. Refunds and payouts remain disabled; no live payment outcome is asserted.
+
+`33aa2a2` passed all eight jobs in [CI 49379370662](https://github.com/oloyaisaac/skills-exchange/actions/runs/49379370662),
+including **253 handler** and **194 Firestore rules** tests, and both jobs in
+[Android 49379371296](https://github.com/oloyaisaac/skills-exchange/actions/runs/49379371296),
+including the status-normalization Kotlin regression. Superseded runs for `68f4d3d` were cancelled.
+
 ## Continuation — Android job-mirror status normalization
 
 **TASK 07 / 16 / 24: IN_PROGRESS.** Source tracing showed `syncJobToFirestore` sends a normalized

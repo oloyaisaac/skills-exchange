@@ -1673,8 +1673,10 @@ class SkillsExchangeRepository(
         }
 
         // 7. Job state check: job cannot be in a terminal state.
-        val jobStatus = JobStatus.fromValue(job.status)
-        if (jobStatus != null && jobStatus in setOf(
+        // Room may contain display labels such as "Review" or "Completed". A null parse must
+        // not let a terminal or unknown status bypass the quote-response gate.
+        val jobStatus = JobStatusVocabulary.canonical(job.status) ?: return QuoteResponseResult.InvalidJobState
+        if (jobStatus in setOf(
                 JobStatus.CANCELLED,
                 JobStatus.COMPLETED,
                 JobStatus.EXPIRED,
@@ -1745,6 +1747,18 @@ class SkillsExchangeRepository(
         }
 
         val accepted = db.withTransaction {
+            // Pricing suspends on a server call. Re-read the job in the same Room transaction as
+            // the quote update so a cancellation, reassignment or competing price is not overwritten.
+            // This protects only the local database; the separate Firestore acceptance gap remains.
+            val current = db.jobPostDao().getJobById(jobId) ?: return@withTransaction false
+            if (current.postedByUid != job.postedByUid || current.status != job.status ||
+                current.escrowStatus != job.escrowStatus || current.assignedProviderUid != job.assignedProviderUid ||
+                current.assignedProviderId != job.assignedProviderId || current.grandTotal != job.grandTotal ||
+                current.budget != job.budget || current.laborTotal != job.laborTotal ||
+                current.materialsSubtotal != job.materialsSubtotal || current.platformFee != job.platformFee ||
+                current.laborRate != job.laborRate || current.laborHours != job.laborHours) {
+                return@withTransaction false
+            }
             val updated = db.jobQuoteDao().updateQuoteStatus(quoteId, newStatus,
                 expectedTotalMinor = shownTerms?.totalMinor, expectedRate = shownTerms?.rate,
                 expectedHours = shownTerms?.hours, expectedJobId = shownTerms?.jobId,

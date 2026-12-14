@@ -948,6 +948,54 @@ class QuoteAuthorizationSecurityTest {
         }
     }
 
+    @Test
+    fun `quote acceptance refuses local job changes while waiting for server pricing`() = runBlocking {
+        for ((index, change) in listOf("cancel", "assignment", "price", "escrow").withIndex()) {
+            val jobId = "job_stale_$index"
+            val quoteId = "quote_stale_$index"
+            db.jobPostDao().insertJob(testJob(id = jobId, postedByUid = "uid_client"))
+            val quote = testQuote(id = quoteId, jobId = jobId)
+            db.jobQuoteDao().insertQuote(quote)
+            val changingPriceSource = object : com.example.data.pricing.PriceSource {
+                override suspend fun price(laborTotal: Long, materialsSubtotal: Long): com.example.data.remote.ServerPricingResult {
+                    val current = db.jobPostDao().getJobById(jobId)!!
+                    db.jobPostDao().insertJob(when (change) {
+                        "cancel" -> current.copy(status = "CANCELLED")
+                        "assignment" -> current.copy(assignedProviderUid = "another_worker")
+                        "price" -> current.copy(grandTotal = current.grandTotal + 1)
+                        else -> current.copy(escrowStatus = "FUNDS_LOCKED_IN_ESCROW")
+                    })
+                    return FakePriceSource.pricing().price(laborTotal, materialsSubtotal)
+                }
+            }
+            val changing = SkillsExchangeRepository(db, FirebaseService(), changingPriceSource)
+            val result = changing.respondToQuoteInternal(quoteId, jobId, "uid_client", true,
+                com.example.data.repository.QuoteApproval.from(quote))
+            assertEquals("job change $change", QuoteResponseResult.QuoteChanged, result)
+            assertEquals("PENDING", db.jobQuoteDao().getQuoteById(quoteId)?.status)
+            val after = db.jobPostDao().getJobById(jobId)!!
+            when (change) {
+                "cancel" -> assertEquals("CANCELLED", after.status)
+                "assignment" -> assertEquals("another_worker", after.assignedProviderUid)
+                "price" -> assertEquals(121.0, after.grandTotal, 0.001)
+                else -> assertEquals("FUNDS_LOCKED_IN_ESCROW", after.escrowStatus)
+            }
+        }
+    }
+
+    @Test
+    fun `quote responses fail closed on terminal labels and unknown job statuses`() = runBlocking {
+        for ((index, status) in listOf("Review", "Completed", "Cancelled", "Expired", "Payment Released", "unrecognized").withIndex()) {
+            val jobId = "job_label_$index"
+            val quoteId = "quote_label_$index"
+            db.jobPostDao().insertJob(testJob(id = jobId, status = status, postedByUid = "uid_client"))
+            db.jobQuoteDao().insertQuote(testQuote(id = quoteId, jobId = jobId))
+            val result = repository.respondToQuoteInternal(quoteId, jobId, "uid_client", true)
+            assertEquals("status $status", QuoteResponseResult.InvalidJobState, result)
+            assertEquals("PENDING", db.jobQuoteDao().getQuoteById(quoteId)?.status)
+        }
+    }
+
     // =========================================================================
     // 8. PURE POLICY UNIT TESTS
     // =========================================================================
