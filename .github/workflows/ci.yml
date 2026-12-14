@@ -155,6 +155,20 @@ jobs:
       # already failed to do once.
       - run: node ../scripts/check_pinned_fields_parity.mjs --selftest
       - run: node ../scripts/check_pinned_fields_parity.mjs
+      # The pure-core figure measured here does NOT match the figure measured on a developer machine at
+      # the same commit (96.97 here vs 97.00 there, with an identical denominator). That is a real
+      # environment-dependent coverage delta and I could not isolate it by reading the code. A failing
+      # job must say WHICH module differs, not just that the total did, so this publishes the per-file
+      # table as a workflow annotation before the doc check runs. Diagnostic only: it never fails the
+      # job and never changes another step's verdict.
+      - name: Publish per-module coverage (diagnostic)
+        continue-on-error: "true"
+        run: |
+          out=$(node --test --experimental-test-coverage --test-coverage-include='lib/**/*.js' test/*.test.mjs 2>&1 | sed -n '/^# /p' | grep -E '\.js\s+\|')
+          echo "$out" | head -400
+          msg=$(printf '%s' "$out" | tr '\n' ' ' | cut -c1-900)
+          echo "::notice title=Per-module coverage::$msg"
+
       - name: Callable regression suite (guarantor reuse, review queue, safety metrics)
         run: |
           set -o pipefail
