@@ -716,6 +716,14 @@ test("release reservation fails closed on advance evidence without overwriting i
   assert.equal(await reservePayoutTransaction(db, record, job, () => 1234), "already_reserved");
   assert.equal((await advancePayout.get()).get("providerReferenceId"), "original");
   await advancePayout.delete();
+  const legacyRelease = db.collection("momo_payouts").doc("PAYOUT-job_1");
+  for (const status of ["QUEUED", "PENDING", "PAYOUT_FAILED", "PAYOUT_SUCCESSFUL"]) {
+    const evidence = { status, providerReferenceId: "old-reference" };
+    await legacyRelease.set(evidence);
+    assert.equal(await reservePayoutTransaction(db, record, job, () => 1234), "already_reserved", status);
+    assert.deepEqual((await legacyRelease.get()).data(), evidence);
+  }
+  await legacyRelease.delete();
   for (const patch of [{ materialAdvanceStatus: "DISBURSED" }, { materialAdvanceStatus: "REQUESTED" },
     { materialAdvanceStatus: null }, { materialAdvanceStatus: "" }, { materialAdvanceAmount: 1 },
     { materialAdvanceAmount: "0" }, { materialAdvanceAmount: null }]) {
@@ -790,6 +798,12 @@ test("advance slot preserves historical claims and refuses stale job decisions",
   await release.set({ status: "PAYOUT_RESERVED" });
   assert.equal(await reserveMaterialAdvanceSlot(db, input, () => 1234), "already_exists");
   await release.delete();
+  const legacyRelease = db.collection("momo_payouts").doc("PAYOUT-job_1");
+  const legacyEvidence = { status: "PAYOUT_FAILED", providerReferenceId: "old-reference" };
+  await legacyRelease.set(legacyEvidence);
+  assert.equal(await reserveMaterialAdvanceSlot(db, input, () => 1234), "already_exists");
+  assert.deepEqual((await legacyRelease.get()).data(), legacyEvidence);
+  await legacyRelease.delete();
   assert.equal(await reserveMaterialAdvanceSlot(db, input, () => 1234), "reserved");
   assert.equal((await slot.get()).get("advanceAmount"), 2500);
   assert.equal((await slot.get()).get("workerId"), "worker_1");

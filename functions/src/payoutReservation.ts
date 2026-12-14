@@ -64,9 +64,12 @@ export async function reservePayoutTransaction(
       const releaseSnap = await tx.get(releaseRef);
       const advanceSlotSnap = await tx.get(advanceSlotRef);
       const advancePayoutSnap = await tx.get(advancePayoutRef);
+      // Older releases may exist only in the legacy mirror, with no modern payout record or job
+      // marker. A failed-looking historical status is not proof that the provider moved no money.
+      const legacyReleaseSnap = await tx.get(db.collection("momo_payouts").doc(`PAYOUT-${record.jobId}`));
       const payoutSnap = ref.path === releaseRef.path ? releaseSnap
         : ref.path === advancePayoutRef.path ? advancePayoutSnap : await tx.get(ref);
-      if (payoutSnap.exists || releaseSnap.exists || advancePayoutSnap.exists) {
+      if (payoutSnap.exists || releaseSnap.exists || advancePayoutSnap.exists || legacyReleaseSnap.exists) {
         return "already_reserved" as const;
       }
       if (kind === "RELEASE") {

@@ -56,6 +56,21 @@ supersede earlier risk descriptions and counts; a historical statement is not th
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; unlike-amount refund reservations serialize; successful-retry idempotency and interrupted success application remain unsafe. |
 
 
+## Continuation — preserve legacy release evidence before new payouts
+
+**TASK 10 / 15 / 16: IN_PROGRESS.** An older release may exist only at
+`momo_payouts/PAYOUT-{jobId}`, while the modern payout and advance reservation transactions checked
+only `payouts` and `materialAdvances`. If a historical job also lacks a release marker, the disabled
+outbound path could miss the legacy evidence. This is source-level risk, not proof of an actual
+second transfer. Both reservation transactions now read that canonical legacy document and refuse
+any status without changing it. Existing emulator cases were extended for queued, pending, failed and
+successful-looking records; they await CI. Noncanonical legacy identifiers and external provider
+outcomes remain unresolved, and the payout switch is still false.
+
+Local build, backend **2468/2468**, pure coverage **2151/2151** (97.05% lines / 90.26% branches /
+96.31% functions), claim, switch, fee, contract, count and transparency checks passed. No emulator or
+provider was run locally.
+
 ## Continuation — quote-label and escrow-guard CI
 
 `e3e62cd` passed all eight jobs in [CI 49382504835](https://github.com/oloyaisaac/skills-exchange/actions/runs/49382504835)
@@ -823,17 +838,22 @@ that provenance would broaden the trust placed in potentially client-seeded fiel
 
 ## Phase 4 — MTN MoMo & payment reliability (16–19)
 
-TASK 16 (inferred title, collection preparation): **IN_PROGRESS**, synthetic snapshot-only validator
-reproduction above; real job-writer shape and provider integration remain unverified. TASKS 17–19 not
-started. No real MoMo call was made in this continuation.
+TASK 16 (inferred title, collection preparation): **IN_PROGRESS**; quote/collection writer tracing,
+reservation guards and the collection-status mismatch are recorded in continuations above. Real
+provider integration and historical evidence remain unverified. TASKS 17–19: original task wording is
+not recovered; no completion claimed. No real MoMo call was made in this continuation.
 
 ## Phase 5 — Security & Firebase (20–23)
 
-Not started.
+TASK 20 (inferred security/Firebase scope): **IN_PROGRESS**; dispute-create rules and callable filing
+were hardened and exercised in CI, with direct-write and payout-race gaps above. No completion is
+claimed for TASKS 21–23, whose original wording was not recovered.
 
 ## Phase 6 — Android quality (24–26)
 
-Not started. No instrumented test exists (`app/src/androidTest` is the generated template).
+TASK 24 (inferred Android quality scope): **IN_PROGRESS**; local quote/mirror guards and their Android
+CI evidence are above. No completion is claimed for TASKS 25–26. No instrumented test exists
+(`app/src/androidTest` is the generated template).
 
 ## Phase 7 — Ops, observability, recovery (27–28)
 
@@ -841,11 +861,12 @@ Not started.
 
 ## Phase 8 — Final regression & consolidated report (29–30)
 
-Not started.
+**IN_PROGRESS:** targeted and full CI regressions have run, but the final consolidated verification
+and report are not complete while the open boundaries and decisions above remain.
 
 ---
 
-## Counts at this point
+## Counts at the earlier investigation point (historical)
 
 Backend unit 2459 (2142 pure-core + 317 callable); 227 handler emulator tests; pure-core coverage
 97.21 % line / 90.18 % branch, whole-codebase 75.95 % (`lib/index.js` 15161 of 37753 compiled lines).

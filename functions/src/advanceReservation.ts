@@ -31,7 +31,8 @@ export async function reserveMaterialAdvanceSlot(
     const releaseSnap = await tx.get(releaseRef);
     const slotSnap = await tx.get(slotRef);
     const payoutSnap = await tx.get(payoutRef);
-    if (releaseSnap.exists || slotSnap.exists || payoutSnap.exists) return "already_exists" as const;
+    const legacyReleaseSnap = await tx.get(db.collection("momo_payouts").doc(`PAYOUT-${input.jobId}`));
+    if (releaseSnap.exists || slotSnap.exists || payoutSnap.exists || legacyReleaseSnap.exists) return "already_exists" as const;
     const current = decideMaterialAdvance(jobSnap.exists ? jobSnap.data() : null, input.callerUid);
     if (current.kind !== "ALLOW" || current.amountUgx !== input.expected.amountUgx ||
         current.workerUid !== input.expected.workerUid ||
