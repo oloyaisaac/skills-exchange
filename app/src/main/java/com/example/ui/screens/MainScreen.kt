@@ -808,7 +808,8 @@ fun MainScreen(
                                     isQuoteComparisonOpen = true
                                 },
                                 viewerUid = viewerUid,
-                                onCancelTask = { job, reason -> viewModel.cancelJob(job.id, reason) }
+                                onCancelTask = { job, reason -> viewModel.cancelJob(job.id, reason) },
+                                modifier = Modifier.fillMaxSize()
                             )
                                 }
                                 MobileTab.Providers, MobileTab.Map -> {
