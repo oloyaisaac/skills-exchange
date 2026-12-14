@@ -2985,6 +2985,17 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
 
   await db.runTransaction(async (tx) => {
     const fresh = await tx.get(jobRef);
+    // Cancellation must not record the full balance as owed after a refund or payout reservation
+    // has already committed. Read in the same order as the money reservation transactions. If this
+    // cancellation wins first, the job update forces a payout decision to be revalidated.
+    const refundLock = await tx.get(db.collection("refund_reservation_locks").doc(jobId));
+    const release = await tx.get(db.collection("payouts").doc(`PAYOUT-${jobId}`));
+    const advanceSlot = await tx.get(db.collection("materialAdvances").doc(jobId));
+    const advance = await tx.get(db.collection("payouts").doc(`ADVANCE-${jobId}`));
+    const legacyRelease = await tx.get(db.collection("momo_payouts").doc(`PAYOUT-${jobId}`));
+    if (refundLock.exists || release.exists || advanceSlot.exists || advance.exists || legacyRelease.exists) {
+      throw new functions.https.HttpsError("failed-precondition", "A payment reservation needs review before cancellation.");
+    }
     const current = fresh.data() ?? {};
     const currentStatus = String(current.status ?? "");
     // The decision above used these exact authorization and financial facts. If any changed,

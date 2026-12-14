@@ -53,6 +53,34 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — cancellation boundary and refund query retry
+
+**TASK 12 / 13 / 15: IN_PROGRESS.** `cancelJob` pinned job facts but did not read payout, advance or
+refund claims. If a claim committed first without changing the job, cancellation could still record a
+full refund owed. Its transaction now reads the shared refund lock and canonical payout/advance
+records before changing the job; if cancellation wins first, the changed job invalidates a payout
+reservation. A refund may still be initiated *after* a valid cancellation, as the existing flow intends.
+This fails closed on even failed-looking claims and does not settle or claw back any worker payout.
+Three emulator tests cover existing evidence, concurrent cancellation/release and refund ordering.
+They await CI; historical noncanonical documents and dispute races remain open.
+
+[CI 49375758617](https://github.com/oloyaisaac/skills-exchange/actions/runs/49375758617) for
+`ff75e66` passed both new refund/advance and refund/release concurrency tests and 245 other handler
+tests, but **failed** the pre-existing unlike-amount refund race with `3 INVALID_ARGUMENT: Transaction
+is invalid or closed` while reading history (247/248). Seven other CI jobs passed. The same symptom
+occurred in earlier runs; the cause is not established. The refund transaction now retries at most
+three times **only** if that exact error arises during the history read before any transaction write;
+other reads and any commit error propagate without retry. Three local unit tests cover the bound,
+pre-write behavior and non-retry of potentially ambiguous commit errors. This does not claim a root
+cause or fix caller-level refund idempotency. A new CI run is required to verify the emulator result.
+
+Build, backend **2468/2468**, pure coverage **2151/2151** (97.05% lines / 90.26% branches / 96.31%
+functions), count, claim, fee, switch, contracts, reachability, concurrency and transparency guards
+passed locally. The coverage documentation was updated to the newly measured aggregate and a historical
+supply-chain count corrupted by a broad test-count replacement was restored to its original value.
+[Android 49375758817](https://github.com/oloyaisaac/skills-exchange/actions/runs/49375758817) passed
+both jobs for `ff75e66`; the earlier Android runs 49374527709 and 49375090552 were cancelled.
+
 ## Continuation — serialize canonical refund, payout and advance reservations
 
 **TASK 10 / 12 / 15: IN_PROGRESS.** The refund reservation lock and canonical payout/advance

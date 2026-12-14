@@ -118,6 +118,11 @@ export async function releaseRefundClaim(
   await db.collection("refunds").doc(refundClaimId(jobId, amount, attempt)).delete();
 }
 
+/** A failed history read happens before any writes; retry the whole transaction, never a commit. */
+class RetryableHistoryRead extends Error {
+  constructor(readonly original: unknown) { super("Refund history transaction closed before any write"); }
+}
+
 /**
  * Reserve against the settled collection and the entire job history in one transaction. All
  * contenders write the same per-job lock document, so unlike-amount requests cannot both validate
@@ -135,66 +140,85 @@ export async function reserveRefundAgainstCollection(
   const jobRef = db.collection("jobs").doc(jobId);
   const paymentRef = db.collection("momo_transactions").doc(paymentId);
   const history = db.collection("refunds").where("jobId", "==", jobId).limit(500);
-  return db.runTransaction(async tx => {
-    // Money reservations read the job and refund lock in the same order. The lock write below
-    // conflicts with any release/advance transaction that has read it, and the opposing payout
-    // documents let this transaction observe a payout which won first.
-    const jobSnap = await tx.get(jobRef);
-    const lockSnap = await tx.get(lock);
-    const releaseSnap = await tx.get(db.collection("payouts").doc(`PAYOUT-${jobId}`));
-    const advanceSlotSnap = await tx.get(db.collection("materialAdvances").doc(jobId));
-    const advanceSnap = await tx.get(db.collection("payouts").doc(`ADVANCE-${jobId}`));
-    const legacyReleaseSnap = await tx.get(db.collection("momo_payouts").doc(`PAYOUT-${jobId}`));
-    const paymentSnap = await tx.get(paymentRef);
-    const rows = await tx.get(history);
-    if (!jobSnap.exists || jobSnap.get("moneyMovementFrozen") === true) {
-      return { ok: false as const, message: "Job is missing or money movement is frozen." };
+  for (let attemptNumber = 0; ; attemptNumber++) {
+    try {
+      return await db.runTransaction(async tx => {
+        // Money reservations read the job and refund lock in the same order. The lock write below
+        // conflicts with any release/advance transaction that has read it, and the opposing payout
+        // documents let this transaction observe a payout which won first.
+        const jobSnap = await tx.get(jobRef);
+        const lockSnap = await tx.get(lock);
+        const releaseSnap = await tx.get(db.collection("payouts").doc(`PAYOUT-${jobId}`));
+        const advanceSlotSnap = await tx.get(db.collection("materialAdvances").doc(jobId));
+        const advanceSnap = await tx.get(db.collection("payouts").doc(`ADVANCE-${jobId}`));
+        const legacyReleaseSnap = await tx.get(db.collection("momo_payouts").doc(`PAYOUT-${jobId}`));
+        const paymentSnap = await tx.get(paymentRef);
+        let rows;
+        try {
+          rows = await tx.get(history);
+        } catch (error) {
+          // The emulator has returned code 3 "Transaction is invalid or closed" during this query
+          // under contention. At this point no write or provider request has happened. Retry ONLY
+          // this exact pre-write read failure, with a strict bound; all other errors propagate.
+          if (Number((error as { code?: unknown })?.code) === 3 &&
+              /transaction is invalid or closed/i.test(String((error as Error)?.message))) {
+            throw new RetryableHistoryRead(error);
+          }
+          throw error;
+        }
+        if (!jobSnap.exists || jobSnap.get("moneyMovementFrozen") === true) {
+          return { ok: false as const, message: "Job is missing or money movement is frozen." };
+        }
+        // A release reservation does not prove payment. A job already recording a release remains
+        // eligible for the existing post-release refund path, without touching or recovering the worker's
+        // payout. An advance, even a failed-looking one, requires independent reconciliation.
+        if (advanceSlotSnap.exists || advanceSnap.exists ||
+            ((releaseSnap.exists || legacyReleaseSnap.exists) &&
+             !hasReleaseEvidence(jobSnap.get("escrowStatus"), jobSnap.get("releasePayoutRef")))) {
+          return { ok: false as const, message: "A payout reservation needs reconciliation before refunding." };
+        }
+        const payment = paymentSnap.data();
+        if (!payment || payment.jobId !== jobId) {
+          return { ok: false as const, message: "No settled payment exists for this job." };
+        }
+        if (rows.size >= 500) return { ok: false as const, message: "Refund history requires manual reconciliation." };
+        const historyRows = rows.docs.map(doc => ({ amount: doc.get("amount"), status: doc.get("status") }));
+        // An unreadable historical row cannot safely be counted as zero.
+        if (historyRows.some(row => typeof row.amount !== "number" || !Number.isSafeInteger(row.amount) || row.amount <= 0)) {
+          return { ok: false as const, message: "Refund history contains an invalid amount; reconcile manually." };
+        }
+        // Without a caller-supplied idempotency key, an in-flight request is indistinguishable
+        // from a retry. Serialize ALL amounts until the earlier outcome is terminal.
+        if (historyRows.some(row => !["SUCCESS", "FAILED"].includes(String(row.status || "").trim().toUpperCase()))) {
+          return { ok: false as const, message: "An earlier refund is unresolved; reconcile it before another request." };
+        }
+        const summary = summariseRefundHistory(historyRows);
+        if (!Number.isSafeInteger(summary.settledOrInFlightUgx) || !Number.isSafeInteger(summary.failedUgx)) {
+          return { ok: false as const, message: "Refund history total is unsafe; reconcile manually." };
+        }
+        const decision = decideRefund(payment, fields.amount, false, summary);
+        if (decision.kind === "REJECT") return { ok: false as const, message: decision.message };
+        const attempt = rows.size;
+        const refundRef = refundClaimId(jobId, decision.amount, attempt);
+        const ref = db.collection("refunds").doc(refundRef);
+        // The lock write serializes even two different refund ids. The increment is informational;
+        // transaction conflict detection, not a timestamp or the numeric value, is the safety boundary.
+        const prior = lockSnap.exists ? lockSnap.get("version") : 0;
+        if (typeof prior !== "number" || !Number.isSafeInteger(prior) || prior < 0 || prior >= Number.MAX_SAFE_INTEGER) {
+          return { ok: false as const, message: "Refund reservation lock requires reconciliation." };
+        }
+        tx.set(lock, { version: prior + 1, updatedAt: serverTimestamp() });
+        tx.create(ref, {
+          refundRef, jobId, amount: decision.amount, attempt, currency: decision.currency,
+          providerReferenceId: decision.providerReferenceId, status: "RESERVED",
+          reason: fields.reason, actor: fields.actor, requestedBy: fields.actor, createdAt: serverTimestamp(),
+        });
+        return { ok: true as const, refundRef, amount: decision.amount,
+          currency: decision.currency, providerReferenceId: decision.providerReferenceId };
+      });
+    } catch (error) {
+      if (!(error instanceof RetryableHistoryRead)) throw error;
+      if (attemptNumber >= 2) throw error.original;
     }
-    // A release reservation does not prove payment. A job already recording a release remains
-    // eligible for the existing post-release refund path, without touching or recovering the worker's
-    // payout. An advance, even a failed-looking one, requires independent reconciliation.
-    if (advanceSlotSnap.exists || advanceSnap.exists ||
-        ((releaseSnap.exists || legacyReleaseSnap.exists) &&
-         !hasReleaseEvidence(jobSnap.get("escrowStatus"), jobSnap.get("releasePayoutRef")))) {
-      return { ok: false as const, message: "A payout reservation needs reconciliation before refunding." };
-    }
-    const payment = paymentSnap.data();
-    if (!payment || payment.jobId !== jobId) {
-      return { ok: false as const, message: "No settled payment exists for this job." };
-    }
-    if (rows.size >= 500) return { ok: false as const, message: "Refund history requires manual reconciliation." };
-    const historyRows = rows.docs.map(doc => ({ amount: doc.get("amount"), status: doc.get("status") }));
-    // An unreadable historical row cannot safely be counted as zero.
-    if (historyRows.some(row => typeof row.amount !== "number" || !Number.isSafeInteger(row.amount) || row.amount <= 0)) {
-      return { ok: false as const, message: "Refund history contains an invalid amount; reconcile manually." };
-    }
-    // Without a caller-supplied idempotency key, an in-flight request is indistinguishable
-    // from a retry. Serialize ALL amounts until the earlier outcome is terminal.
-    if (historyRows.some(row => !["SUCCESS", "FAILED"].includes(String(row.status || "").trim().toUpperCase()))) {
-      return { ok: false as const, message: "An earlier refund is unresolved; reconcile it before another request." };
-    }
-    const summary = summariseRefundHistory(historyRows);
-    if (!Number.isSafeInteger(summary.settledOrInFlightUgx) || !Number.isSafeInteger(summary.failedUgx)) {
-      return { ok: false as const, message: "Refund history total is unsafe; reconcile manually." };
-    }
-    const decision = decideRefund(payment, fields.amount, false, summary);
-    if (decision.kind === "REJECT") return { ok: false as const, message: decision.message };
-    const attempt = rows.size;
-    const refundRef = refundClaimId(jobId, decision.amount, attempt);
-    const ref = db.collection("refunds").doc(refundRef);
-    // The lock write serializes even two different refund ids. The increment is informational;
-    // transaction conflict detection, not a timestamp or the numeric value, is the safety boundary.
-    const prior = lockSnap.exists ? lockSnap.get("version") : 0;
-    if (typeof prior !== "number" || !Number.isSafeInteger(prior) || prior < 0 || prior >= Number.MAX_SAFE_INTEGER) {
-      return { ok: false as const, message: "Refund reservation lock requires reconciliation." };
-    }
-    tx.set(lock, { version: prior + 1, updatedAt: serverTimestamp() });
-    tx.create(ref, {
-      refundRef, jobId, amount: decision.amount, attempt, currency: decision.currency,
-      providerReferenceId: decision.providerReferenceId, status: "RESERVED",
-      reason: fields.reason, actor: fields.actor, requestedBy: fields.actor, createdAt: serverTimestamp(),
-    });
-    return { ok: true as const, refundRef, amount: decision.amount,
-      currency: decision.currency, providerReferenceId: decision.providerReferenceId };
-  });
+  }
 }
