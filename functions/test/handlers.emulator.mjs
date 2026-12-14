@@ -39,6 +39,7 @@ import { CONSENT_VERSION as CURRENT_CONSENT_VERSION } from "../lib/compliance.js
 // test must not initialise it first: doing so would raise app/duplicate-app.
 const {
   releaseEscrowToWorker,
+  onJobPricedByQuote,
   createMoMoPayout,
   requestWalletCashout,
   getWallet,
@@ -4383,4 +4384,33 @@ test("a correction request refuses what cannot be corrected, and a rejection mus
   const doc1 = await admin.firestore().collection("data_correction_requests").doc(filed.requestId).get();
   assert.equal(doc1.exists, true);
   assert.equal(doc1.data().status, "WITHDRAWN");
+});
+
+test("quote snapshot transaction preserves newer prices and serializes duplicate events", async () => {
+  const { commitQuotePricingSnapshot } = await import("../lib/quoteSnapshotReservation.js");
+  const db = admin.firestore();
+  const ref = db.collection("jobs").doc("quote-snapshot-transaction-test");
+  const observed = { status: "ACCEPTED", laborTotal: 100_000, materialsSubtotal: 40_000, grandTotal: 140_000 };
+  await ref.set(observed);
+  const eventSnapshot = await ref.get();
+
+  const concurrent = await Promise.all([
+    commitQuotePricingSnapshot(db, ref, observed),
+    commitQuotePricingSnapshot(db, ref, observed),
+  ]);
+  assert.deepEqual(concurrent.map(result => result.kind).sort(), ["STALE", "WRITE"]);
+  assert.equal((await ref.get()).get("workerNetEarningsUgx"), 130_000);
+
+  // An agreement or a later quote may have been committed after this event was emitted.
+  const binding = { ...observed, pricingSnapshotVersion: "binding-version", pricingSnapshotSource: "job-agreement-bound", workerNetEarningsUgx: 98_765 };
+  await ref.set(binding);
+  assert.equal((await commitQuotePricingSnapshot(db, ref, observed)).kind, "STALE");
+  // Exercise the exported trigger too, not only the transaction helper it delegates to.
+  await onJobPricedByQuote.run(ft.makeChange(eventSnapshot, eventSnapshot), { params: { jobId: ref.id } });
+  assert.deepEqual((await ref.get()).data(), binding);
+  await ref.set({ ...observed, laborTotal: 150_000 });
+  assert.equal((await commitQuotePricingSnapshot(db, ref, observed)).kind, "STALE");
+  assert.equal((await ref.get()).get("laborTotal"), 150_000);
+  await ref.delete();
+  assert.equal((await commitQuotePricingSnapshot(db, ref, observed)).kind, "STALE");
 });

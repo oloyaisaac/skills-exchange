@@ -14,7 +14,7 @@ import {
   type Acceptance,
 } from "./jobAgreement";
 import { buildPricingSnapshot, pricingSnapshotJobFields } from "./pricingSnapshot";
-import { decidePricingSnapshot } from "./quoteSnapshotTrigger";
+import { commitQuotePricingSnapshot } from "./quoteSnapshotReservation";
 import { validateNewReconciliationCase, validateEvidenceFingerprint } from "./reconciliationCase";
 import { confirmationRevision, updateConfirmationIfUnchanged } from "./confirmationUpdate";
 import { commitSuccessfulConfirmation } from "./confirmationSuccess";
@@ -5430,20 +5430,18 @@ export const onJobPricedByQuote = functions.firestore
     const after = change.after.data() as Record<string, unknown> | undefined;
     if (!after) return;
 
-    const decision = decidePricingSnapshot(after as never);
-    if (decision.kind === "SKIP") return; // nothing to do; the common case on most updates
-    if (decision.kind === "REFUSE") {
-      // Not silent: the job keeps working on the legacy path, but the reason it was not snapshotted is
-      // recorded where an operator can find it, rather than being inferred from a missing field later.
-      console.error(
-        `onJobPricedByQuote: job ${context.params.jobId} was not snapshotted -- ${decision.reason}. ` +
-          `The payout will use the legacy path; correct the stored amount and re-accept to commit a price.`
-      );
-      return;
-    }
-
     try {
-      await change.after.ref.update(decision.fields);
+      // Event snapshots may arrive late or concurrently with an agreement acceptance. Check and
+      // write atomically against the current job, never overwrite an already committed snapshot.
+      const decision = await commitQuotePricingSnapshot(db, change.after.ref, after);
+      if (decision.kind === "REFUSE") {
+        console.error(
+          `onJobPricedByQuote: job ${context.params.jobId} was not snapshotted -- ${decision.reason}. ` +
+            `The payout will use the legacy path; correct the stored amount and re-accept to commit a price.`
+        );
+      } else if (decision.kind === "STALE") {
+        console.warn(`onJobPricedByQuote: skipped stale pricing event for job ${context.params.jobId}.`);
+      }
     } catch (error) {
       // Retried by Firestore. Logged with the id so a permanently-unwritable job is findable rather
       // than looking like one that silently never got a price.

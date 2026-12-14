@@ -37,7 +37,7 @@ not assumed.
 | # | Task | Status | Evidence |
 |---|---|---|---|
 | 06 | Fee/policy fields are server-owned and immutable; release-time validation | **IN_PROGRESS — create-time gap found; historical provenance review outstanding** | `firestore.rules` lists all 11 snapshot fields + `platformFeePolicyVersion`/`platformFeeBps` as server-owned; `check_snapshot_fields_are_server_owned` passes (11 snapshot fields, 44 server-owned). Rules tests deny every field for owner and worker and assert a positive control. Executed `decideEscrowRelease`: snapshot net paid verbatim, corrupt net refused, net > collected refused, no-snapshot labour path computes, legacy path pays in full. |
-| 07 | Server pricing is authoritative; client cannot supply a fee; re-pricing prevented | **DONE** | `priceJobQuote` prices server-side (ignores caller-supplied fee, type-checks before coercion); `onJobPricedByQuote` writes a snapshot once and skips an already-snapshotted job; `decidePricingSnapshot` refuses unusable figures. Client `ServerPricing.isSelfConsistent` refuses an inconsistent response and `PriceUnavailable` has no local fallback. |
+| 07 | Server pricing is authoritative; client cannot supply a fee; re-pricing prevented | **IN_PROGRESS — agreement writer and trigger ordering need review** | `priceJobQuote` prices server-side (ignores caller-supplied fee, type-checks before coercion); `onJobPricedByQuote` writes a snapshot once and skips an already-snapshotted job; `decidePricingSnapshot` refuses unusable figures. Client `ServerPricing.isSelfConsistent` refuses an inconsistent response and `PriceUnavailable` has no local fallback. |
 | 08 | Pricing snapshot completeness — and it must be internally consistent | **DONE (defect fixed, commit `dfa1bdc`)** | The snapshot has 11 fields; it carries no `currency` and no timestamp (the job carries currency and Firestore its own update time) — noted, not a defect. **Real defect found and fixed:** `decideEscrowRelease` paid `workerNetEarningsUgx` verbatim and bounded it only by `customerTotalUgx`, so a snapshot whose fee was never applied released the full customer total. Reproduced: labour 100,000, fee 0, net 100,000 → **RELEASE 100,000**. Guard `reconcileSnapshotPayout` reconciles at the snapshot's OWN stamped rates (a job priced at an earlier rate still pays what it agreed; an unstamped snapshot is refused). 7 tests, 5 of them red with the guard disabled; honest lifecycle shapes all still pay. |
 | 09 | The fee ledger records what was committed; no revenue loss | **DONE (2 defects fixed, commit `9bd0f40`)** | **Defect 1:** `recordPlatformFee` recomputed the ledger from `labour + materials` and ignored the committed snapshot — on 100,000 labour + 7,500 agreed extras the release paid 97,500 while the ledger recorded payout 90,000 / customer total 100,000 and *validated ok*. A historic 800-bps job was re-priced at 1,000 the same way. Fixed: the ledger takes the snapshot, gains `additionalChargesUgx`, and `validateFeeLedger`'s identity includes it. **Defect 2:** any job with `additionalCharges` could not be collected at all (expected total was `labour + materials`, refused the committed `customerTotalUgx`, and the alternative was refused against the snapshot). Fixed: extras are part of the expected total. Verified all four stages agree (collect 107,500, release 97,500, ledger 97,500, grandTotal 107,500). 5 tests, 3 red with the fixes disabled. |
 | 10 | Reconciliation and drift — advance, release, refunds interact correctly | **IN_PROGRESS — gap found, decision required** | **Real gap found (not fixed):** a material advance pays 50% of materials, then the release pays the full snapshot net which includes all materials — 100,000 labour + 50,000 materials pays an advance 25,000 and a release 140,000 = **165,000 against an entitlement of 140,000**. Latent today: both paths sit behind `OUTBOUND_PAYOUTS_ENABLED = false` and nothing is deployed. `DECISIONS.md` `D-2026-11-24-48` says advances reduce the worker's receipt — no code does it. Recorded as **`D-2026-11-24-51`**; pinned by a test that trips when the switch becomes `true` (verified: flipping it turns 42/42 to 41/42). Offset mechanics = owner decision. |
@@ -52,6 +52,32 @@ not assumed.
 | 14 | Disputes blocking money movement; appeal | **IN_PROGRESS** | Reviewed `settlementPermitted`, release guard, refund and dispute handler/tests. Open/appeal/refund outcomes are screened before release, but the query and payout reservation are not atomic. No end-to-end concurrency proof. |
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
+
+## Continuation — delayed quote snapshot events
+
+**TASK 06 / 07 / 16: IN_PROGRESS.** After PR #232 merged as `f5ecfd7`, source review found that
+`onJobPricedByQuote` computed a price from an old Firestore event and unconditionally updated the
+job. A delayed delivery could overwrite a newer agreement snapshot or newer quote inputs; two
+concurrent deliveries could both write. This is a source-level race, not evidence that a live job was
+repriced or paid incorrectly.
+
+The trigger now delegates the write to `commitQuotePricingSnapshot`, which transactionally rereads
+the job and compares the event's status, price-relevant inputs, and every field it would overwrite.
+A missing or changed job is skipped, and transaction retries see the winner. A local fake-transaction
+regression covers fresh, duplicate/stale, changed inputs and fields, deletion and errors. An added
+Firestore emulator regression exercises concurrent deliveries and the exported trigger's stale-event
+path. Build passed; backend unit tests passed **2460/2460**; pure-core coverage passed **2143/2143**
+(97.21% lines, 90.19% branches, 96.88% functions). The emulator assertion has **not run locally**
+because Java and Firebase CLI are absent; it needs CI.
+
+This is not a complete immutable-pricing guarantee. `acceptJobAgreement` separately writes the
+acceptance and then unconditionally writes the job snapshot, so it can overwrite an earlier quote
+snapshot and a failure between those writes can leave a binding acceptance without the job update;
+its existing-acceptance early return may prevent repair on retry. The trigger may also skip a stale
+event after the job advances out of the acceptance states. `decidePricingSnapshot` ignores recorded
+additional charges; whether the quote writer can encounter such a valid row needs investigation.
+Historical snapshot provenance and the snapshot-only collection rejection remain unresolved. No
+historical record was rewritten; money movement switches remain off in source.
 
 ## Continuation — refund and payout investigation (current branch)
 
