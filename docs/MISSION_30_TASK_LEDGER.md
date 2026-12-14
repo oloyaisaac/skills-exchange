@@ -40,7 +40,7 @@ not assumed.
 | 07 | Server pricing is authoritative; client cannot supply a fee; re-pricing prevented | **IN_PROGRESS — agreement writer and trigger ordering need review** | `priceJobQuote` prices server-side (ignores caller-supplied fee, type-checks before coercion); `onJobPricedByQuote` writes a snapshot once and skips an already-snapshotted job; `decidePricingSnapshot` refuses unusable figures. Client `ServerPricing.isSelfConsistent` refuses an inconsistent response and `PriceUnavailable` has no local fallback. |
 | 08 | Pricing snapshot completeness — and it must be internally consistent | **DONE (defect fixed, commit `dfa1bdc`)** | The snapshot has 11 fields; it carries no `currency` and no timestamp (the job carries currency and Firestore its own update time) — noted, not a defect. **Real defect found and fixed:** `decideEscrowRelease` paid `workerNetEarningsUgx` verbatim and bounded it only by `customerTotalUgx`, so a snapshot whose fee was never applied released the full customer total. Reproduced: labour 100,000, fee 0, net 100,000 → **RELEASE 100,000**. Guard `reconcileSnapshotPayout` reconciles at the snapshot's OWN stamped rates (a job priced at an earlier rate still pays what it agreed; an unstamped snapshot is refused). 7 tests, 5 of them red with the guard disabled; honest lifecycle shapes all still pay. |
 | 09 | The fee ledger records what was committed; no revenue loss | **DONE (2 defects fixed, commit `9bd0f40`)** | **Defect 1:** `recordPlatformFee` recomputed the ledger from `labour + materials` and ignored the committed snapshot — on 100,000 labour + 7,500 agreed extras the release paid 97,500 while the ledger recorded payout 90,000 / customer total 100,000 and *validated ok*. A historic 800-bps job was re-priced at 1,000 the same way. Fixed: the ledger takes the snapshot, gains `additionalChargesUgx`, and `validateFeeLedger`'s identity includes it. **Defect 2:** any job with `additionalCharges` could not be collected at all (expected total was `labour + materials`, refused the committed `customerTotalUgx`, and the alternative was refused against the snapshot). Fixed: extras are part of the expected total. Verified all four stages agree (collect 107,500, release 97,500, ledger 97,500, grandTotal 107,500). 5 tests, 3 red with the fixes disabled. |
-| 10 | Reconciliation and drift — advance, release, refunds interact correctly | **IN_PROGRESS — gap found, decision required** | **Real gap found (not fixed):** a material advance pays 50% of materials, then the release pays the full snapshot net which includes all materials — 100,000 labour + 50,000 materials pays an advance 25,000 and a release 140,000 = **165,000 against an entitlement of 140,000**. Latent today: both paths sit behind `OUTBOUND_PAYOUTS_ENABLED = false` and nothing is deployed. `DECISIONS.md` `D-2026-11-24-48` says advances reduce the worker's receipt — no code does it. Recorded as **`D-2026-11-24-51`**; pinned by a test that trips when the switch becomes `true` (verified: flipping it turns 42/42 to 41/42). Offset mechanics = owner decision. |
+| 10 | Reconciliation and drift — advance, release, refunds interact correctly | **IN_PROGRESS — gap found, decision required** | **Offset gap found (not implemented; fail-closed reservation mitigation below):** a material advance pays 50% of materials, then the release pays the full snapshot net which includes all materials — 100,000 labour + 50,000 materials pays an advance 25,000 and a release 140,000 = **165,000 against an entitlement of 140,000**. Latent today: both paths sit behind `OUTBOUND_PAYOUTS_ENABLED = false` and nothing is deployed. `DECISIONS.md` `D-2026-11-24-48` says advances reduce the worker's receipt — no code does it. Recorded as **`D-2026-11-24-51`**; pinned by a test that trips when the switch becomes `true` (verified: flipping it turns 42/42 to 41/42). Offset mechanics = owner decision. |
 
 ## Phase 3 — Refunds, cancellations, edge cases (11–15)
 
@@ -52,6 +52,35 @@ not assumed.
 | 14 | Disputes blocking money movement; appeal | **IN_PROGRESS** | Reviewed `settlementPermitted`, release guard, refund and dispute handler/tests. Open/appeal/refund outcomes are screened before release, but the query and payout reservation are not atomic. No end-to-end concurrency proof. |
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
+
+## Continuation — fail-closed advance/release reservation boundary
+
+**TASK 10 / 15: IN_PROGRESS — offset policy still unresolved.** `decideEscrowRelease` pays the
+whole committed worker net, including materials, even if a material advance has been made. The
+payout claim used to separate advance and release by kind, so neither deterministic claim protected
+against the other. Both paths are disabled; no actual double payment was observed.
+
+As an interim safety block, the payout reservation transaction now reads the canonical release
+payout, `materialAdvances/{jobId}` and canonical advance payout in the same order for either kind.
+It refuses a release when an advance slot or payout exists (including failed or malformed historical
+rows), or when job-level advance markers are not clearly absent/zero; it refuses an advance when a
+release payout exists. An existing canonical payout also blocks an alternate caller-provided payout
+id. The current advance callable creates its slot before submitting to the payout core, so the release
+transaction sees or conflicts with that slot; if release wins before slot creation, the advance payout
+transaction sees the release claim. This deliberately sends uncertain records to reconciliation rather
+than computing an offset, reopening a failed record, or changing worker entitlements.
+
+Two Firestore emulator tests were added for legacy slot/status evidence, concurrent cross-kind claims,
+and the real payout core with a stub provider; they await CI. Local build, 57 focused tests, backend
+2463/2463, coverage 2146/2146 and claim/switch/contracts guards passed. This does not prove all
+historical noncanonical payout records are found, repair the separate advance-slot state machine,
+serialize with refunds/disputes, verify provider settlement or implement an offset. The pure
+`decideEscrowRelease` arithmetic still shows the overpayment if a caller bypasses the transaction;
+the disabled-switch tripwire remains. Historical and ambiguous cases need review.
+
+The preceding payout-outcome change at `6f17be6` passed all eight jobs in
+[CI 49367342995](https://github.com/oloyaisaac/skills-exchange/actions/runs/49367342995), including
+its historical-record emulator assertion. Its Android run was still in progress at this check.
 
 ## Continuation — payout ambiguous outcomes and historical retries
 

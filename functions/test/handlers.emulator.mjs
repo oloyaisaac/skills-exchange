@@ -689,6 +689,71 @@ async function seedPayoutJob() {
   });
 }
 
+test("release reservation fails closed on advance evidence without overwriting it", async () => {
+  await reset();
+  await seedPayoutJob();
+  const jobRef = db.collection("jobs").doc("job_1");
+  const job = (await jobRef.get()).data();
+  const slot = db.collection("materialAdvances").doc("job_1");
+  const advancePayout = db.collection("payouts").doc("ADVANCE-job_1");
+  const record = { payoutId: "PAYOUT-job_1", jobId: "job_1", payoutKind: "RELEASE",
+    workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000, currency: "UGX",
+    provider: "MTN_MOMO", status: "PAYOUT_RESERVED", clientUid: "owner_1", releasedBy: "owner_1",
+    transactionId: "PAYOUT-job_1", providerReferenceId: "ref-release" };
+  for (const status of ["PENDING", "DISBURSED", "FAILED", "NEEDS_RECONCILIATION", ""]) {
+    await slot.set({ status, advanceAmount: 2500 });
+    assert.equal(await reservePayoutTransaction(db, record, job, () => 1234), "already_reserved", status);
+    assert.equal((await slot.get()).get("advanceAmount"), 2500);
+  }
+  await slot.delete();
+  await advancePayout.set({ status: "PAYOUT_UNKNOWN", providerReferenceId: "original" });
+  assert.equal(await reservePayoutTransaction(db, record, job, () => 1234), "already_reserved");
+  assert.equal((await advancePayout.get()).get("providerReferenceId"), "original");
+  await advancePayout.delete();
+  for (const patch of [{ materialAdvanceStatus: "DISBURSED" }, { materialAdvanceStatus: "REQUESTED" },
+    { materialAdvanceStatus: null }, { materialAdvanceStatus: "" }, { materialAdvanceAmount: 1 },
+    { materialAdvanceAmount: "0" }, { materialAdvanceAmount: null }]) {
+    await seedPayoutJob();
+    await jobRef.update(patch);
+    assert.equal(await reservePayoutTransaction(db, record, (await jobRef.get()).data(), () => 1234),
+      "already_reserved", JSON.stringify(patch));
+  }
+  assert.equal((await db.collection("payouts").doc(record.payoutId).get()).exists, false);
+});
+
+test("advance and release reservations cannot both win, and blocked release never calls the provider", async () => {
+  await reset();
+  await seedPayoutJob();
+  const job = (await db.collection("jobs").doc("job_1").get()).data();
+  const base = { jobId: "job_1", workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000,
+    currency: "UGX", provider: "MTN_MOMO", status: "PAYOUT_RESERVED", clientUid: "owner_1",
+    releasedBy: "owner_1", providerReferenceId: "ref-1" };
+  const release = { ...base, payoutId: "PAYOUT-job_1", transactionId: "PAYOUT-job_1", payoutKind: "RELEASE" };
+  const advance = { ...base, payoutId: "ADVANCE-job_1", transactionId: "ADVANCE-job_1", payoutKind: "ADVANCE" };
+  for (let i = 0; i < 3; i++) {
+    await db.collection("payouts").doc(release.payoutId).delete();
+    await db.collection("payouts").doc(advance.payoutId).delete();
+    const results = await Promise.all([
+      reservePayoutTransaction(db, release, job, () => 1234),
+      reservePayoutTransaction(db, advance, job, () => 1234),
+    ]);
+    assert.equal(results.filter(result => result === "reserved").length, 1);
+    assert.equal(results.filter(result => result === "already_reserved").length, 1);
+  }
+  await db.collection("payouts").doc(release.payoutId).delete();
+  await db.collection("payouts").doc(advance.payoutId).delete();
+  await db.collection("payouts").doc(release.payoutId).set({ status: "PAYOUT_UNKNOWN" });
+  assert.equal(await reservePayoutTransaction(db, { ...release, payoutId: "alternate-release" }, job, () => 1234), "already_reserved");
+  assert.equal(await reservePayoutTransaction(db, { ...advance, payoutId: "alternate-advance" }, job, () => 1234), "already_reserved");
+  await db.collection("payouts").doc(release.payoutId).delete();
+  await db.collection("materialAdvances").doc("job_1").set({ status: "PENDING", advanceAmount: 2500 });
+  const { deps, calls } = payoutDeps();
+  const result = await initiatePayout({ ...PAYOUT_INPUT, payoutId: release.payoutId }, deps);
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "already_pending");
+  assert.equal(calls.request, 0, "an advance slot must stop release before the provider");
+});
+
 test("end-to-end: two concurrent payouts on one job reach MTN exactly once", async () => {
   await reset();
   await seedPayoutJob();

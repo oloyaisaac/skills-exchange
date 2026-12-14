@@ -454,7 +454,7 @@ export async function submitDisbursement(
         // claim made by a concurrent request and a claim found at the gate are the same situation,
         // and inventing a second code for it would make clients handle one and miss the other.
         code: "already_pending",
-        message: "A payout for this job is already reserved or in progress. Nothing was sent.",
+        message: "A payout or advance already exists or requires reconciliation. Nothing was sent by this attempt.",
       },
     };
   }

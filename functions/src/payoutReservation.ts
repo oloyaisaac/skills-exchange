@@ -44,16 +44,45 @@ export async function reservePayoutTransaction(
 
   return db.runTransaction(async (tx) => {
     const jobSnap = await tx.get(jobRef);
-    const payoutSnap = await tx.get(ref);
     const job = jobSnap.exists ? (jobSnap.data() || {}) : null;
-    if (pinned.some((key) => !Object.is(job?.[key], expectedJob[key]))) {
+    if (!job || pinned.some((key) => !Object.is(job[key], expectedJob[key]))) {
       return "job_changed" as const;
     }
 
-    // Historical PAYOUT_FAILED rows can have been written for ambiguous network/HTTP failures.
-    // Status alone is not proof of non-payment, so never overwrite an existing attempt here.
-    if (payoutSnap.exists) return "already_reserved" as const;
+    const kind = record.payoutKind || "RELEASE";
+    if (kind === "RELEASE" || kind === "ADVANCE") {
+      // Both kinds read these documents in the same order. In the current callable the advance slot
+      // is created before its payout request. A release must not ignore that slot, and an advance
+      // must not pass an already-reserved release. Both records are retained for reconciliation.
+      const releaseRef = db.collection("payouts").doc(`PAYOUT-${record.jobId}`);
+      const advanceSlotRef = db.collection("materialAdvances").doc(record.jobId);
+      const advancePayoutRef = db.collection("payouts").doc(`ADVANCE-${record.jobId}`);
+      const releaseSnap = await tx.get(releaseRef);
+      const advanceSlotSnap = await tx.get(advanceSlotRef);
+      const advancePayoutSnap = await tx.get(advancePayoutRef);
+      const payoutSnap = ref.path === releaseRef.path ? releaseSnap
+        : ref.path === advancePayoutRef.path ? advancePayoutSnap : await tx.get(ref);
+      if (payoutSnap.exists || releaseSnap.exists || advancePayoutSnap.exists) {
+        return "already_reserved" as const;
+      }
+      if (kind === "RELEASE") {
+        // Even FAILED or malformed legacy advance rows may hide an ambiguous provider outcome.
+        // Job-level markers are not sufficient on their own, but positive or unknown markers
+        // are still reason to stop; NONE and an absent/zero amount are the only clear values.
+        const status = job.materialAdvanceStatus;
+        const amount = job.materialAdvanceAmount;
+        const cleanStatus = status === undefined || status === "NONE";
+        const cleanAmount = amount === undefined || amount === 0;
+        if (advanceSlotSnap.exists || advancePayoutSnap.exists || !cleanStatus || !cleanAmount) {
+          return "already_reserved" as const;
+        }
+      }
+    } else {
+      const payoutSnap = await tx.get(ref);
+      if (payoutSnap.exists) return "already_reserved" as const;
+    }
 
+    // Never overwrite a historical attempt: even PAYOUT_FAILED may be an ambiguous provider result.
     tx.set(ref, { ...clean, createdAt: serverTimestamp() }, { merge: true });
     return "reserved" as const;
   });
