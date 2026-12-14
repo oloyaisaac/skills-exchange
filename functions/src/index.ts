@@ -7769,7 +7769,7 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
     .collection("disputes")
     .where("jobId", "==", jobId)
     .where("reportedBy", "==", callerUid)
-    .where("status", "in", ["OPEN", "AWAITING_RESPONSE", "UNDER_REVIEW", "UNDER_INVESTIGATION", "EVIDENCE", "DECIDED", "APPEALED"])
+    .where("status", "in", ["OPEN", "SUBMITTED", "AWAITING_RESPONSE", "UNDER_REVIEW", "UNDER_INVESTIGATION", "EVIDENCE", "DECIDED", "APPEALED"])
     .limit(1)
     .get();
   if (!live.empty) {

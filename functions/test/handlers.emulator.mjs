@@ -2485,6 +2485,13 @@ test("filing recognizes investigated and appealed disputes and allows a resolved
   const second = await callable.fileDispute(body, RESIDENT);
   assert.notEqual(first.disputeId, second.disputeId);
   assert.equal((await ref.get()).get("status"), "RESOLVED");
+
+  // A legacy SUBMITTED document has no callable filing lock; the history query must still see it.
+  await reset();
+  await seedDisputableJob();
+  await db.collection("disputes").doc("legacy-submitted").set({ jobId: "job_d1", reportedBy: "resident_1", status: "SUBMITTED" });
+  await assert.rejects(callable.fileDispute(body, RESIDENT), error => error.code === "already-exists");
+  assert.equal((await db.collection("disputes").get()).size, 1);
 });
 
 test("an unauthenticated caller cannot file a dispute", async () => {

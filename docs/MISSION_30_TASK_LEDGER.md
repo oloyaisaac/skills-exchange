@@ -53,6 +53,19 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — direct dispute rules CI and legacy SUBMITTED status
+
+`ae3bfb3` passed the Firestore rules emulator (**194 tests**, 13 Storage tests still skipped) and six
+other jobs in [CI 49378600066](https://github.com/oloyaisaac/skills-exchange/actions/runs/49378600066).
+The documentation job **failed** `check_audit_numbers`: `REMAINING_TASKS.md` still quoted 193 rules
+tests. That sentence now says 194 and the guard passes locally. Both jobs in
+[Android 49378600074](https://github.com/oloyaisaac/skills-exchange/actions/runs/49378600074) passed.
+
+A further review found the callable dispute history query omitted the canonical `SUBMITTED` state.
+It now includes that state, with an emulator regression for a legacy row that has no filing lock.
+The new assertion awaits CI; direct client writes, caller idempotency and payout/dispute concurrency
+remain unresolved. Build, count, documentation-number and concurrency guards passed locally.
+
 ## Continuation — constrain legacy direct dispute creation
 
 **TASK 14 / 20: IN_PROGRESS.** The legacy Android path still writes `disputes` directly, and the
