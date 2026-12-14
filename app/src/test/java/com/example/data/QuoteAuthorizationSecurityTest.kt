@@ -9,6 +9,7 @@ import com.example.data.db.JobQuoteEntity
 import com.example.data.db.JobStatus
 import com.example.data.db.ServiceProviderEntity
 import com.example.data.db.UserProfileEntity
+import com.example.data.pricing.FakePriceSource
 import com.example.data.remote.FirebaseService
 import com.example.data.repository.SkillsExchangeRepository
 import com.example.data.repository.SkillsExchangeRepository.QuoteResponseResult
@@ -62,7 +63,10 @@ class QuoteAuthorizationSecurityTest {
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        repository = SkillsExchangeRepository(db, FirebaseService())
+        // GAP-026: acceptance now obtains its price from the server, so every test here supplies a
+        // deterministic source. `FakePriceSource.pricing()` computes the approved policy the same way
+        // `workerDeductedQuote.ts` does; `PricingPolicyParityTest` proves the two agree.
+        repository = SkillsExchangeRepository(db, FirebaseService(), FakePriceSource.pricing())
 
         // Seed provider for foreign key compatibility if needed
         runBlocking {
@@ -719,6 +723,91 @@ class QuoteAuthorizationSecurityTest {
         val notifs = db.notificationDao().getNotificationsForUser("uid_worker").first()
         assertEquals(1, notifs.size)
         assertEquals("QUOTE_ACCEPTED", notifs[0].type)
+    }
+
+    @Test
+    fun `acceptance stores the SERVER's breakdown, not a locally derived one`() = runBlocking {
+        db.jobPostDao().insertJob(testJob(postedByUid = "uid_client"))
+        db.jobQuoteDao().insertQuote(testQuote())
+
+        // The server here returns figures a local calculation would never produce: materials are
+        // present and the deductions are deliberately not 10%. If acceptance were still pricing on the
+        // device, the job would show 5,000,000 / 500,000 and this test would fail. Every number below
+        // must appear verbatim on the job, which is only true if the response is what gets written.
+        val serverFigures = com.example.data.remote.ServerPricing(
+            policyVersion = "worker-deducted-v1",
+            laborAmount = 4_000_000L,
+            materialsAmount = 1_000_000L,
+            customerTotal = 5_000_000L,
+            customerPlatformFee = 0L,
+            commissionAmount = 200_000L,
+            maintenanceAmount = 200_000L,
+            totalWorkerDeduction = 400_000L,
+            workerGrossEarnings = 5_000_000L,
+            workerNetEarnings = 4_600_000L,
+        )
+        val server = FakePriceSource.returning(serverFigures)
+        val priced = SkillsExchangeRepository(db, FirebaseService(), server)
+
+        val result = priced.respondToQuoteInternal(
+            quoteId = "quote_1",
+            jobId = "job_1",
+            actorUid = "uid_client",
+            accept = true,
+            shownTerms = com.example.data.repository.QuoteApproval.from(testQuote())
+        )
+
+        assertEquals(QuoteResponseResult.Success, result)
+        val job = db.jobPostDao().getJobById("job_1")!!
+        assertEquals(5_000_000.0, job.grandTotal, 0.001)
+        assertEquals(4_000_000.0, job.laborTotal, 0.001)      // the fee base, from the server
+        assertEquals(1_000_000.0, job.materialsSubtotal, 0.001)
+        assertEquals(0.0, job.platformFee, 0.001)             // no customer fee under D-2026-11-24-48
+
+        // Exactly one call, for the quote's own amounts -- the operands are all the server gets, and
+        // nothing here carries a rate. `testQuote` is 25,000 x 2h = 50,000 UGX labour against a
+        // 5,000,000-cent (50,000 UGX) total, so materials are zero. Without the cents-to-shillings
+        // conversion this would log materials of 4,950,000 and fail here.
+        assertEquals(listOf(50_000L to 0L), server.recordedCalls)
+    }
+
+    @Test
+    fun `acceptance FAILS CLOSED when the server refuses to price`() = runBlocking {
+        db.jobPostDao().insertJob(testJob(postedByUid = "uid_client"))
+        db.jobQuoteDao().insertQuote(testQuote())
+
+        val refusing = SkillsExchangeRepository(
+            db, FirebaseService(),
+            FakePriceSource.refusing("This quote cannot be priced. Ask the worker to resubmit.")
+        )
+
+        val result = refusing.respondToQuoteInternal(
+            quoteId = "quote_1",
+            jobId = "job_1",
+            actorUid = "uid_client",
+            accept = true,
+            shownTerms = com.example.data.repository.QuoteApproval.from(testQuote())
+        )
+
+        // The whole point of GAP-026: a refusal is a visible failure with the server's own words, not
+        // a silently accepted quote and not a locally-invented price.
+        assertTrue("expected PriceUnavailable, got $result",
+            result is QuoteResponseResult.PriceUnavailable)
+        assertEquals("This quote cannot be priced. Ask the worker to resubmit.",
+            (result as QuoteResponseResult.PriceUnavailable).reason)
+
+        // Nothing was accepted, nothing was priced, nothing was announced.
+        assertEquals("PENDING", db.jobQuoteDao().getQuoteById("quote_1")?.status)
+        // The job keeps the untouched defaults from `testJob`, not a zeroed or locally-guessed price:
+        // a refusal must leave the record exactly as it was.
+        val job = db.jobPostDao().getJobById("job_1")!!
+        assertEquals(120.0, job.grandTotal, 0.001)
+        assertEquals(120.0, job.laborTotal, 0.001)
+        assertEquals(0.0, job.materialsSubtotal, 0.001)
+        assertTrue("a refused acceptance must not be announced to the worker",
+            db.notificationDao().getNotificationsForUser("uid_worker").first().isEmpty())
+        assertTrue("a refused acceptance must not post a system message",
+            db.chatMessageDao().getMessagesForJob("job_1").first().isEmpty())
     }
 
     @Test

@@ -9,7 +9,12 @@ import com.example.data.db.*
 import com.example.data.remote.DoorstepPinResult
 import com.example.data.remote.DoorstepPinRules
 import com.example.data.remote.ConsentVersions
+import com.example.data.pricing.AcceptedQuoteAmounts
 import com.example.data.remote.FirebaseService
+import com.example.data.pricing.FirebasePriceSource
+import com.example.data.pricing.PriceSource
+import com.example.data.remote.ServerPricing
+import com.example.data.remote.ServerPricingResult
 import com.example.data.remote.ReportHistoryItem
 import com.example.data.remote.GuarantorSubmissionOutcome
 import com.example.data.remote.IncidentSubmissionOutcome
@@ -47,7 +52,23 @@ import kotlinx.coroutines.flow.map
 
 class SkillsExchangeRepository(
     private val db: AppDatabase,
-    private val firebaseService: FirebaseService = FirebaseService()
+    private val firebaseService: FirebaseService = FirebaseService(),
+    /**
+     * GAP-026 / D-2026-11-24-48: where an accepted quote's price comes from.
+     *
+     * Defaulted to the real server call, so every existing construction site keeps working unchanged
+     * and production behaviour is the same as before this port existed. A test passes a fake and gets
+     * a priced or refused response deterministically, which is what lets the ACCEPTANCE path be tested
+     * at all -- previously it could only be exercised through a local calculation, which is precisely
+     * why acceptance never awaited the server.
+     *
+     * This is a constructor parameter rather than a settable property on purpose: a mutable hook is a
+     * thing production code can be tricked into using, and a value fixed at construction cannot be
+     * swapped out mid-operation.
+     */
+    private val priceSource: PriceSource = FirebasePriceSource { laborTotal, materialsSubtotal ->
+        firebaseService.priceJobQuote(laborTotal, materialsSubtotal)
+    }
 ) {
     /**
      * R08-P2-02: the server wallet. Constructed lazily so unit tests that never touch money do not
@@ -1471,8 +1492,37 @@ class SkillsExchangeRepository(
         object QuoteAmountNeedsReview : QuoteResponseResult()
         object QuoteChanged : QuoteResponseResult()
         object InvalidJobState : QuoteResponseResult()
+
+        /**
+         * GAP-026: the server would not price the job, so nothing was accepted and nothing was written.
+         *
+         * Carries the server's own sentence where it sent one, because "this quote is for a job that no
+         * longer exists" is something the resident can act on and a generic failure is not. The quote
+         * stays PENDING and the job untouched -- a refusal here is a no-op, which is what makes retrying
+         * safe.
+         */
+        data class PriceUnavailable(val reason: String) : QuoteResponseResult()
     }
 
+
+    /**
+     * GAP-026: the LABOUR base a quote contributes, as whole UGX.
+     *
+     * Delegates to `AcceptedQuoteAmounts` so there is exactly ONE mapping from a quote to the server's
+     * labour input. That mapping decides the fee base, so a second copy could drift from the one the
+     * tests execute -- which is the class of defect `check_platform_fee_single_source` exists for.
+     */
+    internal fun acceptedLaborUgx(quote: JobQuoteEntity): Long? =
+        AcceptedQuoteAmounts.laborUgx(quote.proposedRate, quote.proposedHours)
+
+    /**
+     * GAP-026: the materials the customer reimburses -- the agreed total less labour.
+     *
+     * Materials are OUTSIDE the fee base by policy, so this figure must never enter the deduction; it
+     * exists only so the server can state what the customer is paying for.
+     */
+    internal fun acceptedMaterialsUgx(quote: JobQuoteEntity): Long? =
+        AcceptedQuoteAmounts.materialsUgx(quote.totalQuoteMinor, acceptedLaborUgx(quote))
 
     /**
      * AUDIT-W-QUOTE: The single SECURED boundary for submitting a worker quote.
@@ -1651,12 +1701,34 @@ class SkillsExchangeRepository(
         // Pricing and the status change happen in ONE transaction: the quote can never end up
         // ACCEPTED with the old price still on the job, and a pricing failure leaves both untouched
         // so the resident can retry or reject.
-        val priced = if (accept) {
-            com.example.util.JobMoney.fromAcceptedQuote(
-                totalQuoteMinor = quote.totalQuoteMinor,
-                proposedRate = quote.proposedRate,
-                proposedHours = quote.proposedHours
-            ) ?: return QuoteResponseResult.QuoteAmountNeedsReview
+        // GAP-026 / D-2026-11-24-48: THE PRICE COMES FROM THE SERVER, OR THERE IS NO ACCEPTANCE.
+        //
+        // This used to call `JobMoney.fromAcceptedQuote`, which computed labour, the 10% deduction and
+        // the split here, on the device, and then stored the result as the job's price. The arithmetic
+        // agreed with the server, but it was still the client deciding what the job costs -- and the
+        // amount it wrote became the FEE BASE that `onJobPricedByQuote` later re-derived the snapshot
+        // from. So a client that wrote a different `laborTotal` moved the worker's payout, even though
+        // the snapshot itself was computed server-side.
+        //
+        // Now the labour figure is published by the server and the job stores what the server said. If
+        // the server cannot price it, acceptance does not happen: there is deliberately no branch that
+        // falls back to the local calculation, because a fallback would silently reintroduce the
+        // authority this change removes -- and it would do so exactly when the network is unreliable,
+        // which is when a wrong price is hardest to notice.
+        //
+        // `PriceUnavailable` is its own result rather than `QuoteAmountNeedsReview`: the quote may be
+        // perfectly well formed and the server simply unreachable. Collapsing the two would tell the
+        // resident their quote is bad when the truth is that nothing was decided and they can retry.
+        val priced: ServerPricing? = if (accept) {
+            when (
+                val result = priceSource.price(
+                    laborTotal = acceptedLaborUgx(quote),
+                    materialsSubtotal = acceptedMaterialsUgx(quote)
+                )
+            ) {
+                is ServerPricingResult.Priced -> result.pricing
+                is ServerPricingResult.Refused -> return QuoteResponseResult.PriceUnavailable(result.reason)
+            }
         } else {
             null
         }
@@ -1669,13 +1741,20 @@ class SkillsExchangeRepository(
                 expectedNotes = shownTerms?.notes, expectedSubmittedAt = shownTerms?.submittedAt)
             if (updated != 1) return@withTransaction false
             if (priced != null) {
+                // GAP-026: EVERY FIGURE BELOW IS THE SERVER'S. `priced` is a `ServerPricing` built
+                // from the callable's response and already validated by `isSelfConsistent`, so this
+                // write cannot store a number the device chose. The labour total in particular is now
+                // the server's, which matters because it is the fee base `onJobPricedByQuote`
+                // re-derives the snapshot from -- a client-chosen `laborTotal` moved the worker's
+                // payout even when the snapshot itself was computed on the server.
                 db.jobPostDao().applyAcceptedQuotePrice(
                     jobId = jobId,
-                    grandTotal = priced.grandTotal,
-                    laborTotal = priced.laborTotal,
-                    materialsSubtotal = priced.materialsSubtotal,
-                    // D-2026-11-24-48: no customer platform fee is stored (see `createJobRequest`).
-                    // The agreed total IS labour + materials; the worker's deduction is server-side.
+                    grandTotal = priced.customerTotal.toDouble(),
+                    laborTotal = priced.laborAmount.toDouble(),
+                    materialsSubtotal = priced.materialsAmount.toDouble(),
+                    // D-2026-11-24-48: no customer platform fee is stored on the job. The customer
+                    // total the server returned IS labour + materials; `priced.customerPlatformFee` is
+                    // asserted zero by `isSelfConsistent`, so storing it would be storing zero.
                     platformFee = 0.0,
                     laborRate = quote.proposedRate,
                     laborHours = quote.proposedHours
