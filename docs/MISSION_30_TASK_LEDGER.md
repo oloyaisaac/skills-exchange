@@ -53,6 +53,28 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — agreement acceptance and current parties
+
+**TASK 07: IN_PROGRESS.** A party could finish accepting an older version after it was superseded by
+an amendment, allowing obsolete terms to bind. Also, acceptance relied on the agreement's stored
+parties without checking whether the job had since been reassigned. Both are source-level findings;
+no live money movement is asserted.
+
+Acceptance transactions now read the job before the agreement (the same order as proposals), require
+the latest version, and verify the stored client/provider match the current job's distinct owner and
+assigned worker before recording any acceptance. Prior versions and acceptances remain stored; stale
+retries and reassigned-party cases require review instead of changing historical records. Tests add
+superseded-version and reassignment cases and make the concurrent amendment/acceptance test accept
+either correct transaction ordering. Local build, **21** focused tests, backend **2463/2463**, pure
+coverage **2146/2146**, suite/contracts/transparency checks passed. The **236** handler emulator
+suite including the new cases awaits CI. This does not prevent a binding agreement from overwriting an
+existing quote snapshot, repair historical partial agreements, or serialize with money reservations.
+
+The advance-slot change at `2f36e57` passed all eight jobs in
+[CI 49370611752](https://github.com/oloyaisaac/skills-exchange/actions/runs/49370611752), including
+both new reservation emulator tests, and both jobs in
+[Android 49370611651](https://github.com/oloyaisaac/skills-exchange/actions/runs/49370611651).
+
 ## Continuation — transactional advance-slot authorization
 
 **TASK 10 / 15: IN_PROGRESS.** `createMoMoMaterialAdvance` previously decided ownership, freeze,

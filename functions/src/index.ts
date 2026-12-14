@@ -7571,7 +7571,12 @@ export const acceptJobAgreement = functions.runWith(callable()).https.onCall(asy
   }
 
   const ref = db.collection("agreements").doc(`AGREEMENT-${jobId}`);
+  const jobRef = db.collection("jobs").doc(jobId);
   return db.runTransaction(async (tx) => {
+    // Proposal transactions read job then agreement. Use the same order here, and re-check the
+    // participants against the current job before recording either partial or binding acceptance.
+    const job = await tx.get(jobRef);
+    if (!job.exists) throw new functions.https.HttpsError("not-found", "Job not found.");
     const snap = await tx.get(ref);
     if (!snap.exists) {
       throw new functions.https.HttpsError("not-found", "No agreement exists for this job.");
@@ -7580,9 +7585,25 @@ export const acceptJobAgreement = functions.runWith(callable()).https.onCall(asy
     const versions = (doc.versions as AgreementVersion[]) ?? [];
     const acceptances = (doc.acceptances as Acceptance[]) ?? [];
     const parties = (doc.parties as AgreementParty[]) ?? [];
+    if (!parties.some(p => p && p.uid === callerUid)) {
+      throw new functions.https.HttpsError("permission-denied", "Only agreement parties can accept its terms.");
+    }
     const version = versions.find((v) => v.version === versionNumber);
     if (!version) {
       throw new functions.https.HttpsError("not-found", `Version ${versionNumber} does not exist.`);
+    }
+    const latest = versions[versions.length - 1];
+    if (!latest || version.version !== latest.version || version.contentHash !== latest.contentHash) {
+      throw new functions.https.HttpsError("failed-precondition", "This agreement version has been superseded; review the latest terms.");
+    }
+    const jobData = job.data() || {};
+    const ownerUid = String(jobData.postedByUid ?? "").trim();
+    const workerUid = String(jobData.assignedProviderUid ?? jobData.workerId ?? "").trim();
+    const client = parties.filter(p => p.role === "client");
+    const provider = parties.filter(p => p.role === "provider");
+    if (!ownerUid || !workerUid || ownerUid === workerUid || parties.length !== 2 ||
+        client.length !== 1 || provider.length !== 1 || client[0].uid !== ownerUid || provider[0].uid !== workerUid) {
+      throw new functions.https.HttpsError("failed-precondition", "Agreement parties no longer match this job; review is required.");
     }
 
     let acceptance: Acceptance;
@@ -7605,13 +7626,8 @@ export const acceptJobAgreement = functions.runWith(callable()).https.onCall(asy
     // A binding agreement is the price the job is actually for. Writing it here means the number a
     // dispute is argued against is the number both parties accepted, not the last value somebody typed
     // into the job document.
-    const jobRef = db.collection("jobs").doc(jobId);
     let jobUpdate: FirebaseFirestore.UpdateData<FirebaseFirestore.DocumentData> | undefined;
     if (binding) {
-      // All transaction reads must precede writes. If the job disappeared, leave the acceptance
-      // uncommitted too; a retry or operator can then see that no binding job update was recorded.
-      const job = await tx.get(jobRef);
-      if (!job.exists) throw new functions.https.HttpsError("not-found", "Job not found.");
       // D-2026-11-24-48: COMMIT THE PRICE HERE.
       //
       // A binding agreement is the moment the price stops being a proposal, so it is the moment the

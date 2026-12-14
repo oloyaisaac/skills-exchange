@@ -2010,13 +2010,19 @@ test("agreement writes serialize concurrent parties and amendments, and bind ato
   await reset();
   await seedDisputableJob();
   await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
-  await Promise.all([
+  const [acceptance, amendment] = await Promise.allSettled([
     callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } }),
     callable.proposeJobAgreement({ jobId: "job_d1", priorVersion: 1, reason: "new latch", terms: { ...AGREEMENT_TERMS, materialsCost: 60000 } }, { auth: { uid: "worker_1" } }),
   ]);
+  assert.equal(amendment.status, "fulfilled");
   agreement = (await db.collection("agreements").doc("AGREEMENT-job_d1").get()).data();
   assert.equal(agreement.versions.length, 2);
-  assert.deepEqual(agreement.acceptances.map(a => a.uid), ["resident_1"]);
+  if (acceptance.status === "fulfilled") {
+    assert.deepEqual(agreement.acceptances.map(a => a.uid), ["resident_1"]);
+  } else {
+    assert.equal(acceptance.reason.code, "failed-precondition");
+    assert.equal(agreement.acceptances.length, 0);
+  }
 
   // If the job vanished, the second acceptance and the binding price must BOTH remain uncommitted.
   await reset();
@@ -2027,6 +2033,49 @@ test("agreement writes serialize concurrent parties and amendments, and bind ato
   await assert.rejects(() => callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "worker_1" } }), /Job not found/);
   agreement = (await db.collection("agreements").doc("AGREEMENT-job_d1").get()).data();
   assert.deepEqual(agreement.acceptances.map(a => a.uid), ["resident_1"]);
+});
+
+test("superseded agreement versions cannot receive new acceptances or become binding", async () => {
+  await reset();
+  await seedDisputableJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  await callable.proposeJobAgreement({ jobId: "job_d1", priorVersion: 1, reason: "revised latch",
+    terms: { ...AGREEMENT_TERMS, materialsCost: 60000 } }, { auth: { uid: "worker_1" } });
+  const jobRef = db.collection("jobs").doc("job_d1");
+  const agreementRef = db.collection("agreements").doc("AGREEMENT-job_d1");
+  const beforeJob = (await jobRef.get()).data();
+  const beforeAgreement = (await agreementRef.get()).data();
+  for (const uid of ["worker_1", "resident_1"]) {
+    await assert.rejects(callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid } }),
+      error => error.code === "failed-precondition" && /superseded/i.test(error.message));
+  }
+  assert.deepEqual((await jobRef.get()).data(), beforeJob);
+  assert.deepEqual((await agreementRef.get()).data(), beforeAgreement);
+  await callable.acceptJobAgreement({ jobId: "job_d1", version: 2 }, { auth: { uid: "resident_1" } });
+  const latest = await callable.acceptJobAgreement({ jobId: "job_d1", version: 2 }, { auth: { uid: "worker_1" } });
+  assert.equal(latest.binding, true);
+  assert.equal((await jobRef.get()).get("agreementBindingVersion"), 2);
+});
+
+test("agreement acceptance rejects parties that no longer match the current job", async () => {
+  await reset();
+  await seedDisputableJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  const jobRef = db.collection("jobs").doc("job_d1");
+  const agreementRef = db.collection("agreements").doc("AGREEMENT-job_d1");
+  await jobRef.update({ assignedProviderUid: "replacement_worker" });
+  const before = (await agreementRef.get()).data();
+  for (const uid of ["worker_1", "resident_1"]) {
+    await assert.rejects(callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid } }),
+      error => error.code === "failed-precondition" && /parties/i.test(error.message));
+  }
+  await assert.rejects(callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "replacement_worker" } }),
+    error => error.code === "permission-denied");
+  assert.deepEqual((await agreementRef.get()).data(), before);
+  assert.equal((await jobRef.get()).get("agreementBindingVersion"), undefined);
+  assert.equal((await jobRef.get()).get("pricingSnapshotVersion"), undefined);
 });
 
 test("a second original is refused, and identical amendment terms are refused", async () => {
