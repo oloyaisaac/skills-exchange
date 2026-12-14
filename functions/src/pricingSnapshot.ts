@@ -68,7 +68,7 @@ export interface AgreementAmounts {
 export function buildPricingSnapshot(amounts: AgreementAmounts): PricingSnapshot {
   const labour = amounts.servicePrice;
   const materials = amounts.materialsCost;
-  const additional = amounts.additionalCharges ?? 0;
+  const additional = amounts.additionalCharges === undefined ? 0 : amounts.additionalCharges;
 
   for (const [name, value] of [
     ["servicePrice", labour],
@@ -89,6 +89,9 @@ export function buildPricingSnapshot(amounts: AgreementAmounts): PricingSnapshot
   // because that is what the worker is paid for; the reimbursable is added afterwards so it can never
   // enter the fee base.
   const quote = calculateWorkerDeductedQuote(labour, materials);
+  if (additional > Number.MAX_SAFE_INTEGER - quote.customerTotalUgx) {
+    throw new Error("Customer total including additional charges exceeds the safe whole UGX range.");
+  }
   const customerTotalUgx = quote.customerTotalUgx + additional;
 
   return {

@@ -80,6 +80,9 @@ test("pricingSnapshot: non-whole and negative amounts are refused", () => {
   assert.throws(() => buildPricingSnapshot({ servicePrice: 100_000, materialsCost: -1 }), /whole UGX/);
   assert.throws(() => buildPricingSnapshot({ servicePrice: 100_000, materialsCost: 0, additionalCharges: 1.5 }), /whole UGX/);
   assert.throws(() => buildPricingSnapshot({ servicePrice: Number.NaN, materialsCost: 0 }), /whole UGX/);
+  assert.throws(() => buildPricingSnapshot({ servicePrice: 100_000, materialsCost: 0, additionalCharges: null }), /whole UGX/);
+  assert.throws(() => buildPricingSnapshot({ servicePrice: Number.MAX_SAFE_INTEGER - 1, materialsCost: 1, additionalCharges: 1 }), /safe whole UGX/);
+  assert.equal(buildPricingSnapshot({ servicePrice: Number.MAX_SAFE_INTEGER - 1, materialsCost: 1, additionalCharges: 0 }).customerTotalUgx, Number.MAX_SAFE_INTEGER);
 });
 
 test("pricingSnapshot: the written job fields are the ones the release path reads", () => {

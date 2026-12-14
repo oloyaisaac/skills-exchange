@@ -53,6 +53,28 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — agreement total overflow and invalid historical terms
+
+**TASK 07 / 15: IN_PROGRESS.** Agreement term validation checked each numeric component separately,
+but their sum could exceed JavaScript's safe-integer range. `buildPricingSnapshot` likewise checked
+labour and materials together but added extra charges without checking the final total. The binding
+handler previously swallowed *any* snapshot error and committed the final acceptance without a
+snapshot, assuming the job should then use the legacy gross payout path. No real charge or payout was
+made in this investigation.
+
+New proposals/amendments now reject an unsafe combined total. The snapshot builder rejects unsafe
+additional-charge totals and explicit null extras while still allowing missing optional extras as zero.
+Before a binding write, historical terms are revalidated; if they cannot be priced safely, the final
+acceptance and job update are both refused for reconciliation, leaving existing records intact. This
+does not rewrite historic agreements or decide their payout. Focused tests **31/31**, full backend
+**2463/2463**, pure coverage **2146/2146** (97.24% lines / 90.33% branches / 96.88% functions),
+platform-fee, switch, suite and transparency guards passed locally. The added historical-record
+Firestore emulator regression awaits CI.
+
+The superseded-acceptance and party check at `b528972` passed all eight jobs in
+[CI 49371483385](https://github.com/oloyaisaac/skills-exchange/actions/runs/49371483385) and both jobs
+in [Android 49371483372](https://github.com/oloyaisaac/skills-exchange/actions/runs/49371483372).
+
 ## Continuation — agreement acceptance and current parties
 
 **TASK 07: IN_PROGRESS.** A party could finish accepting an older version after it was superseded by

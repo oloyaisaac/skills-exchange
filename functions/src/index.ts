@@ -9,6 +9,7 @@ import {
   amendAgreement,
   acceptAgreement,
   agreementTotal,
+  validateTerms,
   isBinding,
   outstandingAcceptances,
   type AgreementParty,
@@ -7642,14 +7643,15 @@ export const acceptJobAgreement = functions.runWith(callable()).https.onCall(asy
       // parts and reimbursables.
       const snapshotFields = (() => {
         try {
+          // Recheck older stored terms before using agreementTotal, which requires all components.
+          validateTerms(version.terms);
           return pricingSnapshotJobFields(buildPricingSnapshot(version.terms));
         } catch {
-          // An agreement whose labour is not a positive whole UGX amount predates the pricing policy (or
-          // was written before terms were validated). It gets NO snapshot rather than a guessed one:
-          // `escrowRelease` then takes its legacy path and pays the agreed amount in full, which is what
-          // those jobs agreed. Refusing the acceptance here would strand a job whose agreement the
-          // parties have already signed, so the acceptance stands and only the snapshot is skipped.
-          return null;
+          // Invalid historical terms are not proof that a legacy gross payout was agreed. Do not
+          // commit the final acceptance or silently route it to an unpriced payout path.
+          throw new functions.https.HttpsError(
+            "failed-precondition", "This agreement's pricing needs reconciliation before it can bind."
+          );
         }
       })();
 

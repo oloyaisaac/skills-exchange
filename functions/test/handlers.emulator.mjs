@@ -108,6 +108,7 @@ const {
 const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
 const { reservePayoutTransaction } = await import("../lib/payoutReservation.js");
 const { reserveMaterialAdvanceSlot } = await import("../lib/advanceReservation.js");
+const { hashTerms } = await import("../lib/jobAgreement.js");
 const { holdCashoutForReconciliation } = await import("../lib/cashoutReconciliation.js");
 const { initiatePayout } = await import("../lib/momoDisbursement.js");
 const { claimRefund, releaseRefundClaim, refundClaimId, refundFailureId, reserveRefundAgainstCollection } = await import("../lib/refundReservation.js");
@@ -1898,6 +1899,11 @@ test("terms the §11 core refuses are refused here, with the core's own sentence
     callable.proposeJobAgreement({ jobId: "job_d1", terms: { ...AGREEMENT_TERMS, materialsCost: 1000.5 } }, { auth: { uid: "resident_1" } }),
     (e) => { assert.equal(e.code, "invalid-argument"); return true; }
   );
+  await assert.rejects(
+    callable.proposeJobAgreement({ jobId: "job_d1", terms: { ...AGREEMENT_TERMS, servicePrice: Number.MAX_SAFE_INTEGER - 1,
+      materialsCost: 1, additionalCharges: 1 } }, { auth: { uid: "resident_1" } }),
+    e => e.code === "invalid-argument" && /safe whole UGX/i.test(e.message)
+  );
 });
 
 test("the agreement binds only when BOTH parties accept the same version", async () => {
@@ -2076,6 +2082,28 @@ test("agreement acceptance rejects parties that no longer match the current job"
   assert.deepEqual((await agreementRef.get()).data(), before);
   assert.equal((await jobRef.get()).get("agreementBindingVersion"), undefined);
   assert.equal((await jobRef.get()).get("pricingSnapshotVersion"), undefined);
+});
+
+test("unpriceable historical agreement cannot bind or silently fall back to legacy payout", async () => {
+  await reset();
+  await seedDisputableJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  const ref = db.collection("agreements").doc("AGREEMENT-job_d1");
+  const historic = (await ref.get()).data();
+  // Simulate an older record with individually valid amounts but an unsafe combined total.
+  historic.versions[0].terms = { ...historic.versions[0].terms, servicePrice: Number.MAX_SAFE_INTEGER - 1,
+    materialsCost: 1, additionalCharges: 1 };
+  historic.versions[0].contentHash = hashTerms(historic.versions[0].terms);
+  historic.acceptances[0].contentHash = historic.versions[0].contentHash;
+  await ref.set(historic);
+  const jobRef = db.collection("jobs").doc("job_d1");
+  const beforeJob = (await jobRef.get()).data();
+  const beforeAgreement = (await ref.get()).data();
+  await assert.rejects(callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "worker_1" } }),
+    e => e.code === "failed-precondition" && /pricing needs reconciliation/i.test(e.message));
+  assert.deepEqual((await ref.get()).data(), beforeAgreement);
+  assert.deepEqual((await jobRef.get()).data(), beforeJob);
 });
 
 test("a second original is refused, and identical amendment terms are refused", async () => {
