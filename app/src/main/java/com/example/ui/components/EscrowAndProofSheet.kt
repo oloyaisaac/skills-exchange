@@ -31,6 +31,7 @@ import com.example.data.db.DisputeReason
 import com.example.data.remote.DoorstepPinRules
 import com.example.data.remote.MoMoPaymentPhase
 import com.example.data.remote.MoMoPaymentUiState
+import com.example.util.JobMoney
 import com.example.ui.a11y.announcementLiveRegion
 import com.example.ui.a11y.describeState
 import com.example.ui.a11y.emergencyLiveRegion
@@ -421,27 +422,39 @@ fun EscrowAndProofSheet(
                     }
                 }
 
-                // Platform & Trust Fee (PAY-005: 5% platform fee + 5% worker commission)
-                HorizontalDivider(color = Slate200)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
+                // D-2026-11-24-48: this row used to print `job.platformFee`, which the repository
+                // now pins to 0.0 for every new job (the customer pays no fee at all), so it rendered
+                // a hard "UGX 0" on a line captioned as the worker's 10% deduction. Both the worker
+                // and the customer open this sheet, so that read as "no fee is charged".
+                //
+                // The deduction is derived from labour instead. That is a DISPLAY figure: the server's
+                // `priceJobQuote` is the authority and `workerNetEarningsUgx` in the snapshot wins if
+                // the two ever disagree.
+                val workerFees = JobMoney.workerFeeBreakdown(job.laborTotal.coerceAtLeast(0.0).toLong())
+                // Platform commission (5%) & app maintenance fee (5%) -- worker deductions, never a
+                // customer charge. Shown only when labour is large enough to price.
+                if (workerFees != null) {
+                    HorizontalDivider(color = Slate200)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                text = stringResource(R.string.escrow_platform_fee_5_commission_5),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Slate800
+                            )
+                            Text(text = stringResource(R.string.escrow_10_total_deductions_5_platform_fee), fontSize = 10.sp, color = Slate500)
+                        }
                         Text(
-                            text = stringResource(R.string.escrow_platform_fee_5_commission_5),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Slate800
+                            text = CurrencyRegion.format(workerFees.totalDeductions.toDouble(), activeRegion),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Slate900
                         )
-                        Text(text = stringResource(R.string.escrow_10_total_deductions_5_platform_fee), fontSize = 10.sp, color = Slate500)
                     }
-                    Text(
-                        text = CurrencyRegion.format(job.platformFee, activeRegion),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Slate900
-                    )
                 }
 
                 // Emergency Add-on if requested or approved
