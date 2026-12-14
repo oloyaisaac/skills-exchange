@@ -1034,6 +1034,7 @@ jobs:
       # D-2026-11-24-48: `escrowRelease` pays `workerNetEarningsUgx` VERBATIM, so a client that could
       # write it would name its own payout. `serverOwnedJobFieldsTouched()` is an enumerated list and the
       # snapshot writer adds fields to it; this reads the writer's real field set and fails on a gap.
+      - run: node scripts/check_snapshot_fields_are_server_owned.mjs --selftest
       - run: node scripts/check_snapshot_fields_are_server_owned.mjs
       # GAP-009: the WRITE half above only proves a client cannot clear the marker. This is the half
       # that was missing -- a marker nothing READS. The quote rule admitted quotes on a refused job

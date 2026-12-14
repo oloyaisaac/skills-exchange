@@ -211,6 +211,7 @@ test("a job that was never funded cancels cleanly with nothing owed", async () =
     customerTotalUgx: 420_000, // A committed quote is not a settled collection.
   });
   delete unfunded.assignedProviderUid;
+  delete unfunded.escrowLockedAt; // The funded-job fixture's lock timestamp is contradictory here.
   await reset(db, { job10: unfunded });
 
   const result = await cancel(OWNER, { jobId: "job10" });
@@ -224,4 +225,7 @@ test("a job that was never funded cancels cleanly with nothing owed", async () =
   await reset(db, { pending: { ...unfunded, activeCollectionId: "MOMO-pending" } });
   await assert.rejects(() => cancel(OWNER, { jobId: "pending" }), /review/i);
   assert.equal((await db.collection("jobs").doc("pending").get()).get("status"), "REQUESTED");
+  await reset(db, { contradictory: { ...unfunded, escrowLockedAt: Date.now() } });
+  await assert.rejects(() => cancel(OWNER, { jobId: "contradictory" }), /review/i);
+  assert.equal((await db.collection("jobs").doc("contradictory").get()).get("status"), "REQUESTED");
 });

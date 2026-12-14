@@ -326,6 +326,7 @@ test("cancellation distinguishes a snapshot quote from collected money and refus
   assert.equal(cancellationCollectedUgx(quoted), 0);
   assert.equal(cancellationCollectedUgx({ ...quoted, activeCollectionId: "MOMO-pending" }), undefined);
   assert.equal(cancellationCollectedUgx({ ...quoted, escrowLockedByTransactionId: "MOMO-success" }), undefined);
+  assert.equal(cancellationCollectedUgx({ ...quoted, escrowLockedAt: 1234 }), undefined);
   assert.equal(cancellationCollectedUgx({ ...quoted, escrowStatus: "DEPOSIT_PROMPTED" }), undefined);
   assert.equal(cancellationCollectedUgx({ ...quoted, escrowStatus: "RELEASED_TO_WORKER" }), undefined);
   assert.equal(cancellationCollectedUgx({ ...quoted, escrowStatus: "FUNDS_LOCKED_IN_ESCROW" }), 150000);

@@ -535,6 +535,17 @@ test("canonical new request with validated price shape satisfies the create rule
       platformFee: 2501, grandTotal: 27506, [field]: 1,
     })));
   }
+  // The same otherwise-valid create must fail for each server-owned snapshot field. The trigger
+  // skips an already-present pricingSnapshotVersion, so update-only protection is insufficient.
+  for (const field of ["workerNetEarningsUgx", "customerTotalUgx", "commissionUgx", "maintenanceUgx",
+    "platformFeeUgx", "pricingSnapshotVersion", "pricingSnapshotSource", "pricingPolicyVersion",
+    "pricingCommissionBps", "pricingMaintenanceBps", "additionalChargesUgx"]) {
+    await assertFails(setDoc(doc(owner, "jobs", `snapshot_${field}`), baseJob({
+      status: "REQUESTED", escrowStatus: "QUOTE_PENDING", assignedProviderId: null,
+      assignedProviderUid: null, budget: 27506, laborTotal: 25005, materialsSubtotal: 0,
+      platformFee: 2501, grandTotal: 27506, [field]: 1,
+    })));
+  }
   // GAP-008 AC3: the refusal below must be about the forged price, so the age precondition is met
   // first -- otherwise this test would pass for the wrong reason.
   await confirmAge(STRANGER);

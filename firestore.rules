@@ -433,6 +433,16 @@ service cloud.firestore {
     }
 
 
+    // A create has no resource.data to diff. Never let a client pre-seed a server snapshot:
+    // the pricing trigger deliberately does not overwrite an existing snapshot.
+    function jobSnapshotFieldsAbsentOnCreate() {
+      return !request.resource.data.keys().hasAny([
+        'workerNetEarningsUgx', 'customerTotalUgx', 'commissionUgx', 'maintenanceUgx',
+        'platformFeeUgx', 'pricingSnapshotVersion', 'pricingSnapshotSource',
+        'pricingPolicyVersion', 'pricingCommissionBps', 'pricingMaintenanceBps', 'additionalChargesUgx'
+      ]);
+    }
+
     function filesGroundProof() {
       return request.resource.data.diff(resource.data).affectedKeys()
           .hasAny(['beforePhotoUrl', 'afterPhotoUrl']);
@@ -1527,6 +1537,7 @@ service cloud.firestore {
         hasConfirmedAgeEligibility(request.auth.uid) &&
         request.resource.data.status == 'REQUESTED' &&
         request.resource.data.escrowStatus == 'QUOTE_PENDING' &&
+        jobSnapshotFieldsAbsentOnCreate() &&
         !request.resource.data.keys().hasAny(['activeCollectionId', 'escrowLockedAt', 'escrowLockedByTransactionId',
           'remainingEscrowUgx', 'refundedUgx', 'lastRefundRef', 'refundEscrowReconciliationRequired',
           'releasePayoutRef', 'releaseProviderReferenceId']) &&

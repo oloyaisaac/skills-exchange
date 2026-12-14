@@ -36,7 +36,7 @@ not assumed.
 
 | # | Task | Status | Evidence |
 |---|---|---|---|
-| 06 | Fee/policy fields are server-owned and immutable; release-time validation | **DONE** | `firestore.rules` lists all 11 snapshot fields + `platformFeePolicyVersion`/`platformFeeBps` as server-owned; `check_snapshot_fields_are_server_owned` passes (11 snapshot fields, 44 server-owned). Rules tests deny every field for owner and worker and assert a positive control. Executed `decideEscrowRelease`: snapshot net paid verbatim, corrupt net refused, net > collected refused, no-snapshot labour path computes, legacy path pays in full. |
+| 06 | Fee/policy fields are server-owned and immutable; release-time validation | **IN_PROGRESS — create-time gap found; historical provenance review outstanding** | `firestore.rules` lists all 11 snapshot fields + `platformFeePolicyVersion`/`platformFeeBps` as server-owned; `check_snapshot_fields_are_server_owned` passes (11 snapshot fields, 44 server-owned). Rules tests deny every field for owner and worker and assert a positive control. Executed `decideEscrowRelease`: snapshot net paid verbatim, corrupt net refused, net > collected refused, no-snapshot labour path computes, legacy path pays in full. |
 | 07 | Server pricing is authoritative; client cannot supply a fee; re-pricing prevented | **DONE** | `priceJobQuote` prices server-side (ignores caller-supplied fee, type-checks before coercion); `onJobPricedByQuote` writes a snapshot once and skips an already-snapshotted job; `decidePricingSnapshot` refuses unusable figures. Client `ServerPricing.isSelfConsistent` refuses an inconsistent response and `PriceUnavailable` has no local fallback. |
 | 08 | Pricing snapshot completeness — and it must be internally consistent | **DONE (defect fixed, commit `dfa1bdc`)** | The snapshot has 11 fields; it carries no `currency` and no timestamp (the job carries currency and Firestore its own update time) — noted, not a defect. **Real defect found and fixed:** `decideEscrowRelease` paid `workerNetEarningsUgx` verbatim and bounded it only by `customerTotalUgx`, so a snapshot whose fee was never applied released the full customer total. Reproduced: labour 100,000, fee 0, net 100,000 → **RELEASE 100,000**. Guard `reconcileSnapshotPayout` reconciles at the snapshot's OWN stamped rates (a job priced at an earlier rate still pays what it agreed; an unstamped snapshot is refused). 7 tests, 5 of them red with the guard disabled; honest lifecycle shapes all still pay. |
 | 09 | The fee ledger records what was committed; no revenue loss | **DONE (2 defects fixed, commit `9bd0f40`)** | **Defect 1:** `recordPlatformFee` recomputed the ledger from `labour + materials` and ignored the committed snapshot — on 100,000 labour + 7,500 agreed extras the release paid 97,500 while the ledger recorded payout 90,000 / customer total 100,000 and *validated ok*. A historic 800-bps job was re-priced at 1,000 the same way. Fixed: the ledger takes the snapshot, gains `additionalChargesUgx`, and `validateFeeLedger`'s identity includes it. **Defect 2:** any job with `additionalCharges` could not be collected at all (expected total was `labour + materials`, refused the committed `customerTotalUgx`, and the alternative was refused against the snapshot). Fixed: extras are part of the expected total. Verified all four stages agree (collect 107,500, release 97,500, ledger 97,500, grandTotal 107,500). 5 tests, 3 red with the fixes disabled. |
@@ -194,6 +194,36 @@ cancellation/refund-status tests. Focused tests passed 45/45; full `npm test` pa
 `npm run test:coverage` passed 2142/2142. The handler-emulator assertion for an unpaid snapshot and an
 in-flight collection was extended but has not run locally; subsequent CI must verify it. No live
 refund, payout, deployment or fee-policy change was made.
+
+## Cancellation emulator follow-up
+
+Commit `d1ffd7b`: [CI 49347741705](https://github.com/oloyaisaac/skills-exchange/actions/runs/49347741705)
+failed the handler emulator suite (226/227; other seven jobs passed). The unfunded fixture inherited
+`escrowLockedAt` from the funded base fixture, causing the new contradictory-evidence guard to refuse
+it. The fixture now removes that timestamp and separately asserts refusal when it is present. The pure
+regression suite passed 45/45 locally; the corrected emulator assertion still requires CI. Android
+[49347741702](https://github.com/oloyaisaac/skills-exchange/actions/runs/49347741702) was in progress
+when last checked. The earlier `ad579f5` Android run 49346856552 completed successfully.
+
+## Continuation — snapshot provenance on job creation
+
+**TASK 06 / 16: IN_PROGRESS.** The existing `serverOwnedJobFieldsTouched()` rule used a diff and
+protected updates only. The `jobs` create branch had no equivalent check for the eleven committed
+snapshot fields, despite later payout/collection code treating them as server-written. In source,
+`decidePricingSnapshot` skips a document already carrying `pricingSnapshotVersion`, so a pre-seeded
+snapshot could prevent the server's normal trigger from pricing it. This is a rules-level create gap;
+no claim is made that an actual client forged a document or received a payout.
+
+`firestore.rules` now refuses all eleven snapshot fields at job creation as well as update. The
+existing valid-create emulator test was extended to deny each field independently. The
+`check_snapshot_fields_are_server_owned.mjs` guard now checks both create and update and its self-test
+rejects removing a field, the create-rule call, or the negation. Guard and mutation self-test passed
+locally. Firestore emulator tests were **not run locally**; CI must execute them.
+
+No historical job was changed. Existing snapshots could predate the corrected rules, so their
+provenance must be reviewed before treating snapshot-only amounts as authoritative. The synthetic
+snapshot-only collection rejection remains unresolved; changing collection logic before establishing
+that provenance would broaden the trust placed in potentially client-seeded fields.
 
 ## Phase 4 — MTN MoMo & payment reliability (16–19)
 
