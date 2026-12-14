@@ -117,9 +117,11 @@ records the advance double-pay gap, not an implementation of an offset. Both `RE
    The transaction rechecks status but not all ownership/money inputs. Needs transaction-level tests.
 6. TASK 14: dispute query occurs before payout reservation and is not part of the reservation transaction;
    a dispute can arise between them. Admin/customer/worker views and full reconciliation remain unverified.
-7. TASK 16 (inferred: collection preparation): `momoCollection.ts` requires `grandTotal` even when a
-   snapshot supplies `customerTotalUgx`; snapshot-only paths need a reproduction and review. No provider
-   call was made.
+7. TASK 16 (inferred: collection preparation): executed `validateCollectionInput` offline with an
+   eligible synthetic job: labour 100,000, materials 50,000, `customerTotalUgx` 150,000 and a snapshot
+   version, with no `grandTotal` or `budget`, returns `amount_mismatch: Grand total mismatch: expected
+   150000`. Adding `grandTotal: 150000` to the same fixture returns `ok: true` for 150,000. Whether
+   real writers can produce the snapshot-only shape remains to be proved. No provider call was made.
 
 ### Current evidence and files
 
@@ -132,11 +134,23 @@ cores, handler wiring, Firestore rules and focused tests; exact files are in the
 Local evidence: build passed; focused refund/cancellation/dispute/payout suites **154/154 passed**;
 `npm test` **2457/2457 passed** and `npm run test:coverage` **2140/2140 passed**, after the terminal-state, release-reference and over-refund accounting edits. Firestore emulator/rules tests
 were **not run**: neither Java nor Firebase CLI is installed. No claim of live verification. New CI
-and commit IDs will be recorded by Git history/CI, not invented in advance.
+and commit IDs are identified below.
+
+### Commit and CI evidence
+
+Implementation commit `050e5dc` was pushed to the active branch; it is not included in merged PR #231.
+Push CI [49341619991](https://github.com/oloyaisaac/skills-exchange/actions/runs/49341619991) passed
+all eight jobs, including the 225-handler Firestore emulator suite and Firestore rules emulator suite.
+Android CI [49341620125](https://github.com/oloyaisaac/skills-exchange/actions/runs/49341620125)
+passed compile/unit tests and the release build. The new tests extend existing emulator cases; they do
+not run the disabled provider-facing refund callable. Local Java/Firebase CLI remained unavailable.
+A later documentation-only commit records this evidence; its own CI status must be checked separately.
 
 ## Phase 4 — MTN MoMo & payment reliability (16–19)
 
-Not started. **No real MoMo call has ever run** (provider-UNVERIFIED).
+TASK 16 (inferred title, collection preparation): **IN_PROGRESS**, synthetic snapshot-only validator
+reproduction above; real job-writer shape and provider integration remain unverified. TASKS 17–19 not
+started. No real MoMo call was made in this continuation.
 
 ## Phase 5 — Security & Firebase (20–23)
 
