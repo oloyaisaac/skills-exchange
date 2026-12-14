@@ -1,3 +1,32 @@
+## 2026-11-24 — the reservation transaction gets real tests; the public history gets audited
+
+**Commits `e6db481`, `fcdeaf4`, `1f7431e`. Nothing deployed, no rate changed, no credential rotated, no
+real financial transaction executed.**
+
+### `reserveCollectionTransaction` is tested outside the emulator
+
+8 tests against the real function: consistent reservation, re-stamped snapshot refused, lowered worker net
+refused, lost snapshot refused, duplicate blocked, prior transaction blocks, malformed marker, ineligible
+job. Sabotage-verified — stripping the three snapshot fields from `pinnedFields` turns exactly 2 of 8 red.
+
+The two earlier drafts of these tests passed with the pinning removed and were deleted. The isolating case
+has every amount identical and only the policy version changed.
+
+### Whole-history security audit
+
+613 commits / 3,982 blobs scanned: no private keys, no keystores, no `.env`, no provider key values. Full
+findings in `docs/security/PUBLIC_REPOSITORY_EXPOSURE_AUDIT.md`. Africa's Talking rotation remains an open
+owner action.
+
+### New: `docs/security/PUBLIC_REPOSITORY_EXPOSURE_AUDIT.md`
+
+### A red CI step was made diagnosable
+
+`fcdeaf4` failed "Coverage figures in the documents match the tree" while passing locally. The step now
+re-emits the guard's diagnostics as a workflow annotation; it changes no pass/fail decision and was
+verified both ways. `1f7431e` is green (CI 8/8, Android 2/2). The original failure is recorded as
+unexplained.
+
 ## 2026-11-24 — PAY-005/GAP-026: the price is committed on the real path, and the snapshot is server-owned
 
 **Commits `4144db7`, `7da06d0`, `701169df`, `644f55e3`. Nothing deployed, no rate changed, no real

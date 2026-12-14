@@ -2707,3 +2707,28 @@ an allocation that was never decided. No historical transaction is recalculated 
 longer a draft. `commission.ts` remains unwired and is now **redundant as a pricing authority**: it records
 one composite rate and cannot express the two distinct charges this policy requires, so wiring it would
 mean replacing it rather than using it. That is recorded as a follow-up, not hidden.
+
+### D-2026-11-24-49 - A reservation test must fail when the pin it protects is removed
+
+**Status:** Active. **Date:** 2026-11-24.
+
+**Context.** The first two drafts of `collectionReservation.test.mjs` asserted that a changed snapshot was
+refused. Both passed with `pinnedFields` stripped of `customerTotalUgx`, `workerNetEarningsUgx` and
+`pricingSnapshotVersion` — because a different guard refused first: the labour+materials check (when the
+job carries a labour line) or the snapshot-vs-amount check (when `grandTotal` moves with it). The pin was
+never reached, so the test proved nothing about the pin while appearing to.
+
+**Decision.** Every test that names a specific guard must be shown to fail when that guard alone is
+neutralised. For the pin, that means a case where **every amount is identical and only the policy stamp
+changes**: `validateCollectionInput` accepts it, the amount checks pass, and `pricingSnapshotVersion` is
+the only thing that can refuse. Where a case cannot be made isolating, that is stated rather than implied.
+
+**Consequences.** Remaining on the pin: 2 of 8 fail with it removed. The general rule now applies beyond
+this file — a test whose justification is "it covers guard X" is not evidence until guard X has been
+disabled and the test has gone red. A test that passes with the code it protects deleted is a false claim,
+and false claims about money paths are worse than gaps because they stop anyone looking.
+
+**Not decided here.** Whether the emulator suite or this double is authoritative for concurrency. The
+double models read sets, conflict detection and retry; it does not model isolation levels, latency or
+multi-region behaviour. Claims about the deployed system still need the emulator — see
+`D-2026-11-24-17`.

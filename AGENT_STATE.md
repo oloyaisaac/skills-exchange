@@ -1,3 +1,57 @@
+## 2026-11-24 (PUBLIC-REPO AUDIT + RESERVATION TESTS) — the reservation path is now tested, and the history was audited
+
+**Branch `arena/15535ed2-skills-exchange` at `1f7431e`. Nothing merged, nothing deployed, no real
+financial transaction, no credential rotated.** PR #229 was merged by the owner; that is recorded below
+and is not an agent action.
+
+### What I did, and what it is worth
+
+**1. `reserveCollectionTransaction` has dedicated tests for the first time.** It is the one place a
+price must not change under a collection in progress, and it previously ran only under the Firestore
+emulator — untested on any machine without one. `functions/test/collectionReservation.test.mjs` now
+drives the real function against the optimistic-concurrency double: 8 tests, backend 2387 → 2395.
+
+**I had to throw my own test away twice, and that is the most useful part of this entry.** The first
+version of the snapshot tests used a normal job with a labour line. Changing `customerTotalUgx` there
+ALSO breaks the labour+materials guard, so `validateCollectionInput` refused on its own and the pinned
+field list was never reached — the tests passed with the pinning deleted. Sabotage caught it: remove the
+three snapshot fields from `pinnedFields` and only 1 of 8 went red. The isolating case needs every amount
+identical and only the policy stamp changed, which no amount guard can see. Now removing the pin turns
+exactly 2 of 8 red, restored 8/8 pass. **A test that passes when you break the code it claims to protect
+is worse than no test, because it is a claim.**
+
+**2. The whole Git history was audited**, now that the repository is public: 613 commits, 3,982 distinct
+blobs, 8,616 objects. Full findings in `docs/security/PUBLIC_REPOSITORY_EXPOSURE_AUDIT.md`. In one line:
+no private keys, no keystores, no `.env` file ever committed, no real provider key value; a Firebase Web
+API key that is client config and ships in the APK anyway; a JWT that decodes to the JWT.io example.
+**The Africa's Talking rotation stays open** (`CREDENTIAL_ROTATION_REQUIRED.md`) — I could not reproduce
+that value in any ref still present, which is not the same as proving it was never exposed.
+
+**3. A guard failed in CI and passed locally, and the log was unreadable.** `Backend build and tests` was
+red at `fcdeaf4` on "Coverage figures in the documents match the tree". Same commit, same Node major,
+exact CI step sequence — green locally, every time. The job log is served from an Azure blob host this
+environment cannot reach, and the annotation said only "exit code 1". Rather than guess, I made the step
+re-emit the guard's diagnostics as an annotation and pushed: **`1f7431e` is green, CI 8/8 and Android
+2/2.** So the earlier failure was environmental or ordering-dependent in CI and is not reproducible
+here — recorded as unexplained rather than as fixed.
+
+### Verified state at `1f7431e`
+
+| Check | Result |
+|---|---|
+| CI (`49243429083`) | **8/8 success**, including `Backend build and tests` |
+| Android (`49243428852`) | **2/2 success**, `Release build (R8 + shrink)` included |
+| Backend unit | **2395/2395**, coverage **97.00 %** (floor 90) |
+| Documentation | **251/251** commands |
+| Handler / rules / SOS emulator | run in CI, green |
+| Instrumented / device tests | **none exist** — `app/src/androidTest` holds only the generated template |
+
+### Deliberately NOT done
+No deploy, no MoMo transaction, no secret rotation, no merge, no history rewrite. GAP-026 stays
+**IN_PROGRESS**: what remains is an owner decision about the fee model, not code.
+
+---
+
 ## 2026-11-24 (CI GREEN) — the repo went public, every check executed, and the compiler found my bug
 
 **Branch `arena/15535ed2-skills-exchange` at `3803c39`. Nothing merged, nothing deployed, no real
