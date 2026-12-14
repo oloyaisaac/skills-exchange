@@ -117,7 +117,21 @@ jobs:
       # that quotes the compiled-line split disagrees with the tree. It runs in THIS job because it
       # needs `lib/`, and the documentation job never builds.
       - name: Coverage figures in the documents match the tree
-        run: node ../scripts/report_coverage_transparency.mjs --check-docs
+        # A failing guard whose reason exists only in the step log is a guard nobody can act on. The
+        # job logs are served from an external blob host that is not reachable from every environment,
+        # so a red run showed "exit code 1" and nothing else. The guard's own diagnostics are re-emitted
+        # as a workflow annotation, which the check-runs API serves directly. This changes no
+        # pass/fail decision: the step still fails on the guard's exit code.
+        run: |
+          set +e
+          out=$(node ../scripts/report_coverage_transparency.mjs --check-docs 2>&1)
+          status=$?
+          printf '%s\n' "$out"
+          if [ "$status" -ne 0 ]; then
+            msg=$(printf '%s' "$out" | tr '\n' ' ' | cut -c1-900)
+            echo "::error title=Coverage figures disagree with the tree::$msg"
+          fi
+          exit "$status"
       # INT-006: `check_platform_fee_single_source` covers the TypeScript copies and never reads a
       # .kt file, so JobMoney.kt -- the figure the CUSTOMER is shown -- was the one copy of the fee
       # rule nothing compared against the server. This executes the Kotlin expression against the
