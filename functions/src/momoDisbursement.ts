@@ -38,7 +38,8 @@ export type PayoutStatus =
    *
    * Not final and not a payment. It exists so that a concurrent caller is refused (see
    * `reservePayout`) and so that a crash between reserving and paying leaves evidence of an
-   * attempted payout rather than silence. A record in this state has had NO money move.
+   * attempted payout rather than silence. A crash may occur after sending but before updating it,
+   * so this state does not establish whether money moved.
    */
   | "PAYOUT_RESERVED"
   /** Reserved, then the provider call timed out: money may or may not have moved. Never deleted. */
@@ -224,13 +225,6 @@ export interface PayoutDeps {
      */
     expectedJob: JobRecordPayout
   ) => Promise<"reserved" | "already_reserved" | "job_changed">;
-  /**
-   * Drop a reservation that provably moved no money, so a later attempt may proceed.
-   *
-   * Only ever called on a path where the provider was never contacted, or answered with a definite
-   * refusal. It does NOT apply to a timeout: see `PAYOUT_UNKNOWN`.
-   */
-  releasePayout: (payoutId: string) => Promise<void>;
   /** Persist a payout to the global `payouts` map. */
   persistPayout: (record: PayoutRecord) => Promise<void>;
   /** Update a stored payout with new fields (used to apply provider-verified
@@ -433,26 +427,8 @@ export async function submitDisbursement(
     ...extra,
   });
 
-  // 4. RESERVE, then pay. The order of these two statements is the whole safety property.
-  //
-  // AUDIT-R39, closed. This used to call `requestPayout` here and write the payout only afterwards,
-  // so two concurrent `releaseEscrowToWorker` calls both read "no payout exists" at step 2, both
-  // passed the gate, and both moved money. The record id is deterministic (`PAYOUT-<jobId>`) and
-  // `persistPayout` writes with `set()`, so the second write overwrote the first: one payout in the
-  // books for two payments out of the account, and nothing in the ledger could reveal it.
-  //
-  // The reservation is a `create` (see `reservePayout` in the deps): the first claimant wins and
-  // any concurrent caller gets `already_reserved` and is refused here, before the provider is
-  // contacted. Two things follow that are easy to get wrong:
-  //
-  //   * The reservation must carry a NON-FINAL status. If it were written as `PAYOUT_PENDING` a
-  //     crash between reserving and paying would leave a payout that looks approved and pending
-  //     while no money moved, and the reconciliation query would chase a payment that never was.
-  //   * A claim that cannot complete must be RELEASED, not left behind. Every failure path below
-  //     deletes the reservation once no money can have moved. The one exception is a provider
-  //     timeout, where money may or may not have moved -- that reservation is deliberately kept and
-  //     marked `PAYOUT_UNKNOWN`, because deleting it would re-open the duplicate gate over a
-  //     payment that might exist.
+  // Reserve before contacting the provider. Once a request is attempted, neither an HTTP error nor
+  // a transport error proves that no payment was accepted. Retain the claim for reconciliation.
   const reservation = record("PAYOUT_RESERVED", { reason: "reserved before provider call" });
   // The job snapshot the caller validated, or the live one when this path is not job-authorised.
   const trustedJob = order.expectedJob ?? (await deps.getJob(order.jobId));
@@ -487,50 +463,20 @@ export async function submitDisbursement(
   //    line, and no second caller can reach it for the same payout id.
   const rtp = await deps.requestPayout(config, token.token, providerReferenceId, payload);
 
-  if ("networkError" in rtp) {
-    if (rtp.timeout) {
-      // Money may have moved. The reservation is KEPT and marked unknown rather than released:
-      // releasing it would let a retry pay a second time for a payout that may already exist. This
-      // record is the only evidence that an attempt was made, and reconciliation can resolve it.
-      await deps.persistPayout(record("PAYOUT_UNKNOWN", {
-        reason: rtp.error ?? "provider_timeout",
-        providerReferenceId,
-      }));
-    } else {
-      // A definite network refusal before any payload was accepted: no money moved, so the
-      // reservation is dropped and a later attempt may proceed.
-      await deps.releasePayout(order.payoutId);
-      await deps.persistPayout(record("PAYOUT_FAILED", {
-        reason: rtp.error ?? "provider_unreachable",
-        providerReferenceId,
-      }));
-    }
-    return {
-      ok: false,
-      error: rtp.timeout
-        ? {
-            code: "provider_timeout",
-            // Deliberately NOT "nothing was funded": on a timeout we do not know, and telling a
-            // resident their money did not move when it may have is the worst answer available.
-            message: "The payout provider did not respond. This payout is under reconciliation — do not assume it succeeded or failed.",
-          }
-        : { code: "provider_error", message: rtp.error ?? "Provider rejected the payout request." },
-    };
-  }
-
-  // 5. 202 => accepted-and-delivered => PAYOUT_PENDING only. Non-202 => failure.
-  //    Never SUCCESSFUL here: the worker money movement is decided by the
-  //    provider's pull-status, not by us.
-  if (rtp.statusCode !== 202) {
-    // The provider answered and refused. Nothing was funded, so the claim is released.
-    await deps.releasePayout(order.payoutId);
-    await deps.persistPayout(record("PAYOUT_FAILED", {
-      providerStatusCode: rtp.statusCode,
-      reason: `provider returned HTTP ${rtp.statusCode}`,
+  if ("networkError" in rtp || rtp.statusCode !== 202) {
+    // An Axios exception can occur after the request was sent; even an HTTP error has no verified
+    // provider contract proving non-acceptance. Do not delete the claim or invite an automatic retry.
+    const network = "networkError" in rtp;
+    await deps.persistPayout(record("PAYOUT_UNKNOWN", {
+      reason: network ? (rtp.error ?? "provider_network_error") : `provider returned HTTP ${rtp.statusCode}`,
+      ...(!network ? { providerStatusCode: rtp.statusCode } : {}),
     }));
     return {
       ok: false,
-      error: { code: "provider_error", message: `The payout provider returned HTTP ${rtp.statusCode}. Nothing was funded.` },
+      error: {
+        code: network && rtp.timeout ? "provider_timeout" : "provider_error",
+        message: "The payout outcome is unknown and requires reconciliation. Do not assume it succeeded or failed.",
+      },
     };
   }
 
@@ -852,14 +798,10 @@ export function payoutMessageFor(status: PayoutStatus): string {
     case "NEEDS_RECONCILIATION":
       return "There is a discrepancy between the provider and the backend. Contact support.";
     case "PAYOUT_RESERVED":
-      // A claim exists but the provider has not been asked yet -- either a request is in flight or
-      // a process died between claiming and paying. Neither is a payment, and saying "unknown" to
-      // someone waiting to be paid is worse than saying what actually happened.
-      return "This payout is reserved but has not been sent yet. If it does not progress, contact support.";
+      // A crash after sending but before the update leaves this same state behind.
+      return "This payout is reserved; whether it was sent is not known. Do not retry — contact support.";
     case "PAYOUT_UNKNOWN":
-      // The one genuinely uncertain state. The wording must not lean either way: a timeout means
-      // the provider may have paid, and telling a worker it failed could lead to a second payment.
-      return "The provider did not respond, so it is not known whether this payout was made. Do not retry — contact support.";
+      return "The payout outcome is not known. Do not retry — contact support.";
     default:
       return "Unknown payout status.";
   }

@@ -85,13 +85,15 @@ export function decideMaterialAdvance(
     return { kind: "REJECT", code: "failed-precondition", message: "No worker is assigned to this job yet." };
   }
   const status = String(existingAdvanceStatus || job.materialAdvanceStatus || "").trim().toUpperCase();
-  if (status === "PENDING" || status === "DISBURSED") {
+  if (status === "PENDING" || status === "DISBURSED" || status === "NEEDS_RECONCILIATION") {
     return {
       kind: "REJECT",
       code: "already-exists",
       message: status === "DISBURSED"
         ? "This material advance was already disbursed and cannot be re-run."
-        : "A material advance for this job is already pending.",
+        : status === "NEEDS_RECONCILIATION"
+          ? "This material advance requires reconciliation before another attempt."
+          : "A material advance for this job is already pending.",
     };
   }
   const subtotal = Number(job.materialsSubtotal);

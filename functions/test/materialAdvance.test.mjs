@@ -69,6 +69,10 @@ test("advance: a job's single advance cannot be requested twice", () => {
   assert.equal(disbursed.code, "already-exists");
   assert.match(disbursed.message, /already disbursed/);
 
+  const unknown = decideMaterialAdvance(job(), OWNER, "NEEDS_RECONCILIATION");
+  assert.equal(unknown.code, "already-exists");
+  assert.match(unknown.message, /reconciliation/);
+
   const failedBefore = decideMaterialAdvance(job(), OWNER, "FAILED");
   assert.equal(failedBefore.kind, "ALLOW", "a failed attempt may be retried");
 });

@@ -53,6 +53,31 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — payout ambiguous outcomes and historical retries
+
+**TASK 10 / 12 / 15: IN_PROGRESS.** In the disabled outbound path, `submitDisbursement` treated any
+non-timeout Axios exception as proof that the provider had not accepted a request and treated every
+non-202 response (including HTTP 500) as a definite failure. It deleted the claim and subsequently
+wrote `PAYOUT_FAILED`. Apart from unverified outcome semantics, that delete/write interval allowed a
+new claimant to reserve the same deterministic id before the old failure write. No provider call or
+actual repeat payout was observed. Existing historical `PAYOUT_FAILED` records are not proof of no
+payment, because the older code produced them for these responses.
+
+Submission now retains the claim and records `PAYOUT_UNKNOWN` for all network errors and non-202
+responses. It avoids promising no transfer. The reservation transaction refuses to overwrite **any**
+existing payout record, including historical failed rows; this is conservative and may require manual
+reconciliation before a safe retry. `PAYOUT_RESERVED` no longer claims a request was never sent: a
+crash can occur after send and before the update. An ambiguous material-advance result is marked
+`NEEDS_RECONCILIATION` instead of `FAILED` and rejected on a repeat attempt. This does not verify the
+provider or solve cross-kind payout races; records from the former implementation still require review.
+
+Local build and focused tests **63/63**, full backend **2463/2463**, pure coverage **2146/2146**
+(97.24% lines / 90.32% branches / 96.88% functions), money-claim, switch, suite-count, contracts and
+reachability guards passed. The updated Firestore emulator assertion checks historical records are not
+overwritten; it awaits CI. The earlier documentation-only `7987083` passed
+[CI 49362698179](https://github.com/oloyaisaac/skills-exchange/actions/runs/49362698179) and
+[Android 49362698290](https://github.com/oloyaisaac/skills-exchange/actions/runs/49362698290).
+
 ## Continuation — strict snapshot component validation
 
 **TASK 06 / 10: IN_PROGRESS.** An offline pure decision probe showed a synthetically constructed

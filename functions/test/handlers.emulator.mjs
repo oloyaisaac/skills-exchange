@@ -879,10 +879,8 @@ test("end-to-end: a job cancelled between validation and claim never reaches MTN
   assert.equal(calls.request, 0, "MTN must never be contacted");
 });
 
-test("a payout is reclaimed only from a provably unpaid attempt", async () => {
-  // The reclaim rule: PAYOUT_FAILED is provably unpaid and must not block the owner forever.
-  // Everything else -- a live claim, an ambiguous timeout, a completed payout -- refuses, because
-  // "we do not know" is not permission to pay again.
+test("no historical payout is automatically reclaimed from an unverified status", async () => {
+  // Older PAYOUT_FAILED rows may represent ambiguous provider responses. None may be overwritten.
   await reset();
   await seedPayoutJob();
   const job = (await db.collection("jobs").doc("job_1").get()).data();
@@ -894,7 +892,7 @@ test("a payout is reclaimed only from a provably unpaid attempt", async () => {
     providerReferenceId: "ref-1",
   };
   for (const [status, expected] of [
-    ["PAYOUT_FAILED", "reserved"],
+    ["PAYOUT_FAILED", "already_reserved"],
     ["PAYOUT_RESERVED", "already_reserved"],
     ["PAYOUT_UNKNOWN", "already_reserved"],
     ["PAYOUT_PENDING", "already_reserved"],
@@ -903,11 +901,13 @@ test("a payout is reclaimed only from a provably unpaid attempt", async () => {
     [null, "already_reserved"],
   ]) {
     await db.collection("payouts").doc("PAYOUT-reclaim").delete();
-    const seed = { jobId: "job_1" };
+    const seed = { jobId: "job_1", providerReferenceId: "historic-reference", amount: 12345 };
     if (status !== null) seed.status = status;
     await db.collection("payouts").doc("PAYOUT-reclaim").set(seed);
     const result = await reservePayoutTransaction(db, record, job, () => 1234);
     assert.equal(result, expected, `status ${status} must be ${expected}`);
+    assert.deepEqual((await db.collection("payouts").doc("PAYOUT-reclaim").get()).data(), seed,
+      `status ${status} must preserve the original record`);
   }
 });
 

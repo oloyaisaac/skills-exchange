@@ -287,11 +287,12 @@ test("disabled outbound gate makes no provider call or payout record", async () 
   assert.equal(calls.persists.length, 0);
 });
 
-test("initiate: provider non-202 -> PAYOUT_FAILED, nothing funded", async () => {
+test("initiate: provider non-202 -> unknown, not a proven failure", async () => {
   const { deps, calls } = makeDeps({ providerStatus: 500 });
   const result = await initiatePayout(BASE_INPUT, deps);
   assert.ok(!result.ok);
-  assert.equal(calls.persists[0].status, "PAYOUT_FAILED");
+  assert.equal(calls.persists[0].status, "PAYOUT_UNKNOWN");
+  assert.match(result.error.message, /do not assume/i);
 });
 
 test("initiate: provider timeout -> PAYOUT_UNKNOWN, reservation kept", async () => {
@@ -547,18 +548,24 @@ test("reserve: a job that changed mid-flight is refused and nothing is sent", as
   assert.equal(calls.request, 0, "a changed job must not reach the provider");
 });
 
-test("reserve: a definite provider refusal releases the claim", async () => {
-  const { deps, calls } = makeDeps({ providerStatus: 500 });
-  await initiatePayout(BASE_INPUT, deps);
-  assert.deepEqual(calls.releases, [calls.reserves[0].payoutId],
-    "no money moved, so the claim must be dropped for a later attempt");
+test("reserve: HTTP errors keep the claim because refusal is unverified", async () => {
+  for (const providerStatus of [400, 409, 429, 500, 503]) {
+    const { deps, calls } = makeDeps({ providerStatus });
+    const result = await initiatePayout(BASE_INPUT, deps);
+    assert.equal(result.ok, false);
+    assert.deepEqual(calls.releases, []);
+    assert.equal(calls.persists[0].status, "PAYOUT_UNKNOWN");
+    assert.equal(calls.persists[0].providerStatusCode, providerStatus);
+  }
 });
 
-test("reserve: a network refusal (not a timeout) releases the claim", async () => {
+test("reserve: a non-timeout network error keeps the claim", async () => {
   const { deps, calls } = makeDeps({ providerStatus: "network" });
-  await initiatePayout(BASE_INPUT, deps);
-  assert.equal(calls.releases.length, 1);
-  assert.equal(calls.persists[0].status, "PAYOUT_FAILED");
+  const result = await initiatePayout(BASE_INPUT, deps);
+  assert.equal(result.ok, false);
+  assert.deepEqual(calls.releases, []);
+  assert.equal(calls.persists[0].status, "PAYOUT_UNKNOWN");
+  assert.match(result.error.message, /do not assume/i);
 });
 
 test("reserve: a successful request keeps the claim and lands on PAYOUT_PENDING", async () => {
@@ -574,18 +581,18 @@ test("message: the uncertain states say so, and never claim a payment did or did
   // branch -- reached BOTH of these before they had cases, and a person told "unknown" about their
   // own money retries, which is how a second payment happens.
   const unknown = payoutMessageFor("PAYOUT_UNKNOWN");
-  assert.match(unknown, /not known whether/i);
+  assert.match(unknown, /not known/i);
   assert.match(unknown, /do not retry/i);
   assert.doesNotMatch(unknown, /nothing was funded|has been paid|was successful/i);
 
   const reserved = payoutMessageFor("PAYOUT_RESERVED");
-  assert.match(reserved, /has not been sent/i);
+  assert.match(reserved, /whether it was sent is not known/i);
+  assert.match(reserved, /do not retry/i);
   assert.doesNotMatch(reserved, /has been paid|was successful/i);
 });
 
-test("vocabulary: a reservation is not terminal, so a crashed attempt can be retried", () => {
-  // If PAYOUT_RESERVED were terminal, a crash between claiming and paying would block the job
-  // forever; if PAYOUT_UNKNOWN were terminal, a reconciliation could never resolve it.
+test("vocabulary: reserved and unknown outcomes can be reconciled, not automatically retried", () => {
+  // Non-terminal means a verified reconciliation can update the outcome, not that retry is safe.
   assert.ok(!TERMINAL_PAYOUT_STATUSES.includes("PAYOUT_RESERVED"));
   assert.ok(!TERMINAL_PAYOUT_STATUSES.includes("PAYOUT_UNKNOWN"));
 });

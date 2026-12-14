@@ -10992,24 +10992,11 @@ function toPayoutRecord(data: Record<string, unknown>): PayoutRecord {
 // Fail-closed. This is deliberately not an environment switch: enabling it requires a reviewed code
 // change.
 //
-// AUDIT-R39 IS FIXED (the code reason this flag was off). `submitDisbursement` used to call the
-// provider before writing any payout record, so two concurrent callers both found the duplicate
-// gate empty, both paid, and the deterministic `PAYOUT-<jobId>` id meant the second write
-// overwrote the first -- one record, two payments, invisible in the ledger. It now claims the
-// payout with `create`-semantics (`reservePayout`) BEFORE the provider is contacted, so a losing
-// concurrent claimant is refused and never pays; claims are released on any path where no money
-// moved, and a timeout keeps its claim as `PAYOUT_UNKNOWN` because it may have. That ordering is
-// pinned by tests and by `scripts/check_payout_enablement.mjs`, which now refuses to see the flag
-// enabled unless a `reservePayout` claim with a handled refusal precedes the provider call.
-//
-// WHAT STILL KEEPS THIS FALSE, and it is not code: GAP-021. No MTN sandbox credential exists in
-// this environment, no payout has ever been executed against any provider, and no Android build
-// has ever run. The code precondition is satisfied; the operational one is not. Flipping this is
-// now a legitimate act for whoever holds the sandbox credentials and can watch the first live
-// payout -- and it remains a reviewed code change precisely because that is the moment someone
-// should be reading this comment.
+// Outbound payouts remain disabled. Reservation and reconciliation guardrails have improved, but
+// cross-operation races, advance offsets, provider semantics and interrupted settlement remain open.
+// Enabling this switch is not an operational toggle and requires separate review and authorization.
 const OUTBOUND_PAYOUTS_ENABLED = false;
-// Refund submission has the same unresolved pre-provider reservation and timeout problems.
+// Refunds also remain disabled pending provider verification and cross-operation reconciliation.
 const REFUNDS_ENABLED = false;
 // A separate provider-verification gate: requests being enabled would not prove the status API.
 const VERIFIED_REFUND_STATUS_SUPPORTED = false;
@@ -11148,18 +11135,7 @@ function buildPayoutDeps(): PayoutDeps {
         return { kind: timeout ? "providerTimeout" : "networkError", error: e?.message || "Provider status unavailable." };
       }
     },
-    /**
-     * AUDIT-R39: the durable outbound reservation. `create` is the primitive that matters.
-     *
-     * `persistPayout` uses `set()` and therefore cannot be the gate: two concurrent callers would
-     * both overwrite the same document and both proceed. `create()` fails when the document already
-     * exists, and Firestore serialises that decision, so exactly one caller gets `PAYOUT_RESERVED`
-     * written and every other one closes here without the provider ever being contacted.
-     *
-     * A pre-existing document is not always a live claim: a failed attempt is left behind as
-     * `PAYOUT_FAILED`, and that must not block the owner forever. Those are reclaimed with a
-     * compare-and-set on the status field so two reclaimers cannot both win.
-     */
+    /** Reserve once; existing payout records require reconciliation and are not overwritten. */
     async reservePayout(record: PayoutRecord, expectedJob: JobRecordPayout) {
       // AUDIT-R39: the body lives in `payoutReservation.ts` so the emulator suite can call it.
       return reservePayoutTransaction(
@@ -11167,10 +11143,6 @@ function buildPayoutDeps(): PayoutDeps {
       );
     },
 
-    async releasePayout(payoutId: string) {
-      // Only ever called on a path where the provider was not contacted or refused outright.
-      await db.collection("payouts").doc(payoutId).delete();
-    },
     async persistPayout(record: PayoutRecord) {
       // Firestore rejects `undefined` field values, so optional fields are dropped rather than
       // written as undefined.
@@ -11296,12 +11268,14 @@ export const createMoMoMaterialAdvance = functions.runWith(providerCallable()).h
     await db.runTransaction(async (tx) => {
       const snap = await tx.get(advanceRef);
       const status = snap.exists ? String(snap.get("status") || "") : "";
-      if (status === "PENDING" || status === "DISBURSED") {
+      if (status === "PENDING" || status === "DISBURSED" || status === "NEEDS_RECONCILIATION") {
         throw new functions.https.HttpsError(
           "already-exists",
           status === "DISBURSED"
             ? "This material advance was already disbursed and cannot be re-run."
-            : "A material advance for this job is already pending. Await its status."
+            : status === "NEEDS_RECONCILIATION"
+              ? "This material advance requires reconciliation before another attempt."
+              : "A material advance for this job is already pending. Await its status."
         );
       }
       tx.set(advanceRef, {
@@ -11340,7 +11314,8 @@ export const createMoMoMaterialAdvance = functions.runWith(providerCallable()).h
 
     if (!payoutResult.ok) {
       await advanceRef.update({
-        status: "FAILED",
+        status: ["provider_error", "provider_timeout"].includes(payoutResult.error.code)
+          ? "NEEDS_RECONCILIATION" : "FAILED",
         failureCode: payoutResult.error.code,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });

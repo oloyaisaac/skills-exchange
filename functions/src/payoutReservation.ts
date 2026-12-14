@@ -2,16 +2,12 @@ import type { Firestore } from "firebase-admin/firestore";
 import type { JobRecordPayout, PayoutRecord } from "./momoDisbursement";
 
 /**
- * AUDIT-R39: the durable outbound reservation. `create` is the primitive that matters.
+ * AUDIT-R39: the durable outbound reservation. The transaction reads the deterministic payout
+ * document and writes it only when absent, so concurrent claimants cannot both commit a reservation.
+ * A non-transactional `set()` alone would allow two callers to overwrite each other and both pay.
  *
- * `persistPayout` uses `set()` and therefore cannot be the gate: two concurrent callers would both
- * overwrite the same document and both proceed. `create()` fails when the document already exists,
- * and Firestore serialises that decision, so exactly one caller gets `PAYOUT_RESERVED` written and
- * every other one closes here without the provider ever being contacted.
- *
- * A pre-existing document is not always a live claim: a failed attempt is left behind as
- * `PAYOUT_FAILED`, and that must not block the owner forever. Those are reclaimed with a
- * compare-and-set on the status field so two reclaimers cannot both win.
+ * Every existing record blocks automatic reuse, including historical PAYOUT_FAILED records whose
+ * provider outcome may not have been verified. Reconciliation must preserve the original reference.
  *
  * Extracted from `buildPayoutDeps` for the same reason `reserveCollectionTransaction` lives in its
  * own module: a closure inside a dependency builder cannot be reached from a test, and the thing
@@ -54,12 +50,9 @@ export async function reservePayoutTransaction(
       return "job_changed" as const;
     }
 
-    if (payoutSnap.exists) {
-      const current = String((payoutSnap.data() as Record<string, unknown>).status ?? "");
-      // Only a provably unpaid attempt may be reclaimed. A live claim, a timeout and a
-      // completed payout all refuse.
-      if (current !== "PAYOUT_FAILED") return "already_reserved" as const;
-    }
+    // Historical PAYOUT_FAILED rows can have been written for ambiguous network/HTTP failures.
+    // Status alone is not proof of non-payment, so never overwrite an existing attempt here.
+    if (payoutSnap.exists) return "already_reserved" as const;
 
     tx.set(ref, { ...clean, createdAt: serverTimestamp() }, { merge: true });
     return "reserved" as const;
