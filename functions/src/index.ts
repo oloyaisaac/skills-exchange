@@ -7519,113 +7519,117 @@ export const proposeJobAgreement = functions.runWith(callable()).https.onCall(as
     throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: jobId.");
   }
 
-  const jobDoc = await db.collection("jobs").doc(jobId).get();
-  if (!jobDoc.exists) {
-    throw new functions.https.HttpsError("not-found", "Job not found.");
-  }
-  const job = jobDoc.data() as Record<string, unknown>;
-  const ownerUid = String(job.postedByUid ?? "").trim();
-  const workerUid = String(job.assignedProviderUid ?? job.workerId ?? "").trim();
-  const callerRole: "client" | "provider" | null =
-    callerUid === ownerUid ? "client" : workerUid && callerUid === workerUid ? "provider" : null;
-  if (!callerRole) {
-    throw new functions.https.HttpsError(
-      "permission-denied",
-      "Only the resident who posted this job or the worker assigned to it can set its terms."
-    );
-  }
-  if (!workerUid) {
-    throw new functions.https.HttpsError(
-      "failed-precondition",
-      "A job needs an assigned worker before its terms can be agreed."
-    );
-  }
-
-  // Terms come from the caller's form. The CORE validates them; this only ensures the shape is an
-  // object so a missing field produces the core's sentence rather than a TypeError.
-  const rawTerms = data?.terms;
-  if (!rawTerms || typeof rawTerms !== "object") {
-    throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: terms.");
-  }
-  const terms = { ...(rawTerms as Record<string, unknown>), jobRef: jobId } as never;
-
-  const agreementRef = `AGREEMENT-${jobId}`;
-  const ref = db.collection("agreements").doc(agreementRef);
-  let parts: { versions: AgreementVersion[]; acceptances: Acceptance[] };
-  let stored: { parties?: unknown[] } | undefined;
-  try {
-    const snap = await ref.get();
-    const doc = snap.exists ? (snap.data() as Record<string, unknown>) : undefined;
-    parts = {
-      versions: (doc?.versions as AgreementVersion[]) ?? [],
-      acceptances: (doc?.acceptances as Acceptance[]) ?? [],
-    };
-    stored = doc as { parties?: unknown[] } | undefined;
-  } catch (e: any) {
-    throw new functions.https.HttpsError("internal", String(e?.message || e));
-  }
-  const parties: AgreementParty[] = parts.versions.length === 0
-    ? [{ uid: ownerUid, role: "client" }, { uid: workerUid, role: "provider" }]
-    : ((stored?.parties as AgreementParty[]) ?? []);
-
-  const now = Date.now();
-  let next: AgreementVersion;
-  let amended = false;
-  try {
-    if (typeof data?.priorVersion === "number") {
-      const prior = parts.versions.find((v) => v.version === data.priorVersion);
-      if (!prior) {
-        throw new Error(`version ${data.priorVersion} does not exist on this agreement`);
-      }
-      const latest = parts.versions[parts.versions.length - 1];
-      next = amendAgreement({
-        prior,
-        latest,
-        terms,
-        reason: typeof data?.reason === "string" ? data.reason : "",
-        createdBy: callerUid,
-        createdAt: now,
-      });
-      amended = true;
-    } else {
-      if (parts.versions.length > 0) {
-        throw new Error(
-          `this agreement already has version ${parts.versions[parts.versions.length - 1].version}; ` +
-            `amend it rather than creating a second original`
-        );
-      }
-      next = createAgreement({ agreementRef, terms, createdBy: callerUid, createdAt: now });
+  const jobRef = db.collection("jobs").doc(jobId);
+  const ref = db.collection("agreements").doc(`AGREEMENT-${jobId}`);
+  return db.runTransaction(async (tx) => {
+    const jobDoc = await tx.get(jobRef);
+    if (!jobDoc.exists) {
+      throw new functions.https.HttpsError("not-found", "Job not found.");
     }
-  } catch (e: any) {
-    // The core writes its refusals for a person ("the amended terms are identical to the current
-    // version; nothing to amend"), so they are surfaced rather than replaced.
-    throw new functions.https.HttpsError("invalid-argument", String(e?.message || e));
-  }
+    const job = jobDoc.data() as Record<string, unknown>;
+    const ownerUid = String(job.postedByUid ?? "").trim();
+    const workerUid = String(job.assignedProviderUid ?? job.workerId ?? "").trim();
+    const callerRole: "client" | "provider" | null =
+      callerUid === ownerUid ? "client" : workerUid && callerUid === workerUid ? "provider" : null;
+    if (!callerRole) {
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "Only the resident who posted this job or the worker assigned to it can set its terms."
+      );
+    }
+    if (!workerUid) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "A job needs an assigned worker before its terms can be agreed."
+      );
+    }
 
-  // An amendment supersedes the previous version, so every acceptance of that version STOPS counting
-  // -- the parties agreed to different words. They are retained for the record, not removed: "who
-  // signed which text when" is the whole point of an immutable version.
-  await ref.set(
-    {
+    // Terms come from the caller's form. The CORE validates them; this only ensures the shape is an
+    // object so a missing field produces the core's sentence rather than a TypeError.
+    const rawTerms = data?.terms;
+    if (!rawTerms || typeof rawTerms !== "object") {
+      throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: terms.");
+    }
+    const terms = { ...(rawTerms as Record<string, unknown>), jobRef: jobId } as never;
+
+    const agreementRef = `AGREEMENT-${jobId}`;
+    let parts: { versions: AgreementVersion[]; acceptances: Acceptance[] };
+    let stored: { parties?: unknown[] } | undefined;
+    try {
+      const snap = await tx.get(ref);
+      const doc = snap.exists ? (snap.data() as Record<string, unknown>) : undefined;
+      parts = {
+        versions: (doc?.versions as AgreementVersion[]) ?? [],
+        acceptances: (doc?.acceptances as Acceptance[]) ?? [],
+      };
+      stored = doc as { parties?: unknown[] } | undefined;
+    } catch (e: any) {
+      throw new functions.https.HttpsError("internal", String(e?.message || e));
+    }
+    const parties: AgreementParty[] = parts.versions.length === 0
+      ? [{ uid: ownerUid, role: "client" }, { uid: workerUid, role: "provider" }]
+      : ((stored?.parties as AgreementParty[]) ?? []);
+
+    const now = Date.now();
+    let next: AgreementVersion;
+    let amended = false;
+    try {
+      if (typeof data?.priorVersion === "number") {
+        const prior = parts.versions.find((v) => v.version === data.priorVersion);
+        if (!prior) {
+          throw new Error(`version ${data.priorVersion} does not exist on this agreement`);
+        }
+        const latest = parts.versions[parts.versions.length - 1];
+        next = amendAgreement({
+          prior,
+          latest,
+          terms,
+          reason: typeof data?.reason === "string" ? data.reason : "",
+          createdBy: callerUid,
+          createdAt: now,
+        });
+        amended = true;
+      } else {
+        if (parts.versions.length > 0) {
+          throw new Error(
+            `this agreement already has version ${parts.versions[parts.versions.length - 1].version}; ` +
+              `amend it rather than creating a second original`
+          );
+        }
+        next = createAgreement({ agreementRef, terms, createdBy: callerUid, createdAt: now });
+      }
+    } catch (e: any) {
+      // The core writes its refusals for a person ("the amended terms are identical to the current
+      // version; nothing to amend"), so they are surfaced rather than replaced.
+      throw new functions.https.HttpsError("invalid-argument", String(e?.message || e));
+    }
+
+    // An amendment supersedes the previous version, so every acceptance of that version STOPS counting
+    // -- the parties agreed to different words. They are retained for the record, not removed: "who
+    // signed which text when" is the whole point of an immutable version.
+    tx.set(
+      ref,
+      {
+        agreementRef,
+        jobId,
+        parties,
+        versions: [...parts.versions, next],
+        acceptances: parts.acceptances,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    return {
       agreementRef,
-      jobId,
-      parties,
-      versions: [...parts.versions, next],
-      acceptances: parts.acceptances,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    },
-    { merge: true }
-  );
-
-  return {
-    agreementRef,
-    version: next.version,
-    contentHash: next.contentHash,
-    amended,
-    totalUgx: agreementTotal(next.terms),
-    // Who still has to accept THIS version before it binds.
-    outstanding: outstandingAcceptances(next, parts.acceptances, parties).map((p) => p.role),
-  };
+      version: next.version,
+      contentHash: next.contentHash,
+      amended,
+      totalUgx: agreementTotal(next.terms),
+      // Who still has to accept THIS version before it binds.
+      outstanding: outstandingAcceptances(next, parts.acceptances, parties).map((p) => p.role),
+    };
+  });
 });
 
 /**
@@ -7647,77 +7651,85 @@ export const acceptJobAgreement = functions.runWith(callable()).https.onCall(asy
   }
 
   const ref = db.collection("agreements").doc(`AGREEMENT-${jobId}`);
-  const snap = await ref.get();
-  if (!snap.exists) {
-    throw new functions.https.HttpsError("not-found", "No agreement exists for this job.");
-  }
-  const doc = snap.data() as Record<string, unknown>;
-  const versions = (doc.versions as AgreementVersion[]) ?? [];
-  const acceptances = (doc.acceptances as Acceptance[]) ?? [];
-  const parties = (doc.parties as AgreementParty[]) ?? [];
-  const version = versions.find((v) => v.version === versionNumber);
-  if (!version) {
-    throw new functions.https.HttpsError("not-found", `Version ${versionNumber} does not exist.`);
-  }
-
-  let acceptance: Acceptance;
-  try {
-    // Already accepted? Treated as success rather than an error: a retried tap should not look like a
-    // failure to a person who has already accepted.
-    const existing = acceptances.find(
-      (a) => a.uid === callerUid && a.version === version.version && a.contentHash === version.contentHash
-    );
-    if (existing) {
-      return { agreementRef: version.agreementRef, version: version.version, binding: isBinding(version, acceptances, parties), alreadyAccepted: true };
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) {
+      throw new functions.https.HttpsError("not-found", "No agreement exists for this job.");
     }
-    acceptance = acceptAgreement({ version, parties, actorUid: callerUid, acceptedAt: Date.now() });
-  } catch (e: any) {
-    throw new functions.https.HttpsError("permission-denied", String(e?.message || e));
-  }
+    const doc = snap.data() as Record<string, unknown>;
+    const versions = (doc.versions as AgreementVersion[]) ?? [];
+    const acceptances = (doc.acceptances as Acceptance[]) ?? [];
+    const parties = (doc.parties as AgreementParty[]) ?? [];
+    const version = versions.find((v) => v.version === versionNumber);
+    if (!version) {
+      throw new functions.https.HttpsError("not-found", `Version ${versionNumber} does not exist.`);
+    }
 
-  const nextAcceptances = [...acceptances, acceptance];
-  await ref.set({ acceptances: nextAcceptances, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
-
-  const binding = isBinding(version, nextAcceptances, parties);
-  // A binding agreement is the price the job is actually for. Writing it here means the number a
-  // dispute is argued against is the number both parties accepted, not the last value somebody typed
-  // into the job document.
-  if (binding) {
-    // D-2026-11-24-48: COMMIT THE PRICE HERE.
-    //
-    // A binding agreement is the moment the price stops being a proposal, so it is the moment the
-    // pricing snapshot is written. `escrowRelease` has always had a branch that pays a committed
-    // `workerNetEarningsUgx` verbatim, with a comment explaining that a job must be paid under the
-    // policy it was priced under -- and nothing ever wrote the field, so that branch was unreachable
-    // and every payout recomputed at release time. This is the writer.
-    //
-    // The fee base is `terms.servicePrice` (LABOUR). `agreementTotal` adds `materialsCost` and
-    // `additionalCharges` and is what the CUSTOMER pays; it is never the base, because the approved
-    // policy charges 5% + 5% on labour only and a percentage of the total would take commission on
-    // parts and reimbursables.
-    const snapshotFields = (() => {
-      try {
-        return pricingSnapshotJobFields(buildPricingSnapshot(version.terms));
-      } catch {
-        // An agreement whose labour is not a positive whole UGX amount predates the pricing policy (or
-        // was written before terms were validated). It gets NO snapshot rather than a guessed one:
-        // `escrowRelease` then takes its legacy path and pays the agreed amount in full, which is what
-        // those jobs agreed. Refusing the acceptance here would strand a job whose agreement the
-        // parties have already signed, so the acceptance stands and only the snapshot is skipped.
-        return null;
+    let acceptance: Acceptance;
+    try {
+      // Already accepted? Treated as success rather than an error: a retried tap should not look like a
+      // failure to a person who has already accepted.
+      const existing = acceptances.find(
+        (a) => a.uid === callerUid && a.version === version.version && a.contentHash === version.contentHash
+      );
+      if (existing) {
+        return { agreementRef: version.agreementRef, version: version.version, binding: isBinding(version, acceptances, parties), alreadyAccepted: true };
       }
-    })();
+      acceptance = acceptAgreement({ version, parties, actorUid: callerUid, acceptedAt: Date.now() });
+    } catch (e: any) {
+      throw new functions.https.HttpsError("permission-denied", String(e?.message || e));
+    }
 
-    await db.collection("jobs").doc(jobId).update({
-      agreedTotalUgx: agreementTotal(version.terms),
-      agreementBindingVersion: version.version,
-      agreementContentHash: version.contentHash,
-      ...(snapshotFields ?? {}),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-  }
+    const nextAcceptances = [...acceptances, acceptance];
+    const binding = isBinding(version, nextAcceptances, parties);
+    // A binding agreement is the price the job is actually for. Writing it here means the number a
+    // dispute is argued against is the number both parties accepted, not the last value somebody typed
+    // into the job document.
+    const jobRef = db.collection("jobs").doc(jobId);
+    let jobUpdate: FirebaseFirestore.UpdateData<FirebaseFirestore.DocumentData> | undefined;
+    if (binding) {
+      // All transaction reads must precede writes. If the job disappeared, leave the acceptance
+      // uncommitted too; a retry or operator can then see that no binding job update was recorded.
+      const job = await tx.get(jobRef);
+      if (!job.exists) throw new functions.https.HttpsError("not-found", "Job not found.");
+      // D-2026-11-24-48: COMMIT THE PRICE HERE.
+      //
+      // A binding agreement is the moment the price stops being a proposal, so it is the moment the
+      // pricing snapshot is written. `escrowRelease` has always had a branch that pays a committed
+      // `workerNetEarningsUgx` verbatim, with a comment explaining that a job must be paid under the
+      // policy it was priced under -- and nothing ever wrote the field, so that branch was unreachable
+      // and every payout recomputed at release time. This is the writer.
+      //
+      // The fee base is `terms.servicePrice` (LABOUR). `agreementTotal` adds `materialsCost` and
+      // `additionalCharges` and is what the CUSTOMER pays; it is never the base, because the approved
+      // policy charges 5% + 5% on labour only and a percentage of the total would take commission on
+      // parts and reimbursables.
+      const snapshotFields = (() => {
+        try {
+          return pricingSnapshotJobFields(buildPricingSnapshot(version.terms));
+        } catch {
+          // An agreement whose labour is not a positive whole UGX amount predates the pricing policy (or
+          // was written before terms were validated). It gets NO snapshot rather than a guessed one:
+          // `escrowRelease` then takes its legacy path and pays the agreed amount in full, which is what
+          // those jobs agreed. Refusing the acceptance here would strand a job whose agreement the
+          // parties have already signed, so the acceptance stands and only the snapshot is skipped.
+          return null;
+        }
+      })();
 
-  return { agreementRef: version.agreementRef, version: version.version, binding, alreadyAccepted: false };
+      jobUpdate = {
+        agreedTotalUgx: agreementTotal(version.terms),
+        agreementBindingVersion: version.version,
+        agreementContentHash: version.contentHash,
+        ...(snapshotFields ?? {}),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+    }
+
+    tx.set(ref, { acceptances: nextAcceptances, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    if (jobUpdate) tx.update(jobRef, jobUpdate);
+    return { agreementRef: version.agreementRef, version: version.version, binding, alreadyAccepted: false };
+  });
 });
 
 /**

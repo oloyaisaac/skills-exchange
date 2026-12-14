@@ -1820,6 +1820,51 @@ test("an amendment supersedes, and a stale amendment is refused rather than sile
   );
 });
 
+test("agreement writes serialize concurrent parties and amendments, and bind atomically", async () => {
+  await reset();
+  await seedDisputableJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  const accepted = await Promise.all([
+    callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } }),
+    callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "worker_1" } }),
+  ]);
+  assert.deepEqual(accepted.map(result => result.binding).sort(), [false, true]);
+  let agreement = (await db.collection("agreements").doc("AGREEMENT-job_d1").get()).data();
+  assert.deepEqual(agreement.acceptances.map(a => a.uid).sort(), ["resident_1", "worker_1"]);
+  assert.equal((await db.collection("jobs").doc("job_d1").get()).get("agreementBindingVersion"), 1);
+
+  const amendments = await Promise.allSettled([
+    callable.proposeJobAgreement({ jobId: "job_d1", priorVersion: 1, reason: "larger latch", terms: { ...AGREEMENT_TERMS, materialsCost: 60000 } }, { auth: { uid: "resident_1" } }),
+    callable.proposeJobAgreement({ jobId: "job_d1", priorVersion: 1, reason: "different latch", terms: { ...AGREEMENT_TERMS, materialsCost: 70000 } }, { auth: { uid: "worker_1" } }),
+  ]);
+  assert.deepEqual(amendments.map(result => result.status).sort(), ["fulfilled", "rejected"]);
+  agreement = (await db.collection("agreements").doc("AGREEMENT-job_d1").get()).data();
+  assert.equal(agreement.versions.length, 2);
+  assert.equal(agreement.acceptances.length, 2, "the amendment must not lose earlier acceptances");
+
+  // An amendment and an acceptance can also start from the same original document.
+  await reset();
+  await seedDisputableJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await Promise.all([
+    callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } }),
+    callable.proposeJobAgreement({ jobId: "job_d1", priorVersion: 1, reason: "new latch", terms: { ...AGREEMENT_TERMS, materialsCost: 60000 } }, { auth: { uid: "worker_1" } }),
+  ]);
+  agreement = (await db.collection("agreements").doc("AGREEMENT-job_d1").get()).data();
+  assert.equal(agreement.versions.length, 2);
+  assert.deepEqual(agreement.acceptances.map(a => a.uid), ["resident_1"]);
+
+  // If the job vanished, the second acceptance and the binding price must BOTH remain uncommitted.
+  await reset();
+  await seedDisputableJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  await db.collection("jobs").doc("job_d1").delete();
+  await assert.rejects(() => callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "worker_1" } }), /Job not found/);
+  agreement = (await db.collection("agreements").doc("AGREEMENT-job_d1").get()).data();
+  assert.deepEqual(agreement.acceptances.map(a => a.uid), ["resident_1"]);
+});
+
 test("a second original is refused, and identical amendment terms are refused", async () => {
   await reset();
   await seedDisputableJob();

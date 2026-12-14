@@ -53,6 +53,29 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — agreement transaction boundaries
+
+**TASK 07: IN_PROGRESS.** `proposeJobAgreement` and `acceptJobAgreement` previously read an agreement
+and later replaced its arrays outside a transaction. Simultaneous party acceptances could lose one;
+a simultaneous amendment could lose an acceptance or another amendment. Binding acceptance wrote
+the agreement first and the job price separately, leaving a crash/failure window after the acceptance
+was recorded. Both callables now use Firestore transactions over the agreement; proposals also read the
+job in their transaction, and a new binding acceptance updates the agreement and job atomically.
+The existing pricing/acceptance policy is unchanged. A new emulator test covers simultaneous
+acceptances, concurrent amendments, and a missing job during binding. The build, backend suite
+**2460/2460**, and pure-core coverage **2143/2143** passed locally. The new emulator test is not yet
+verified locally; it requires CI.
+
+This does not repair historical partially applied agreements. It does not prevent the agreement
+writer from overwriting a pre-existing quote snapshot, settle which version may bind after amendments,
+serialize with money reservations, or resolve historical snapshot provenance. These require further
+work; no financial movement was enabled or performed.
+
+The preceding delayed-event fix at `e9d917d` passed all eight jobs in
+[CI 49356168010](https://github.com/oloyaisaac/skills-exchange/actions/runs/49356168010), including
+its new Firestore handler regression, and both jobs in
+[Android 49356168088](https://github.com/oloyaisaac/skills-exchange/actions/runs/49356168088).
+
 ## Continuation — delayed quote snapshot events
 
 **TASK 06 / 07 / 16: IN_PROGRESS.** After PR #232 merged as `f5ecfd7`, source review found that
