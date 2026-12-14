@@ -53,6 +53,22 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — pricing-boundary CI and payout status gap
+
+`7605183` passed all eight jobs in [CI 49374527464](https://github.com/oloyaisaac/skills-exchange/actions/runs/49374527464),
+including the **244 handler emulator tests** and both new collection/snapshot race tests. Its
+[Android 49374527709](https://github.com/oloyaisaac/skills-exchange/actions/runs/49374527709) was
+in progress at this check; do not infer its outcome.
+
+**TASK 10 / 16: IN_PROGRESS.** A further source review found that `getMoMoPayoutStatus`, if
+`OUTBOUND_PAYOUTS_ENABLED` were ever enabled, queries using a previously read ledger, updates payout
+status outside a transaction, and subsequently credits the wallet. Concurrent provider observations
+can race or leave a success/credit crash window; its terminal fast path also does not itself repair a
+missing credit. The current false switch returns reconciliation before provider access and mutation, so
+this is a disabled-path finding, not a demonstrated live duplicate or missing credit. Historical payout
+and wallet evidence, verified provider identifiers and idempotent atomic transition/recovery require
+further investigation before enablement. Existing provider switches remain false.
+
 ## Continuation — block new snapshots after job-level money evidence
 
 **TASK 06 / 07 / 16: IN_PROGRESS.** Even after snapshot overwrite protection, both pricing writers
