@@ -195,3 +195,22 @@ export function advanceStillFunded(remainingEscrowUgx: unknown, advanceRequested
   const requested = Math.round(Number(advanceRequestedUgx) || 0);
   return requested > 0 && requested <= remaining;
 }
+
+/**
+ * Cancellation needs collection evidence, not just an agreed price. A quoted amount does not mean
+ * money moved. `undefined` means an in-flight or inconsistent collection needs operator review.
+ */
+export function cancellationCollectedUgx(job: {
+  escrowStatus?: unknown; activeCollectionId?: unknown; escrowLockedByTransactionId?: unknown;
+  escrowLockedAt?: unknown; releasePayoutRef?: unknown; customerTotalUgx?: unknown;
+  grandTotal?: unknown; escrowAmount?: unknown; budget?: unknown; laborTotal?: unknown;
+}): number | undefined {
+  const state = String(job.escrowStatus ?? "").trim().toUpperCase();
+  if (state === "QUOTE_PENDING") {
+    if (job.activeCollectionId || job.escrowLockedByTransactionId || job.escrowLockedAt || job.releasePayoutRef) return undefined;
+    return 0;
+  }
+  if (state !== "FUNDS_LOCKED_IN_ESCROW" && state !== "WORK_IN_PROGRESS") return undefined;
+  if (job.releasePayoutRef) return undefined;
+  return customerPaidUgx(job);
+}

@@ -350,7 +350,7 @@ import type { ReportRecord, ReportStatus } from "./reports";
 import { applyRating, displayRating, ratingDocumentId, reviewRating } from "./ratingsCore";
 import { describeSosDispatch, dispatchChatMessage } from "./sosStatus";
 import { buildRefundPayload, refundRequestDisposition } from "./refund";
-import { decideRefundStatus, applyRefundToEscrow, customerPaidUgx, refundPendingEscrowStatus } from "./refundStatus";
+import { decideRefundStatus, applyRefundToEscrow, customerPaidUgx, refundPendingEscrowStatus, cancellationCollectedUgx } from "./refundStatus";
 import { APP_CHECK, CALLABLE_RUNTIME, PROVIDER_CALL, callable, providerCallable } from "./runtime";
 import { enforceRate, type RateRecord, type RateStore } from "./rateLimit";
 import { withAppCheck } from "./appCheck";
@@ -2906,13 +2906,12 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
     );
   }
 
-  // Collected money and labour come from the document.
-  //
-  // What the resident paid, from whichever field priced the job (`customerPaidUgx` -- see its own
-  // comment for the readers that each omitted `customerTotalUgx`). The default order here is this
-  // site's own: `escrowAmount` before `grandTotal`, because a legacy never-funded row carries
-  // `escrowAmount: 0` next to its quoted `grandTotal` -- and 0 means "nothing was collected".
-  const collectedUgx = Math.round(Number(customerPaidUgx(job) ?? 0));
+  // A quote is not proof of payment. An in-flight or contradictory collection needs review,
+  // rather than a made-up zero or a refund of an amount never collected.
+  const collectedUgx = cancellationCollectedUgx(job);
+  if (collectedUgx === undefined) {
+    throw new functions.https.HttpsError("failed-precondition", "The collection or payout state needs review before cancellation.");
+  }
   // What the worker is owed. `laborTotal` is written by every path that prices a job, snapshot or
   // surcharge, so it is read first and the legacy fields only stand in for rows without one.
   // `customerTotalUgx` is deliberately NOT a fallback here: it is labour + materials, so using it as
@@ -2984,6 +2983,15 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
     const fresh = await tx.get(jobRef);
     const current = fresh.data() ?? {};
     const currentStatus = String(current.status ?? "");
+    // The decision above used these exact authorization and financial facts. If any changed,
+    // recompute on a fresh invocation rather than writing a stale refund or actor.
+    const pinned = ["status", "escrowStatus", "postedByUid", "assignedProviderUid", "workerId",
+      "customerTotalUgx", "escrowAmount", "grandTotal", "budget", "laborTotal",
+      "activeCollectionId", "escrowLockedByTransactionId", "releasePayoutRef"];
+    if (pinned.some(field => !Object.is(current[field], job[field])) ||
+        Boolean(current.escrowLockedAt) !== Boolean(job.escrowLockedAt)) {
+      throw new functions.https.HttpsError("failed-precondition", "The job or payment changed during cancellation. Review it and retry.");
+    }
     if (currentStatus === "COMPLETED" || currentStatus === "CANCELLED") {
       throw new functions.https.HttpsError("failed-precondition", "This job is no longer cancellable.");
     }

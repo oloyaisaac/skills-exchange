@@ -208,6 +208,7 @@ test("a job that was never funded cancels cleanly with nothing owed", async () =
     escrowStatus: "QUOTE_PENDING",
     escrowAmount: 0,
     grandTotal: 400_000,
+    customerTotalUgx: 420_000, // A committed quote is not a settled collection.
   });
   delete unfunded.assignedProviderUid;
   await reset(db, { job10: unfunded });
@@ -219,4 +220,8 @@ test("a job that was never funded cancels cleanly with nothing owed", async () =
   assert.equal(job.status, "CANCELLED");
   assert.equal(job.escrowStatus, "QUOTE_PENDING", "nothing was locked, so nothing is pending");
   assert.equal(job.refundAuthority, "NONE");
+
+  await reset(db, { pending: { ...unfunded, activeCollectionId: "MOMO-pending" } });
+  await assert.rejects(() => cancel(OWNER, { jobId: "pending" }), /review/i);
+  assert.equal((await db.collection("jobs").doc("pending").get()).get("status"), "REQUESTED");
 });

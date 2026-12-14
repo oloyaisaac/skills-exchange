@@ -319,3 +319,15 @@ test("provider refund success with malformed amount or mismatched currency requi
   assert.equal(decideRefundStatus(refund(), { kind: "ok", status: "SUCCESS", amount: 20_000, currency: "ugx" }).kind, "SETTLE");
   assert.equal(decideRefundStatus(refund(), { kind: "ok", status: "SUCCESS" }).kind, "SETTLE");
 });
+
+test("cancellation distinguishes a snapshot quote from collected money and refuses uncertain states", async () => {
+  const { cancellationCollectedUgx } = await import("../lib/refundStatus.js");
+  const quoted = { escrowStatus: "QUOTE_PENDING", customerTotalUgx: 150000, escrowAmount: 0 };
+  assert.equal(cancellationCollectedUgx(quoted), 0);
+  assert.equal(cancellationCollectedUgx({ ...quoted, activeCollectionId: "MOMO-pending" }), undefined);
+  assert.equal(cancellationCollectedUgx({ ...quoted, escrowLockedByTransactionId: "MOMO-success" }), undefined);
+  assert.equal(cancellationCollectedUgx({ ...quoted, escrowStatus: "DEPOSIT_PROMPTED" }), undefined);
+  assert.equal(cancellationCollectedUgx({ ...quoted, escrowStatus: "RELEASED_TO_WORKER" }), undefined);
+  assert.equal(cancellationCollectedUgx({ ...quoted, escrowStatus: "FUNDS_LOCKED_IN_ESCROW" }), 150000);
+  assert.equal(cancellationCollectedUgx({ escrowStatus: "FUNDS_LOCKED_IN_ESCROW" }), undefined);
+});

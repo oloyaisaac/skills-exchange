@@ -148,8 +148,8 @@ A later documentation-only commit records this evidence; its own CI status must 
 
 ## Continuation — serialized refund reservations
 
-**TASK 12 / 15: IN_PROGRESS, emulator verification pending.** The prior unlike-amount race and
-ambiguous-response issue are addressed in the current changes, not yet proven against Firestore:
+**TASK 12 / 15: IN_PROGRESS.** The prior unlike-amount race and ambiguous-response issue are addressed
+in commit `ad579f5`; Firestore reservation and rule tests passed in CI [49346856648](https://github.com/oloyaisaac/skills-exchange/actions/runs/49346856648):
 `reserveRefundAgainstCollection` rereads the job, successful payment and complete bounded refund
 history in a Firestore transaction and serializes all contenders on
 `refund_reservation_locks/{jobId}`. Any unresolved prior refund blocks further attempts, malformed
@@ -171,14 +171,29 @@ disabled. Provider references, full post-release accounting, funding source and 
 verification/owner decisions. No worker clawback was added. A crash can leave RESERVED, which blocks
 new requests until reconciled.
 
-Tests written: two Firestore emulator tests exercise unlike-amount concurrency, duplicate unresolved
-requests, remaining-balance limits and malformed history; they were **not run locally** (no Java/CLI).
-A security-rule assertion denies client access to lock documents, also awaiting CI. `npm test` passed
-2458/2458; pure-core `npm run test:coverage` passed 2141/2141 (97.21% line / 90.19% branch); refund
-request classification is unit tested. Money-claim and payout-enablement guard self-tests passed.
-Earlier CI on `ace2243` passed both backend and Android workflows. The exact commit and subsequent CI
-for this continuation are visible in Git history and Actions; do not infer a green emulator result from
-a written test.
+Two Firestore emulator tests exercise unlike-amount concurrency, duplicate unresolved requests,
+remaining-balance limits and malformed history; they and the lock-document security-rule assertion
+passed in CI [49346856648](https://github.com/oloyaisaac/skills-exchange/actions/runs/49346856648).
+They were not run locally (no Java/CLI). At `ad579f5`, `npm test` passed 2458/2458 and pure-core
+coverage passed 2141/2141. Refund request classification and the money-claim and payout-enablement
+guard self-tests passed. This does not verify a real provider request.
+
+## Continuation — cancellation collection evidence
+
+**TASK 11 / 13: IN_PROGRESS.** `cancelJob` used the snapshot price as if it were a settled payment:
+a `QUOTE_PENDING` job with `customerTotalUgx: 420000` and `escrowAmount: 0` was reported as owing
+420,000. The cancellation reader now returns zero for a quote with no collection evidence, and refuses
+an in-flight or contradictory collection or released payout for review. Funded legacy orders keep
+existing precedence. The write transaction also checks that the authorization and financial fields
+used for its decision did not change since the initial read; a change is refused, not silently applied.
+This does not solve the separate already-reserved payout race or establish settlement evidence for all
+legacy escrow states.
+
+Inspected/changed `functions/src/index.ts`, `functions/src/refundStatus.ts`, and the pure and handler
+cancellation/refund-status tests. Focused tests passed 45/45; full `npm test` passed 2459/2459;
+`npm run test:coverage` passed 2142/2142. The handler-emulator assertion for an unpaid snapshot and an
+in-flight collection was extended but has not run locally; subsequent CI must verify it. No live
+refund, payout, deployment or fee-policy change was made.
 
 ## Phase 4 — MTN MoMo & payment reliability (16–19)
 
@@ -206,9 +221,8 @@ Not started.
 
 ## Counts at this point
 
-Backend unit 2458 (2141 pure-core + 317 callable); 227 handler emulator tests (two new tests await CI);
-pure-core coverage 97.21 % line / 90.19 % branch, whole-codebase 75.95 %
-(`lib/index.js` 15153 of 37727 compiled lines).
+Backend unit 2459 (2142 pure-core + 317 callable); 227 handler emulator tests; pure-core coverage
+97.21 % line / 90.18 % branch, whole-codebase 75.95 % (`lib/index.js` 15161 of 37753 compiled lines).
 Every guard re-run green: single-source, orphaned exports, reachability, snapshot ownership,
 pure-suite isolation, contracts-are-called, client/server parity, documented commands, doc links,
 traceability, repo hygiene, readme claims, architecture guards, suite counts, coverage transparency,
