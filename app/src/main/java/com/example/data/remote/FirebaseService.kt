@@ -511,6 +511,45 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * GAP-026 / D-2026-11-24-48: ask the SERVER what this job costs.
+     *
+     * Two things this method deliberately does not accept: a rate, and a fallback. There is no
+     * `commissionBps` parameter because the server ignores any it is sent, and there is no "use the
+     * local figure if this fails" branch because that is the behaviour the approved policy replaced.
+     * A failure returns [ServerPricingResult.Refused] and the caller must show no price rather than a
+     * different one.
+     *
+     * `laborTotal` and `materialsSubtotal` are the only inputs: they are the facts the server cannot
+     * derive from anything it stores at quote time. Everything else -- both 5% charges, the customer
+     * total, the worker net -- comes back from the server already computed.
+     */
+    suspend fun priceJobQuote(
+        laborTotal: Long,
+        materialsSubtotal: Long
+    ): ServerPricingResult = try {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val result = functions
+            .getHttpsCallable("priceJobQuote")
+            .call(
+                CallableContracts.payload(
+                    "priceJobQuote",
+                    "laborTotal" to laborTotal,
+                    "materialsSubtotal" to materialsSubtotal
+                )
+            )
+            .await()
+        // A response that is missing a field, carries a non-integer, or fails its own arithmetic check
+        // parses to null. That is a refusal, not a zero: showing a breakdown that does not add up
+        // would quote a net figure the ledger will not pay.
+        ServerPricing.parse(result.data)?.let { ServerPricingResult.Priced(it) }
+            ?: ServerPricingResult.Refused("The server's price could not be verified. Nothing has been charged.")
+    } catch (e: Exception) {
+        ServerPricingResult.Refused(
+            CrashSafeReporting.message(e) ?: "The price could not be confirmed. Nothing has been charged."
+        )
+    }
+
+    /**
      * T49: the RESIDENT approves or rejects a proposed change. Only an approval makes it billable.
      */
     suspend fun decideRevision(

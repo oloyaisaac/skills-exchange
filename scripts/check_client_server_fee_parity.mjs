@@ -31,7 +31,7 @@
  * Usage: node scripts/check_client_server_fee_parity.mjs [--selftest]
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -46,7 +46,8 @@ const SERVER = join(ROOT, "functions/lib/platformFee.js");
  *
  * Captured groups are the divisor and the remainder threshold.
  */
-const KOTLIN_FEE = /laborTotal\s*\/\s*(\d+)\s*\+\s*if\s*\(\s*laborTotal\s*%\s*\1\s*(>=|>)\s*(\d+)\s*\)\s*1\s*else\s*0/g;
+const KOTLIN_FEE =
+  /(\w+)\s*\/\s*(\d+)\s*\+\s*if\s*\(\s*\1\s*%\s*\2\s*(>=|>)\s*(\d+)\s*\)\s*1\s*else\s*0/g;
 
 /** Build a JS function from a matched Kotlin expression's divisor and threshold. */
 export function feeFromKotlin(divisor, threshold, operator = ">=") {
@@ -69,10 +70,20 @@ export function kotlinFeeExpressions(source) {
   const seen = new Set();
   const expressions = [];
   for (const m of matches) {
-    const key = `${m[1]}:${m[2]}:${m[3]}`;
+    // Group 1 is the operand name. It used to be hard-coded as `laborTotal`, which meant the guard
+    // silently found nothing in a file that named its amount `laborUgx` -- a double it then vouched
+    // for without checking. Any single identifier is now accepted, and the divisor/threshold must
+    // still agree within the expression, which is what makes the shape recognisably a half-up rule.
+    const key = `${m[2]}:${m[3]}:${m[4]}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    expressions.push({ divisor: Number(m[1]), operator: m[2], threshold: Number(m[3]), text: m[0].trim() });
+    expressions.push({
+      operand: m[1],
+      divisor: Number(m[2]),
+      operator: m[3],
+      threshold: Number(m[4]),
+      text: m[0].trim(),
+    });
   }
   return { expressions };
 }
@@ -206,6 +217,29 @@ async function main() {
     problems.push(...failures);
   }
 
+  // GAP-026: the TEST DOUBLE that acceptance is now exercised against must not drift from the server
+  // either. `FakePriceSource` computes the approved policy for unit tests; if it disagrees with
+  // `platformFee.js`, every acceptance test still passes and the app is wrong -- the classic failure of
+  // a hand-written double. It is parsed from source and compared over the same probe amounts.
+  const FAKE = "app/src/test/java/com/example/data/pricing/FakePriceSource.kt";
+  let fakeChecked = 0;
+  if (existsSync(join(ROOT, FAKE))) {
+    const fakeSource = readFileSync(join(ROOT, FAKE), "utf8");
+    const fakeParsed = kotlinFeeExpressions(fakeSource);
+    if (fakeParsed.problem) {
+      problems.push(`${FAKE}: ${fakeParsed.problem}`);
+    } else {
+      const mismatches = compare(fakeParsed.expressions, legacyPlatformFee);
+      if (mismatches.length > 0) problems.push(...mismatches.map((m) => `${FAKE}: ${m}`));
+      fakeChecked = fakeParsed.expressions.length;
+    }
+  } else {
+    problems.push(
+      `${FAKE} is missing. Acceptance is tested against that double; without it the tests exercise ` +
+        `something else and this guard would be vouching for a file nobody runs.`
+    );
+  }
+
   if (problems.length > 0) {
     console.error(`check_client_server_fee_parity: ${selftest ? "SELFTEST FAILED" : "FAILED"}`);
     for (const p of problems) console.error(`  - ${p}`);
@@ -213,7 +247,7 @@ async function main() {
   }
   console.log(
     `check_client_server_fee_parity: OK (${parsed.expressions.length} client expression(s) agree with ` +
-      `the server over ${PROBE_AMOUNTS.length} amounts)`
+      `the server over ${PROBE_AMOUNTS.length} amounts; ${fakeChecked} test-double expression(s) agree too)`
   );
 }
 

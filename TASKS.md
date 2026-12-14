@@ -27,6 +27,37 @@ touch billing, and it is not something to guess at.
 4. **A real code review.** CodeRabbit has posted only an auto-summary -- zero inline findings, zero
    reviews. This has not been reviewed by anyone.
 
+### Pricing traced end to end (2026-12-14)
+
+Checked against source and by execution, not against other documents. **Both 5% charges are
+implemented and both are computed on LABOUR only:**
+
+| Stage | Where | Verdict |
+|---|---|---|
+| Quote pricing | `workerDeductedQuote.ts` `calculateWorkerDeductedQuote` | 500 + 500 bps of `laborUgx`; `materialsPayableUgx` is never read as a base |
+| Job pricing (server) | `priceJobQuote` (`index.ts`) | Prices from the stored policy, ignores every caller-supplied rate |
+| Customer payment prep | `momoCollection.ts:257` | `expectedTotal = labor + materials` — no fee term at all |
+| MoMo collection | `momoCollection.ts` | Refuses a job carrying a non-zero `platformFee` |
+| Escrow / payout | `escrowRelease.ts` | Pays `workerNetEarningsUgx`, preferring the committed snapshot |
+| Ledger | `feeLedger.ts` | Records `commissionUgx` and `maintenanceUgx` separately, reports per stream |
+| Refunds | `refund.ts` | Caps at money left, but **never mentions the fee** — gap, see below |
+
+Executed through the compiled module (UGX 100,000 labour, 0 materials): commission **5,000**,
+maintenance **5,000**, total **10,000**, customer total **100,000**, customer fee **0**, worker net
+**90,000**. Materials 50,000 added: customer 150,000, net 140,000 — fee unchanged, so materials are
+outside the base. Odd-shilling cases 5 and 7 UGX both land the 1 shilling on maintenance.
+
+**Implementation gaps this trace found, for the pricing workstream (no code changed here):**
+
+1. **The Android client never calls `priceJobQuote`.** `grep` finds zero call sites; every client
+   figure is `JobMoney`-computed locally. The server is the authority for what is *collected and
+   paid*, but the first number a resident sees is still the client's.
+2. **`refund.ts` does not model the fee.** It caps refunds at the settled amount less prior
+   refunds, but never reasons about commission already earned — so a partial refund of a collected
+   job reverses the customer's money without touching the worker deduction. `D-2026-11-24-48`
+   records this ambiguity as *unresolved by decision*, which is honest, but it is a real gap rather
+   than a documentation one.
+
 ### Fixed this round
 
 - The escrow sheet showed `job.platformFee`, which the repository pins to `0.0` on every new job under the
@@ -323,7 +354,7 @@ tests, and was never wired into the path that needed it. MSG-002/004 (*documente
 MSG-005 (*called, effect never written*), and **MSG-013** (`smsWordingViolations` tested, never applied
 to a send, so a PII-leaking template would have shipped green).
 
-The repository has 149 guards covering collection, counts, rules parity and doc freshness. **None of them
+The repository has 150 guards covering collection, counts, rules parity and doc freshness. **None of them
 asks "is this tested helper reachable from production?"** A guard that lists helpers whose only callers
 are their own tests would have caught all four defects before a reviewer did.
 

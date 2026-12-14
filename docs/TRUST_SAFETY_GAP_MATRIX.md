@@ -11,7 +11,7 @@
 > 74 of 75 guards, and a 98.27% coverage gate, none of which was true any more. Corrected here
 > rather than left as a "snapshot", because a document that advertises stale numbers as verified
 > evidence is worse than one with no numbers: it is the claim an operator would quote. Current:
-> **148 of 149** guards green, the one being `check_lint_report.mjs`, which needs a JDK-produced
+> **149 of 150** guards green, the one being `check_lint_report.mjs`, which needs a JDK-produced
 > lint report this environment cannot produce (the Android CI job covers it); coverage gate
 > **97.75 / 90.50 / 97.64** over the pure-core suite. Nothing here is carried over unverified.
 > (`scripts/check_doc_guard_count.mjs` measures both numbers, so this line cannot go stale again
@@ -406,7 +406,7 @@ this pass and both are recorded below. The figures above were finalised against 
 | Firestore rules tests (emulator) | pass |
 | SOS dispatch trigger (emulator) | pass |
 | Auth emulator (OTP → real UID) | pass |
-| Documentation checks (136 guards) | pass |
+| Documentation checks (149 guards) | pass |
 | Compile and unit tests (Android) | pass |
 | Release build (R8 + shrink) | pass |
 | Secret scan | pass |

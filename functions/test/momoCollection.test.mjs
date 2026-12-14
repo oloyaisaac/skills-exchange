@@ -106,7 +106,12 @@ function makeDeps(overrides = {}) {
       const validation = validateCollectionInput({ job, callerUid: input.callerUid,
         requestedAmountUgx: input.requestedAmountUgx, clientPhone: input.clientPhone });
       if (!validation.ok) return validation;
-      const fields = ["postedByUid", "assignedProviderId", "assignedProviderUid", "assignedProvider", "assignedWorkerId", "escrowAmount", "status", "escrowStatus", "grandTotal", "budget", "laborTotal", "materialsSubtotal", "platformFee", "momoPhoneNumber", "currency"];
+      // MIRRORS `pinnedFields` in src/collectionReservation.ts. A double that pins FEWER fields than
+      // production passes tests that production would fail, which is worse than no test: GAP-026 added
+      // `customerTotalUgx`/`workerNetEarningsUgx`/`pricingSnapshotVersion` to the real list precisely
+      // because a snapshot rewritten mid-collection was invisible. `check_pinned_fields_parity.mjs`
+      // lives under scripts/ to stop the two lists drifting again.
+      const fields = ["postedByUid", "assignedProviderId", "assignedProviderUid", "assignedProvider", "assignedWorkerId", "escrowAmount", "status", "escrowStatus", "grandTotal", "budget", "laborTotal", "materialsSubtotal", "platformFee", "momoPhoneNumber", "currency", "customerTotalUgx", "workerNetEarningsUgx", "pricingSnapshotVersion"];
       if (fields.some(key => !Object.is(job[key], expectedJob[key]))) return { ok: false, error: { code: "amount_mismatch", message: "Changed" } };
       if (reservation) return { ok: false, error: { code: "duplicate_request", message: "Already reserved", transactionId: reservation } };
       reservation = transactionId;
@@ -166,6 +171,103 @@ test("D-2026-11-24-48: the customer is asked for labour + materials, never the o
     validateCollectionInput({ job: approved, callerUid: OWNER_UID, requestedAmountUgx: 66000 }).ok,
     false
   );
+});
+
+test("GAP-026: the collection amount must equal the committed pricing snapshot", () => {
+  // THE SPLIT-BRAIN THIS PREVENTS. `escrowRelease` reconciles a payout against the snapshot's
+  // `customerTotalUgx`; this path used to collect `grandTotal` and never look at the snapshot. A job
+  // whose two figures disagreed would collect one number and then refuse to pay out against the
+  // other -- the customer's money held, no payout path, and nothing reporting a problem.
+  const consistent = eligibleJob({
+    laborTotal: 50000,
+    materialsSubtotal: 10000,
+    grandTotal: 60000,
+    pricingSnapshotVersion: "worker-deducted-v1",
+    customerTotalUgx: 60000,
+    workerNetEarningsUgx: 54000,
+  });
+  const ok = validateCollectionInput({ job: consistent, callerUid: OWNER_UID, requestedAmountUgx: 60000 });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.amountUgx, 60000);
+
+  // `grandTotal` ABOVE the snapshot: collecting it would take 65,000 for a job whose committed price
+  // is 60,000. The customer would be over-charged, and the release would then bound the payout by
+  // 60,000 -- the platform would be holding 5,000 of the customer's money with no rule to return it.
+  const inflatedTotal = { ...consistent, grandTotal: 65000, budget: 65000 };
+  const tooMuch = validateCollectionInput({ job: inflatedTotal, callerUid: OWNER_UID });
+  assert.equal(tooMuch.ok, false);
+  assert.equal(tooMuch.error.code, "amount_mismatch");
+
+  // A job with NO labour line is where the snapshot check is the ONLY thing standing between the
+  // customer and a wrong charge: the labour+materials guard above cannot run at all, so `grandTotal`
+  // was previously trusted on its own. This is the case the new check exists for.
+  const noLaborLine = {
+    postedByUid: OWNER_UID, status: "QUOTE_ACCEPTED", escrowStatus: "QUOTE_PENDING",
+    grandTotal: 65000, budget: 65000, momoPhoneNumber: UG_PHONE, currency: "UGX",
+    pricingSnapshotVersion: "worker-deducted-v1", customerTotalUgx: 60000, workerNetEarningsUgx: 54000,
+  };
+  const legacyShapeMismatch = validateCollectionInput({ job: noLaborLine, callerUid: OWNER_UID });
+  assert.equal(legacyShapeMismatch.ok, false);
+  assert.equal(legacyShapeMismatch.error.code, "amount_mismatch");
+  assert.match(legacyShapeMismatch.error.message, /60000/);
+  assert.match(legacyShapeMismatch.error.message, /65000/);
+
+  // `grandTotal` BELOW the snapshot: under-collecting leaves the escrow short of what the worker is
+  // owed, so the payout is refused later. Refusing here means the customer is not charged first.
+  const deflatedTotal = { ...consistent, grandTotal: 55000, budget: 55000 };
+  const tooLittle = validateCollectionInput({ job: deflatedTotal, callerUid: OWNER_UID });
+  assert.equal(tooLittle.ok, false);
+  assert.equal(tooLittle.error.code, "amount_mismatch");
+});
+
+test("GAP-026: a snapshot that pays more than it collects is refused before any money moves", () => {
+  // `escrowRelease` already refuses this ("would pay the worker more than was collected"). Catching it
+  // here means the customer is never charged for a job that can never pay out.
+  const impossible = eligibleJob({
+    laborTotal: 50000,
+    grandTotal: 60000,
+    pricingSnapshotVersion: "worker-deducted-v1",
+    customerTotalUgx: 60000,
+    workerNetEarningsUgx: 61000, // > the total collected
+  });
+  const result = validateCollectionInput({ job: impossible, callerUid: OWNER_UID });
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "amount_mismatch");
+
+  // A net that is negative or fractional is a corrupt record, not a payable job.
+  for (const net of [-1, 54000.5]) {
+    const corrupt = { ...eligibleJob({ grandTotal: 60000 }), pricingSnapshotVersion: "worker-deducted-v1",
+      customerTotalUgx: 60000, workerNetEarningsUgx: net };
+    assert.equal(validateCollectionInput({ job: corrupt, callerUid: OWNER_UID }).ok, false, `net=${net}`);
+  }
+});
+
+test("GAP-026: a snapshot marked present but missing its total is refused, not guessed", () => {
+  // Half a snapshot is not a price. Treating a missing `customerTotalUgx` as "no snapshot" would fall
+  // back to `grandTotal`, which is the client-writable field this whole check exists to stop trusting.
+  const halfWritten = {
+    ...eligibleJob({ grandTotal: 60000 }),
+    pricingSnapshotVersion: "worker-deducted-v1",
+  };
+  const result = validateCollectionInput({ job: halfWritten, callerUid: OWNER_UID });
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "amount_mismatch");
+
+  // A snapshot total that is not a positive whole shilling cannot be collected either.
+  for (const total of [0, -5, 60000.5]) {
+    const bad = { ...halfWritten, customerTotalUgx: total };
+    assert.equal(validateCollectionInput({ job: bad, callerUid: OWNER_UID }).ok, false, `total=${total}`);
+  }
+});
+
+test("GAP-026: a job priced BEFORE the snapshot existed still collects unchanged", () => {
+  // The check must not invent a snapshot requirement for historical rows. These keep the documented
+  // `escrowRelease` fallback, so refusing them here would strand every pre-policy job mid-service.
+  const legacy = eligibleJob({ laborTotal: 50000, materialsSubtotal: 10000, grandTotal: 60000 });
+  assert.equal(legacy.pricingSnapshotVersion, undefined);
+  const result = validateCollectionInput({ job: legacy, callerUid: OWNER_UID, requestedAmountUgx: 60000 });
+  assert.equal(result.ok, true);
+  assert.equal(result.amountUgx, 60000);
 });
 
 test("N7: the retired hard-coded placeholder number is never used as the payer", () => {

@@ -1242,12 +1242,19 @@ fun MainScreen(
         val liveQuoteJob = jobs.find { it.id == quoteComparisonJob!!.id } ?: quoteComparisonJob!!
         val quotes by viewModel.getQuotesForJob(liveQuoteJob.id).collectAsStateWithLifecycle(initialValue = emptyList())
         val quoteResponse by viewModel.quoteResponseState.collectAsStateWithLifecycle()
-        val responseMessage = when (quoteResponse) {
+        // Bound to a local because `quoteResponse` is a `by` delegate: an expression with a custom
+        // getter cannot be smart-cast, so `is PriceUnavailable -> ...reason` needs a stable value.
+        val quoteResponseNow = quoteResponse
+        val responseMessage = when (quoteResponseNow) {
             com.example.data.repository.SkillsExchangeRepository.QuoteResponseResult.QuoteChanged ->
                 "This quote changed. Review the current terms before accepting."
             com.example.data.repository.SkillsExchangeRepository.QuoteResponseResult.QuoteAmountNeedsReview ->
                 "The quote amount needs review. Request a new quote."
             com.example.data.repository.SkillsExchangeRepository.QuoteResponseResult.Success -> "Quote response saved on this device."
+            // GAP-026: the server refused to price, so nothing was accepted. Show what it said. This
+            // must NOT read like a device/save problem -- the quote is fine, the price is unavailable.
+            is com.example.data.repository.SkillsExchangeRepository.QuoteResponseResult.PriceUnavailable ->
+                quoteResponseNow.reason
             null -> null
             else -> "The quote response could not be saved. Review the current quote and try again."
         }
