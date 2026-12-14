@@ -5,19 +5,34 @@
 | Story | Status | Why |
 | --- | --- | --- |
 | PAY-005 | **IN_PROGRESS** | The payout path now has a committed price on BOTH routes (formal agreement, and accepted quote). Server-owned so a client cannot forge it. Still not done: no real collection, no real payout. |
-| GAP-026 | **IN_PROGRESS** | AC1 is now met on the server for both pricing routes. The Android UI change is `VERIFICATION_PENDING` — no CI run has compiled it. |
+| GAP-026 | **IN_PROGRESS** | AC1 is now met on the server for both pricing routes. The Android UI change is compiled locally with kotlin-compiler against the repo's Compose stubs (no errors in the edited regions) but is still `VERIFICATION_PENDING`: no CI run and no `:app:assembleDebug` has compiled it. |
 | INT-006 | **IN_PROGRESS** | Unchanged. AC4 stays **blocked** on Bank of Uganda / MTN answers. |
 
 ### Blocked on a human, not on code
 
-CI stopped running entirely: every job on the last four runs failed in 2-3 seconds with "recent account
-payments have failed or your spending limit needs to be increased". **Someone with access to the GitHub
-billing settings needs to clear that** before `644f55e3` can be verified. I did not touch billing, and it
-is not something to guess at.
+CI stopped running entirely: every job on the last runs failed in 2-3 seconds with "recent account
+payments have failed or your spending limit needs to be increased", including jobs that never read this
+branch (`Secret scan`, `Supply chain`). Re-running on `922b595` reproduced it. **Someone with access to
+the GitHub billing settings needs to clear that** before any Kotlin here can be verified by CI. I did not
+touch billing, and it is not something to guess at.
 
-### Next, in order
+### What "production ready" still needs, in order
 
-1. Clear the billing block, then re-run CI on `644f55e3` and fix whatever the Kotlin compiler says.
+1. **A real staging MoMo collection and payout.** Every figure in this repository is emulator or unit
+   evidence. No money has ever moved. This is the single largest gap and no amount of code closes it.
+2. **Clear the billing block, then run CI.** `:app:assembleDebug` has never compiled the Android change.
+   The local kotlin-compiler run is evidence, not an Android build -- it cannot catch a wrong `com.google.*`
+   import or an AAPT/R8 problem.
+3. **INT-006 AC4** stays blocked on Bank of Uganda / MTN commercial terms. That is licensing, not code.
+4. **A real code review.** CodeRabbit has posted only an auto-summary -- zero inline findings, zero
+   reviews. This has not been reviewed by anyone.
+
+### Fixed this round
+
+- The escrow sheet showed `job.platformFee`, which the repository pins to `0.0` on every new job under the
+  current policy, so the worker's 10% deduction rendered as "UGX 0" on the one screen that explains money
+  to both parties. It now derives the figure from labour via `JobMoney.workerFeeBreakdown` (display only;
+  the server's `priceJobQuote` remains the authority).
 2. `EscrowAndProofSheet.kt` (~line 440) still renders `job.platformFee` to whoever opens it.
 3. A real collection and payout in a staging project before any claim of production readiness.
 
