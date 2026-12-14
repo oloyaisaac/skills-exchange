@@ -1,6 +1,12 @@
 # PRODUCTION READINESS AUDIT — Review Index
 
 **Assignment:** complete source-code investigation, 30 review areas, strict sequential order.
+
+> **Status:** this is the index of a **completed, dated audit round**, not current project status.
+> Its 30 reviews were executed against the source as it stood during that round. For current status read
+> `prd.json`, `TASKS.md` and `docs/DOCUMENT_MAP.md`. The figures in the "at audit start" column below are
+> updated with the current value so a reader can see how far the tree has moved since; the historical
+> figures are kept beside them rather than overwritten.
 **Method:** source code and executable configuration are the only evidence. No `.md` claims used to
 decide status (see `audit/AUDIT_METHOD.md`).
 **Rule:** exactly one reviewer may be `IN PROGRESS` at a time. A reviewer reaches `REPORT VERIFIED`
@@ -135,8 +141,8 @@ Commands actually run in this environment:
 | `ANDROID_HOME` | unset, no SDK directory |
 | `cd functions && npm ci` | completed |
 | `cd functions && npm run build` | exit 0 (tsc clean) |
-| `cd functions && npm test` | **349 tests, 349 pass, 0 fail** — *at audit start; now 405* |
-| `node scripts/check_*.mjs` (67 guards) | 17 pass, 1 fail (`check_lint_report.mjs` — needs a Gradle lint artefact) — *at audit start; 79 guards after R16-5* |
+| `cd functions && npm test` | **349 tests, 349 pass, 0 fail** — *at audit start; now **2383** at `a871071`* |
+| `node scripts/check_*.mjs` (67 guards) | 17 pass, 1 fail (`check_lint_report.mjs` — needs a Gradle lint artefact) — *at audit start; now **149 guards, 147 green** (the two failures are environmental: `check_lint_report.mjs` needs a JDK, `verify_restore.mjs` needs arguments)* |
 
 **Consequence:** Android compilation, unit tests, lint and instrumentation **cannot be run in this
 environment**. Every Android claim in this audit is therefore static-analysis evidence plus, where

@@ -7,6 +7,12 @@
 **Assessment type:** Independent, evidence-based repository review architecture (review-only; no application source code changed)
 **Prepared by:** Senior Software Architect / Technical Auditor / QA Architect
 
+> **Pricing claims superseded (2026-11-24).** §6 states that "the 10% platform fee is computed client-side
+> (`laborTotal * 0.10`)" and stored on the job. That was true at `6b39a10` and is no longer: under
+> `D-2026-11-24-48` the customer pays no fee, the worker pays 5% + 5% on labour, and `momoCollection`
+> refuses any job whose stored `platformFee` is non-zero. Quote fee statements here from
+> `requirement_file.md`, not from this report.
+>
 > **Status of this document (added 2026-11-24).** This is a dated, evidence-based assessment of
 > `arena/517a4993-skills-exchange` @ `6b39a10`. It is kept as written, because a report that quietly
 > rewrites its own findings cannot be audited. Several findings in §6 have since been fixed or

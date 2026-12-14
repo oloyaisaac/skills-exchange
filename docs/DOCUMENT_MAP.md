@@ -21,6 +21,7 @@ be corrected rather than followed.
 | `README.md` | Orientation for newcomers | 11 | Product owner | Kept short; must link to this map rather than restate requirements |
 | `AGENTS.md`, `README_AI.md` | Instructions for automation | 12 | Engineering lead | Changed only when the workflow changes |
 | `docs/traceability.md` | Requirement → code → test matrix | 4 (supplements findings) | Engineering lead | Updated when a requirement, implementation file or test changes |
+| `requirement_file.md` §"Fee and commission model" | **The pricing policy.** Worker commission 5% + app maintenance 5% on LABOUR, customer fee 0%; the worked UGX 100,000 example; rounding (half-up once on the combined 10%, odd shilling to maintenance) | 1 (it is part of `requirement_file.md`, pulled out here because every other document quotes it) | Product owner | Changes only with a stated owner decision. **Any other document describing fees is derived and must be corrected to match, never the reverse** |
 | `docs/privacy/RETENTION.md` | Retention schedule, legal holds and the deletion sweep that enforces them | 3 | Engineering lead | Changed in the same commit as `RETENTION_POLICY` (`functions/src/retention.ts`); the table must match the constant |
 | `docs/privacy/DSAR.md` | Operating procedure for access and erasure requests | 3 | Engineering lead | Must describe what the code does; corrected in the same change as `deleteMyAccount` / `exportMyData` |
 | `docs/privacy/ROPA.md` | Record of processing: category, subject, purpose, basis, location, recipient, retention | 3 | Engineering lead | Updated with `RETENTION_POLICY` and `storage.rules`; gaps are listed rather than smoothed over |
@@ -93,6 +94,28 @@ be corrected rather than followed.
 | `docs/DOCUMENT_MAP.md` | This precedence map | 0 (meta) | Engineering lead | Updated whenever a document is added, removed or changes role |
 | `SECURITY.md` | Security policy and reporting | 13 | Security lead | Changed only with a security decision |
 | `VERIFICATION_REPORT.md`, `REGRESSION_HARDENING_REPORT.md`, `POST_MERGE_VERIFICATION_REPORT.md`, `COVERAGE_REPAIR_REPORT.md`, `COVERAGE_ARCHITECTURE_REPORT.md`, `TEST_GUARD_HARDENING_REPORT.md`, `PR_176_INDEPENDENT_REVIEW.md`, `PR_177_INDEPENDENT_REVIEW.md`, `PR_178_INDEPENDENT_REVIEW.md`, `PR_178_INDEPENDENT_FINAL_REVIEW.md`, `POST_PR177_GUARD_HARDENING_REPORT.md`, `CI_INTEGRITY_HARDENING_REPORT.md`, `POST_MERGE_CI_REMEDIATION_REPORT.md`, `ASSESSMENT_REPORT.md`, `PRODUCTION_READINESS.md`, `ANALYSIS_SUMMARY.md`, `AUDIT_PREP.md`, `AUDIT_THREE_PERSONAS.md`, `REVIEW_PLAN.md`, `REVIEWER_REGISTER.md`, `REVIEWER_EXECUTION_STATE.md`, `REVIEWER_IMPLEMENTATION_STATE.md`, `TXT_FILE_AUDIT.md`, `INDEPENDENT_FINAL_VERIFICATION_REPORT.md` | Point-in-time audits and review operations | 15 (snapshot; not current state) | Review lead | Left as evidence of the date they were produced; current status is read from `prd.json` |
+
+## Evidence and archive directories (listed by directory, not one row per file)
+
+These directories hold **dated evidence**: reviewer reports, audit rounds, device-test output and
+machine-written schema snapshots. They are historical records, not instructions. Nothing in them is
+corrected to reflect later changes, because a report that rewrites its own findings cannot be audited —
+where one of them states something a later change has superseded, the current authority is the document
+named in the table above. They are also **exempt from `check_document_map.mjs`**, which only walks the
+repository root and `docs/`; that is why they are listed here by glob.
+
+| Document | Role | Authority (highest first) | Owner | Update rule |
+|---|---|---|---|---|
+| `audit/*.md` | The 30-area production-readiness audit round: method, per-area reviewer reports, and `audit/REVIEW_INDEX.md` (the round's index and verdict table) | 5 (historical record) | Independent auditors | Never rewritten. `REVIEW_INDEX.md` carries a banner saying it is a dated round, not current status |
+| `review_results/**/*.md` | Consolidated and per-prompt review findings from the R-series review cycles | 4–5 (historical record) | Independent reviewers | Never edited to reflect a fix; see the row above for `MASTER_REVIEW_FINDINGS.md` |
+| `reviewers/*.md` | Reviewer instruction files and assignment briefs (what each reviewer was asked to check) | 5 (historical record) | Verification lead | Retained as instructed by the review protocol; not current guidance |
+| `reviewer_completions/*.md` | One-line-per-reviewer completion declarations (`REVIEWER_NN_DONE.md`) | 5 (historical record) | Reviewers | Append-only declarations of the form the protocol required |
+| `verification/**/*.md` | Round-by-round independent verification reports (`verification/reports/`) and the partial-Kotlin harness notes (`verification/kotlin-check/`) | 5 (historical record); the harness README describes a live tool | Verification lead | Reports are frozen at their commit; `verification/kotlin-check/README.md` is maintained and states exactly what it does and does not prove |
+| `docs-ui-ux-audit/*.md` | UI/UX audit observations and findings from a dated pass | 5 (historical record) | Design reviewer | Frozen evidence; current UI behaviour is described by `docs/ui-ux-audit/` and the source |
+| `_device_test/*.md` | Real-device test report: what was exercised on hardware, with results | 5 (historical record) | QA | Frozen; device results are not reproducible from this environment |
+| `transfer/*.md`, `transfer/files/**/*.md` | Material for handing the project to another editor/agent | 9 (derived summary) | Verification lead | Snapshots with a stated date; never authority for current state |
+| `app/schemas/**/README.md` | Exported Room schema snapshots (`AppDatabase` versions) written by the Room export task | 6 (ground truth for what ships) | Engineering | Generated alongside a migration; do not hand-edit |
+| `INDEPENDENT_FINAL_VERIFICATION_REPORT.md`, `ASSESSMENT_REPORT.md`, `PRODUCTION_READINESS.md`, `POST_MERGE_*.md`, `PR_1??_*.md`, `CI_INTEGRITY_HARDENING_REPORT.md`, `*_HARDENING_REPORT.md`, `POST_PR177_*.md`, `REGRESSION_HARDENING_REPORT.md`, `COVERAGE_*.md` | Dated review, audit, hardening and remediation reports produced by specific rounds | 5 (historical record) | Whoever ran the round | Frozen at their stated commit. Each carries its date and reviewed head; none is current status |
 
 ## Conflict examples
 

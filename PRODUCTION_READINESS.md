@@ -8,6 +8,12 @@
 > 0 BLOCKED). Every gate G0–G8 is closed. Reports: `reviewers/reports/REVIEW_01.md` …
 > `REVIEW_15.md`; roster and verdicts: `REVIEWER_REGISTER.md`.
 
+> **Pricing section superseded (2026-11-24).** This assessment predates `D-2026-11-24-48` and describes the
+> customer-surcharge fee model. The approved and implemented model is now **worker-deducted**: the customer pays
+> labour + materials, the worker bears 5% commission + 5% maintenance on labour. Where this document and
+> `requirement_file.md` disagree about fees, `requirement_file.md` wins. The document is otherwise kept as
+> written, because a dated assessment that rewrites its own findings cannot be audited.
+>
 > This document does **not** certify the product. It records why it cannot be released today and what
 > evidence would be required to change that. Statuses change only when a reviewer report supplies
 > reproducible evidence at a named commit.
