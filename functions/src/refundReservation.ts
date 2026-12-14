@@ -135,8 +135,12 @@ export async function reserveRefundAgainstCollection(
   const paymentRef = db.collection("momo_transactions").doc(paymentId);
   const history = db.collection("refunds").where("jobId", "==", jobId).limit(500);
   return db.runTransaction(async tx => {
-    const [lockSnap, jobSnap, paymentSnap, rows] = await Promise.all([
-      tx.get(lock), tx.get(jobRef), tx.get(paymentRef), tx.get(history),
+    // Acquire the per-job lock before reading the history query. Starting those reads in parallel can
+    // let contending transactions lock the query and the lock document in opposite orders, causing
+    // the transaction to time out instead of serializing. Keep every read before the writes below.
+    const lockSnap = await tx.get(lock);
+    const [jobSnap, paymentSnap, rows] = await Promise.all([
+      tx.get(jobRef), tx.get(paymentRef), tx.get(history),
     ]);
     if (!jobSnap.exists || jobSnap.get("moneyMovementFrozen") === true) {
       return { ok: false as const, message: "Job is missing or money movement is frozen." };

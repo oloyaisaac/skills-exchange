@@ -53,6 +53,21 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — concurrent refund reservation CI failure
+
+**TASK 08 / 09: IN_PROGRESS.** The backend handler emulator job failed in both
+[CI 49358566651](https://github.com/oloyaisaac/skills-exchange/actions/runs/49358566651) and
+[CI 49360108026](https://github.com/oloyaisaac/skills-exchange/actions/runs/49360108026), in the
+unlike-amount concurrent refund test with `3 INVALID_ARGUMENT: Transaction is invalid or closed`
+while reading refund history. The latter run passed the payout reservation emulator assertion and
+all seven other CI jobs; its [Android run 49360107970](https://github.com/oloyaisaac/skills-exchange/actions/runs/49360107970) passed.
+This is a reproducible CI failure across two runs, not evidence of an actual over-refund; its root cause
+is not proven. The transaction started its lock-document and history-query reads concurrently, which
+could cause lock ordering contention. It now awaits the lock-document read before reading the history,
+while retaining all reads and the claim within one transaction. The concurrency assertion is unchanged.
+Build and focused refund tests passed locally (13/13); emulator verification of the proposed ordering
+change is still pending. Refund movement remains disabled.
+
 ## Continuation — payout decision snapshot and freeze
 
 **TASK 10 / 12 / 13 / 15: IN_PROGRESS.** Source review found that the release wrapper computed its
