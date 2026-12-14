@@ -53,6 +53,22 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — Android job-mirror status normalization
+
+**TASK 07 / 16 / 24: IN_PROGRESS.** Source tracing showed `syncJobToFirestore` sends a normalized
+Firestore status, but passes the raw Room status to `JobSyncPolicy`: a newly created `Requested` job
+was therefore classified as non-editable and its `budget`/`grandTotal` were omitted from the create
+payload. `JobSyncPolicy` now uses the same `JobStatusVocabulary.firestoreValue` translation before
+filtering. Unknown statuses and non-`QUOTE_PENDING` escrow still withhold price fields; Firestore
+rules continue to decide whether an update is permitted. A Kotlin unit regression covers display and
+cloud spellings, unknown/accepted states and funded escrow.
+
+This is a targeted client payload correction, not an end-to-end quote acceptance or payment fix.
+The mirror still does not include labour/material components, quote acceptance remains Room-only,
+and the `ACCEPTED_FUNDED` integration discrepancy remains. Onboarding, count, documentation and diff
+checks passed; Java is unavailable locally, so the Kotlin test and Android build await CI. No device
+or live payment was exercised.
+
 ## Continuation — direct dispute rules CI and legacy SUBMITTED status
 
 `ae3bfb3` passed the Firestore rules emulator (**194 tests**, 13 Storage tests still skipped) and six
