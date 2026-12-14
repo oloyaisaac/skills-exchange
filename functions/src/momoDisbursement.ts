@@ -96,6 +96,22 @@ export interface JobRecordPayout {
   escrowStatus?: string | null;
   releasePayoutRef?: string | null;
   remainingEscrowUgx?: number | null;
+  moneyMovementFrozen?: boolean | null;
+  escrowAmount?: number | null;
+  assignedProviderUid?: string | null;
+  customerTotalUgx?: unknown;
+  workerNetEarningsUgx?: unknown;
+  commissionUgx?: unknown;
+  maintenanceUgx?: unknown;
+  platformFeeUgx?: unknown;
+  pricingSnapshotVersion?: unknown;
+  pricingCommissionBps?: unknown;
+  pricingMaintenanceBps?: unknown;
+  pricingPolicyVersion?: unknown;
+  pricingSnapshotSource?: unknown;
+  additionalChargesUgx?: unknown;
+  materialAdvanceStatus?: unknown;
+  materialAdvanceAmount?: unknown;
   laborTotal?: number | null;
   materialsSubtotal?: number | null;
   grandTotal?: number | null;
@@ -240,6 +256,8 @@ export async function initiatePayout(
     env: Record<string, string | undefined>;
     /** R08: server-computed amount to validate against (defaults to the job's labour total). */
     expectedAmountUgx?: number | null;
+    /** Exact job used by the trusted wrapper to decide amount, payee and freeze state. */
+    decisionJob?: JobRecordPayout;
     /** R08: the payee was resolved from the worker profile, not from the job's collection number. */
     payeeResolvedServerSide?: boolean;
     /** R08: worker uid resolved server-side from the job document. */
@@ -306,10 +324,10 @@ export async function initiatePayout(
       amountUgx: validation.amountUgx,
       provider: input.provider,
       env: input.env,
-      // The EXACT document this function validated two lines of code above. The reservation
-      // re-checks these fields inside its transaction, so a job that became RELEASED, cancelled or
-      // reassigned between that validation and the claim is refused rather than paid.
-      expectedJob: job,
+      // Pin the earlier job on which the trusted wrapper computed the payee and amount. The second
+      // read above is still validated, but using it alone would miss a change between the wrapper's
+      // decision and this function. Offline callers without a wrapper use the validated read instead.
+      expectedJob: input.decisionJob ?? job,
     },
     deps
   );
@@ -703,6 +721,9 @@ export function validatePayoutInput(input: {
   if (!input.callerUid || input.job.postedByUid !== input.callerUid) {
     return { ok: false, error: { code: "not_job_owner", message: "Only the job owner may initiate this payout." } };
   }
+  if (input.job.moneyMovementFrozen === true) {
+    return { ok: false, error: { code: "invalid_job_state", message: "Payment is paused on this job pending review." } };
+  }
   const status = (input.job.status || "").trim().toUpperCase();
   const escrowStatus = (input.job.escrowStatus || "").trim().toUpperCase();
   if (!PAYOUT_ALLOWED_JOB_STATUSES.includes(status)) {
@@ -733,19 +754,20 @@ export function validatePayoutInput(input: {
 
   // Worker must be the assigned worker of the job; the client may not pick
   // an arbitrary worker phone.
-  const assignedWorkers = [
+  const canonicalUid = typeof input.job.assignedProviderUid === "string" ? input.job.assignedProviderUid.trim() : "";
+  const assignedWorkers = (canonicalUid ? [canonicalUid] : [
     input.job.assignedWorkerId,
     input.job.assignedProviderId,
     input.job.assignedProvider,
-  ].filter((value): value is string => typeof value === "string" && value.trim().length > 0);
-  const workerId = (input.payeeWorkerId && String(input.payeeWorkerId).trim()) || input.job.assignedWorkerId;
+  ]).filter((value): value is string => typeof value === "string" && value.trim().length > 0);
+  const workerId = (input.payeeWorkerId && String(input.payeeWorkerId).trim()) || canonicalUid || input.job.assignedWorkerId;
   if (!workerId) {
     return { ok: false, error: { code: "worker_mismatch", message: "Job has no assigned worker." } };
   }
   if (input.workerMomoNumber === null || input.workerMomoNumber === undefined) {
     return { ok: false, error: { code: "worker_mismatch", message: "Worker Mobile Money number is required." } };
   }
-  if (assignedWorkers.length > 0 && !assignedWorkers.includes(workerId)) {
+  if (!assignedWorkers.includes(workerId)) {
     return { ok: false, error: { code: "worker_mismatch", message: "The requested payee is not the worker assigned to this job." } };
   }
   if (

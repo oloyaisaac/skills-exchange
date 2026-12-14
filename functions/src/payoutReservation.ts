@@ -37,9 +37,13 @@ export async function reservePayoutTransaction(
   // are compared with Object.is for the same reason `reserveCollectionTransaction` does it:
   // an absent field and an empty one authorise different things.
   const pinned: (keyof JobRecordPayout)[] = [
-    "status", "escrowStatus", "releasePayoutRef", "remainingEscrowUgx", "assignedWorkerId", "assignedProvider",
-    "assignedProviderId", "postedByUid", "grandTotal", "laborTotal",
-    "budget", "materialsSubtotal",
+    "status", "escrowStatus", "releasePayoutRef", "remainingEscrowUgx", "moneyMovementFrozen",
+    "assignedProviderUid", "assignedWorkerId", "assignedProvider", "assignedProviderId", "postedByUid",
+    "grandTotal", "escrowAmount", "laborTotal", "budget", "materialsSubtotal", "additionalChargesUgx",
+    "currency", "momoPhoneNumber",
+    "customerTotalUgx", "workerNetEarningsUgx", "commissionUgx", "maintenanceUgx", "platformFeeUgx",
+    "pricingSnapshotVersion", "pricingCommissionBps", "pricingMaintenanceBps", "pricingPolicyVersion",
+    "pricingSnapshotSource", "materialAdvanceStatus", "materialAdvanceAmount",
   ];
 
   return db.runTransaction(async (tx) => {

@@ -53,6 +53,34 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — payout decision snapshot and freeze
+
+**TASK 10 / 12 / 13 / 15: IN_PROGRESS.** Source review found that the release wrapper computed its
+amount and worker from an initial job read, but `initiatePayout` later reread the job and passed that
+later document to the reservation. The reservation did not pin canonical `assignedProviderUid`,
+freeze state, committed snapshot fields, or several other amount inputs. A change between the first
+read and the reservation could therefore escape the stale-job check. Separately, the payout core
+matched only legacy worker fields, and material advance did not check `moneyMovementFrozen`.
+These are source-level races/gaps behind the disabled payout switch, not evidence of an actual transfer.
+
+The release and advance wrappers now pass their **decision-time** job to the payout reservation.
+The transaction compares canonical assignment, freeze state, escrow and snapshot/fee inputs, and
+legacy phone/currency with that original record. The payout core gives the canonical worker UID
+precedence and refuses frozen jobs; the advance decision also refuses a frozen job. A pure regression
+checks that the original decision-time document reaches the claim and the provider stub is not called
+on drift; the existing Firestore emulator test now tries changed assignment, freeze and financial
+fields. Local build and focused tests passed **49/49**; backend tests **2462/2462**, pure-core coverage
+**2145/2145** (97.21% lines / 90.21% branches / 96.88% functions), and payout/claim guards passed.
+The expanded emulator assertion has not run locally and needs CI.
+
+This is not a unified money lock. A refund, dispute, cancellation, hold, worker-profile update, or
+other writer can still race with or follow a payout reservation, and advance offset remains unresolved.
+No change enables live money movement or proves a second transfer occurred.
+
+The preceding malformed snapshot input fix at `76b2240` passed all eight jobs in
+[CI 49359049106](https://github.com/oloyaisaac/skills-exchange/actions/runs/49359049106) and both
+jobs in [Android 49359049149](https://github.com/oloyaisaac/skills-exchange/actions/runs/49359049149).
+
 ## Continuation — invalid quote snapshot inputs
 
 **TASK 07 / 15: IN_PROGRESS.** `decidePricingSnapshot` coerced values other than strings through

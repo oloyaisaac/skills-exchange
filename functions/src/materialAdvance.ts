@@ -21,6 +21,7 @@ export interface AdvanceJobView {
   remainingEscrowUgx?: unknown;
   materialAdvanceStatus?: unknown;
   materialAdvanceAmount?: unknown;
+  moneyMovementFrozen?: unknown;
 }
 
 export const ADVANCE_FRACTION = 0.5;
@@ -64,6 +65,9 @@ export function decideMaterialAdvance(
   }
   if (!callerUid || job.postedByUid !== callerUid) {
     return { kind: "REJECT", code: "permission-denied", message: "Only the resident who posted the job can request a material advance." };
+  }
+  if (job.moneyMovementFrozen === true) {
+    return { kind: "REJECT", code: "failed-precondition", message: "Payment is paused on this job pending review." };
   }
   if (typeof job.releasePayoutRef === "string" && job.releasePayoutRef.trim() !== "") {
     return { kind: "REJECT", code: "failed-precondition", message: "A release is already recorded; an advance requires reconciliation." };

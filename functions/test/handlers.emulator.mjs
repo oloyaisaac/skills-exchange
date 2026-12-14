@@ -579,6 +579,23 @@ test("a payout claim is refused when the job changed after validation", async ()
   }, beforeRefund, () => 1234);
   assert.equal(reduced, "job_changed");
   assert.equal((await db.collection("payouts").doc("PAYOUT-refund-race").get()).exists, false);
+  // These fields affect the wrapper's payee, freeze or snapshot decision; none may drift before claim.
+  for (const [field, value] of Object.entries({ assignedProviderUid: "another-worker", moneyMovementFrozen: true,
+    workerNetEarningsUgx: 10000, customerTotalUgx: 50001, pricingSnapshotVersion: "new-snapshot",
+    commissionUgx: 1, maintenanceUgx: 1, platformFeeUgx: 2, pricingCommissionBps: 500,
+    pricingMaintenanceBps: 500, additionalChargesUgx: 1, escrowAmount: 1, materialAdvanceStatus: "PENDING",
+    currency: "USD", momoPhoneNumber: "+256700000001" })) {
+    await seedPayoutJob();
+    const before = (await db.collection("jobs").doc("job_1").get()).data();
+    await db.collection("jobs").doc("job_1").update({ [field]: value });
+    const payoutId = `PAYOUT-stale-${field}`;
+    const actual = await reservePayoutTransaction(db, { payoutId, jobId: "job_1", payoutKind: "RELEASE",
+      workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000,
+      currency: "UGX", provider: "MTN_MOMO", status: "PAYOUT_RESERVED", clientUid: "owner_1",
+      releasedBy: "owner_1", transactionId: payoutId, providerReferenceId: "ref-1" }, before, () => 1234);
+    assert.equal(actual, "job_changed", field);
+    assert.equal((await db.collection("payouts").doc(payoutId).get()).exists, false);
+  }
 });
 
 /**

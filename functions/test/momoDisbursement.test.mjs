@@ -218,6 +218,15 @@ test("validate: job without assigned worker is rejected", () => {
   assert.equal(r.error.code, "worker_mismatch");
 });
 
+test("validate: canonical assigned worker and freeze outrank legacy payout fields", () => {
+  const job = fundedJob({ assignedProviderUid: "canonical-worker", assignedProviderId: "legacy-provider" });
+  const input = { job, callerUid: OWNER_UID, requestedAmountUgx: AMOUNT,
+    workerMomoNumber: WORKER_MSISDN, payeeResolvedServerSide: true };
+  assert.equal(validatePayoutInput({ ...input, payeeWorkerId: "canonical-worker" }).ok, true);
+  assert.equal(validatePayoutInput({ ...input, payeeWorkerId: WORKER_ID }).error.code, "worker_mismatch");
+  assert.equal(validatePayoutInput({ ...input, payeeWorkerId: "canonical-worker", job: { ...job, moneyMovementFrozen: true } }).error.code, "invalid_job_state");
+});
+
 test("validate: job not in a payout-eligible status is rejected", () => {
   const r = validatePayoutInput({
     job: fundedJob({ status: "REQUESTED" }),
@@ -511,6 +520,21 @@ test("reserve: the claim is given the job snapshot the payout was VALIDATED agai
   assert.equal(pinned.status, job.status, "the pinned status must be the validated one");
   assert.equal(pinned.escrowStatus, job.escrowStatus);
   assert.equal(pinned.assignedWorkerId, job.assignedWorkerId);
+});
+
+test("reserve: the wrapper's decision-time job is pinned rather than a later reread", async () => {
+  const decisionJob = fundedJob({ workerNetEarningsUgx: 108000 });
+  const currentJob = { ...decisionJob, workerNetEarningsUgx: 100000 };
+  const { deps, calls } = makeDeps({ job: currentJob });
+  deps.reservePayout = async (_record, expected) => {
+    calls.reserveJobs.push(expected);
+    return expected.workerNetEarningsUgx === currentJob.workerNetEarningsUgx ? "reserved" : "job_changed";
+  };
+  const result = await initiatePayout({ ...BASE_INPUT, decisionJob }, deps);
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "invalid_job_state");
+  assert.equal(calls.reserveJobs[0].workerNetEarningsUgx, 108000);
+  assert.equal(calls.request, 0);
 });
 
 test("reserve: a job that changed mid-flight is refused and nothing is sent", async () => {

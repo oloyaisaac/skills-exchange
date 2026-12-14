@@ -50,6 +50,7 @@ test("advance: the resident who posted the job is the only one allowed to ask", 
 });
 
 test("advance: escrow must be funded and a worker must be assigned", () => {
+  assert.equal(decideMaterialAdvance(job({ moneyMovementFrozen: true }), OWNER).code, "failed-precondition");
   assert.equal(decideMaterialAdvance(job({ escrowStatus: "AWAITING_PAYMENT" }), OWNER).code, "failed-precondition");
   assert.equal(decideMaterialAdvance(job({ escrowStatus: "RELEASED_TO_WORKER" }), OWNER).code, "failed-precondition");
   assert.equal(
