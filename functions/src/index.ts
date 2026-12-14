@@ -2987,7 +2987,8 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
     // recompute on a fresh invocation rather than writing a stale refund or actor.
     const pinned = ["status", "escrowStatus", "postedByUid", "assignedProviderUid", "workerId",
       "customerTotalUgx", "escrowAmount", "grandTotal", "budget", "laborTotal",
-      "activeCollectionId", "escrowLockedByTransactionId", "releasePayoutRef"];
+      "activeCollectionId", "escrowLockedByTransactionId", "releasePayoutRef", "refundedUgx",
+      "remainingEscrowUgx", "lastRefundRef", "refundEscrowReconciliationRequired"];
     if (pinned.some(field => !Object.is(current[field], job[field])) ||
         Boolean(current.escrowLockedAt) !== Boolean(job.escrowLockedAt)) {
       throw new functions.https.HttpsError("failed-precondition", "The job or payment changed during cancellation. Review it and retry.");

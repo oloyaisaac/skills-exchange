@@ -331,4 +331,11 @@ test("cancellation distinguishes a snapshot quote from collected money and refus
   assert.equal(cancellationCollectedUgx({ ...quoted, escrowStatus: "RELEASED_TO_WORKER" }), undefined);
   assert.equal(cancellationCollectedUgx({ ...quoted, escrowStatus: "FUNDS_LOCKED_IN_ESCROW" }), 150000);
   assert.equal(cancellationCollectedUgx({ escrowStatus: "FUNDS_LOCKED_IN_ESCROW" }), undefined);
+  for (const refundEvidence of [
+    { refundedUgx: 10000 }, { refundedUgx: "bad" }, { remainingEscrowUgx: 140000 },
+    { remainingEscrowUgx: null }, { lastRefundRef: "REFUND-1" }, { refundEscrowReconciliationRequired: true },
+  ]) {
+    assert.equal(cancellationCollectedUgx({ ...quoted, escrowStatus: "FUNDS_LOCKED_IN_ESCROW", ...refundEvidence }), undefined);
+  }
+  assert.equal(cancellationCollectedUgx({ ...quoted, escrowStatus: "FUNDS_LOCKED_IN_ESCROW", refundedUgx: 0 }), 150000);
 });

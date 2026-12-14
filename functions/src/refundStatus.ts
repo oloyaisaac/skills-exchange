@@ -204,7 +204,15 @@ export function cancellationCollectedUgx(job: {
   escrowStatus?: unknown; activeCollectionId?: unknown; escrowLockedByTransactionId?: unknown;
   escrowLockedAt?: unknown; releasePayoutRef?: unknown; customerTotalUgx?: unknown;
   grandTotal?: unknown; escrowAmount?: unknown; budget?: unknown; laborTotal?: unknown;
+  refundedUgx?: unknown; remainingEscrowUgx?: unknown; lastRefundRef?: unknown;
+  refundEscrowReconciliationRequired?: unknown;
 }): number | undefined {
+  // A gross collection is not the refundable balance after a prior refund. Until cancellation
+  // settlement is integrated with the refund ledger, route such records to review.
+  if ((job.refundedUgx !== undefined && job.refundedUgx !== 0) ||
+      job.remainingEscrowUgx !== undefined || job.lastRefundRef || job.refundEscrowReconciliationRequired) {
+    return undefined;
+  }
   const state = String(job.escrowStatus ?? "").trim().toUpperCase();
   if (state === "QUOTE_PENDING") {
     if (job.activeCollectionId || job.escrowLockedByTransactionId || job.escrowLockedAt || job.releasePayoutRef) return undefined;

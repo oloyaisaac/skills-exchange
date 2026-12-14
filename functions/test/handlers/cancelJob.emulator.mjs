@@ -228,4 +228,7 @@ test("a job that was never funded cancels cleanly with nothing owed", async () =
   await reset(db, { contradictory: { ...unfunded, escrowLockedAt: Date.now() } });
   await assert.rejects(() => cancel(OWNER, { jobId: "contradictory" }), /review/i);
   assert.equal((await db.collection("jobs").doc("contradictory").get()).get("status"), "REQUESTED");
+  await reset(db, { partiallyRefunded: fundedJob({ refundedUgx: 10_000, remainingEscrowUgx: 390_000, lastRefundRef: "REFUND-1" }) });
+  await assert.rejects(() => cancel(OWNER, { jobId: "partiallyRefunded" }), /review/i);
+  assert.equal((await db.collection("jobs").doc("partiallyRefunded").get()).get("status"), "IN_PROGRESS");
 });

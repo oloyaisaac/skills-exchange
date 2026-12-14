@@ -195,6 +195,17 @@ cancellation/refund-status tests. Focused tests passed 45/45; full `npm test` pa
 in-flight collection was extended but has not run locally; subsequent CI must verify it. No live
 refund, payout, deployment or fee-policy change was made.
 
+## Cancellation after a partial refund
+
+**TASK 12–15: IN_PROGRESS.** Refund settlement can leave `escrowStatus` funded while recording a
+positive `refundedUgx` and lower `remainingEscrowUgx`. The cancellation decision previously treated
+the gross collected price as the amount newly owed, potentially recording the original amount again.
+Cancellation now refuses refund-history or reconciliation evidence for operator review, and pins those
+fields when it commits. It does not invent a partial-settlement policy, establish the completeness of
+legacy refund evidence, or serialize with a refund/payout reservation. Build, 45 focused tests, all
+2459 backend unit tests and money-claim/contract/count guards passed locally. The new handler emulator
+assertion has not run locally; CI must execute it.
+
 ## Cancellation emulator follow-up
 
 Commit `d1ffd7b`: [CI 49347741705](https://github.com/oloyaisaac/skills-exchange/actions/runs/49347741705)
