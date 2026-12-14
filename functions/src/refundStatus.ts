@@ -109,6 +109,53 @@ export function applyRefundToEscrow(input: {
   };
 }
 
+/**
+ * What the CUSTOMER paid into escrow for this job, from whichever field priced it.
+ *
+ * WHY THIS EXISTS. Three readers each wrote their own chain, and all three omitted
+ * `customerTotalUgx` -- the ONLY field a job priced under D-2026-11-24-48 carries. Measured before
+ * this function existed:
+ *
+ *   `cancelJob`      read `escrowAmount ?? grandTotal`              -> 0, so `refundOwedUgx` was 0
+ *                    for a resident who had paid 150,000.
+ *   the refund path  read `grandTotal ?? laborTotal ?? budget`     -> 100,000 on a 150,000 job, so a
+ *                    100,000 partial refund recorded `fullyRefunded: true` with 50,000 still owed.
+ *   `escrowAlerting` read `grandTotal ?? escrowAmount`              -> undefined, so a funded job graded
+ *                    UNREADABLE and the sweep reported `atRiskUgx: 0`.
+ *
+ * One function, one order, so the next reader does not write a fourth chain -- the rule
+ * `D-2026-11-24-50` set for mappings from a stored row to a money figure.
+ *
+ * ORDER. `customerTotalUgx` (the committed price under the current policy), then `grandTotal` (the
+ * retired surcharge model's customer total), then `escrowAmount` (the reserved amount), then
+ * `budget` (the earliest field) and last `laborTotal`. Each is the same thing -- what the customer
+ * paid -- under a different field name, so this picks between names, not between meanings.
+ *
+ * A value that is not a whole non-negative UGX number is SKIPPED rather than coerced, and a job
+ * with none of the fields returns `undefined` rather than 0: a 0 would read as "nothing at risk",
+ * which is the fail-open direction this whole area exists to avoid.
+ */
+export function customerPaidUgx(job: {
+  customerTotalUgx?: unknown;
+  grandTotal?: unknown;
+  escrowAmount?: unknown;
+  budget?: unknown;
+  laborTotal?: unknown;
+}): number | undefined {
+  for (const candidate of [
+    job.customerTotalUgx,
+    job.grandTotal,
+    job.escrowAmount,
+    job.budget,
+    job.laborTotal,
+  ]) {
+    if (typeof candidate === "number" && Number.isSafeInteger(candidate) && candidate > 0) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
 /** Whether a material advance may still be paid out of a partially refunded escrow. */
 export function advanceStillFunded(remainingEscrowUgx: unknown, advanceRequestedUgx: unknown): boolean {
   const remaining = Math.max(0, Math.round(Number(remainingEscrowUgx) || 0));

@@ -350,7 +350,7 @@ import type { ReportRecord, ReportStatus } from "./reports";
 import { applyRating, displayRating, ratingDocumentId, reviewRating } from "./ratingsCore";
 import { describeSosDispatch, dispatchChatMessage } from "./sosStatus";
 import { decideRefund, buildRefundPayload, summariseRefundHistory } from "./refund";
-import { decideRefundStatus, applyRefundToEscrow } from "./refundStatus";
+import { decideRefundStatus, applyRefundToEscrow, customerPaidUgx } from "./refundStatus";
 import { APP_CHECK, CALLABLE_RUNTIME, PROVIDER_CALL, callable, providerCallable } from "./runtime";
 import { enforceRate, type RateRecord, type RateStore } from "./rateLimit";
 import { withAppCheck } from "./appCheck";
@@ -1097,7 +1097,10 @@ export const proposeRevision = functions.runWith(callable()).https.onCall(async 
   const check = validateRevision({
     reason: typeof data?.reason === "string" ? data.reason : "",
     amountDelta: Number(data?.amountDelta),
-    currentApprovedTotal: invoiceTotal({ description: "", amount: Number(job.grandTotal) || 0 }, existing),
+    // `customerPaidUgx` rather than `grandTotal`: a job priced under D-2026-11-24-48 has no
+    // `grandTotal`, so the approved total read 0 and a revision's delta was validated against
+    // nothing. Same missing field, fourth reader.
+    currentApprovedTotal: invoiceTotal({ description: "", amount: customerPaidUgx(job) ?? 0 }, existing),
     existing,
   });
   if (!check.ok) throw new functions.https.HttpsError("invalid-argument", check.problem);
@@ -1204,7 +1207,12 @@ export const getJobInvoiceView = functions.runWith(callable()).https.onCall(asyn
 
   const revisionsSnap = await jobRef.collection("revisions").get();
   const revisions = revisionsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }) as Revision);
-  const quote = { description: typeof job.title === "string" ? job.title : "Job", amount: Number(job.grandTotal) || 0 };
+  // Same field-name fix as the revision path: a policy-priced job's total is `customerTotalUgx`,
+  // so reading `grandTotal` alone produced an invoice of 0 for it.
+  const quote = {
+    description: typeof job.title === "string" ? job.title : "Job",
+    amount: customerPaidUgx(job) ?? 0,
+  };
   const lines = billableLines(quote, revisions);
   const status = String(job.invoiceStatus || "DRAFT");
 
@@ -2893,10 +2901,17 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
     );
   }
 
-  // Collected money and labour come from the document. `grandTotal` is what the resident was charged
-  // (customer-surcharge model), `laborTotal` is what the worker is owed.
-  const collectedUgx = Math.round(Number(job.escrowAmount ?? job.grandTotal ?? 0)) || 0;
-  const laborTotalUgx = Math.round(Number(job.laborTotal ?? job.escrowAmount ?? job.grandTotal ?? 0)) || 0;
+  // Collected money and labour come from the document.
+  //
+  // What the resident paid, from whichever field priced the job (`customerPaidUgx` -- see its own
+  // comment for the three readers that each omitted `customerTotalUgx`).
+  const collectedUgx = Math.round(Number(customerPaidUgx(job) ?? 0));
+  // What the worker is owed. `laborTotal` is written by every path that prices a job, snapshot or
+  // surcharge, so it is read first and the legacy fields only stand in for rows without one.
+  // `customerTotalUgx` is deliberately NOT a fallback here: it is labour + materials, so using it as
+  // the labour figure would overstate what the worker could be paid.
+  const laborTotalUgx =
+    Math.round(Number(job.laborTotal ?? job.escrowAmount ?? job.grandTotal ?? 0)) || 0;
   const workStarted = status === "IN_PROGRESS" || status === "WORK_IN_PROGRESS";
 
   // Case selection, using the brief's seven cases, from measured facts rather than a client claim:
@@ -3842,7 +3857,16 @@ async function applyRefundEffect(refundRef: string, refund: Record<string, unkno
   if (!jobSnap.exists) return;
   const job = jobSnap.data() || {};
 
-  let funded = Math.round(Number(job.grandTotal ?? job.laborTotal ?? job.budget ?? 0));
+  // `customerTotalUgx` FIRST, for the same reason `cancelJob` reads it first: it is the committed
+  // price a job priced under D-2026-11-24-48 carries, and such a job has NO `grandTotal`.
+  //
+  // Measured before this fix, on 100,000 labour + 50,000 materials (customer paid 150,000): the
+  // chain fell through to `laborTotal`, so `funded` was 100,000 and a 100,000 partial refund was
+  // recorded as `fullyRefunded: true` with `remainingEscrowUgx: 0` -- 50,000 of the resident's money
+  // marked settled when it was still owed. `grandTotal` and `budget` remain the fallbacks for rows
+  // written before the snapshot existed; `laborTotal` is the last resort it always was.
+  const fundedFromJob = Number(customerPaidUgx(job) ?? 0);
+  let funded = Math.round(fundedFromJob);
   try {
     const txSnap = await db.collection("momo_transactions")
       .where("jobId", "==", jobId)
@@ -4558,6 +4582,11 @@ export const monitorStuckEscrow = functions.pubsub.schedule("every 60 minutes").
         escrowLockedAt: data.escrowLockedAt,
         grandTotal: data.grandTotal,
         escrowAmount: data.escrowAmount,
+        // D-2026-11-24-48: the committed customer total. The monitor grades from this field for a
+        // policy-priced job, which carries NEITHER of the two above. This projection is the only
+        // thing standing between the fix in `escrowHeldUgx` and the stored document -- without it
+        // the sweep would still see `undefined` for every job the pricing policy writes.
+        customerTotalUgx: data.customerTotalUgx,
         disputeId: data.disputeId,
         disputeStatus: data.disputeStatus,
       });

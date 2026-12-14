@@ -8,7 +8,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { decideRefundStatus, applyRefundToEscrow, advanceStillFunded } from "../lib/refundStatus.js";
+import { decideRefundStatus, applyRefundToEscrow, advanceStillFunded, customerPaidUgx } from "../lib/refundStatus.js";
 
 const refund = (overrides = {}) => ({
   refundRef: "REFUND-1",
@@ -111,4 +111,56 @@ test("escrow: under-counting prior refunds over-states what is still payable", (
 
   // The difference is the bug, stated as a number a reviewer can check.
   assert.equal(truncated.remainingEscrowUgx - truth.remainingEscrowUgx, 3_000);
+});
+
+// ---------------------------------------------------------------------------------------------
+// TASK 11: what the customer paid, from whichever field priced the job.
+//
+// A job priced under D-2026-11-24-48 carries `customerTotalUgx` and NEITHER `grandTotal` nor
+// `escrowAmount`. Three readers each wrote their own chain and each omitted it, so a policy-priced
+// job looked unpaid to all three:
+//   `cancelJob`        -> collectedUgx 0, so refundOwedUgx 0 for a resident who paid 150,000
+//   the refund path    -> funded 100,000 on a 150,000 job, so a 100,000 partial refund recorded
+//                         `fullyRefunded: true` with 50,000 still owed
+//   `escrowAlerting`   -> amount undefined, so a funded job graded UNREADABLE and atRiskUgx was 0
+// ---------------------------------------------------------------------------------------------
+
+test("customerPaidUgx reads a policy-priced job from customerTotalUgx", () => {
+  // The exact field set `pricingSnapshotJobFields` writes.
+  assert.equal(customerPaidUgx({ customerTotalUgx: 150_000 }), 150_000);
+  // It wins over the legacy fields when both are somehow present.
+  assert.equal(customerPaidUgx({ customerTotalUgx: 150_000, grandTotal: 165_000 }), 150_000);
+  // Legacy rows keep working.
+  assert.equal(customerPaidUgx({ grandTotal: 165_000 }), 165_000);
+  assert.equal(customerPaidUgx({ escrowAmount: 100_000 }), 100_000);
+  assert.equal(customerPaidUgx({ budget: 80_000 }), 80_000);
+  assert.equal(customerPaidUgx({ laborTotal: 100_000 }), 100_000);
+});
+
+test("customerPaidUgx refuses a value it cannot read rather than coercing it to a number", () => {
+  // A string, a fraction or a negative is skipped, and a job with none of the fields is undefined --
+  // never 0, which would read as "nothing at risk" / "nothing owed".
+  assert.equal(customerPaidUgx({ customerTotalUgx: "150000" }), undefined);
+  assert.equal(customerPaidUgx({ customerTotalUgx: 150_000.5 }), undefined);
+  assert.equal(customerPaidUgx({ customerTotalUgx: -1, grandTotal: 165_000 }), 165_000);
+  assert.equal(customerPaidUgx({ customerTotalUgx: 0 }), undefined);
+  assert.equal(customerPaidUgx({}), undefined);
+});
+
+test("a partial refund on a policy-priced job is no longer recorded as fully refunded", () => {
+  // The consequence of the old chain, run on the real arithmetic: 100,000 labour + 50,000 materials,
+  // a 100,000 partial refund of a 150,000 collection.
+  const funded = customerPaidUgx({ customerTotalUgx: 150_000 });
+  assert.equal(funded, 150_000);
+
+  const after = applyRefundToEscrow({ fundedUgx: funded, previouslyRefundedUgx: 0, refundAmountUgx: 100_000 });
+  assert.equal(after.remainingEscrowUgx, 50_000, "50,000 is still owed to the resident");
+  assert.equal(after.fullyRefunded, false);
+  assert.equal(after.escrowStatus, "FUNDS_LOCKED_IN_ESCROW");
+
+  // What the old chain produced: it fell through to laborTotal (100,000).
+  const oldFunded = 100_000;
+  const oldAfter = applyRefundToEscrow({ fundedUgx: oldFunded, previouslyRefundedUgx: 0, refundAmountUgx: 100_000 });
+  assert.equal(oldAfter.fullyRefunded, true, "the defect, pinned");
+  assert.equal(oldAfter.remainingEscrowUgx, 0);
 });
