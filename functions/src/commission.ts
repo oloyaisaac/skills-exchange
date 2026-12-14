@@ -1,6 +1,13 @@
 // PHASE 5 / brief §13: "Do not hardcode a commission percentage without an approved business
-// decision." `pricing.ts` hardcodes `PLATFORM_FEE_RATE = 0.1`, which is a business decision baked
-// into a constant: changing it needs a code change, a review and a deploy.
+// decision." When this header was written the live rate was a literal in `pricing.ts`. NEITHER OF
+// THOSE IS TRUE ANY MORE and the sentences below are kept because they explain why this module exists,
+// not to describe the present state.
+//
+// WHAT IS TRUE NOW (D-2026-11-24-48): the approved rate IS a decision that has been made -- 5% worker
+// commission plus 5% maintenance, both on labour -- and it lives in `workerDeductedQuote.ts` as two
+// basis-point constants, enforced at import time by `assertPolicyRatesReconcile`. `pricing.ts` is the
+// retired customer-surcharge model and is unreachable. A rate change is now an OWNER DECISION recorded
+// in DECISIONS.md, not a configurability problem waiting for a resolver.
 //
 // This module is the configurable, auditable replacement. It is pure (no Firestore, no clock) so the
 // policy can be executed and tested here; the caller supplies the effective date.

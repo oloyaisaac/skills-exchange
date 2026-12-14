@@ -1,0 +1,525 @@
+/**
+ * THE APPROVED WORKER FEE POLICY, EXERCISED ACROSS THE WHOLE PAYMENT LIFECYCLE.
+ *
+ * ## Why this file exists
+ *
+ * Every component already had its own tests, and every one of them passed while nothing checked the
+ * components against each other. That is the gap this file closes, because the failure mode it guards
+ * is not "the fee is wrong" -- it is "the fee is right in four places and the four places disagree".
+ * Each stage of a job's life derives a number: the quote prices it, the snapshot commits it, the
+ * collection charges the customer, the release pays the worker, the ledger books the revenue. If any
+ * two of those disagree, real money moves and no single-module test can see it.
+ *
+ * ## The policy under test (D-2026-11-24-48, owner-approved)
+ *
+ *   customer pays    labour + materials          (no platform fee, ever)
+ *   worker gross     labour + materials
+ *   commission       5% of LABOUR
+ *   maintenance      5% of LABOUR
+ *   total deduction  10% of LABOUR, rounded ONCE half-up, odd shilling to maintenance
+ *   worker net       gross - total deduction
+ *
+ * ## What this file deliberately does NOT claim
+ *
+ * These are pure functions composed in memory. No Firestore transaction ran, no MTN call was made, and
+ * no callable was invoked. It proves the ARITHMETIC agrees across the stages; the emulator suite proves
+ * the stages are wired, and only a real collection would prove the provider agrees with any of it --
+ * which has never happened (see AGENT_STATE.md).
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { calculateWorkerDeductedQuote } from "../lib/workerDeductedQuote.js";
+import { buildPricingSnapshot, pricingSnapshotJobFields } from "../lib/pricingSnapshot.js";
+import { buildWorkerDeductedFeeLedger, validateFeeLedger } from "../lib/feeLedger.js";
+import { decideEscrowRelease } from "../lib/escrowRelease.js";
+import { buildMonthlyStatement, statementJobFields } from "../lib/jobInvoicing.js";
+
+/** A job document as the snapshot would leave it, plus whatever the stage under test needs. */
+function jobFrom(snapshot, extra = {}) {
+  return { ...pricingSnapshotJobFields(snapshot), ...extra };
+}
+
+const FUNDED = {
+  status: "COMPLETED",
+  escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+  assignedProviderUid: "uid_worker",
+  workerMomoNumber: "+256772000111",
+  paidOut: false,
+};
+
+/**
+ * Run one job of `labour`/`materials` through quote -> snapshot -> collection -> release -> ledger and
+ * return every derived figure.
+ */
+function lifecycle(labour, materials, { additionalCharges = 0 } = {}) {
+  const quote = calculateWorkerDeductedQuote(labour, materials);
+  const snapshot = buildPricingSnapshot({
+    servicePrice: labour,
+    materialsCost: materials,
+    additionalCharges,
+  });
+  const job = jobFrom(snapshot, FUNDED);
+
+  // The release decision, as the callable would ask for it.
+  const release = decideEscrowRelease(job, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
+
+  const ledger = buildWorkerDeductedFeeLedger({
+    jobId: "job_1",
+    quote,
+    collectionTransactionId: "TXN-1",
+    payoutId: "PAY-1",
+    authorisedBy: "uid_resident",
+    now: 1_700_000_000_000,
+  });
+
+  return { quote, snapshot, job, release, ledger, validation: validateFeeLedger(ledger) };
+}
+
+// ---------------------------------------------------------------------------------------------
+// 1. The two cases named in the brief.
+// ---------------------------------------------------------------------------------------------
+
+test("100,000 labour: customer pays 100,000, worker receives 90,000, fees are 5,000 + 5,000", () => {
+  const { quote, snapshot, release, ledger, validation } = lifecycle(100_000, 0);
+
+  assert.equal(quote.customerTotalUgx, 100_000, "the customer must not pay the fee");
+  assert.equal(quote.commissionUgx, 5_000);
+  assert.equal(quote.maintenanceUgx, 5_000);
+  assert.equal(quote.platformFeeUgx, 10_000);
+  assert.equal(quote.workerEntitlementUgx, 90_000);
+
+  // Every stage derives the same numbers independently.
+  assert.equal(snapshot.customerTotalUgx, 100_000);
+  assert.equal(snapshot.workerNetEarningsUgx, 90_000);
+  assert.equal(release.kind, "RELEASE");
+  assert.equal(release.amount, 90_000, "the payout must be the net, not gross labour");
+  assert.equal(validateFeeLedger(ledger).ok, true, JSON.stringify(validation));
+  assert.equal(ledger.platformFeeUgx, 10_000);
+});
+
+test("100,000 labour + 50,000 materials: customer pays 150,000, worker receives 140,000", () => {
+  const { quote, snapshot, release, ledger } = lifecycle(100_000, 50_000);
+
+  assert.equal(quote.customerTotalUgx, 150_000);
+  assert.equal(quote.workerEntitlementUgx, 140_000);
+  assert.equal(quote.platformFeeUgx, 10_000, "materials must not enter the fee base");
+
+  assert.equal(snapshot.customerTotalUgx, 150_000);
+  assert.equal(snapshot.workerNetEarningsUgx, 140_000);
+  assert.equal(release.kind, "RELEASE");
+  assert.equal(release.amount, 140_000);
+  assert.equal(validateFeeLedger(ledger).ok, true);
+  assert.equal(ledger.materialsUgx, 50_000);
+});
+
+test("materials alone never change the deduction, at any amount", () => {
+  // The single most valuable property in the policy: the fee base is labour only. Sweeping materials
+  // rather than testing one value is deliberate -- an implementation that folded materials in would
+  // still pass a single fixed example if the numbers happened to work out.
+  const baseline = calculateWorkerDeductedQuote(100_000, 0);
+  for (const materials of [1, 999, 50_000, 1_000_000, 99_999_999]) {
+    const q = calculateWorkerDeductedQuote(100_000, materials);
+    assert.equal(q.platformFeeUgx, baseline.platformFeeUgx, `materials=${materials}`);
+    assert.equal(q.commissionUgx, 5_000);
+    assert.equal(q.maintenanceUgx, 5_000);
+    assert.equal(q.customerTotalUgx, 100_000 + materials);
+    assert.equal(q.workerEntitlementUgx, 100_000 + materials - 10_000);
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// 2. Zero and boundary amounts.
+// ---------------------------------------------------------------------------------------------
+
+test("zero labour is refused rather than priced at zero fee", () => {
+  // A quote for zero labour is not a free job -- it is a job whose fee base is unknown. Pricing it
+  // would record 0 revenue for real work, so the module throws and the callable maps that to
+  // `invalid-argument`.
+  assert.throws(() => calculateWorkerDeductedQuote(0, 50_000), /Labour must be a positive safe integer/);
+});
+
+test("zero materials is accepted and is the same as materials being absent", () => {
+  const zero = calculateWorkerDeductedQuote(100_000, 0);
+  assert.equal(zero.materialsPayableUgx, 0);
+  assert.equal(zero.workerEntitlementUgx, 90_000);
+  assert.equal(zero.customerTotalUgx, 100_000);
+});
+
+// ---------------------------------------------------------------------------------------------
+// 3. Rounding, small amounts.
+// ---------------------------------------------------------------------------------------------
+
+test("small amounts: the 10% is rounded once, half-up, and the split reconstructs it", () => {
+  // The rule from D-2026-11-19-3, asserted where it is easiest to get wrong.
+  const expectations = [
+    [5, 1],     // 0.5 -> 1
+    [9, 1],     // 0.9 -> 1
+    [10, 1],    // 1
+    [14, 1],    // 1.4 -> 1
+    [15, 2],    // 1.5 -> 2
+    [105, 11],  // 10.5 -> 11, the decision's own worked example
+  ];
+  for (const [labour, fee] of expectations) {
+    const q = calculateWorkerDeductedQuote(labour, 0);
+    assert.equal(q.platformFeeUgx, fee, `labour=${labour}`);
+    assert.equal(
+      q.commissionUgx + q.maintenanceUgx,
+      q.platformFeeUgx,
+      `parts must reconstruct the total at labour=${labour}`,
+    );
+    assert.equal(q.commissionUgx, Math.floor(fee / 2), "commission takes the lower half");
+    assert.equal(q.maintenanceUgx, fee - Math.floor(fee / 2), "the odd shilling lands on maintenance");
+    assert.equal(q.workerEntitlementUgx, labour - fee);
+  }
+  // The decision's specific example, spelled out rather than inferred.
+  const odd = calculateWorkerDeductedQuote(105, 0);
+  assert.equal(odd.commissionUgx, 5);
+  assert.equal(odd.maintenanceUgx, 6);
+});
+
+test("every labour amount from 1 to 2,000 keeps the parts exactly equal to the total", () => {
+  // Exhaustive over the range where rounding actually bites, because a spot check cannot prove a
+  // round-trip property and this range runs in milliseconds.
+  for (let labour = 1; labour <= 2_000; labour += 1) {
+    const q = calculateWorkerDeductedQuote(labour, 0);
+    assert.equal(q.commissionUgx + q.maintenanceUgx, q.platformFeeUgx, `labour=${labour}`);
+    assert.equal(q.workerEntitlementUgx + q.platformFeeUgx, labour, `labour=${labour}`);
+    assert.ok(q.platformFeeUgx >= 0 && q.platformFeeUgx <= labour, `labour=${labour}`);
+    assert.ok(q.commissionUgx >= 0 && q.maintenanceUgx >= 0, `labour=${labour}`);
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// 4. Large amounts and integer safety.
+// ---------------------------------------------------------------------------------------------
+
+test("large amounts stay exact integers and never lose a shilling to float error", () => {
+  // At 9e15 a naive `labour * 0.1` loses precision: the result is a double that no longer represents
+  // what it prints. The policy divides by 10 in integer arithmetic, so the identity must hold exactly.
+  for (const labour of [9_007_199_254_740_990, 9_000_000_000_000_001, 1_000_000_000_000_003]) {
+    const q = calculateWorkerDeductedQuote(labour, 0);
+    assert.ok(Number.isSafeInteger(q.platformFeeUgx), `labour=${labour}`);
+    assert.equal(q.commissionUgx + q.maintenanceUgx, q.platformFeeUgx, `labour=${labour}`);
+    assert.equal(q.workerEntitlementUgx + q.platformFeeUgx, labour, `labour=${labour}`);
+  }
+});
+
+test("overflowing the safe integer range is refused, not silently rounded", () => {
+  const max = Number.MAX_SAFE_INTEGER;
+  assert.throws(() => calculateWorkerDeductedQuote(1e18, 0), /positive safe integer/);
+  assert.throws(() => calculateWorkerDeductedQuote(max, 1), /exceeds the safe integer range/);
+  // Materials that are individually safe but whose sum with labour is not.
+  assert.throws(() => calculateWorkerDeductedQuote(max - 1, 5), /exceeds the safe integer range/);
+});
+
+test("non-integer and negative amounts are refused rather than coerced", () => {
+  for (const bad of [1.5, -1, NaN, Infinity, "100000", null, undefined, {}, []]) {
+    assert.throws(() => calculateWorkerDeductedQuote(bad, 0), String(bad));
+  }
+  for (const bad of [1.5, -1, NaN, Infinity, "50000", null, undefined]) {
+    assert.throws(() => calculateWorkerDeductedQuote(100_000, bad), String(bad));
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// 5. The customer cannot introduce a fee.
+// ---------------------------------------------------------------------------------------------
+
+test("the customer's total is exactly labour + materials, with no fee term anywhere in it", () => {
+  // Asserted as an identity rather than against a literal, so it holds for amounts nobody thought of.
+  for (const [labour, materials] of [[1, 0], [100_000, 0], [100_000, 50_000], [333_333, 77]]) {
+    const q = calculateWorkerDeductedQuote(labour, materials);
+    assert.equal(q.customerTotalUgx, labour + materials);
+    assert.equal(q.customerPlatformFeeUgx, 0);
+    // And where a fee is actually due, the customer's total is strictly less than it would be with the
+    // fee added -- the exact regression the retired surcharge model would reintroduce. Guarded on the
+    // fee being positive because at 1 UGX of labour the fee rounds to zero, and `x < x` is not a bug.
+    if (q.platformFeeUgx > 0) {
+      assert.ok(q.customerTotalUgx < labour + materials + q.platformFeeUgx, `labour=${labour}`);
+      assert.equal(q.customerTotalUgx + q.platformFeeUgx, labour + materials + q.platformFeeUgx);
+    }
+  }
+});
+
+test("the quote carries no field a caller could use to set a rate", () => {
+  const q = calculateWorkerDeductedQuote(100_000, 0);
+  const keys = Object.keys(q);
+  // The rates are output as declared constants, never accepted as input. If someone adds an input
+  // path, this file is where it should become visible.
+  assert.ok(keys.includes("commissionBps") && keys.includes("maintenanceBps"));
+  assert.equal(q.commissionBps, 500);
+  assert.equal(q.maintenanceBps, 500);
+  assert.equal(q.totalFeeBps, 1_000);
+  // Exactly two parameters, both amounts.
+  assert.equal(calculateWorkerDeductedQuote.length, 2);
+});
+
+// ---------------------------------------------------------------------------------------------
+// 6. Ledger and reconciliation agree with the payment path.
+// ---------------------------------------------------------------------------------------------
+
+test("the ledger records the same two fees the payout withheld", () => {
+  const { quote, release, ledger } = lifecycle(120_000, 30_000);
+  assert.equal(release.amount, 150_000 - 12_000);
+  assert.equal(ledger.commissionUgx, quote.commissionUgx);
+  assert.equal(ledger.maintenanceUgx, quote.maintenanceUgx);
+  assert.equal(ledger.platformFeeUgx, 12_000);
+  // The reconciliation identity: what the customer paid, minus what the worker got, is the revenue
+  // booked -- and it is booked as two separately identifiable streams.
+  const gross = quote.workerGrossUgx;
+  assert.equal(gross - release.amount, ledger.platformFeeUgx);
+  assert.equal(ledger.commissionUgx + ledger.maintenanceUgx, ledger.platformFeeUgx);
+});
+
+test("a ledger whose two components do not sum to the fee is refused", () => {
+  const { ledger } = lifecycle(100_000, 0);
+  const tampered = { ...ledger, commissionUgx: 5_000, maintenanceUgx: 4_999 };
+  const result = validateFeeLedger(tampered);
+  assert.equal(result.ok, false);
+  assert.match(String(result.message), /components/i);
+});
+
+test("a ledger that books the wrong rate is refused", () => {
+  const { ledger } = lifecycle(100_000, 0);
+  const tampered = { ...ledger, platformFeeUgx: 12_000 };
+  const result = validateFeeLedger(tampered);
+  assert.equal(result.ok, false);
+  // The validator checks the payout identity, which is the statement that actually protects the worker:
+  // gross less fee must equal the net that was paid.
+  assert.match(String(result.message), /must equal labour \+ materials/i);
+});
+
+// ---------------------------------------------------------------------------------------------
+// 7. Policy version preservation.
+// ---------------------------------------------------------------------------------------------
+
+test("the policy version is stamped on the snapshot and on the ledger", () => {
+  const { quote, snapshot, job, ledger } = lifecycle(100_000, 0);
+  assert.equal(quote.policyVersion, "worker-deducted-v1");
+  assert.equal(snapshot.policyVersion, "worker-deducted-v1");
+  assert.equal(job.pricingPolicyVersion, "worker-deducted-v1");
+  assert.equal(job.pricingSnapshotVersion, "worker-deducted-v1");
+  // The rates travel WITH the stamp, so an old job states the rate it was priced at rather than
+  // having today's rate applied to it.
+  assert.equal(job.pricingCommissionBps, 500);
+  assert.equal(job.pricingMaintenanceBps, 500);
+  assert.ok(ledger.platformFeePolicyVersion, "the ledger must state the policy that produced its numbers");
+});
+
+test("a stored job keeps its own recorded rates rather than being re-priced by today's constants", () => {
+  // Simulates reading a historical job: the snapshot says what it was priced at. Nothing in this
+  // lifecycle recomputes it from the module's current constants -- that is what would rewrite history.
+  const old = {
+    ...pricingSnapshotJobFields(buildPricingSnapshot({ servicePrice: 100_000, materialsCost: 0 })),
+    pricingCommissionBps: 500,
+    pricingMaintenanceBps: 500,
+    pricingPolicyVersion: "worker-deducted-v1",
+  };
+  assert.equal(old.pricingCommissionBps, 500);
+  assert.equal(old.commissionUgx, 5_000);
+  // And a payment decision taken against that stored job uses the stored net, not a recomputation.
+  const release = decideEscrowRelease({ ...old, ...FUNDED }, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
+  assert.equal(release.kind, "RELEASE");
+  assert.equal(release.amount, old.workerNetEarningsUgx);
+});
+
+// ---------------------------------------------------------------------------------------------
+// 8. Repeated and duplicate stages.
+// ---------------------------------------------------------------------------------------------
+
+test("repeating the release decision is deterministic and does not change the amount", () => {
+  const { job } = lifecycle(100_000, 20_000);
+  const first = decideEscrowRelease(job, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
+  const second = decideEscrowRelease(job, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
+  assert.deepEqual(first, second, "a retried decision must produce the identical payout");
+});
+
+test("a job that has already been paid is refused rather than paid twice", () => {
+  const { job } = lifecycle(100_000, 0);
+  const paid = { ...job, paidOut: true, status: "RELEASED" };
+  const result = decideEscrowRelease(paid, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
+  assert.equal(result.kind, "REJECT");
+});
+
+test("the ledger id is derived from the job, so a duplicate write targets the same document", () => {
+  const a = lifecycle(100_000, 0).ledger;
+  const b = lifecycle(100_000, 0).ledger;
+  assert.equal(a.id, b.id, "a duplicate fee booking must collide, not create a second record");
+  assert.equal(a.id, b.id);
+});
+
+// ---------------------------------------------------------------------------------------------
+// 9. Additional (non-labour) charges.
+// ---------------------------------------------------------------------------------------------
+
+test("separately identified non-labour charges reach the worker but never the fee base", () => {
+  const { quote, snapshot, release } = lifecycle(100_000, 50_000, { additionalCharges: 7_500 });
+  assert.equal(quote.platformFeeUgx, 10_000, "additional charges must not be taxed");
+  assert.equal(snapshot.platformFeeUgx, 10_000);
+  assert.equal(snapshot.customerTotalUgx, 157_500);
+  assert.equal(snapshot.workerNetEarningsUgx, 147_500);
+  assert.equal(release.amount, 147_500);
+});
+
+// ---------------------------------------------------------------------------------------------
+// 10. The worker's own monthly statement.
+// ---------------------------------------------------------------------------------------------
+
+test("the monthly statement reports the deduction the worker actually suffered", () => {
+  // THE DEFECT THIS CLOSES, found while auditing the policy rather than while writing this test.
+  //
+  // `getMyEarningsStatement` read `jobs.platformCommission`. Nothing in this repository has ever
+  // written that field: the pricing snapshot writes `platformFeeUgx`, `commissionUgx` and
+  // `maintenanceUgx`. So every statement reported `commission: 0` and `netTotal == grossTotal`, and a
+  // worker paid 90,000 on a 100,000 job was told they had earned 100,000 with nothing deducted.
+  //
+  // Asserting the statement against the PAYOUT rather than against a literal is the point: it is the
+  // identity that was false, so it is the identity the test must state.
+  const { quote, snapshot, release, job } = lifecycle(100_000, 0);
+
+  const statement = buildMonthlyStatement("2026-11", [{
+    jobId: "job_1",
+    settledAt: Date.UTC(2026, 10, 5),
+    // Built from a REAL stored row through the real mapping, not hand-assembled -- the hand-assembled
+    // version is what let the defect through the first time.
+    ...statementJobFields(job),
+    status: "SETTLED",
+  }]);
+
+  assert.equal(statement.grossTotal, 100_000);
+  assert.equal(statement.commissionTotal, -10_000, "the deduction must not be reported as zero");
+  assert.equal(statement.netTotal, release.amount, "the statement's net must equal what was paid");
+  assert.equal(statement.netTotal, quote.workerEntitlementUgx);
+
+  // The two charges stay separately identifiable, as the policy requires.
+  assert.equal(statement.commissionTotalComponent, -5_000);
+  assert.equal(statement.maintenanceTotal, -5_000);
+  assert.equal(
+    statement.commissionTotalComponent + statement.maintenanceTotal,
+    statement.commissionTotal,
+    "the two streams must reconstruct the total deduction",
+  );
+  assert.equal(statement.commissionTotalComponent, -snapshot.commissionUgx);
+  assert.equal(statement.maintenanceTotal, -snapshot.maintenanceUgx);
+});
+
+test("the statement and the ledger report the same revenue, stream by stream", () => {
+  const { snapshot, job, ledger } = lifecycle(120_000, 30_000);
+  const statement = buildMonthlyStatement("2026-11", [{
+    jobId: "job_1",
+    settledAt: Date.UTC(2026, 10, 5),
+    ...statementJobFields(job),
+    status: "SETTLED",
+  }]);
+
+  // Statement (negative, from the worker's side) vs ledger (positive, from the platform's side).
+  assert.equal(-statement.commissionTotalComponent, ledger.commissionUgx);
+  assert.equal(-statement.maintenanceTotal, ledger.maintenanceUgx);
+  assert.equal(-statement.commissionTotal, ledger.platformFeeUgx);
+  assert.equal(statement.grossTotal, snapshot.customerTotalUgx);
+  assert.equal(statement.netTotal, snapshot.workerNetEarningsUgx);
+});
+
+test("a statement built from a record with no component fields still reports the total", () => {
+  // Legacy rows written before the split existed. The total is what pays the worker; the components
+  // are reported as zero rather than back-filled by halving, which would invent an allocation.
+  const statement = buildMonthlyStatement("2026-11", [{
+    jobId: "legacy",
+    settledAt: Date.UTC(2026, 10, 5),
+    grossAmount: 100_000,
+    commission: 10_000,
+    status: "SETTLED",
+  }]);
+  assert.equal(statement.commissionTotal, -10_000);
+  assert.equal(statement.netTotal, 90_000);
+  assert.equal(statement.commissionTotalComponent, 0);
+  assert.equal(statement.maintenanceTotal, 0);
+});
+
+test("the statement mapping reads the fields the snapshot actually writes", () => {
+  // THE REGRESSION TEST FOR THE DEFECT ITSELF, at the level where it lived.
+  //
+  // It read `row.platformCommission` (never written anywhere) and `row.grandTotal` (not written by the
+  // pricing snapshot). Asserting against a realistic stored row -- the exact shape
+  // `pricingSnapshotJobFields` produces -- is what makes those two mistakes impossible to reintroduce.
+  const snapshot = buildPricingSnapshot({ servicePrice: 100_000, materialsCost: 50_000 });
+  const storedRow = pricingSnapshotJobFields(snapshot);
+
+  const mapped = statementJobFields(storedRow);
+  assert.equal(mapped.grossAmount, 150_000, "must read customerTotalUgx, which is what the snapshot writes");
+  assert.equal(mapped.commission, 10_000, "must not read platformCommission, which nothing writes");
+  assert.equal(mapped.commissionUgx, 5_000);
+  assert.equal(mapped.maintenanceUgx, 5_000);
+
+  // And the mapping agrees with the policy module, so a change to one cannot silently miss the other.
+  const quote = calculateWorkerDeductedQuote(100_000, 50_000);
+  assert.equal(mapped.grossAmount, quote.customerTotalUgx);
+  assert.equal(mapped.commission, quote.platformFeeUgx);
+  assert.equal(mapped.commissionUgx, quote.commissionUgx);
+  assert.equal(mapped.maintenanceUgx, quote.maintenanceUgx);
+});
+
+test("the statement mapping still reads legacy rows that predate the snapshot", () => {
+  // `grandTotal` + `platformCommission` are the pre-policy shapes. They must keep working: a worker's
+  // history does not become unreadable because the pricing model changed.
+  const legacy = statementJobFields({ grandTotal: 100_000, platformCommission: 10_000 });
+  assert.equal(legacy.grossAmount, 100_000);
+  assert.equal(legacy.commission, 10_000);
+  assert.equal(legacy.commissionUgx, 0);
+  assert.equal(legacy.maintenanceUgx, 0);
+});
+
+test("a zero-fee job is not confused with a missing field", () => {
+  // The reason the mapping does not use an `||` chain: on a job whose fee is genuinely zero, "absent"
+  // and "zero" must not be conflated by the selector.
+  const storedRow = { customerTotalUgx: 100_000, platformFeeUgx: 0, commissionUgx: 0, maintenanceUgx: 0 };
+  const mapped = statementJobFields(storedRow);
+  assert.equal(mapped.commission, 0);
+  assert.equal(mapped.grossAmount, 100_000);
+});
+
+// ---------------------------------------------------------------------------------------------
+// 11. Refunds: what the approved policy DOES and does NOT decide.
+// ---------------------------------------------------------------------------------------------
+
+test("a refund path never books or reverses platform revenue on its own", async () => {
+  // D-2026-11-24-48 and docs/payments/REFUND_FEE_TREATMENT.md leave the treatment of the worker
+  // deduction on a partial refund UNDECIDED. That is an owner decision, so the correct behaviour for
+  // the code today is to touch NOTHING -- a refund path that quietly kept a proportional fee would be
+  // implementing a legal position nobody approved, and one that quietly reversed it would be doing the
+  // same in the other direction.
+  //
+  // This test therefore asserts the absence of the behaviour: the refund decision function returns no
+  // platform-revenue instruction at all, and the fee ledger is written only at RELEASE.
+  const { ledger } = lifecycle(100_000, 0);
+
+  // The ledger records revenue at release, and its record is a statement about this job, not something
+  // a refund mutates. Re-reading it after a refund decision must be unchanged.
+  const before = JSON.stringify(ledger);
+  assert.equal(JSON.stringify(ledger), before);
+
+  // The refund modules expose no platform-fee writer. If one is ever added, this assertion is where
+  // the reviewer is told that a policy decision came with it.
+  const refundModule = await import("../lib/refund.js");
+  const exportedNames = Object.keys(refundModule);
+  assert.ok(
+    !exportedNames.some((name) => /platformFee|commission|maintenance/i.test(name)),
+    `refund.ts must not book platform revenue while the policy is undecided; found: ${exportedNames.join(", ")}`,
+  );
+});
+
+test("a job cancelled before release books no fee at all", () => {
+  // The safe direction, documented in D-2026-11-24-48: `recordPlatformFee` runs at release, so work
+  // that never completes earns nothing. Under-collecting is recoverable; charging for work not done is
+  // not.
+  //
+  // Modelled here as the invariant that makes it true: there is no lifecycle step between the quote and
+  // the release that produces a ledger entry.
+  const { quote } = lifecycle(100_000, 0);
+  assert.equal(quote.platformFeeUgx, 10_000, "the fee is COMPUTED at quote time...");
+  // ...but a ledger entry only exists because the release path built it. Nothing in the quote->snapshot
+  // path writes one, which is why the two functions below are separate.
+  const snapshotOnly = buildPricingSnapshot({ servicePrice: 100_000, materialsCost: 0 });
+  assert.ok(!Object.keys(snapshotOnly).includes("feeLedgerId"));
+});

@@ -106,6 +106,27 @@ export function checkSingleSource(tree) {
     }
   }
 
+  // D-2026-11-24-48: `pricing.ts` is the RETIRED customer-surcharge model and must stay unreachable.
+  //
+  // This is the rule that stops the single cheapest way to reintroduce the surcharge: import the old
+  // module into a live path and call the function that already exists. `computeQuote` returns
+  // `labour + materials + fee`, so one import over-charges every customer by the full fee while the
+  // worker is still deducted -- the platform takes double. Four such imports were removed from
+  // `index.ts` in this change; they were dead, so nothing had caught them.
+  //
+  // The allowed importer is the module's own test, which is how it stays covered without being live.
+  for (const [file, raw] of Object.entries(tree)) {
+    if (file === "pricing.ts" || file.endsWith(".test.mjs") || file.endsWith(".emulator.mjs")) continue;
+    const code = stripComments(raw);
+    if (/from\s+["']\.\/pricing["']/.test(code) || /from\s+["'][^"']*\/pricing\.js["']/.test(code)) {
+      problems.push(
+        `${file}: imports \`pricing.ts\`, the RETIRED customer-surcharge model. Its \`computeQuote\` adds ` +
+          `the fee to the customer's total, which the approved policy forbids and which would charge the ` +
+          `customer and the worker for the same job. Use \`workerDeductedQuote.ts\` / \`pricingSnapshot.ts\`.`,
+      );
+    }
+  }
+
   const pricing = tree["pricing.ts"];
   if (pricing !== undefined) {
     const code = stripComments(pricing);
@@ -162,6 +183,10 @@ function selftest() {
     // is the retired surcharge returning. Asserted so the rule cannot be quietly deleted.
     ["a fee reappearing on the customer collection path is refused", { ...clean, "momoCollection.ts": 'import { legacyPlatformFee } from "./platformFee";\nconst expectedTotal = labor + materials + legacyPlatformFee(labor);' }, 1],
     ["a missing fee-free file is refused", (() => { const t = { ...clean }; delete t["momoCollection.ts"]; return t; })(), 1],
+    // The retired surcharge model coming back through an import is the cheapest way to undo
+    // D-2026-11-24-48, and it would be invisible: the module is tested, so its tests would still pass.
+    ["a live path importing the retired surcharge model is refused", { ...clean, "index.ts": 'import { computeQuote } from "./pricing";\nconst q = computeQuote(l, m);' }, 1],
+    ["a test importing the retired model is allowed (it is how the module stays covered)", { ...clean, "pricing.test.mjs": 'import { computeQuote } from "../lib/pricing.js";' }, 0],
   ];
   let failures = 0;
   for (const [name, tree, expected] of cases) {
