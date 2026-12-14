@@ -56,6 +56,14 @@ supersede earlier risk descriptions and counts; a historical statement is not th
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; unlike-amount refund reservations serialize; successful-retry idempotency and interrupted success application remain unsafe. |
 
 
+## Continuation — legacy release evidence CI
+
+`a4f4672` passed all eight jobs in [CI 49384760409](https://github.com/oloyaisaac/skills-exchange/actions/runs/49384760409),
+including the extended **253 handler emulator tests**, and both jobs in
+[Android 49384761117](https://github.com/oloyaisaac/skills-exchange/actions/runs/49384761117).
+The modern reservation checks preserve the canonical legacy row; they do not establish that every
+historical payout uses that identifier or that its provider outcome is known.
+
 ## Continuation — preserve legacy release evidence before new payouts
 
 **TASK 10 / 15 / 16: IN_PROGRESS.** An older release may exist only at
