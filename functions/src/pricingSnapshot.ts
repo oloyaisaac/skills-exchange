@@ -148,12 +148,7 @@ export function decideAgreementSnapshotWrite(
   job: Record<string, unknown>,
   desired: Record<string, number | string>,
 ): "WRITE" | "KEEP" | "CONFLICT" {
-  const evidence = [
-    "pricingSnapshotVersion", "pricingSnapshotSource", "customerTotalUgx", "workerNetEarningsUgx",
-    "commissionUgx", "maintenanceUgx", "platformFeeUgx", "pricingPolicyVersion",
-    "pricingCommissionBps", "pricingMaintenanceBps", "agreementBindingVersion", "agreementContentHash",
-  ];
-  if (!evidence.some(key => Object.prototype.hasOwnProperty.call(job, key))) return "WRITE";
+  if (!hasExistingSnapshotEvidence(job)) return "WRITE";
   if (job.pricingSnapshotSource !== "job-quote-accepted" && job.pricingSnapshotSource !== "job-agreement-bound") {
     return "CONFLICT";
   }
@@ -166,4 +161,14 @@ export function decideAgreementSnapshotWrite(
   // Quote snapshots omit this field when no extra charge exists. Do not coerce null or other types.
   const additional = job.additionalChargesUgx === undefined ? 0 : job.additionalChargesUgx;
   return Object.is(additional, desired.additionalChargesUgx) ? "KEEP" : "CONFLICT";
+}
+
+/** Partial server-owned snapshot fields are evidence, even without a version marker. */
+export function hasExistingSnapshotEvidence(job: Record<string, unknown>): boolean {
+  const evidence = [
+    "pricingSnapshotVersion", "pricingSnapshotSource", "customerTotalUgx", "workerNetEarningsUgx",
+    "commissionUgx", "maintenanceUgx", "platformFeeUgx", "pricingPolicyVersion",
+    "pricingCommissionBps", "pricingMaintenanceBps", "agreementBindingVersion", "agreementContentHash",
+  ];
+  return evidence.some(key => Object.prototype.hasOwnProperty.call(job, key));
 }

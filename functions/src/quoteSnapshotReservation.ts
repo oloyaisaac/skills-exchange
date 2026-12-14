@@ -1,5 +1,7 @@
 import type { DocumentReference, Firestore } from "firebase-admin/firestore";
 import { decidePricingSnapshot, type SnapshotCandidate, type SnapshotDecision } from "./quoteSnapshotTrigger";
+import { hasExistingSnapshotEvidence } from "./pricingSnapshot";
+import { hasNoJobLevelMoneyMovementEvidence } from "./pricingSafety";
 
 export type QuoteSnapshotCommit = SnapshotDecision | { kind: "STALE" };
 
@@ -7,8 +9,8 @@ export type QuoteSnapshotCommit = SnapshotDecision | { kind: "STALE" };
  * An onUpdate event is only a historical snapshot. Commit its price only if the job still matches
  * every decision input and every field the trigger would write. The transaction detects competing
  * job writes and concurrent trigger deliveries; a retry observes the winner. A stale event never
- * overwrites a newer price, even if another writer omitted a version marker. This does not prevent
- * the agreement writer itself from overwriting a snapshot after this transaction commits.
+ * overwrites a newer price, even if another writer omitted a version marker. Job-level movement
+ * markers are screened inside the same transaction, though legacy records may lack those markers.
  */
 export async function commitQuotePricingSnapshot(
   db: Firestore,
@@ -28,6 +30,9 @@ export async function commitQuotePricingSnapshot(
     const current = snapshot.data() ?? {};
     if ([...pinned].some(field => !Object.is(current[field], observed[field]))) {
       return { kind: "STALE" as const };
+    }
+    if (hasExistingSnapshotEvidence(current) || !hasNoJobLevelMoneyMovementEvidence(current)) {
+      return { kind: "REFUSE" as const, reason: "Existing pricing or money movement needs reconciliation before a snapshot can be created." };
     }
     tx.update(jobRef, decision.fields);
     return decision;

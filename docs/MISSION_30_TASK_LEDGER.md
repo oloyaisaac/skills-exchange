@@ -53,6 +53,33 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — block new snapshots after job-level money evidence
+
+**TASK 06 / 07 / 16: IN_PROGRESS.** Even after snapshot overwrite protection, both pricing writers
+could introduce a *first* snapshot after a collection had been reserved or funds were locked. The quote
+snapshot transaction also did not notice a partial existing snapshot without a version marker. Those
+are source-level paths, not evidence of a real charge or payout.
+
+Creating a new snapshot now requires `escrowStatus == QUOTE_PENDING` and no job-level collection,
+lock, release, refund or advance evidence. Both writers check this while holding the job transaction;
+the quote writer also refuses partial snapshot evidence. A matching existing snapshot can still be
+preserved without re-pricing. The agreement emulator fixtures were changed to pre-funding state for
+new snapshot creation; new tests separately cover funded/ambiguous jobs and races against the actual
+collection reservation transaction. Local build and focused **21/21**, backend **2465/2465**, coverage
+**2148/2148** (97.25% lines / 90.39% branches / 96.89% functions), count, concurrency, claim, fee,
+switch and coverage-transparency guards passed. Four new Firestore emulator tests await CI.
+
+This is a conservative availability change: legacy jobs with missing/uncertain escrow state need review
+rather than a new snapshot. A clear job document does **not** prove no older unmarked collection exists;
+refund/payout/dispute reservations in other documents and races after a money claim remain unresolved.
+The snapshot trigger can only refuse and log; it cannot undo an acceptance or prove collection safe.
+
+The amended snapshot-writer race at `7d6e7cf` passed all eight jobs in
+[CI 49373791662](https://github.com/oloyaisaac/skills-exchange/actions/runs/49373791662), including
+all 240 handler emulator tests, and both jobs in
+[Android 49373791469](https://github.com/oloyaisaac/skills-exchange/actions/runs/49373791469).
+The superseded Android run 49373182942 was cancelled, not passed.
+
 ## Continuation — snapshot race CI guard
 
 [CI 49373182890](https://github.com/oloyaisaac/skills-exchange/actions/runs/49373182890) for

@@ -1,3 +1,4 @@
+import { hasNoJobLevelMoneyMovementEvidence } from "./pricingSafety";
 import { reserveMaterialAdvanceSlot } from "./advanceReservation";
 import { holdCashoutForReconciliation } from "./cashoutReconciliation";
 import { reserveCollectionTransaction } from "./collectionReservation";
@@ -5358,7 +5359,7 @@ export const onJobPricedByQuote = functions.firestore
       if (decision.kind === "REFUSE") {
         console.error(
           `onJobPricedByQuote: job ${context.params.jobId} was not snapshotted -- ${decision.reason}. ` +
-            `The payout will use the legacy path; correct the stored amount and re-accept to commit a price.`
+            `The job requires review; do not assume its payout path or collection state is safe.`
         );
       } else if (decision.kind === "STALE") {
         console.warn(`onJobPricedByQuote: skipped stale pricing event for job ${context.params.jobId}.`);
@@ -7667,6 +7668,11 @@ export const acceptJobAgreement = functions.runWith(callable()).https.onCall(asy
       if (snapshotAction === "CONFLICT") {
         throw new functions.https.HttpsError(
           "failed-precondition", "Existing pricing conflicts with this agreement or is incomplete; reconciliation is required."
+        );
+      }
+      if (snapshotAction === "WRITE" && !hasNoJobLevelMoneyMovementEvidence(jobData)) {
+        throw new functions.https.HttpsError(
+          "failed-precondition", "This job's money movement needs reconciliation before a new price can be committed."
         );
       }
       jobUpdate = {

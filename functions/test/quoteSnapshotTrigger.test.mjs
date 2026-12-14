@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { decidePricingSnapshot, SNAPSHOT_COMMITTED_STATUSES } from "../lib/quoteSnapshotTrigger.js";
 import { decideEscrowRelease } from "../lib/escrowRelease.js";
 
-const accepted = (overrides = {}) => ({ status: "ACCEPTED", laborTotal: 100_000, materialsSubtotal: 0, ...overrides });
+const accepted = (overrides = {}) => ({ status: "ACCEPTED", escrowStatus: "QUOTE_PENDING", laborTotal: 100_000, materialsSubtotal: 0, ...overrides });
 
 test("quoteSnapshotTrigger: an accepted, priced job gets the policy's numbers", () => {
   const decision = decidePricingSnapshot(accepted());
@@ -132,6 +132,16 @@ test("quote snapshot commit refuses stale events and preserves all concurrently 
     const concurrent = fake({ ...event, ...changed });
     assert.equal((await commitQuotePricingSnapshot(concurrent.db, ref, event)).kind, "STALE", JSON.stringify(changed));
     assert.deepEqual(concurrent.calls, ["transaction"], "stale event must not write");
+  }
+  for (const patch of [
+    { activeCollectionId: "pending" }, { escrowLockedAt: 123 }, { releasePayoutRef: "payout" },
+    { refundedUgx: 1 }, { materialAdvanceAmount: 1 }, { commissionUgx: 1 },
+  ]) {
+    // The event already contained the evidence; it must not be overwritten even without drift.
+    const blockedEvent = { ...event, ...patch };
+    const blocked = fake(blockedEvent);
+    assert.equal((await commitQuotePricingSnapshot(blocked.db, ref, blockedEvent)).kind, "REFUSE", JSON.stringify(patch));
+    assert.deepEqual(blocked.calls, ["transaction"]);
   }
   const removed = fake(undefined, false);
   assert.equal((await commitQuotePricingSnapshot(removed.db, ref, event)).kind, "STALE");
