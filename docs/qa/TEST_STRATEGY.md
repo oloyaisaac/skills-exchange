@@ -184,14 +184,24 @@ follow-up, and it should be raised only against a measured number.
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
-   ({PERCENT} %) and sits at 44.73 % lines, which is why the whole-codebase figure is 75.86 % against a
-   97.00 % pure-core gate. The 224 handler tests and 317 callable tests exercise the safety and money
+   ({PERCENT} %) and sits at 44.73 % lines, which is why the whole-codebase figure is 75.84 % against a
+   96.97 % pure-core gate. The 224 handler tests and 317 callable tests exercise the safety and money
    callables; of the 120 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
    test. (Figures measured 2026-11-24 by running both suites with --experimental-test-coverage. The
    previous text quoted 33.19 / 74.03 / 97.66 / 98 / 85 / 55 and every one of them had gone stale;
    `report_coverage_transparency --check-docs` now reads this paragraph and refuses it when a figure
    disagrees with the tree, so the next drift is a red build rather than a wrong document.) The pure
    decisions behind them are, which is why this is second rather than first.
+
+   **The CI runner and a developer machine do not agree, and this is unresolved.** CI measures 96.97 %
+   pure-core where a developer machine measures 97.00 %, on the same commit with an identical denominator
+   of 22170 lines — about seven lines. Part of this is run-to-run nondeterminism rather than an
+   environment difference: the whole-codebase figure moved between two CI runs (75.84, then 75.86) with no
+   document change in between. Locally 97.00 % was stable over five runs, including serialised ones, so it
+   did not reproduce here. The figures above are CI's, because CI is where the gate runs and a gate is not
+   fixed by quoting the number that passes somewhere else. Until the cause is found, read any figure here
+   as ±0.03 — and do not clear a red coverage-doc step by copying the local number in, which is what
+   turned this step red twice.
 3. **No flake evidence for Android or rules suites.** The backend is run three times per PR; the other
    two layers are run once.
 4. **Provider contracts are untested** (MTN, Africa's Talking, Gemini, Maps): there are no sandbox
