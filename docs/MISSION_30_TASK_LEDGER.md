@@ -53,6 +53,27 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — strict snapshot component validation
+
+**TASK 06 / 10: IN_PROGRESS.** An offline pure decision probe showed a synthetically constructed
+zero-rate snapshot could treat `commissionUgx: null`, `maintenanceUgx: false`, or `platformFeeUgx: ""`
+as numeric zero; numeric strings were also accepted for labour and net. This was not a live payout,
+and the synthetic zero-rate fixture does not establish that zero-rate pricing was ever authorized.
+Snapshot reconciliation now requires actual safe-integer numbers for labour, net, total and fee
+components, and rejects malformed fields rather than coercing them. Legitimate numeric historical rates
+are still checked at their recorded rate, not repriced; malformed historical snapshots will instead
+need reconciliation, and historical type distribution is unknown. Legacy no-snapshot paths are unchanged.
+Missing/null net currently selects the older fallback branch, so this is not a complete snapshot
+provenance or partial-record fix. Local build, focused tests **43/43**, backend **2463/2463**, coverage
+**2146/2146** (97.24% lines / 90.28% branches / 96.88% functions), and relevant guards passed;
+CI for this change is pending.
+
+The ordered refund-lock change at `5d1fad6` passed all eight jobs in
+[CI 49361018042](https://github.com/oloyaisaac/skills-exchange/actions/runs/49361018042), including
+its previously failing concurrent refund emulator test, and both jobs in
+[Android 49361018267](https://github.com/oloyaisaac/skills-exchange/actions/runs/49361018267). One
+passing run does not prove the root cause of the earlier failures or guarantee contention cannot recur.
+
 ## Continuation — concurrent refund reservation CI failure
 
 **TASK 08 / 09: IN_PROGRESS.** The backend handler emulator job failed in both

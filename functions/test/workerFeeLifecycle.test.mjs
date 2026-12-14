@@ -646,6 +646,19 @@ test("a snapshot priced at a PREVIOUS rate reconciles at that rate, not today's"
   assert.equal(calculateWorkerDeductedQuote(100_000, 0).platformFeeUgx, 10_000);
 });
 
+test("malformed numeric snapshot components are rejected without coercion", () => {
+  // A synthetic zero-rate record makes null/false/empty-string coercions numerically invisible.
+  // This checks type safety only; it does not establish that any zero-rate policy was approved.
+  const snapshot = { ...FUNDED, laborTotal: 100_000, customerTotalUgx: 100_000,
+    commissionUgx: 0, maintenanceUgx: 0, platformFeeUgx: 0, workerNetEarningsUgx: 100_000,
+    pricingCommissionBps: 0, pricingMaintenanceBps: 0 };
+  for (const patch of [{ commissionUgx: null }, { maintenanceUgx: false }, { platformFeeUgx: "" },
+    { laborTotal: "100000" }, { customerTotalUgx: "100000" }, { workerNetEarningsUgx: "100000" }]) {
+    const decision = decideEscrowRelease({ ...snapshot, ...patch }, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
+    assert.equal(decision.kind, "REJECT", JSON.stringify(patch));
+  }
+});
+
 test("a snapshot whose rates are not whole basis points is refused", () => {
   for (const patch of [
     { pricingCommissionBps: "500" },
