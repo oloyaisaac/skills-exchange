@@ -107,6 +107,7 @@ const {
 
 const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
 const { reservePayoutTransaction } = await import("../lib/payoutReservation.js");
+const { holdCashoutForReconciliation } = await import("../lib/cashoutReconciliation.js");
 const { initiatePayout } = await import("../lib/momoDisbursement.js");
 const { claimRefund, releaseRefundClaim, refundClaimId, refundFailureId, reserveRefundAgainstCollection } = await import("../lib/refundReservation.js");
 const { confirmationRevision, updateConfirmationIfUnchanged } = await import("../lib/confirmationUpdate.js");
@@ -1402,6 +1403,29 @@ test("disabled cashout leaves the wallet and ledger untouched", async () => {
   assert.equal((await db.collection("wallet_withdrawals").get()).size, 0);
   assert.equal((await db.collection("wallet_entries").get()).size, 0);
   assert.equal((await db.collection("payouts").get()).size, 0);
+});
+
+test("cashout errors flag only the processing withdrawal and never refund a wallet", async () => {
+  await reset();
+  const wallet = db.collection("wallets").doc("worker_1");
+  const withdrawal = db.collection("wallet_withdrawals").doc("wd-ambiguous");
+  const entry = db.collection("wallet_entries").doc("reserve-original");
+  const payout = db.collection("payouts").doc("wd-ambiguous");
+  await wallet.set({ uid: "worker_1", balanceUgx: 40000, lifetimeWithdrawnUgx: 10000 });
+  await withdrawal.set({ uid: "worker_1", status: "PROCESSING", amountUgx: 10000 });
+  await entry.set({ uid: "worker_1", kind: "RESERVE", direction: "DEBIT", amountUgx: 10000 });
+  await payout.set({ status: "PAYOUT_UNKNOWN", providerReferenceId: "provider-reference" });
+  const before = [(await wallet.get()).data(), (await entry.get()).data(), (await payout.get()).data()];
+  assert.equal(await holdCashoutForReconciliation(db, withdrawal.id, "wrong-owner", "provider_error", () => 1234), false);
+  assert.equal(await holdCashoutForReconciliation(db, withdrawal.id, "worker_1", "provider_error", () => 1234), true);
+  assert.deepEqual((await withdrawal.get()).data(), { uid: "worker_1", status: "NEEDS_RECONCILIATION",
+    amountUgx: 10000, failureCode: "provider_error", updatedAt: 1234 });
+  assert.deepEqual([(await wallet.get()).data(), (await entry.get()).data(), (await payout.get()).data()], before);
+  assert.equal((await db.collection("wallet_entries").get()).size, 1, "no reversal entry may be created");
+  await withdrawal.update({ status: "PAYOUT_SUCCESSFUL" });
+  assert.equal(await holdCashoutForReconciliation(db, withdrawal.id, "worker_1", "provider_timeout", () => 1235), false);
+  assert.equal((await withdrawal.get()).get("status"), "PAYOUT_SUCCESSFUL");
+  assert.equal(await holdCashoutForReconciliation(db, "missing-withdrawal", "worker_1", "provider_timeout", () => 1235), false);
 });
 
 test("cancelling an old processing withdrawal cannot compensate an in-flight payout", async () => {

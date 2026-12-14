@@ -53,6 +53,32 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — cashout failure compensation
+
+**TASK 12 / 15: IN_PROGRESS.** Source tracing found `requestWalletCashout` unconditionally called
+`releaseWithdrawalReservation` on *every* payout error. That credited the wallet and wrote a reversal
+for a `PROCESSING` withdrawal even when an error followed a provider request and its outcome was
+unknown. The handler is currently blocked by the false outbound switch; this is a latent path, not an
+observed provider transfer or duplicate withdrawal. The payout core also currently asks for a `jobs`
+document whose id is the withdrawal id, so an ordinary cashout may fail before provider submission;
+this does not prove all possible histories or id collisions are safe.
+
+The unsafe automatic compensation helper was removed. On an error, a transaction flags only the
+same owner's still-`PROCESSING` withdrawal `NEEDS_RECONCILIATION` without changing the wallet,
+ledger or payout. It does not overwrite a concurrent terminal state and does not assert whether a
+transfer happened. This conservatively holds even a provably pre-provider failure for review; a safe,
+provider-verified recovery protocol remains to be designed. A Firestore emulator regression exercises
+the transaction, historical reference preservation, no reversal and terminal-state protection;
+that new test awaits CI. Build, backend **2463/2463**, pure coverage **2146/2146**, suite, claim,
+switch and documentation checks passed locally. No real MTN request was made.
+
+For `48c8417`, [CI 49368001858](https://github.com/oloyaisaac/skills-exchange/actions/runs/49368001858)
+passed the **231 handler emulator tests**, including both cross-kind regressions, and six other jobs;
+the backend job failed its documentation coverage guard because CI measured whole-codebase coverage
+75.87% versus the documented 75.95% (±0.05 tolerance). [Android 49368002055](https://github.com/oloyaisaac/skills-exchange/actions/runs/49368002055)
+passed. This continuation updates the coverage figure for the changed tree; the new CI result is pending.
+The earlier Android run 49367343028 was cancelled when superseded, not passed.
+
 ## Continuation — fail-closed advance/release reservation boundary
 
 **TASK 10 / 15: IN_PROGRESS — offset policy still unresolved.** `decideEscrowRelease` pays the

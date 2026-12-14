@@ -1,3 +1,4 @@
+import { holdCashoutForReconciliation } from "./cashoutReconciliation";
 import { reserveCollectionTransaction } from "./collectionReservation";
 import { reservePayoutTransaction } from "./payoutReservation";
 import { reserveRefundAgainstCollection } from "./refundReservation";
@@ -291,7 +292,6 @@ import { gradeEscrowSweep, escrowSweepLine, type EscrowJobView } from "./escrowA
 import {
   earningEntry,
   cashoutEntry,
-  reversalEntry,
   cashoutKey,
   decideCashout,
   decideCashoutDestination,
@@ -3089,80 +3089,6 @@ function sandboxPayoutAllowList(): string[] {
   return raw.split(",").map((entry) => entry.trim()).filter((entry) => entry.length > 0);
 }
 
-/**
- * Release the reservation a failed cashout made.
- *
- * The reservation debit is compensated by a REVERSAL credit (keyed by the request id, so a retried
- * reversal cannot credit twice) and the daily counter is restored, because a payout that never left
- * the platform must not consume the worker's daily allowance.
- */
-async function releaseWithdrawalReservation(payout: PayoutRecord): Promise<void> {
-  const withdrawalId = payout.withdrawalId || payout.payoutId;
-  if (!withdrawalId) return;
-  const withdrawalRef = db.collection(WITHDRAWALS).doc(withdrawalId);
-  const now = Date.now();
-  await db.runTransaction(async (tx) => {
-    const snap = await tx.get(withdrawalRef);
-    if (!snap.exists) return;
-    const data = snap.data() as Record<string, unknown>;
-    const status = String(data.status || "");
-    // This legacy helper is reachable only after the early cashout gate, which currently blocks all
-    // new requests. PROCESSING/PAYOUT_PENDING alone are NOT proof a transfer did not occur.
-    if (status !== "PROCESSING" && status !== "PAYOUT_PENDING") return;
-    const uid = String(data.uid || "");
-    const amountUgx = Number(data.amountUgx || 0);
-    if (!uid || !Number.isInteger(amountUgx) || amountUgx <= 0) return;
-    const requestId = String(data.requestId || withdrawalId);
-    const walletRef = db.collection(WALLETS).doc(uid);
-    const walletSnap = await tx.get(walletRef);
-    const wallet = (walletSnap.data() || {}) as WalletDoc;
-    const reversal = reversalEntry({
-      uid,
-      withdrawalId,
-      amountUgx,
-      requestId,
-      now,
-      reason: "provider payout failed",
-    });
-    const entryRef = db.collection(WALLET_ENTRIES).doc(reversal.id);
-    const entrySnap = await tx.get(entryRef);
-    if (entrySnap.exists) return;
-    tx.set(entryRef, {
-      uid: reversal.uid,
-      jobId: null,
-      kind: reversal.kind,
-      amountUgx: reversal.amountUgx,
-      direction: reversal.direction,
-      payoutId: null,
-      withdrawalId,
-      description: reversal.description ?? null,
-      createdAt: reversal.createdAt,
-      withdrawable: true,
-    });
-    const sameDay = wallet.dayKey === walletDayKey(now);
-    const dayCount = Math.max(0, Number(wallet.dayCount || 0) - (sameDay ? 1 : 0));
-    const dayTotalUgx = Math.max(0, Number(wallet.dayTotalUgx || 0) - (sameDay ? amountUgx : 0));
-    tx.set(
-      walletRef,
-      {
-        uid,
-        balanceUgx: Number(wallet.balanceUgx || 0) + amountUgx,
-        lifetimeWithdrawnUgx: Math.max(0, Number(wallet.lifetimeWithdrawnUgx || 0) - amountUgx),
-        dayKey: sameDay ? wallet.dayKey : walletDayKey(now),
-        dayCount,
-        dayTotalUgx,
-        updatedAt: now,
-      },
-      { merge: true }
-    );
-    tx.set(withdrawalRef, {
-      status: "FAILED",
-      failureReason: payout.reason || "provider payout failed",
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true });
-  });
-}
-
 /** The worker's wallet: server balance, limits and the most recent statement lines. */
 export const getWallet = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
@@ -3365,24 +3291,16 @@ export const requestWalletCashout = functions.runWith(providerCallable()).https.
   );
 
   if (!payoutResult.ok) {
-    await releaseWithdrawalReservation({
-      payoutId: withdrawalId,
-      withdrawalId,
-      jobId: withdrawalId,
-      workerId: uid,
-      workerMomoNumber: destination.msisdn,
-      amount: Number(amountUgx),
-      currency: "UGX",
-      provider: "MTN_MOMO",
-      status: "PAYOUT_FAILED",
-      clientUid: uid,
-      releasedBy: uid,
-      transactionId: withdrawalId,
-      providerReferenceId: "",
-      reason: payoutResult.error.message,
-      payoutKind: "CASHOUT",
-    });
-    throw payoutFailureToHttpsError(payoutResult.error);
+    // Never credit the wallet merely because submission returned an error. The provider may have
+    // accepted the request, or an old payout may exist. Preserve the debit and flag this withdrawal.
+    await holdCashoutForReconciliation(
+      db, withdrawalId, uid, payoutResult.error.code, () => admin.firestore.FieldValue.serverTimestamp()
+    );
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "This cashout requires reconciliation. Do not retry; contact support about the reserved balance.",
+      { withdrawalId }
+    );
   }
 
   await withdrawalRef.set(
@@ -3438,7 +3356,7 @@ export const cancelWalletCashout = functions.runWith(callable()).https.onCall(as
       "failed-precondition",
       status === "CANCELLED"
         ? "This withdrawal is already cancelled."
-        : "This withdrawal can no longer be cancelled; it is already with the payment provider."
+        : "This withdrawal cannot be cancelled automatically; contact support for reconciliation."
     );
   }
   // A missing payoutRef is not evidence that the provider was never contacted: older
