@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import {
   APPEAL_WINDOW_MS,
@@ -191,4 +192,79 @@ test("resolvedAt is understood as a timestamp object, an ISO string or epoch mil
   assert.equal(toMillis("2026-03-01T09:00:00Z"), T0);
   assert.equal(toMillis(undefined), null);
   assert.equal(toMillis("not a date"), null);
+});
+
+// ---------------------------------------------------------------------------------------------
+// TASK 12: the DECISION governs, not the request's spelling.
+//
+// `decideResolution` trims and upper-cases `resolutionType`, so a caller sending `worker_suspended`
+// gets a permitted decision whose type is `WORKER_SUSPENDED`. The callable used the raw request in
+// three places, and the suspension branch was the one that mattered: the dispute document recorded
+// that a worker had been suspended while the provider account stayed activated.
+//
+// The behavioural half lives in `handlers.emulator.mjs` (it needs Firestore). These tests pin the
+// contract it relies on, and the source half that the callable reads the DECISION -- because a
+// source assertion is the only thing a non-emulator run can check about a field name in a callable.
+// ---------------------------------------------------------------------------------------------
+
+test("decideResolution normalises a lower-case resolution type and reports what it decided", () => {
+  const dispute = {
+    status: "OPEN",
+    // The policy requires evidence ON THE DISPUTE for any outcome that decides against a party, so
+    // the fixture carries the record an operator would have had rather than a count.
+    evidence: [{ url: "https://example.invalid/evidence/damage-photo.jpg", uploadedBy: "owner_1" }],
+    reportedBy: "owner_1",
+    reportedUserId: "worker_1",
+  };
+  const decision = decideResolution({
+    dispute,
+    callerUid: "admin_1",
+    resolution: "RESOLVED",
+    resolutionType: "worker_suspended", // what the policy accepts and upper-cases
+    resolutionAmount: 0,
+    adminNotes: "Two damage reports agree.",
+  });
+
+  assert.equal(decision.permitted, true);
+  assert.equal(decision.resolutionType, "WORKER_SUSPENDED");
+  // And the same for a refund, so the normalisation is not special to suspensions.
+  const refund = decideResolution({
+    dispute,
+    callerUid: "admin_1",
+    resolution: "resolved",
+    resolutionType: "refund_partial",
+    resolutionAmount: 50_000,
+    adminNotes: "Half the work was not done.",
+  });
+  assert.equal(refund.permitted, true);
+  assert.equal(refund.resolutionType, "REFUND_PARTIAL");
+  assert.equal(refund.amountUgx, 50_000);
+});
+
+test("resolveDispute acts on the decision's resolution type, not the raw request", () => {
+  // Every branch that chooses an OUTCOME must read the normalised decision. Comparing the request
+  // is what let a lower-case `worker_suspended` record a suspension without applying one.
+  const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  const start = source.indexOf("export const resolveDispute");
+  assert.ok(start > 0, "resolveDispute must exist");
+  const callable = source.slice(start, source.indexOf("export const getDisputesQueue", start));
+
+  // The `requireRefundsEnabled` guard reads the REQUEST on purpose and runs before the policy
+  // exists (`index.ts`: "It reads the REQUESTED type rather than the policy's normalised one, so it
+  // can run before the policy exists"). Everything AFTER the decision must read the decision.
+  const afterDecision = callable.slice(callable.indexOf("const resolutionDecision = decideResolution("));
+  assert.ok(afterDecision.length > 0);
+
+  // No post-decision branch may compare the request's own `resolutionType`.
+  assert.doesNotMatch(afterDecision, /if \(resolutionType === "WORKER_SUSPENDED"\)/);
+  assert.doesNotMatch(
+    afterDecision,
+    /\(resolutionType === "REFUND_FULL" \|\| resolutionType === "REFUND_PARTIAL"\)/,
+    "the refund branch and the external-effect flag must both read the decision"
+  );
+  // The suspension branch reads the decision.
+  assert.match(afterDecision, /if \(resolutionDecision\.resolutionType === "WORKER_SUSPENDED"\)/);
+  // The payload echoes the decision, not the request.
+  assert.match(afterDecision, /resolutionType: resolutionDecision\.resolutionType,/);
+  assert.match(afterDecision, /resolutionAmount: resolutionDecision\.amountUgx/);
 });

@@ -1,3 +1,60 @@
+## FEE POLICY — authoritative across the lifecycle (2026-11-24)
+
+**Nothing merged, nothing deployed, no refund policy invented.**
+
+| Item | Status | Why |
+|---|---|---|
+| 5% commission + 5% maintenance on labour | **DONE** (was already correct) | `workerDeductedQuote.ts`, enforced at import time |
+| Customer pays no platform fee | **DONE** | `momoCollection` refuses a surcharge-bearing job |
+| Worker monthly statement | **DONE (defect fixed)** | Reported zero deduction and gross as net |
+| Retired surcharge module unreachable | **DONE** | Dead imports removed; guards refuse new ones |
+| Refund treatment of the deduction | **BLOCKED — owner decision** | `D-2026-11-24-48` leaves partial refunds open |
+| Instrumented / device test | **NOT STARTED** | `app/src/androidTest` is the generated template |
+| Real MoMo collection or payout | **NEVER RUN** | provider-UNVERIFIED |
+
+### The defect worth remembering
+
+The fee arithmetic was right everywhere it was tested, and wrong where nobody could test it: the monthly
+statement mapped two job fields that no writer produces, inside a Firestore callback. A worker paid
+90,000 on a 100,000 job was told 100,000 with zero commission. It is now `statementJobFields`, a pure
+function with its own tests — because the reason it survived is that it was unreachable without a
+database, not that it was subtle.
+
+---
+
+## PAY-005 / GAP-026 — reservation tests + public-repo audit (2026-11-24, second pass)
+
+**Nothing merged, nothing deployed, no credential rotated, no real financial transaction.**
+
+| Story | Status | Why |
+|---|---|---|
+| GAP-026 | **IN_PROGRESS** | Unchanged verdict, smaller remainder. The reservation transaction now has 8 dedicated tests (sabotage-verified, 2 of 8 go red without the pin). What is left is the owner's fee-model decision, not code. |
+| Security audit | **DONE (findings recorded)** | Whole-history scan, findings in `docs/security/PUBLIC_REPOSITORY_EXPOSURE_AUDIT.md`. |
+| Africa's Talking rotation | **OPEN — owner action** | Value not reproducible in surviving refs; still to be revoked at the provider. Not done by the agent. |
+| GitHub secret scanning / push protection / branch protection | **UNVERIFIED** | 403 to this token. Owner must confirm in Settings → Code security. |
+| Instrumented / device tests | **NOT STARTED** | `app/src/androidTest` contains only the generated template. |
+
+### The reservation test, and the two versions of it I deleted
+
+`reserveCollectionTransaction` previously ran only under the emulator. The first two test versions were
+worthless and I found out by breaking the code on purpose:
+
+1. A changed `customerTotalUgx` on a job **with** a labour line is already refused by the
+   labour+materials guard, so validation never reaches the pin.
+2. A changed `customerTotalUgx` with `grandTotal` untouched is refused by the snapshot-vs-amount check.
+
+Both passed with `pinnedFields` stripped. The case that actually isolates the pin has **every amount
+identical and only `pricingSnapshotVersion` changed** — no amount guard can see a re-stamp. Removing the
+three snapshot fields now turns 2 of 8 red; restored, 8 of 8 pass.
+
+### Evidence
+
+CI `49243429083` 8/8, Android `49243428852` 2/2 (R8 included), backend 2395/2395 at 97.00 %, Documentation
+251/251. The one job that had gone red at `fcdeaf4` passes at `1f7431e`; that failure is **unexplained**,
+not fixed — its log was unreadable here (blob host unreachable) and it never reproduced locally.
+
+---
+
 ## PAY-005 / GAP-026 — price committed on the real path (2026-11-24)
 
 **Nothing deployed, no rate changed, no real financial transaction executed.**

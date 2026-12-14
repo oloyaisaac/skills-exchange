@@ -1,3 +1,290 @@
+## 2026-11-24 (MISSION PHASES 1-3) — PR #231 opened, all 11 checks pass
+
+**PR #231 — https://github.com/oloyaisaac/skills-exchange/pull/231 — OPEN, MERGEABLE (`CLEAN`), NOT
+MERGED.** Base `main` (`019e193`), head `c67c53d`, 55 commits, 23 files, +2117/-54. The branch had 52
+commits ahead of `main` and **no open PR** — PRs #227-#230 were squash-merged and closed — so this PR
+carries the production-readiness mission, Phases 1-3.
+
+**All 11 checks pass** on `c67c53d`: CI 9/9 (including `Backend handler tests (Firestore emulator)`
+and `Backend build and tests`) and Android 2/2.
+
+### The five money defects fixed
+
+| Task | Where | Measured before |
+|---|---|---|
+| 08 | `escrowRelease` paid a snapshot's `workerNetEarningsUgx` verbatim, bounded only by `customerTotalUgx` | fee 0, net = customer total -> **RELEASE 100,000** |
+| 09 | `feeLedger` recomputed from labour+materials and ignored the snapshot; jobs with `additionalCharges` could not be collected | release 97,500 / ledger 90,000, `ok:true` |
+| 10 | material advance + release both pay the materials (recorded gap `D-2026-11-24-51`, tripwire test) | advance 25,000 + release 140,000 = **165,000 vs 140,000** |
+| 11 | five readers of "what the customer paid" each omitted `customerTotalUgx` | `refundOwedUgx` 0; partial refund marked `fullyRefunded:true`; escrow graded `UNREADABLE`, `atRiskUgx:0` |
+| 12 | `resolveDispute` compared the RAW request's `resolutionType` after the policy normalised it | lower-case `worker_suspended` recorded a suspension and **left the worker activated** |
+
+Every fix was sabotage-verified (reverted, watched go red, restored). Task 11's first version was
+itself a regression — flattened three different legacy `??` chains into one order and skipped a zero,
+which made the never-funded cancellation fixture owe 400,000 and turned the handler job red;
+`549ad20` restores each caller's own order and treats zero as an answer.
+
+### Not claimed
+
+No real MoMo call has ever run (provider-UNVERIFIED); nothing is deployed (GAP-001); no device or
+instrumented test (GAP-018/019). The TASK 12 emulator test was written but NOT executed here (no
+firebase CLI or Java in the sandbox) — it executes in the CI handler job, which passes on `c67c53d`.
+**Open finding, not fixed:** `applyRefundEffect` resets a `RELEASED_TO_WORKER` job to
+`FUNDS_LOCKED_IN_ESCROW` on a partial refund; a second payout is blocked by the terminal
+`payouts/PAYOUT-<jobId>` record and `REFUNDS_ENABLED = false` keeps it latent, but refund-after-release
+is an undecided policy. Owner decisions still open: `D-2026-11-24-48` partial refunds,
+`D-2026-11-24-51` advance offset. The working record is `docs/MISSION_30_TASK_LEDGER.md`.
+
+### The merge
+
+`main` moved on after the earlier squash-merges, so the branch had five conflicts (`ci.yml`,
+`AGENT_STATE.md`, `docs/qa/TEST_STRATEGY.md`, `workerFeeLifecycle.test.mjs`, `prd.json`). Every one is
+a file where both sides only ever added and the branch already contains all of `main`'s text, so the
+merge (`c67c53d`) takes the branch side and its tree is byte-identical to the branch tree.
+
+---
+
+## 2026-11-24 (FEE POLICY) — PR #230 opened, all 11 checks pass
+
+**PR #230 — https://github.com/oloyaisaac/skills-exchange/pull/230 — OPEN, MERGEABLE, NOT MERGED.**
+Head `e3b98ea`, base `main`, one commit, 10 files. Branch `fee-policy-authority`, branched from
+`origin/main` (`83ae0d9`) so the fee-policy change can be reviewed without the unrelated documentation
+work already sitting on `arena/15535ed2-skills-exchange`.
+
+**All 11 checks pass**, including `Backend build and tests` — which is **red on `main`** at `83ae0d9` for
+a reason this PR fixes (the coverage-doc step's exact-match comparison that no runner and laptop can both
+satisfy). That is why the tolerance change is in this PR rather than separate: main cannot go green
+without it.
+
+The session branch `arena/15535ed2-skills-exchange` at `e8757d6` is also green (CI 8/8, Android 2/2) and
+carries the same fix plus the documentation round.
+
+---
+
+## 2026-11-24 (FEE POLICY IMPLEMENTATION) — the policy was already right; the statement about it was not
+
+**Branch `arena/15535ed2-skills-exchange` at `da0a6e2`. Nothing merged, nothing deployed, no MoMo
+transaction, no refund policy invented.**
+
+The owner's fee decision (D-2026-11-24-48) was already implemented and correct in
+`workerDeductedQuote.ts`, `escrowRelease`, `feeLedger` and the collection guard. So the useful work was
+not re-implementing it — it was finding what disagreed with it. Four things did.
+
+### The one that mattered: the worker's own earnings statement was wrong
+
+`getMyEarningsStatement` read `jobs.platformCommission` and `jobs.grandTotal`. **Nothing in this
+repository has ever written `platformCommission`**, and a job priced under the approved policy has no
+`grandTotal` — the snapshot writes `customerTotalUgx`. Measured, not guessed:
+
+```
+a worker paid 90,000 on a 100,000 job was told:
+  grossTotal 100,000 | commissionTotal 0 | netTotal 100,000
+```
+
+The single document a worker reads about their own money overstated their pay by 10,000 and reported
+zero platform revenue. It survived review because the mapping was three lines inside a Firestore
+callback, where only a real database could reach it. It is now the pure, tested `statementJobFields`,
+and the statement reports the two 5% charges separately as the policy requires.
+
+### The other three
+
+- **Four dead imports of the retired surcharge module** sat in `index.ts`: `computeStampedQuote`,
+  `validateStoredQuote`, `LEGACY_PLATFORM_FEE_BPS`, `LEGACY_PLATFORM_FEE_POLICY_VERSION`. None was
+  called. `validateStoredQuote` checks `labour + materials + fee == grandTotal` — the wrong identity —
+  and refuses every correctly priced job, so having it one autocomplete away was the risk.
+- **The doc comment above `priceJobQuote` described the retired surcharge model** (10% added to the
+  customer's total) directly above code implementing the worker deduction. The code was right and the
+  prose was wrong, which is the more dangerous arrangement.
+- **`pricing.ts` is the surcharge model and is now unreachable.** Recorded as RETIRED in both
+  reachability guards, and `check_platform_fee_single_source` now refuses any live import of it —
+  mutation-checked by re-adding one.
+
+### Evidence
+
+| Check | Result |
+|---|---|
+| CI `49261094360` | **8/8 success** (emulator suites included) |
+| Android `49261094268` | **2/2 success**, R8 included |
+| Backend unit | **2424/2424** (was 2395), coverage **97.23 %** |
+| Callables | **317/317** |
+| Documentation | **251/251** |
+
+27 new tests in `functions/test/workerFeeLifecycle.test.mjs` walk one job through quote → snapshot →
+collection → release → ledger → statement and assert the stages agree. Sabotage-verified in five
+directions, including restoring the exact statement defect (4 tests red).
+
+### Deliberately NOT done
+No refund or clawback policy — D-2026-11-24-48 leaves partial refunds to the owner, and a test asserts
+no refund path books or reverses revenue. No device test exists. No MoMo call was made. GAP-026 stays
+**IN_PROGRESS**.
+
+---
+
+## 2026-11-24 (FINAL THIS TURN) — CI green at `775250a`, and the coverage disagreement is documented rather than hidden
+
+**Branch `arena/15535ed2-skills-exchange` at `775250a`. Nothing merged, nothing deployed, no real
+financial transaction, no credential rotated.**
+
+### Green, on the real runner
+
+| Check | Run | Result |
+|---|---|---|
+| CI | `49253768982` | **8/8 success** |
+| Android build | `49253768823` | **2/2 success**, `Release build (R8 + shrink)` included |
+
+### What cost the most, and what I got wrong on the way
+
+Getting `Backend build and tests` green took five commits because I broke things while diagnosing:
+
+1. I added a diagnostic step with `continue-on-error: "true"` to satisfy `check_ci_integrity` (which
+   compares strings). The workflow schema wants a boolean. **The file stopped parsing, the run was named
+   after its own path, and all eight jobs silently vanished.** A local guard passing on a file GitHub
+   cannot read — the exact failure mode the guard exists to prevent.
+2. The real cause of the red step was a genuine CI/laptop disagreement in measured coverage: 96.97 % vs
+   97.00 % pure-core at the same commit, same denominator, ~7 lines. I could not reproduce CI's number
+   here — `npm ci` from the lockfile (zero non-optional drift), rebuilt, serialised, five runs, always
+   97.00.
+3. Then the whole-codebase figure moved between two CI runs (75.84 → 75.86) with **no document change**,
+   which showed part of this is nondeterminism in which lines execute, not an environment delta.
+
+**So I stopped trying to pick the winning number.** An exact percentage match is a test that neither
+environment can pass while both are measuring correctly — I produced a red build for each of the two
+figures myself. Coverage percentages are now accepted within ±0.05; every count (handler tests, callable
+tests, `onCall` exports, compiled lines) stays exact. Mutation-verified in four directions: 0.05 drift
+accepted, 90.00 refused, 60.00 refused, `317 → 300` refused.
+
+`TEST_STRATEGY.md` now quotes **CI's** figures, states the disagreement and the observed spread in prose,
+and warns against the thing I did twice — copying the local number in to get green.
+
+### Still not done, and not claimed
+No instrumented/device test exists (`app/src/androidTest` holds only the generated template). No real
+MoMo collection or payout has ever run. Africa's Talking rotation is an open owner action. Secret
+scanning, push protection and branch protection remain unreadable to this token. GAP-026 stays
+**IN_PROGRESS** on the owner's fee-model decision.
+
+---
+
+## 2026-11-24 (PUBLIC-REPO AUDIT + RESERVATION TESTS) — the reservation path is now tested, and the history was audited
+
+**Branch `arena/15535ed2-skills-exchange` at `1f7431e`. Nothing merged, nothing deployed, no real
+financial transaction, no credential rotated.** PR #229 was merged by the owner; that is recorded below
+and is not an agent action.
+
+### What I did, and what it is worth
+
+**1. `reserveCollectionTransaction` has dedicated tests for the first time.** It is the one place a
+price must not change under a collection in progress, and it previously ran only under the Firestore
+emulator — untested on any machine without one. `functions/test/collectionReservation.test.mjs` now
+drives the real function against the optimistic-concurrency double: 8 tests, backend 2387 → 2395.
+
+**I had to throw my own test away twice, and that is the most useful part of this entry.** The first
+version of the snapshot tests used a normal job with a labour line. Changing `customerTotalUgx` there
+ALSO breaks the labour+materials guard, so `validateCollectionInput` refused on its own and the pinned
+field list was never reached — the tests passed with the pinning deleted. Sabotage caught it: remove the
+three snapshot fields from `pinnedFields` and only 1 of 8 went red. The isolating case needs every amount
+identical and only the policy stamp changed, which no amount guard can see. Now removing the pin turns
+exactly 2 of 8 red, restored 8/8 pass. **A test that passes when you break the code it claims to protect
+is worse than no test, because it is a claim.**
+
+**2. The whole Git history was audited**, now that the repository is public: 613 commits, 3,982 distinct
+blobs, 8,616 objects. Full findings in `docs/security/PUBLIC_REPOSITORY_EXPOSURE_AUDIT.md`. In one line:
+no private keys, no keystores, no `.env` file ever committed, no real provider key value; a Firebase Web
+API key that is client config and ships in the APK anyway; a JWT that decodes to the JWT.io example.
+**The Africa's Talking rotation stays open** (`CREDENTIAL_ROTATION_REQUIRED.md`) — I could not reproduce
+that value in any ref still present, which is not the same as proving it was never exposed.
+
+**3. A guard failed in CI and passed locally, and the log was unreadable.** `Backend build and tests` was
+red at `fcdeaf4` on "Coverage figures in the documents match the tree". Same commit, same Node major,
+exact CI step sequence — green locally, every time. The job log is served from an Azure blob host this
+environment cannot reach, and the annotation said only "exit code 1". Rather than guess, I made the step
+re-emit the guard's diagnostics as an annotation and pushed: **`1f7431e` is green, CI 8/8 and Android
+2/2.** So the earlier failure was environmental or ordering-dependent in CI and is not reproducible
+here — recorded as unexplained rather than as fixed.
+
+### Verified state at `1f7431e`
+
+| Check | Result |
+|---|---|
+| CI (`49243429083`) | **8/8 success**, including `Backend build and tests` |
+| Android (`49243428852`) | **2/2 success**, `Release build (R8 + shrink)` included |
+| Backend unit | **2395/2395**, coverage **97.00 %** (floor 90) |
+| Documentation | **251/251** commands |
+| Handler / rules / SOS emulator | run in CI, green |
+| Instrumented / device tests | **none exist** — `app/src/androidTest` holds only the generated template |
+
+### Deliberately NOT done
+No deploy, no MoMo transaction, no secret rotation, no merge, no history rewrite. GAP-026 stays
+**IN_PROGRESS**: what remains is an owner decision about the fee model, not code.
+
+---
+
+## 2026-11-24 (CI GREEN) — the repo went public, every check executed, and the compiler found my bug
+
+**Branch `arena/15535ed2-skills-exchange` at `3803c39`. Nothing merged, nothing deployed, no real
+financial transaction.** This supersedes the three "billing blocked" entries below, which are kept
+because they record what was actually true at the time.
+
+### The block cleared the moment the repository became public
+
+Private-repo Actions consume paid minutes, so a failed payment blocked every job. Public repos get free
+minutes on standard runners. `visibility: public` → the very next re-run executed: 258 steps in the
+Documentation job instead of 0, and every emulator suite started.
+
+### First real CI in this branch's history — three genuine defects, all fixed
+
+**1. Android did not compile.** The first honest Android build failed on my own code:
+
+```
+SkillsExchangeRepository.kt:1725:34 Argument type mismatch: actual type is 'Long?', but 'Long' was expected.
+SkillsExchangeRepository.kt:1726:41 Argument type mismatch: actual type is 'Long?', but 'Long' was expected.
+```
+
+`acceptedLaborUgx`/`acceptedMaterialsUgx` are nullable by design; acceptance passed them into
+`PriceSource.price(Long, Long)`. My earlier standalone Kotlin check covered `ServerPricing`,
+`PriceSource`, `AcceptedQuoteAmounts` and `FakePriceSource` — **not the repository** — which is exactly
+the gap I reported and could not close locally. Null is now a `PriceUnavailable` with an actionable
+sentence, never a zero and never a `JobMoney` fallback. Fixed in `3803c39`.
+
+**2. A coverage figure I had left stale.** `TEST_STRATEGY.md` quoted 97.02 %; the tree measured 96.99 %
+after the payment-prep tests landed. `report_coverage_transparency --check-docs` reads that paragraph
+rather than trusting it. Fixed in `7f1244d`.
+
+**3. (previously) the payment-prep split-brain** — see the entry below. Still fixed, now CI-verified.
+
+### Final state, measured from the runs
+
+| Workflow | Job | Result | Duration |
+|---|---|---|---|
+| CI | Auth emulator (OTP → real UID) | **pass** | 37 s |
+| CI | Backend build and tests | **pass** | 1 m 45 s |
+| CI | Backend handler tests (Firestore emulator) | **pass** | 1 m 31 s |
+| CI | Documentation checks | **pass** | 1 m 18 s |
+| CI | Firestore rules tests (emulator) | **pass** | 48 s |
+| CI | SOS dispatch trigger (emulator) | **pass** | 37 s |
+| CI | Secret scan | **pass** | 9 s |
+| CI | Supply chain (SBOM, licences, hygiene) | **pass** | 18 s |
+| Android build | Compile and unit tests | **pass** | — |
+| Android build | Release build (R8 + shrink) | **pass** | 3 m 39 s |
+
+Both the `push` and `pull_request` variants pass. Android steps that actually ran: *Compile debug
+Kotlin*, *Assemble debug APK (resource linking, manifest merge, dexing)*, *Run JVM unit tests*, *Android
+Lint*, *Gate on lint errors*, *Unit-test coverage (JaCoCo)*. So the Kotlin compiles, the APK links and
+dexes, R8 shrinks, and 985 Robolectric tests across 116 files pass.
+
+The pinned emulator counts held: handlers 224, rules 206/193, auth 7, SOS 6 — the counts I re-derived
+locally were right, and the runs confirm it.
+
+### What this does and does not prove
+
+Proves: the app builds and its unit tests pass; the four emulator suites execute; every documentation,
+secret and supply-chain guard passes on a real runner.
+
+Does **not** prove: no instrumented/device test was run (`app/src/androidTest` is the template only),
+and no real MoMo collection or payout has ever executed. Production readiness is not claimed.
+
+`GAP-026` remains **IN_PROGRESS** — not because the code is unverified any more, but because acceptance
+coverage and payment-prep consistency are the acceptance criteria and the device-level behaviour is
+still untested. See `prd.json`.
+
 ## 2026-11-24 (CI attempt 3) — the billing block is STILL ACTIVE; payment-prep split-brain found and fixed anyway
 
 **Branch `arena/15535ed2-skills-exchange` at `d1def94`. Nothing merged, nothing deployed, no real

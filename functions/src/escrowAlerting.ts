@@ -82,6 +82,14 @@ export interface EscrowJobView {
   /** Whole UGX held. Read from the stored quote, never recomputed here. */
   grandTotal?: unknown;
   escrowAmount?: unknown;
+  /**
+   * The committed customer total written by `pricingSnapshotJobFields` (D-2026-11-24-48).
+   *
+   * A snapshot-priced job carries THIS field and neither of the two above, so a monitor that read
+   * only `grandTotal`/`escrowAmount` saw `undefined` for every job priced under the current policy.
+   * Read through `escrowHeldUgx`, which tries this one first.
+   */
+  customerTotalUgx?: unknown;
   /** Present when the job is in dispute; a dispute is a legitimate reason for money to sit. */
   disputeId?: unknown;
   disputeStatus?: unknown;
@@ -127,6 +135,39 @@ const whole = (value: unknown): number | undefined => {
   if (typeof value !== "number" || !Number.isSafeInteger(value)) return undefined;
   return value;
 };
+
+/**
+ * The whole-UGX amount this job's escrow holds, from whichever field the pricing policy wrote it to.
+ *
+ * WHY THIS IS A FUNCTION AND NOT A `??` CHAIN AT EACH CALL SITE. `grandTotal` and `escrowAmount`
+ * were the fields a customer-surcharge job carried. A job priced under `D-2026-11-24-48` carries
+ * NEITHER: `pricingSnapshotJobFields` writes `customerTotalUgx` and nothing else, so both
+ * `whole(job.grandTotal)` and `whole(job.escrowAmount)` were `undefined` for every snapshot job.
+ *
+ * Measured before this fix: a funded, 240-hour-old snapshot job (100,000 labour + 50,000 materials)
+ * graded `UNREADABLE` with no `amountUgx`, so the sweep reported `atRiskUgx: 0` -- money sitting in
+ * escrow produced no alert at all. This is the same class of defect as the statement bug
+ * (`D-2026-11-24-50`): a reader naming a field no writer produces, inside a callback only a database
+ * could reach.
+ *
+ * ORDER. `customerTotalUgx` first because it is the committed price under the current policy; then
+ * `grandTotal` (the surcharge model's customer total) and `escrowAmount` (the legacy reserved
+ * amount). Each is a whole-UGX figure for the same thing -- what the customer paid into escrow --
+ * so this does not pick between meanings, only between field names.
+ *
+ * A non-integer, a string or a missing field is `undefined` rather than 0: the caller's rule is
+ * "never grade money we cannot read", and a 0 would read as "nothing at risk".
+ *
+ * WHY THIS IS NOT `customerPaidUgx` (refundStatus.ts), which solves the same field-name problem for
+ * the money paths. That one ends at `laborTotal`, because a release pays it when no other amount
+ * exists; the monitor deliberately does not, because a row whose only number is labour cannot say
+ * what is HELD, and grading such a row as funded would invent an amount to alert about. The two
+ * fallback sets differ on purpose, so they are two functions with their own tests rather than one
+ * with a flag.
+ */
+export function escrowHeldUgx(job: EscrowJobView): number | undefined {
+  return whole(job.customerTotalUgx) ?? whole(job.grandTotal) ?? whole(job.escrowAmount);
+}
 
 /** Epoch ms from a number or a Firestore Timestamp-like `{ seconds }`/`{ toMillis }`. */
 function epochMs(value: unknown): number | undefined {
@@ -189,8 +230,8 @@ export function gradeEscrowJob(
     const holdsMoneyByName =
       FUNDED_BY_NAME.includes(escrowStatus) ||
       (escrowStatus.length > 0 &&
-        whole(job.grandTotal) !== undefined &&
-        (whole(job.grandTotal) ?? 0) > 0 &&
+        escrowHeldUgx(job) !== undefined &&
+        (escrowHeldUgx(job) ?? 0) > 0 &&
         !KNOWN_EMPTY.includes(escrowStatus));
     if (!holdsMoneyByName) {
       return { jobId: job.jobId, grade: "OK" };
@@ -198,7 +239,7 @@ export function gradeEscrowJob(
     // Falls through to the age/amount rules below, which report an unreadable row rather than a
     // healthy one. An unknown state is reported, never alerted as if its age were known.
     if (epochMs(job.escrowLockedAt) === undefined) {
-      const unknownAmount = whole(job.grandTotal) ?? whole(job.escrowAmount);
+      const unknownAmount = escrowHeldUgx(job);
       return {
         jobId: job.jobId,
         grade: "UNREADABLE",
@@ -207,7 +248,7 @@ export function gradeEscrowJob(
     }
   }
 
-  const amount = whole(job.grandTotal) ?? whole(job.escrowAmount);
+  const amount = escrowHeldUgx(job);
   const lockedAt = epochMs(job.escrowLockedAt);
 
   // Rule 3: an unreadable age is reported, not alerted, and never guessed.

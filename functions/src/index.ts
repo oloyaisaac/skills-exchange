@@ -350,7 +350,7 @@ import type { ReportRecord, ReportStatus } from "./reports";
 import { applyRating, displayRating, ratingDocumentId, reviewRating } from "./ratingsCore";
 import { describeSosDispatch, dispatchChatMessage } from "./sosStatus";
 import { decideRefund, buildRefundPayload, summariseRefundHistory } from "./refund";
-import { decideRefundStatus, applyRefundToEscrow } from "./refundStatus";
+import { decideRefundStatus, applyRefundToEscrow, customerPaidUgx } from "./refundStatus";
 import { APP_CHECK, CALLABLE_RUNTIME, PROVIDER_CALL, callable, providerCallable } from "./runtime";
 import { enforceRate, type RateRecord, type RateStore } from "./rateLimit";
 import { withAppCheck } from "./appCheck";
@@ -1097,7 +1097,13 @@ export const proposeRevision = functions.runWith(callable()).https.onCall(async 
   const check = validateRevision({
     reason: typeof data?.reason === "string" ? data.reason : "",
     amountDelta: Number(data?.amountDelta),
-    currentApprovedTotal: invoiceTotal({ description: "", amount: Number(job.grandTotal) || 0 }, existing),
+    // `customerPaidUgx` rather than `grandTotal`: a job priced under D-2026-11-24-48 has no
+    // `grandTotal`, so the approved total read 0 and a revision's delta was validated against
+    // nothing. Same missing field, fourth reader.
+    currentApprovedTotal: invoiceTotal(
+      { description: "", amount: customerPaidUgx(job, ["grandTotal", "budget"]) ?? 0 },
+      existing,
+    ),
     existing,
   });
   if (!check.ok) throw new functions.https.HttpsError("invalid-argument", check.problem);
@@ -1204,7 +1210,14 @@ export const getJobInvoiceView = functions.runWith(callable()).https.onCall(asyn
 
   const revisionsSnap = await jobRef.collection("revisions").get();
   const revisions = revisionsSnap.docs.map((doc) => ({ id: doc.id, ...doc.data() }) as Revision);
-  const quote = { description: typeof job.title === "string" ? job.title : "Job", amount: Number(job.grandTotal) || 0 };
+  // Same field-name fix as the revision path: a policy-priced job's total is `customerTotalUgx`,
+  // so reading `grandTotal` alone produced an invoice of 0 for it.
+  const quote = {
+    description: typeof job.title === "string" ? job.title : "Job",
+    // Same legacy precedence as `jobInvoicing`'s statement line, so the invoice and the statement
+    // cannot disagree about what the customer owes for one job.
+    amount: customerPaidUgx(job, ["grandTotal", "budget"]) ?? 0,
+  };
   const lines = billableLines(quote, revisions);
   const status = String(job.invoiceStatus || "DRAFT");
 
@@ -2325,6 +2338,60 @@ async function recordPlatformFee(
   } catch {
     collectionTransactionId = null;
   }
+  // THE COMMITTED SNAPSHOT, when the job carries one, is what the ledger must record.
+  //
+  // `escrowRelease` paid the snapshot's `workerNetEarningsUgx` verbatim; recomputing the same job here
+  // from today's constants produced an entry that differed from the money that moved in two ways that
+  // are live today: agreed additional (non-labour) charges are paid to the worker in full but were not
+  // computed here, and a job priced under an earlier stamped rate would be re-priced at today's. A
+  // ledger that disagrees with the payout is worse than one with a gap, because it validates: measured
+  // before this fix, a 100,000-labour job with 7,500 of agreed extras paid 97,500 while the ledger
+  // recorded a payout of 90,000 and passed `validateFeeLedger`.
+  //
+  // The snapshot is read defensively -- every field is type-checked -- because a malformed record must
+  // fall back to the recomputation rather than writing a partial snapshot's worth of nulls.
+  const snapshotCandidate = (() => {
+    const n = (v: unknown): number | null =>
+      typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
+    const laborTotal = n(jobData.laborTotal);
+    const materialsSubtotal = n(jobData.materialsSubtotal ?? 0);
+    const additionalChargesUgx = n(jobData.additionalChargesUgx ?? 0);
+    const customerTotalUgx = n(jobData.customerTotalUgx);
+    const commissionUgx = n(jobData.commissionUgx);
+    const maintenanceUgx = n(jobData.maintenanceUgx);
+    const platformFeeUgx = n(jobData.platformFeeUgx);
+    const workerNetEarningsUgx = n(jobData.workerNetEarningsUgx);
+    const pricingCommissionBps = n(jobData.pricingCommissionBps);
+    const pricingMaintenanceBps = n(jobData.pricingMaintenanceBps);
+    if (
+      laborTotal === null ||
+      materialsSubtotal === null ||
+      additionalChargesUgx === null ||
+      customerTotalUgx === null ||
+      commissionUgx === null ||
+      maintenanceUgx === null ||
+      platformFeeUgx === null ||
+      workerNetEarningsUgx === null ||
+      pricingCommissionBps === null ||
+      pricingMaintenanceBps === null
+    ) {
+      return null;
+    }
+    return {
+      laborTotal,
+      materialsSubtotal,
+      additionalChargesUgx,
+      customerTotalUgx,
+      commissionUgx,
+      maintenanceUgx,
+      platformFeeUgx,
+      workerNetEarningsUgx,
+      pricingCommissionBps,
+      pricingMaintenanceBps,
+      pricingPolicyVersion:
+        typeof jobData.pricingPolicyVersion === "string" ? jobData.pricingPolicyVersion : undefined,
+    };
+  })();
   const entry = buildWorkerDeductedFeeLedger({
     jobId,
     quote: calculateWorkerDeductedQuote(feeLabor, feeMaterials),
@@ -2336,6 +2403,7 @@ async function recordPlatformFee(
     authorisationBasis: authorisation.basis,
     authorisationReason: authorisation.reason,
     now: Date.now(),
+    snapshot: snapshotCandidate,
   });
   const check = validateFeeLedger(entry);
   if (!check.ok) {
@@ -2838,10 +2906,19 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
     );
   }
 
-  // Collected money and labour come from the document. `grandTotal` is what the resident was charged
-  // (customer-surcharge model), `laborTotal` is what the worker is owed.
-  const collectedUgx = Math.round(Number(job.escrowAmount ?? job.grandTotal ?? 0)) || 0;
-  const laborTotalUgx = Math.round(Number(job.laborTotal ?? job.escrowAmount ?? job.grandTotal ?? 0)) || 0;
+  // Collected money and labour come from the document.
+  //
+  // What the resident paid, from whichever field priced the job (`customerPaidUgx` -- see its own
+  // comment for the readers that each omitted `customerTotalUgx`). The default order here is this
+  // site's own: `escrowAmount` before `grandTotal`, because a legacy never-funded row carries
+  // `escrowAmount: 0` next to its quoted `grandTotal` -- and 0 means "nothing was collected".
+  const collectedUgx = Math.round(Number(customerPaidUgx(job) ?? 0));
+  // What the worker is owed. `laborTotal` is written by every path that prices a job, snapshot or
+  // surcharge, so it is read first and the legacy fields only stand in for rows without one.
+  // `customerTotalUgx` is deliberately NOT a fallback here: it is labour + materials, so using it as
+  // the labour figure would overstate what the worker could be paid.
+  const laborTotalUgx =
+    Math.round(Number(job.laborTotal ?? job.escrowAmount ?? job.grandTotal ?? 0)) || 0;
   const workStarted = status === "IN_PROGRESS" || status === "WORK_IN_PROGRESS";
 
   // Case selection, using the brief's seven cases, from measured facts rather than a client claim:
@@ -3787,7 +3864,16 @@ async function applyRefundEffect(refundRef: string, refund: Record<string, unkno
   if (!jobSnap.exists) return;
   const job = jobSnap.data() || {};
 
-  let funded = Math.round(Number(job.grandTotal ?? job.laborTotal ?? job.budget ?? 0));
+  // `customerTotalUgx` FIRST, for the same reason `cancelJob` reads it first: it is the committed
+  // price a job priced under D-2026-11-24-48 carries, and such a job has NO `grandTotal`.
+  //
+  // Measured before this fix, on 100,000 labour + 50,000 materials (customer paid 150,000): the
+  // chain fell through to `laborTotal`, so `funded` was 100,000 and a 100,000 partial refund was
+  // recorded as `fullyRefunded: true` with `remainingEscrowUgx: 0` -- 50,000 of the resident's money
+  // marked settled when it was still owed. `grandTotal` and `budget` remain the fallbacks for rows
+  // written before the snapshot existed; `laborTotal` is the last resort it always was.
+  const fundedFromJob = Number(customerPaidUgx(job, ["grandTotal", "laborTotal", "budget"]) ?? 0);
+  let funded = Math.round(fundedFromJob);
   try {
     const txSnap = await db.collection("momo_transactions")
       .where("jobId", "==", jobId)
@@ -4503,6 +4589,11 @@ export const monitorStuckEscrow = functions.pubsub.schedule("every 60 minutes").
         escrowLockedAt: data.escrowLockedAt,
         grandTotal: data.grandTotal,
         escrowAmount: data.escrowAmount,
+        // D-2026-11-24-48: the committed customer total. The monitor grades from this field for a
+        // policy-priced job, which carries NEITHER of the two above. This projection is the only
+        // thing standing between the fix in `escrowHeldUgx` and the stored document -- without it
+        // the sweep would still see `undefined` for every job the pricing policy writes.
+        customerTotalUgx: data.customerTotalUgx,
         disputeId: data.disputeId,
         disputeStatus: data.disputeStatus,
       });
@@ -7936,7 +8027,7 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
         const refund = await performEscrowRefund(
           String(disputeData?.jobId || ""),
           refundAmount,
-          `Dispute refund: ${resolutionType}`,
+          `Dispute refund: ${resolutionDecision.resolutionType}`,
           context.auth?.uid || "admin"
         );
         await disputeDoc.ref.update({ refundStatus: "REQUESTED", refundId: refund.refundRef });
@@ -7966,7 +8057,13 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
     // happened at this point: the suspension is a single Firestore flag, and no provider call has been
     // made on its behalf. (The refund branch above is the opposite case and is deliberately NOT
     // compensated -- see the note on the DISPUTE_RESOLVE record below.)
-    if (resolutionType === "WORKER_SUSPENDED") {
+    // `resolutionDecision.resolutionType`, NOT the request's `resolutionType`. The policy upper-cases
+    // and trims what it accepts (`disputeResolution.ts`: `rawType = String(...).trim().toUpperCase()`),
+    // so a caller sending `worker_suspended` gets a PERMITTED decision whose type is `WORKER_SUSPENDED`
+    // and a dispute document that records the suspension -- while this branch, comparing the raw
+    // request, never ran. The outcome was the worst shape a suspension can have: the record says the
+    // worker was suspended and their account is still activated.
+    if (resolutionDecision.resolutionType === "WORKER_SUSPENDED") {
       const suspendedUid = String(disputeData?.reportedUserId || "");
       if (suspendedUid) {
         const suspendedProviderRef = db.collection("providers").doc(suspendedUid);
@@ -8055,7 +8152,7 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
         action: "DISPUTE_RESOLVE",
         targetUid: String(disputeData?.reportedBy || disputeData?.reportedUserId || ""),
         actor: context.auth?.uid,
-        reason: adminNotes || resolutionType || resolution,
+        reason: adminNotes || resolutionDecision.resolutionType || resolution,
         before: { status: priorDisputeStatus },
         after: {
           // REM-120: the DECISION, not the request. Both audit rows -- this one written before the work and the
@@ -8075,8 +8172,12 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
       // this code contains no reversal or retry mechanism -- inventing one would be worse than the
       // missing audit row. What must be true is that the operator is told exactly that, and that the
       // gap is recorded durably for a second administrator to reconcile.
+      // The DECISION again: an unnormalised request that was accepted as a refund must be reported as
+      // one, or the reconciliation row would understate what may already have left the account.
       const externalEffectPossible =
-        (resolutionType === "REFUND_FULL" || resolutionType === "REFUND_PARTIAL") && Number(resolutionAmount || 0) > 0;
+        (resolutionDecision.resolutionType === "REFUND_FULL" ||
+          resolutionDecision.resolutionType === "REFUND_PARTIAL") &&
+        resolutionDecision.amountUgx > 0;
 
       const reconciliation = await recordAuditReconciliation({
         operation: "DISPUTE_RESOLVE",
@@ -8105,7 +8206,7 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
       console.error("DISPUTE RESOLVE AUDIT FAILED - decision stands, audit record missing", {
         disputeId,
         resolution,
-        resolutionType: resolutionType || "",
+        resolutionType: resolutionDecision.resolutionType,
         refundAttempted: externalEffectPossible,
         reconciliationId: reconciliation.reconciliationId,
         markerWritten: reconciliation.markerWritten,
@@ -8156,8 +8257,11 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
     success: true,
     disputeId,
     resolution,
-    resolutionType: resolutionType || "",
-    resolutionAmount: resolutionAmount || 0
+    // What was DECIDED in every field, matching the document this callable wrote. Echoing the raw
+    // request here meant a caller sending `refund_partial` was told `refund_partial` back while the
+    // dispute, the audit row and any refund all carry `REFUND_PARTIAL`.
+    resolutionType: resolutionDecision.resolutionType,
+    resolutionAmount: resolutionDecision.amountUgx
   };
 }));
 

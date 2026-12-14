@@ -2707,3 +2707,135 @@ an allocation that was never decided. No historical transaction is recalculated 
 longer a draft. `commission.ts` remains unwired and is now **redundant as a pricing authority**: it records
 one composite rate and cannot express the two distinct charges this policy requires, so wiring it would
 mean replacing it rather than using it. That is recorded as a follow-up, not hidden.
+
+### D-2026-11-24-49 - A reservation test must fail when the pin it protects is removed
+
+**Status:** Active. **Date:** 2026-11-24.
+
+**Context.** The first two drafts of `collectionReservation.test.mjs` asserted that a changed snapshot was
+refused. Both passed with `pinnedFields` stripped of `customerTotalUgx`, `workerNetEarningsUgx` and
+`pricingSnapshotVersion` — because a different guard refused first: the labour+materials check (when the
+job carries a labour line) or the snapshot-vs-amount check (when `grandTotal` moves with it). The pin was
+never reached, so the test proved nothing about the pin while appearing to.
+
+**Decision.** Every test that names a specific guard must be shown to fail when that guard alone is
+neutralised. For the pin, that means a case where **every amount is identical and only the policy stamp
+changes**: `validateCollectionInput` accepts it, the amount checks pass, and `pricingSnapshotVersion` is
+the only thing that can refuse. Where a case cannot be made isolating, that is stated rather than implied.
+
+**Consequences.** Remaining on the pin: 2 of 8 fail with it removed. The general rule now applies beyond
+this file — a test whose justification is "it covers guard X" is not evidence until guard X has been
+disabled and the test has gone red. A test that passes with the code it protects deleted is a false claim,
+and false claims about money paths are worse than gaps because they stop anyone looking.
+
+**Not decided here.** Whether the emulator suite or this double is authoritative for concurrency. The
+double models read sets, conflict detection and retry; it does not model isolation levels, latency or
+multi-region behaviour. Claims about the deployed system still need the emulator — see
+`D-2026-11-24-17`.
+
+### D-2026-11-24-50 - A money field read at a call site must name a field a writer actually produces
+
+**Status:** Active. **Date:** 2026-11-24.
+
+**Context.** `getMyEarningsStatement` read `jobs.platformCommission` and `jobs.grandTotal`. No writer in
+this repository produces `platformCommission`, and a job priced under `D-2026-11-24-48` carries
+`customerTotalUgx` rather than `grandTotal`. Every job therefore produced a statement line with
+`commission: 0` and `netTotal == grossTotal`: a worker paid 90,000 on a 100,000 job was told they had
+earned 100,000 with nothing deducted.
+
+The defect survived because the mapping was three lines inside a Firestore callback. Existing tests
+covered the statement builder, which was correct; nothing could reach the mapping without a real
+database. **The arithmetic was right everywhere it was tested and wrong where it could not be.**
+
+**Decision.** Any mapping from a stored document to a money-bearing value is a pure function taking the
+row and returning the shaped result, so a test can call it with a row in the exact shape the writers
+produce. `statementJobFields` is the first; the rule applies to the next one before it is written rather
+than after it is found.
+
+**Consequences.** The statement now reports `commissionComponent` and `maintenanceComponent` separately,
+which `D-2026-11-24-48` requires the two charges to remain, and the total when a record has only one. A
+missing component is reported as zero rather than back-filled by halving the other — the same reasoning
+`platformRevenueByStream` uses for legacy surcharge revenue: halving would invent an allocation nobody
+decided.
+
+**Not decided here.** What happens to the deduction when a job is partially refunded. That remains open
+under `D-2026-11-24-48`, and no code implements a clawback.
+
+### D-2026-11-24-51 - A material advance and the escrow release both pay the materials; the offset is an owner decision
+
+**Status:** Active — records a gap and the decision it needs. **Date:** 2026-11-24.
+
+**Context.** `D-2026-11-24-48` says, in its own words, that "materials advanced by the platform (PAY-004)
+reduce what the worker receives". No code implements the reduction. `releaseEscrowToWorker` never reads
+`materialAdvances`, and `decideEscrowRelease` pays the snapshot's `workerNetEarningsUgx` verbatim, which
+is labour + materials less the fee. Meanwhile `requestMaterialAdvance` pays half the materials budget.
+
+Measured from the real functions, on 100,000 labour + 50,000 materials:
+
+| Movement | Amount |
+|---|---|
+| Snapshot entitlement (`workerNetEarningsUgx`) | 140,000 |
+| Advance (`advanceAmountFor(50,000)`, 50%) | 25,000 |
+| Release (pays the snapshot net verbatim) | 140,000 |
+| **Total received if both run** | **165,000** |
+
+25,000 over the entitlement — the advance is paid again at release.
+
+**Why it has not happened.** Both paths sit behind `OUTBOUND_PAYOUTS_ENABLED = false` in `index.ts`, and
+nothing is deployed (`GAP-001`). No MTN call has ever run, so no money has moved. The gap is latent, not
+live — and becomes a live double-payment the moment outbound payouts are enabled.
+
+**Decision.** Not made here, and deliberately not invented. Whether the advance is repaid out of the
+release, deducted from the worker's net, recovered separately, or treated as an addition to the agreed
+price is a money rule with a worker-facing consequence — the same class of question `D-2026-11-24-48`
+left open for partial refunds. `advanceStillFunded` in `refundStatus.ts` shows the intended direction
+(an advance is bounded by the escrow still held) but has no production caller either.
+
+**What was done instead.** A pinned test in `functions/test/workerFeeLifecycle.test.mjs` asserts the
+arithmetic above and TRIPS when `OUTBOUND_PAYOUTS_ENABLED` becomes `true`, so enabling payouts fails a
+build before the gap can pay a worker twice. Verified: flipping the constant to `true` turns the test red
+(41/42), restoring it passes (42/42).
+
+**Consequences.** The ADVANCE and RELEASE paths each validate their own amount correctly; the defect is
+only in their interaction, which is why no single-path test saw it. This ADR must be superseded by a real
+decision before payouts are enabled.
+
+## D-2026-11-24-52 — the decision governs, not the request's spelling
+
+**Defect.** `resolveDispute` asked `decideResolution` what the resolution was, then acted on the
+request instead. The policy trims and upper-cases `resolutionType` (so `worker_suspended` is a
+permitted request whose decided type is `WORKER_SUSPENDED`), and the callable wrote the decided value
+to the dispute document and the audit trail — but THREE branches compared the raw request:
+
+| site | compared | consequence of a lower-case request |
+|---|---|---|
+| the suspension branch | `resolutionType === "WORKER_SUSPENDED"` | **worker never suspended** |
+| the external-effect flag | `resolutionType === "REFUND_FULL" \| "REFUND_PARTIAL"` | reconciliation row said no money could have moved |
+| the returned payload and trail reason | `resolutionType` | caller told `worker_suspended` while the document said `WORKER_SUSPENDED` |
+
+The suspension branch is the serious one. It is the worst shape a suspension can take: the dispute
+records that a worker was suspended, the reviewer has no reason to look at the account, and the
+worker keeps receiving job alerts — their income — because the flag was never written.
+
+**Why it was invisible.** The policy accepted the request: `decideResolution` returned
+`permitted: true`. Nothing failed, nothing logged, and the document it wrote was internally
+consistent. Only a reader who compared the dispute the callable recorded against the decision the
+policy returned would see the gap — and each of the two was right on its own.
+
+**Decision (rule for the future).** Where a pure policy normalises a caller-supplied value, every
+downstream branch reads the POLICY'S value. A comparison against the raw request after the policy has
+run is a defect even when the two usually agree. The one sanctioned exception is the
+`requireRefundsEnabled` guard, which runs BEFORE the policy exists and says so in its own comment —
+it is scoped out of the assertion by slicing the callable at the decision.
+
+**What was done.** Five sites now read `resolutionDecision`: the suspension branch, the
+external-effect flag, the trail reason, the returned payload's `resolutionType` and its
+`resolutionAmount`. Two tests: one in `disputeResolution.test.mjs` pinning that the policy returns
+the normalised value, and one asserting every post-decision branch reads the decision (sabotage-
+verified: restoring the raw comparison turns it red). Plus an emulator test that a lower-case
+`worker_suspended` request actually deactivates the provider — the behavioural half, which cannot
+run without Firestore.
+
+**Consequences.** A lower-case resolution type now has exactly the effect the decision describes.
+The emulator test has NOT been executed here (no firebase CLI or Java in the sandbox); it is written
+to the existing fixture's shape and will run in the CI handler job.

@@ -4,12 +4,14 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   gradeEscrowJob,
   gradeEscrowSweep,
   escrowAlertId,
   escrowSweepLine,
   DEFAULT_ESCROW_THRESHOLDS,
+  escrowHeldUgx,
 } from "../lib/escrowAlerting.js";
 
 const HOUR = 60 * 60 * 1000;
@@ -211,4 +213,61 @@ test("an empty page is a healthy page, not a crash", () => {
   assert.equal(report.checked, 0);
   assert.equal(report.alerts.length, 0);
   assert.equal(report.atRiskUgx, 0);
+});
+
+// ---------------------------------------------------------------------------------------------
+// TASK 11: a job priced under D-2026-11-24-48 carries `customerTotalUgx` and NEITHER of the two
+// fields this monitor used to read. Money sitting in escrow graded UNREADABLE with no amount, so
+// the sweep reported `atRiskUgx: 0` -- a stuck escrow with no alert, from a job the pricing policy
+// writes every day.
+// ---------------------------------------------------------------------------------------------
+
+test("a snapshot-priced job's escrow is read from customerTotalUgx, not graded unreadable", () => {
+  // Exactly what `pricingSnapshotJobFields` writes: no grandTotal, no escrowAmount. Before the fix
+  // this graded UNREADABLE with no amountUgx, so nothing paged and atRiskUgx was 0.
+  const snapshotJob = {
+    jobId: "job-snapshot",
+    escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+    status: "COMPLETED",
+    escrowLockedAt: NOW - 10 * DAY,
+    customerTotalUgx: 150_000,
+  };
+
+  const alert = gradeEscrowJob(snapshotJob, NOW);
+  assert.notEqual(alert.grade, "UNREADABLE", "money in a policy-priced job must be readable");
+  assert.equal(alert.grade, "STUCK");
+  assert.equal(alert.amountUgx, 150_000, "the committed customer total is what is at risk");
+
+  const sweep = gradeEscrowSweep([snapshotJob], NOW);
+  assert.equal(sweep.atRiskUgx, 150_000, "the sweep must count it, not report 0");
+});
+
+test("escrowHeldUgx prefers customerTotalUgx, then grandTotal, then escrowAmount", () => {
+  assert.equal(escrowHeldUgx({ jobId: "a", customerTotalUgx: 150_000, grandTotal: 132_000 }), 150_000);
+  assert.equal(escrowHeldUgx({ jobId: "b", grandTotal: 132_000, escrowAmount: 100_000 }), 132_000);
+  assert.equal(escrowHeldUgx({ jobId: "c", escrowAmount: 100_000 }), 100_000);
+  // Unreadable stays unreadable: a string, a fraction or a missing field is undefined, never 0 --
+  // 0 would read as "nothing at risk".
+  assert.equal(escrowHeldUgx({ jobId: "d", customerTotalUgx: "150000" }), undefined);
+  assert.equal(escrowHeldUgx({ jobId: "e", customerTotalUgx: 150_000.5 }), undefined);
+  assert.equal(escrowHeldUgx({ jobId: "f" }), undefined);
+});
+
+test("the escrow sweep's job projection carries customerTotalUgx into the monitor", () => {
+  // `gradeEscrowSweep` grades what the CALLER projected from Firestore, and the projection in
+  // `index.ts` listed grandTotal and escrowAmount but not customerTotalUgx. A fix inside
+  // `escrowHeldUgx` is invisible without this -- the field never reaches it.
+  //
+  // A source assertion, which is weaker than running the query and is chosen deliberately: the
+  // projection sits in a Firestore callback no test here can execute. It is paired with the
+  // behavioural test above, which proves the monitor grades a snapshot-priced job correctly once
+  // the field is present. Together they cover the two halves; neither covers the other.
+  const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  const from = source.indexOf("jobs.push({");
+  // Slice to the closing `});` of that literal rather than a byte count: the projection carries a
+  // comment block, and a fixed window silently stops covering the fields it was written for.
+  const projection = source.slice(from, source.indexOf("});", from) + 3);
+  assert.match(projection, /customerTotalUgx: data\.customerTotalUgx/);
+  assert.match(projection, /grandTotal: data\.grandTotal/);
+  assert.match(projection, /escrowAmount: data\.escrowAmount/);
 });

@@ -89,7 +89,7 @@ jobs:
             # 2279 = remote's 2218 plus the 61 this branch adds (REM-128 reports +7,
             # accountDeletion hold +3, GAP-004 fee-ledger +5, plus the tests that arrive with the
             # GAP-007/008/009 modules). Re-measured after the consolidation merge, not copied.
-            grep -qx "# pass 2416" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 2449" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -117,7 +117,21 @@ jobs:
       # that quotes the compiled-line split disagrees with the tree. It runs in THIS job because it
       # needs `lib/`, and the documentation job never builds.
       - name: Coverage figures in the documents match the tree
-        run: node ../scripts/report_coverage_transparency.mjs --check-docs
+        # A failing guard whose reason exists only in the step log is a guard nobody can act on. The
+        # job logs are served from an external blob host that is not reachable from every environment,
+        # so a red run showed "exit code 1" and nothing else. The guard's own diagnostics are re-emitted
+        # as a workflow annotation, which the check-runs API serves directly. This changes no
+        # pass/fail decision: the step still fails on the guard's exit code.
+        run: |
+          set +e
+          out=$(node ../scripts/report_coverage_transparency.mjs --check-docs 2>&1)
+          status=$?
+          printf '%s\n' "$out"
+          if [ "$status" -ne 0 ]; then
+            msg=$(printf '%s' "$out" | tr '\n' ' ' | cut -c1-900)
+            echo "::error title=Coverage figures disagree with the tree::$msg"
+          fi
+          exit "$status"
       # INT-006: `check_platform_fee_single_source` covers the TypeScript copies and never reads a
       # .kt file, so JobMoney.kt -- the figure the CUSTOMER is shown -- was the one copy of the fee
       # rule nothing compared against the server. This executes the Kotlin expression against the
@@ -141,6 +155,26 @@ jobs:
       # already failed to do once.
       - run: node ../scripts/check_pinned_fields_parity.mjs --selftest
       - run: node ../scripts/check_pinned_fields_parity.mjs
+      # The pure-core figure measured here does NOT match the figure measured on a developer machine at
+      # the same commit (96.97 here vs 97.00 there, with an identical denominator). That is a real
+      # environment-dependent coverage delta and I could not isolate it by reading the code. A failing
+      # job must say WHICH module differs, not just that the total did, so this publishes the per-file
+      # table as a workflow annotation before the doc check runs. Diagnostic only: it never fails the
+      # job and never changes another step's verdict.
+      - name: Publish per-module coverage (diagnostic)
+        # No `continue-on-error` on purpose: it must not be able to fail the job, so it is written not
+        # to fail rather than permitted to. Every command tolerates a non-match and the step ends with
+        # a guaranteed-zero exit; `continue-on-error` here previously took a string value, which the
+        # workflow schema rejects -- the file then failed to parse, the run was named after its own
+        # path, and every job silently disappeared instead of running.
+        run: |
+          set +e
+          out=$(node --test --experimental-test-coverage --test-coverage-include='lib/**/*.js' test/*.test.mjs 2>&1 | sed -n '/^# /p' | grep -E '\.js\s+\|')
+          echo "$out" | head -400
+          msg=$(printf '%s' "$out" | tr '\n' ' ' | cut -c1-900)
+          echo "::notice title=Per-module coverage::$msg"
+          exit 0
+
       - name: Callable regression suite (guarantor reuse, review queue, safety metrics)
         run: |
           set -o pipefail
@@ -219,7 +253,7 @@ jobs:
           # The step only passes when exactly the handler tests ran and none failed: an exact count
           # makes a suite that silently runs nothing a failure rather than a green check.
           [ "$status" -eq 0 ] || exit "$status"
-          grep -qx "# pass 224" "$RUNNER_TEMP/handlers.log"
+          grep -qx "# pass 225" "$RUNNER_TEMP/handlers.log"
           grep -qx "# fail 0" "$RUNNER_TEMP/handlers.log"
 
       # A failing handler test is worth more than a red mark: this sandbox cannot read GitHub's log

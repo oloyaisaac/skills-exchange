@@ -1156,6 +1156,49 @@ test("a dispute that suspends a worker records a suspension against that worker"
   assert.equal(resolution.after.suspendedWorker, "worker_1");
 });
 
+// TASK 12: the DECISION governs, not the request's spelling.
+//
+// `decideResolution` trims and upper-cases the `resolutionType` it accepts
+// (`disputeResolution.ts`), so `worker_suspended` is a PERMITTED request and the dispute document,
+// the audit rows and the returned payload all record `WORKER_SUSPENDED`. Three sites in the
+// callable compared the RAW request instead -- the suspension branch itself, the
+// "may money have moved" flag, and the reason on the trail. The suspension branch is the one that
+// matters: with a lower-case request the record said a worker had been suspended and their account
+// stayed activated, which is the worst shape a suspension can take -- the next reviewer reads the
+// dispute, sees it was suspended, and has no reason to look at the account.
+test("a lower-case resolution type suspends the worker and reports the decision", async () => {
+  await reset();
+  await db.collection("disputes").doc("case_l").set({
+    jobId: "job_1",
+    status: "OPEN",
+    reportedBy: "owner_1",
+    reportedUserId: "worker_1",
+    evidence: [{ url: "https://example.invalid/evidence/damage-photo.jpg", uploadedBy: "owner_1" }],
+  });
+  await db.collection("providers").doc("worker_1").set({ isActivated: true });
+
+  const result = await callable.dispute(
+    {
+      disputeId: "case_l",
+      resolution: "RESOLVED",
+      // exactly what the policy accepts: it upper-cases what it is given
+      resolutionType: "worker_suspended",
+      adminNotes: "Two damage reports and the site photo agree; suspending pending review.",
+    },
+    ADMIN
+  );
+
+  const provider = await db.collection("providers").doc("worker_1").get();
+  assert.equal(provider.get("isActivated"), false, "the suspension must actually apply to a lower-case request");
+
+  const rows = (await db.collection("admin_audit").get()).docs.map((doc) => doc.data());
+  assert.ok(rows.find((row) => row.action === "WORKER_SUSPEND"), "the suspension must be recorded as a suspension");
+
+  assert.equal(result.resolutionType, "WORKER_SUSPENDED", "the payload reports the decision, not the request");
+  const dispute = await db.collection("disputes").doc("case_l").get();
+  assert.equal(dispute.get("resolutionType"), "WORKER_SUSPENDED");
+});
+
 test("a dispute that suspends nobody records no suspension", async () => {
   await reset();
   await db.collection("disputes").doc("case_n").set({

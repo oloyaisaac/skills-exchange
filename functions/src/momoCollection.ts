@@ -175,6 +175,15 @@ export interface JobRecord {
   /** REM-029 quote fields; validated against the server calculation when present. */
   laborTotal?: number | null;
   materialsSubtotal?: number | null;
+  /**
+   * Separately identified non-labour charges the parties agreed (transport, call-outs).
+   *
+   * D-2026-11-24-48: the customer pays these IN FULL and they are never in the fee base. Absent means
+   * zero, so every job written before the snapshot carried them is unchanged. Part of the collection
+   * total because the committed snapshot's `customerTotalUgx` includes it -- without it the guard
+   * below refused every job that had one as "expected labour + materials".
+   */
+  additionalChargesUgx?: number | null;
   platformFee?: number | null;
   /**
    * GAP-026: the COMMITTED pricing snapshot, written only by the server (`onJobPricedByQuote`,
@@ -246,12 +255,22 @@ export function validateCollectionInput(input: ValidateCollectionInput): Validat
   if (job.laborTotal != null) {
     const labor = Number(job.laborTotal);
     const materials = Number(job.materialsSubtotal ?? 0);
+    // Separately identified non-labour charges (transport, call-outs) that the parties agreed. The
+    // customer pays these IN FULL and they are never in the fee base. Absent means zero, so every job
+    // written before the snapshot carried them behaves exactly as before.
+    const additional = Number(job.additionalChargesUgx ?? 0);
     // Legacy REAL values can arrive from clients. Do not authorize fractional, negative or
     // imprecise components merely because their sum happens to be a whole shilling.
     if (!Number.isSafeInteger(labor) || labor <= 0 || !Number.isSafeInteger(materials) || materials < 0) {
       return {
         ok: false,
         error: { code: "amount_mismatch", message: "Quote components must be safe whole UGX amounts." },
+      };
+    }
+    if (!Number.isSafeInteger(additional) || additional < 0) {
+      return {
+        ok: false,
+        error: { code: "amount_mismatch", message: "This job records additional charges that are not a safe whole UGX amount." },
       };
     }
     // D-2026-11-24-48: THE CUSTOMER PAYS NO PLATFORM FEE.
@@ -262,8 +281,12 @@ export function validateCollectionInput(input: ValidateCollectionInput): Validat
     // only. Collecting the old total now would over-collect from the customer by the full fee AND
     // deduct it again from the worker, charging the platform twice for one job.
     //
-    // The expected total is therefore `labour + materials`, with no fee term at all.
-    const expectedTotal = labor + materials;
+    // The expected total is therefore `labour + materials + agreed additional charges`, with no fee
+    // term at all. The additional charges were missing from this sum: a job with 7,500 of agreed
+    // transport had a committed price of 107,500 and was refused here as "expected 100,000", so such a
+    // job could not be collected at all -- and the snapshot guard below compares the committed price
+    // against this same number, so adding them here is what makes the two agree.
+    const expectedTotal = labor + materials + additional;
     if (!Number.isSafeInteger(expectedTotal)) {
       return {
         ok: false,

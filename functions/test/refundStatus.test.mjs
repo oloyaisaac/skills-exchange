@@ -8,7 +8,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { decideRefundStatus, applyRefundToEscrow, advanceStillFunded } from "../lib/refundStatus.js";
+import { decideRefundStatus, applyRefundToEscrow, advanceStillFunded, customerPaidUgx } from "../lib/refundStatus.js";
+import { cancelJob as cancelJobDecision } from "../lib/cancellation.js";
 
 const refund = (overrides = {}) => ({
   refundRef: "REFUND-1",
@@ -111,4 +112,136 @@ test("escrow: under-counting prior refunds over-states what is still payable", (
 
   // The difference is the bug, stated as a number a reviewer can check.
   assert.equal(truncated.remainingEscrowUgx - truth.remainingEscrowUgx, 3_000);
+});
+
+// ---------------------------------------------------------------------------------------------
+// TASK 11: what the customer paid, from whichever field priced the job.
+//
+// A job priced under D-2026-11-24-48 carries `customerTotalUgx` and NEITHER `grandTotal` nor
+// `escrowAmount`. Three readers each wrote their own chain and each omitted it, so a policy-priced
+// job looked unpaid to all three:
+//   `cancelJob`        -> collectedUgx 0, so refundOwedUgx 0 for a resident who paid 150,000
+//   the refund path    -> funded 100,000 on a 150,000 job, so a 100,000 partial refund recorded
+//                         `fullyRefunded: true` with 50,000 still owed
+//   `escrowAlerting`   -> amount undefined, so a funded job graded UNREADABLE and atRiskUgx was 0
+// ---------------------------------------------------------------------------------------------
+
+test("customerPaidUgx reads a policy-priced job from customerTotalUgx", () => {
+  // The exact field set `pricingSnapshotJobFields` writes.
+  assert.equal(customerPaidUgx({ customerTotalUgx: 150_000 }), 150_000);
+  // It wins over the legacy fields when both are somehow present.
+  assert.equal(customerPaidUgx({ customerTotalUgx: 150_000, grandTotal: 165_000 }), 150_000);
+  // Legacy rows keep working.
+  assert.equal(customerPaidUgx({ grandTotal: 165_000 }), 165_000);
+  assert.equal(customerPaidUgx({ escrowAmount: 100_000 }), 100_000);
+  assert.equal(customerPaidUgx({ budget: 80_000 }), 80_000);
+  assert.equal(customerPaidUgx({ laborTotal: 100_000 }), 100_000);
+});
+
+test("customerPaidUgx refuses a value it cannot read rather than coercing it to a number", () => {
+  // A string, a fraction or a negative is skipped, and a job with none of the fields is undefined --
+  // never 0, which would read as "nothing at risk" / "nothing owed".
+  assert.equal(customerPaidUgx({ customerTotalUgx: "150000" }), undefined);
+  assert.equal(customerPaidUgx({ customerTotalUgx: 150_000.5 }), undefined);
+  assert.equal(customerPaidUgx({ customerTotalUgx: -1, grandTotal: 165_000 }), 165_000);
+  assert.equal(customerPaidUgx({}), undefined);
+});
+
+// FIFTH READER, AND THE ORDER THAT WAS ALREADY THERE.
+//
+// `customerPaidUgx`'s first version flattened the legacy chains into one order and skipped a zero.
+// Both choices were wrong, and the second one's failure is pinned here: a legacy never-funded row
+// carries `escrowAmount: 0` next to its quoted `grandTotal`, and `cancelJob` has always read
+// `escrowAmount` FIRST precisely so that such a row owes nothing. Putting `grandTotal` in front of it
+// made the cancellation handler test fail: a job nobody had paid for was reported as owing 400,000.
+//
+// So: ZERO IS AN ANSWER, and each caller keeps its own precedence (`customerTotalUgx` is the only
+// field this function insists on putting first).
+test("a zero escrowAmount means nothing was collected, not 'look at grandTotal'", () => {
+  // The never-funded fixture from `functions/test/handlers/cancelJob.emulator.mjs`.
+  const unfunded = { escrowAmount: 0, grandTotal: 400_000 };
+  // cancelJob's own order (the default here) sees the zero and stops.
+  assert.equal(customerPaidUgx(unfunded), 0);
+  // A later `customerTotalUgx` still wins: a snapshot-priced job genuinely owes its committed total.
+  assert.equal(customerPaidUgx({ ...unfunded, customerTotalUgx: 420_000 }), 420_000);
+});
+
+test("each caller keeps its own legacy precedence, with customerTotalUgx always first", () => {
+  const both = { escrowAmount: 100_000, grandTotal: 165_000 };
+
+  // cancelJob's default: escrowAmount first, so a legacy zero means "never funded".
+  assert.equal(customerPaidUgx(both), 100_000);
+  // The refund path's chain: grandTotal first, then laborTotal, then budget (its original order).
+  assert.equal(customerPaidUgx(both, ["grandTotal", "laborTotal", "budget"]), 165_000);
+  // The invoice readers' chain: grandTotal then budget, as `jobInvoicing` reads them.
+  assert.equal(customerPaidUgx(both, ["grandTotal", "budget"]), 165_000);
+
+  // And in every order, a snapshot job's committed total comes before any legacy field.
+  const priced = { ...both, customerTotalUgx: 150_000 };
+  assert.equal(customerPaidUgx(priced), 150_000);
+  assert.equal(customerPaidUgx(priced, ["grandTotal", "laborTotal", "budget"]), 150_000);
+  assert.equal(customerPaidUgx(priced, ["grandTotal", "budget"]), 150_000);
+});
+
+test("a zero customerTotalUgx is the committed price and is not skipped for a legacy field", () => {
+  // A snapshot job priced at 0 cannot exist (the quote refuses a non-positive labour base), but if
+  // one were written, its COMMITTED total is the answer -- falling through to a retired surcharge
+  // field would invent a price the policy never charged.
+  assert.equal(customerPaidUgx({ customerTotalUgx: 0, grandTotal: 165_000 }), 0);
+});
+
+test("a partial refund on a policy-priced job is no longer recorded as fully refunded", () => {
+  // The consequence of the old chain, run on the real arithmetic: 100,000 labour + 50,000 materials,
+  // a 100,000 partial refund of a 150,000 collection.
+  const funded = customerPaidUgx({ customerTotalUgx: 150_000 });
+  assert.equal(funded, 150_000);
+
+  const after = applyRefundToEscrow({ fundedUgx: funded, previouslyRefundedUgx: 0, refundAmountUgx: 100_000 });
+  assert.equal(after.remainingEscrowUgx, 50_000, "50,000 is still owed to the resident");
+  assert.equal(after.fullyRefunded, false);
+  assert.equal(after.escrowStatus, "FUNDS_LOCKED_IN_ESCROW");
+
+  // What the old chain produced: it fell through to laborTotal (100,000).
+  const oldFunded = 100_000;
+  const oldAfter = applyRefundToEscrow({ fundedUgx: oldFunded, previouslyRefundedUgx: 0, refundAmountUgx: 100_000 });
+  assert.equal(oldAfter.fullyRefunded, true, "the defect, pinned");
+  assert.equal(oldAfter.remainingEscrowUgx, 0);
+});
+
+test("the never-funded cancellation fixture still owes nothing, through the real decision", () => {
+  // The end-to-end shape of the regression `customerPaidUgx`'s first version caused: the handler test
+  // `a job that was never funded cancels cleanly with nothing owed` seeds exactly this row and
+  // asserts `refundOwedUgx === 0`. Flattening the chain to `grandTotal` first made it 400,000.
+  //
+  // Pinned here at the decision level because the emulator test that caught it could not be run
+  // locally: without this, the only thing standing between the regression and a green build was
+  // Firestore.
+  const job = { status: "REQUESTED", escrowStatus: "QUOTE_PENDING", escrowAmount: 0, grandTotal: 400_000, laborTotal: 400_000 };
+  const collected = Math.round(Number(customerPaidUgx(job) ?? 0));
+  assert.equal(collected, 0, "a job nobody paid for has collected nothing");
+
+  const outcome = cancelJobDecision(
+    {
+      cancelledBy: "client",
+      scenario: "A",
+      collectedUgx: collected,
+      laborTotalUgx: 400_000,
+      agreedNonRefundableCostsUgx: 0,
+      workStarted: false,
+      completedBps: 0,
+    },
+    {
+      policyVersion: "unapproved-default",
+      approvedForProduction: false,
+      clientLateCancellationBps: 0,
+      providerNoShowCompensationBps: 0,
+      platformMayRetainCancellationFee: false,
+    },
+  );
+  const refundOwedUgx = collected > 0 ? Math.min(collected, outcome.refundUgx) : 0;
+  assert.equal(refundOwedUgx, 0, "a failed cancel must never report a refund the resident never paid");
+
+  // The funded counterpart still owes the full collection.
+  const funded = { status: "IN_PROGRESS", escrowStatus: "FUNDS_LOCKED_IN_ESCROW", escrowAmount: 400_000, grandTotal: 400_000, laborTotal: 400_000 };
+  assert.equal(customerPaidUgx(funded), 400_000);
 });

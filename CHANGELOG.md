@@ -1,3 +1,57 @@
+## 2026-11-24 — the fee policy was right; the worker's statement of it was not
+
+**Commit `da0a6e2`. Nothing deployed, no rate changed, no refund policy invented.**
+
+### Fixed: the monthly earnings statement reported zero deduction
+
+`getMyEarningsStatement` read `jobs.platformCommission` (never written by anything) and `jobs.grandTotal`
+(absent on policy-priced jobs). A worker paid 90,000 on a 100,000 job was told they earned 100,000 with
+nothing deducted. The mapping is now the pure, tested `statementJobFields`, and the two 5% charges are
+reported separately as `commissionComponent` / `maintenanceComponent`.
+
+### Fixed: four dead imports of the retired surcharge module
+
+`computeStampedQuote`, `validateStoredQuote`, `LEGACY_PLATFORM_FEE_BPS` and
+`LEGACY_PLATFORM_FEE_POLICY_VERSION` were imported into `index.ts` and called by nothing.
+
+### Fixed: a doc comment describing the retired model above the live one
+
+### Added: `functions/test/workerFeeLifecycle.test.mjs` — 27 lifecycle tests
+
+### Added: the retired surcharge module cannot be imported by a live path
+
+`check_platform_fee_single_source` refuses it; `check_orphaned_exports` and
+`check_policy_modules_are_reachable` record `pricing.ts` as retired.
+
+## 2026-11-24 — the reservation transaction gets real tests; the public history gets audited
+
+**Commits `e6db481`, `fcdeaf4`, `1f7431e`. Nothing deployed, no rate changed, no credential rotated, no
+real financial transaction executed.**
+
+### `reserveCollectionTransaction` is tested outside the emulator
+
+8 tests against the real function: consistent reservation, re-stamped snapshot refused, lowered worker net
+refused, lost snapshot refused, duplicate blocked, prior transaction blocks, malformed marker, ineligible
+job. Sabotage-verified — stripping the three snapshot fields from `pinnedFields` turns exactly 2 of 8 red.
+
+The two earlier drafts of these tests passed with the pinning removed and were deleted. The isolating case
+has every amount identical and only the policy version changed.
+
+### Whole-history security audit
+
+613 commits / 3,982 blobs scanned: no private keys, no keystores, no `.env`, no provider key values. Full
+findings in `docs/security/PUBLIC_REPOSITORY_EXPOSURE_AUDIT.md`. Africa's Talking rotation remains an open
+owner action.
+
+### New: `docs/security/PUBLIC_REPOSITORY_EXPOSURE_AUDIT.md`
+
+### A red CI step was made diagnosable
+
+`fcdeaf4` failed "Coverage figures in the documents match the tree" while passing locally. The step now
+re-emits the guard's diagnostics as a workflow annotation; it changes no pass/fail decision and was
+verified both ways. `1f7431e` is green (CI 8/8, Android 2/2). The original failure is recorded as
+unexplained.
+
 ## 2026-11-24 — PAY-005/GAP-026: the price is committed on the real path, and the snapshot is server-owned
 
 **Commits `4144db7`, `7da06d0`, `701169df`, `644f55e3`. Nothing deployed, no rate changed, no real

@@ -105,6 +105,18 @@ export interface FeeLedgerEntry {
   commissionUgx?: number;
   maintenanceUgx?: number;
   /**
+   * Separately identified non-labour charges paid to the worker in full (transport, call-outs).
+   *
+   * D-2026-11-24-48: these are OUTSIDE the fee base and are never deducted from, but the worker does
+   * receive them, so they are part of both what the customer pays and what the worker is paid. Without
+   * this field the ledger could not state what was actually committed on a job that carries them: a
+   * 100,000-labour job with 7,500 of agreed extras paid 97,500 while the ledger recorded a payout of
+   * 90,000 and a customer total of 100,000.
+   *
+   * Optional and absent when zero, so every entry written before this field existed is unchanged.
+   */
+  additionalChargesUgx?: number;
+  /**
    * WHO authorised the money movement that this entry books.
    *
    * The job document already carries `releasedBy`, but the ledger is the financial record -- the one
@@ -243,24 +255,34 @@ export function validateFeeLedger(entry: FeeLedgerEntry): FeeLedgerCheck {
   // record and each is checked against its own arithmetic. An UNKNOWN model is refused rather than
   // guessed, because guessing is how a surcharge entry gets audited as if it were a deduction.
   const isWorkerDeducted = entry.platformFeeModel === WORKER_DEDUCTED_FEE_MODEL;
+  // Separately identified non-labour charges: paid to the worker in full, outside the fee base.
+  // Absent means zero (every entry written before the field existed carries none), so the identities
+  // below reduce to the two-component form for those records.
+  const extra = entry.additionalChargesUgx ?? 0;
+  if (!Number.isSafeInteger(extra) || extra < 0) {
+    return { ok: false, message: "Fee ledger additional charges must be a nonnegative whole number of shillings." };
+  }
   if (isWorkerDeducted) {
-    // The customer pays the agreed price and nothing more.
-    if (entry.laborUgx + entry.materialsUgx !== entry.grandTotalUgx) {
+    // The customer pays the agreed price and nothing more: labour + materials + the agreed extras.
+    const customerOwes = entry.laborUgx + entry.materialsUgx + extra;
+    if (!Number.isSafeInteger(customerOwes) || customerOwes !== entry.grandTotalUgx) {
       return {
         ok: false,
         message:
           `Worker-deducted entry does not add up: the customer must pay labour ${entry.laborUgx} + ` +
-          `materials ${entry.materialsUgx} = ${entry.laborUgx + entry.materialsUgx}, but ${entry.grandTotalUgx} is recorded. ` +
+          `materials ${entry.materialsUgx}` +
+          `${extra > 0 ? ` + additional charges ${extra}` : ""} = ${customerOwes}, but ${entry.grandTotalUgx} is recorded. ` +
           `Under this policy the customer is never charged the platform fee.`,
       };
     }
-    // The worker receives gross less the fee.
-    if (entry.workerPayoutUgx !== entry.laborUgx + entry.materialsUgx - entry.platformFeeUgx) {
+    // The worker receives gross less the fee (the extras are gross, and are not in the fee base).
+    if (entry.workerPayoutUgx !== customerOwes - entry.platformFeeUgx) {
       return {
         ok: false,
         message:
-          `Worker payout ${entry.workerPayoutUgx} must equal labour + materials ${entry.laborUgx + entry.materialsUgx} ` +
-          `less the fee ${entry.platformFeeUgx} = ${entry.laborUgx + entry.materialsUgx - entry.platformFeeUgx}.`,
+          `Worker payout ${entry.workerPayoutUgx} must equal labour + materials` +
+          `${extra > 0 ? " + additional charges" : ""} ${customerOwes} ` +
+          `less the fee ${entry.platformFeeUgx} = ${customerOwes - entry.platformFeeUgx}.`,
       };
     }
   } else if (entry.materialsUgx > Number.MAX_SAFE_INTEGER - entry.laborUgx ||
@@ -369,28 +391,75 @@ export function buildWorkerDeductedFeeLedger(input: {
   authorisationBasis?: FeeLedgerAuthorisationBasis;
   authorisationReason?: string;
   now: number;
+  /**
+   * The committed snapshot's own figures, when the job carries one.
+   *
+   * WHY THE SNAPSHOT WINS. This builder can derive every number from `quote`, and it does when no
+   * snapshot is supplied. But the payout did NOT necessarily use `quote`: `escrowRelease` pays the
+   * snapshot's `workerNetEarningsUgx` verbatim, and the snapshot may carry
+   *   * additional non-labour charges (`additionalChargesUgx`) that are paid to the worker in full and
+   *     are outside the fee base, and
+   *   * rates stamped when the job was priced (`pricingCommissionBps` / `pricingMaintenanceBps`) that
+   *     are no longer today's rates.
+   *
+   * Measured before this argument existed, on a 100,000-labour job with 7,500 of agreed additional
+   * charges: the release paid 97,500, the ledger recorded `workerPayoutUgx: 90,000` and validated ok,
+   * and the customer was recorded as paying 100,000 where the snapshot said 107,500. The ledger is the
+   * record a dispute reads, and it disagreed with the money that moved by the whole of the extra
+   * charge -- in the direction that understates what the worker received.
+   *
+   * Passing it is optional so the existing callers and tests are unchanged; when it is passed, the
+   * entry records what was COMMITTED rather than what today's constants would produce.
+   */
+  snapshot?: {
+    laborTotal: number;
+    materialsSubtotal: number;
+    additionalChargesUgx?: number;
+    customerTotalUgx: number;
+    commissionUgx: number;
+    maintenanceUgx: number;
+    platformFeeUgx: number;
+    workerNetEarningsUgx: number;
+    pricingCommissionBps: number;
+    pricingMaintenanceBps: number;
+    pricingPolicyVersion?: string;
+  } | null;
 }): FeeLedgerEntry {
   const q = input.quote;
+  const snap = input.snapshot ?? null;
+  // The snapshot's figures, when present, ARE the committed price; `quote` is the fallback for a job
+  // priced before a snapshot existed (and for callers that have no job document to read).
+  const laborUgx = snap ? snap.laborTotal : q.laborUgx;
+  const materialsUgx = snap ? snap.materialsSubtotal : q.materialsPayableUgx;
+  const platformFeeUgx = snap ? snap.platformFeeUgx : q.platformFeeUgx;
+  const commissionUgx = snap ? snap.commissionUgx : q.commissionUgx;
+  const maintenanceUgx = snap ? snap.maintenanceUgx : q.maintenanceUgx;
+  const grandTotalUgx = snap ? snap.customerTotalUgx : q.customerTotalUgx;
+  const workerPayoutUgx = snap ? snap.workerNetEarningsUgx : q.workerEntitlementUgx;
+  const extra = snap ? Math.max(0, Number(snap.additionalChargesUgx ?? 0)) : 0;
   return {
     id: feeLedgerId(input.jobId),
     jobId: input.jobId,
     currency: FEE_LEDGER_CURRENCY,
-    laborUgx: q.laborUgx,
-    materialsUgx: q.materialsPayableUgx,
-    platformFeeUgx: q.platformFeeUgx,
-    // What the CUSTOMER pays: labour + materials, no fee. This is the field whose meaning differs
-    // between the two models, which is why the builder is separate.
-    grandTotalUgx: q.customerTotalUgx,
+    laborUgx,
+    materialsUgx,
+    platformFeeUgx,
+    // What the CUSTOMER pays: labour + materials (+ agreed extra charges), no fee. This is the field
+    // whose meaning differs between the two models, which is why the builder is separate.
+    grandTotalUgx,
     // What the WORKER receives: gross less the fee.
-    workerPayoutUgx: q.workerEntitlementUgx,
+    workerPayoutUgx,
     collectionTransactionId: input.collectionTransactionId ?? null,
     payoutId: input.payoutId ?? null,
-    platformFeePolicyVersion: q.policyVersion,
-    platformFeeBps: q.totalFeeBps,
+    platformFeePolicyVersion: snap?.pricingPolicyVersion || q.policyVersion,
+    platformFeeBps: snap
+      ? Number(snap.pricingCommissionBps) + Number(snap.pricingMaintenanceBps)
+      : q.totalFeeBps,
     platformFeeModel: WORKER_DEDUCTED_FEE_MODEL,
     // The two revenue streams, kept apart so reporting does not have to re-derive them.
-    commissionUgx: q.commissionUgx,
-    maintenanceUgx: q.maintenanceUgx,
+    commissionUgx,
+    maintenanceUgx,
+    ...(extra > 0 ? { additionalChargesUgx: extra } : {}),
     authorisedBy: input.authorisedBy,
     authorisationBasis: input.authorisationBasis ?? "RESIDENT_RELEASE",
     authorisationReason: input.authorisationReason ?? "",
