@@ -480,6 +480,10 @@ jobs:
       # scripts/lib/workflow_structure.mjs.
       - run: npm ci --ignore-scripts
       - run: node scripts/check_doc_links.mjs
+      # R17: the guard now enumerates every Markdown file git tracks (was 103 of 234, root + docs/
+      # only, so an unclassified document in any evidence directory passed silently). The selftest
+      # proves it can fail before the live run is trusted.
+      - run: node scripts/check_document_map.mjs --selftest
       - run: node scripts/check_document_map.mjs
       - run: node scripts/check_traceability.mjs
       - run: node scripts/check_readme_claims.mjs

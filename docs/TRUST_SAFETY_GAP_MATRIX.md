@@ -406,7 +406,7 @@ this pass and both are recorded below. The figures above were finalised against 
 | Firestore rules tests (emulator) | pass |
 | SOS dispatch trigger (emulator) | pass |
 | Auth emulator (OTP → real UID) | pass |
-| Documentation checks (136 guards) | pass |
+| Documentation checks (149 guards) | pass |
 | Compile and unit tests (Android) | pass |
 | Release build (R8 + shrink) | pass |
 | Secret scan | pass |
