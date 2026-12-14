@@ -1566,8 +1566,8 @@ class SkillsExchangeRepository(
         val job = db.jobPostDao().getJobById(jobId)
             ?: return QuoteSubmissionResult.JobNotFound
 
-        // 5. Validate job state: must be in QUOTABLE_JOB_STATES (POSTED or QUOTING).
-        val jobStatus = JobStatus.fromValue(job.status)
+        // 5. Validate job state: Room also stores display labels such as "Requested".
+        val jobStatus = JobStatusVocabulary.canonical(job.status)
         if (jobStatus == null || jobStatus !in QUOTABLE_JOB_STATES) {
             return QuoteSubmissionResult.InvalidJobState
         }
@@ -1681,7 +1681,7 @@ class SkillsExchangeRepository(
                 JobStatus.COMPLETED,
                 JobStatus.EXPIRED,
                 JobStatus.PAYMENT_RELEASED
-            )
+            ) || (accept && job.escrowStatus != "QUOTE_PENDING")
         ) {
             return QuoteResponseResult.InvalidJobState
         }
@@ -2013,7 +2013,7 @@ class SkillsExchangeRepository(
          */
         fun isQuoteSubmissionAuthorized(workerUid: String?, job: JobPostEntity): Boolean {
             val uid = resolveAuthoritativeUid(workerUid) ?: return false
-            val status = JobStatus.fromValue(job.status) ?: return false
+            val status = JobStatusVocabulary.canonical(job.status) ?: return false
             if (status !in QUOTABLE_JOB_STATES) return false
             if (job.postedByUid == null || job.postedByUid == uid) return false
             return true
@@ -2039,7 +2039,7 @@ class SkillsExchangeRepository(
             if (job.postedByUid == null || job.postedByUid != uid) return false
             if (quote.jobId != job.id) return false
             if (quote.status != "PENDING") return false
-            val jobStatus = JobStatus.fromValue(job.status) ?: return false
+            val jobStatus = JobStatusVocabulary.canonical(job.status) ?: return false
             if (jobStatus in setOf(JobStatus.CANCELLED, JobStatus.COMPLETED, JobStatus.EXPIRED, JobStatus.PAYMENT_RELEASED)) return false
             return true
         }

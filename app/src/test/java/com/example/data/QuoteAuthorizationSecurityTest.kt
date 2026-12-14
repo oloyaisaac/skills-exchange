@@ -996,6 +996,34 @@ class QuoteAuthorizationSecurityTest {
         }
     }
 
+    @Test
+    fun `quote submission recognizes posted display labels but not unknown or terminal states`() = runBlocking {
+        for ((index, status) in listOf("Requested", "Quoted").withIndex()) {
+            val jobId = "job_posted_label_$index"
+            val job = testJob(id = jobId, status = status, postedByUid = "uid_client")
+            db.jobPostDao().insertJob(job)
+            assertTrue(SkillsExchangeRepository.isQuoteSubmissionAuthorized("uid_worker", job))
+            val result = repository.submitQuoteInternal(jobId, "uid_worker", "Worker", 25000.0, 2.0, "")
+            assertTrue("status $status", result is QuoteSubmissionResult.Success)
+        }
+        for (status in listOf("Review", "Cancelled", "unknown")) {
+            assertFalse(SkillsExchangeRepository.isQuoteSubmissionAuthorized("uid_worker", testJob(status = status)))
+        }
+    }
+
+    @Test
+    fun `quote acceptance refuses escrow that may already be moving`() = runBlocking {
+        for ((index, escrow) in listOf("DEPOSIT_PROMPTED", "FUNDS_LOCKED_IN_ESCROW", "REFUNDED", "unknown").withIndex()) {
+            val jobId = "job_escrow_$index"
+            val quoteId = "quote_escrow_$index"
+            db.jobPostDao().insertJob(testJob(id = jobId).copy(escrowStatus = escrow))
+            db.jobQuoteDao().insertQuote(testQuote(id = quoteId, jobId = jobId))
+            assertEquals(QuoteResponseResult.InvalidJobState,
+                repository.respondToQuoteInternal(quoteId, jobId, "uid_client", true))
+            assertEquals("PENDING", db.jobQuoteDao().getQuoteById(quoteId)?.status)
+        }
+    }
+
     // =========================================================================
     // 8. PURE POLICY UNIT TESTS
     // =========================================================================

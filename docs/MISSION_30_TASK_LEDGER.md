@@ -53,6 +53,21 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — quote submission labels and pre-funding acceptance
+
+**TASK 07 / 15 / 24: IN_PROGRESS.** The quote submission boundary and its pure authorization helper
+still used the raw enum parser, so the `Requested` label actually stored by job creation could not
+receive a local quote. Both now use the existing shared vocabulary; unknown and terminal states still
+fail closed. Quote acceptance now refuses an escrow state other than `QUOTE_PENDING`, instead of
+locally repricing a job with a prompt, funding or unknown state. The pure response helper uses the same
+status vocabulary. New Robolectric tests exercise local quote submission for display labels and
+refusal of non-pre-funding acceptance. The Kotlin tests await Android CI; no JVM is installed locally.
+This does not make quote acceptance server-authoritative, sync labour/material fields, or enable money.
+
+`3082fc5` passed all eight jobs in [CI 49380980855](https://github.com/oloyaisaac/skills-exchange/actions/runs/49380980855)
+and both jobs in [Android 49380980835](https://github.com/oloyaisaac/skills-exchange/actions/runs/49380980835),
+including the local stale-job and terminal-label regressions.
+
 ## Continuation — local quote response revalidation and collection status mismatch
 
 **TASK 07 / 15 / 24: IN_PROGRESS.** Android's quote response parsed only enum spellings; a terminal
