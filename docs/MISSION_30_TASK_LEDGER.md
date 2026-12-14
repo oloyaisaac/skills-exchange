@@ -44,7 +44,13 @@ not assumed.
 
 ## Phase 3 — Refunds, cancellations, edge cases (11–15)
 
-Not started.
+| # | Task | Status | Evidence |
+|---|---|---|---|
+| 11 | Every reader of "what the customer paid" reads the field the policy writes | **DONE (5 defects fixed, commit `6fea75f`)** | A job priced under `D-2026-11-24-48` carries `customerTotalUgx` and NEITHER `grandTotal` nor `escrowAmount`. Five readers each had their own chain and each omitted it. Measured on 100,000 labour + 50,000 materials (customer paid 150,000): (1) `cancelJob` → `collectedUgx` 0, so `refundOwedUgx` 0 for a paying resident; (2) the refund path → funded 100,000, so a 100,000 partial refund recorded `fullyRefunded: true` with 50,000 still owed; (3) `escrowAlerting` → undefined, a funded 240-hour job graded `UNREADABLE` and the sweep reported `atRiskUgx: 0`; (4) + (5) both invoice readers → invoice of 0. Fixed with one shared pure `customerPaidUgx` (order `customerTotalUgx`, `grandTotal`, `escrowAmount`, `budget`, `laborTotal`; `undefined` rather than 0 for anything unreadable) and the monitor's own `escrowHeldUgx` (ends earlier on purpose — a row whose only number is labour cannot say what is HELD). The sweep's Firestore projection now passes the field through. 8 new tests; sabotage-verified twice (2 red, 1 red). |
+| 12 | Refund flow: authorization, idempotency, partial refunds, provider failure | IN_PROGRESS | |
+| 13 | Cancellation flow: cases A–G, who may cancel, what is owed | NOT_STARTED | |
+| 14 | Disputes blocking money movement; appeal | NOT_STARTED | |
+| 15 | Edge cases: zero amounts, rounding, concurrency | NOT_STARTED |
 
 ## Phase 4 — MTN MoMo & payment reliability (16–19)
 

@@ -2799,3 +2799,43 @@ build before the gap can pay a worker twice. Verified: flipping the constant to 
 **Consequences.** The ADVANCE and RELEASE paths each validate their own amount correctly; the defect is
 only in their interaction, which is why no single-path test saw it. This ADR must be superseded by a real
 decision before payouts are enabled.
+
+## D-2026-11-24-52 — the decision governs, not the request's spelling
+
+**Defect.** `resolveDispute` asked `decideResolution` what the resolution was, then acted on the
+request instead. The policy trims and upper-cases `resolutionType` (so `worker_suspended` is a
+permitted request whose decided type is `WORKER_SUSPENDED`), and the callable wrote the decided value
+to the dispute document and the audit trail — but THREE branches compared the raw request:
+
+| site | compared | consequence of a lower-case request |
+|---|---|---|
+| the suspension branch | `resolutionType === "WORKER_SUSPENDED"` | **worker never suspended** |
+| the external-effect flag | `resolutionType === "REFUND_FULL" \| "REFUND_PARTIAL"` | reconciliation row said no money could have moved |
+| the returned payload and trail reason | `resolutionType` | caller told `worker_suspended` while the document said `WORKER_SUSPENDED` |
+
+The suspension branch is the serious one. It is the worst shape a suspension can take: the dispute
+records that a worker was suspended, the reviewer has no reason to look at the account, and the
+worker keeps receiving job alerts — their income — because the flag was never written.
+
+**Why it was invisible.** The policy accepted the request: `decideResolution` returned
+`permitted: true`. Nothing failed, nothing logged, and the document it wrote was internally
+consistent. Only a reader who compared the dispute the callable recorded against the decision the
+policy returned would see the gap — and each of the two was right on its own.
+
+**Decision (rule for the future).** Where a pure policy normalises a caller-supplied value, every
+downstream branch reads the POLICY'S value. A comparison against the raw request after the policy has
+run is a defect even when the two usually agree. The one sanctioned exception is the
+`requireRefundsEnabled` guard, which runs BEFORE the policy exists and says so in its own comment —
+it is scoped out of the assertion by slicing the callable at the decision.
+
+**What was done.** Five sites now read `resolutionDecision`: the suspension branch, the
+external-effect flag, the trail reason, the returned payload's `resolutionType` and its
+`resolutionAmount`. Two tests: one in `disputeResolution.test.mjs` pinning that the policy returns
+the normalised value, and one asserting every post-decision branch reads the decision (sabotage-
+verified: restoring the raw comparison turns it red). Plus an emulator test that a lower-case
+`worker_suspended` request actually deactivates the provider — the behavioural half, which cannot
+run without Firestore.
+
+**Consequences.** A lower-case resolution type now has exactly the effect the decision describes.
+The emulator test has NOT been executed here (no firebase CLI or Java in the sandbox); it is written
+to the existing fixture's shape and will run in the CI handler job.

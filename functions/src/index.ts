@@ -8020,7 +8020,7 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
         const refund = await performEscrowRefund(
           String(disputeData?.jobId || ""),
           refundAmount,
-          `Dispute refund: ${resolutionType}`,
+          `Dispute refund: ${resolutionDecision.resolutionType}`,
           context.auth?.uid || "admin"
         );
         await disputeDoc.ref.update({ refundStatus: "REQUESTED", refundId: refund.refundRef });
@@ -8050,7 +8050,13 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
     // happened at this point: the suspension is a single Firestore flag, and no provider call has been
     // made on its behalf. (The refund branch above is the opposite case and is deliberately NOT
     // compensated -- see the note on the DISPUTE_RESOLVE record below.)
-    if (resolutionType === "WORKER_SUSPENDED") {
+    // `resolutionDecision.resolutionType`, NOT the request's `resolutionType`. The policy upper-cases
+    // and trims what it accepts (`disputeResolution.ts`: `rawType = String(...).trim().toUpperCase()`),
+    // so a caller sending `worker_suspended` gets a PERMITTED decision whose type is `WORKER_SUSPENDED`
+    // and a dispute document that records the suspension -- while this branch, comparing the raw
+    // request, never ran. The outcome was the worst shape a suspension can have: the record says the
+    // worker was suspended and their account is still activated.
+    if (resolutionDecision.resolutionType === "WORKER_SUSPENDED") {
       const suspendedUid = String(disputeData?.reportedUserId || "");
       if (suspendedUid) {
         const suspendedProviderRef = db.collection("providers").doc(suspendedUid);
@@ -8139,7 +8145,7 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
         action: "DISPUTE_RESOLVE",
         targetUid: String(disputeData?.reportedBy || disputeData?.reportedUserId || ""),
         actor: context.auth?.uid,
-        reason: adminNotes || resolutionType || resolution,
+        reason: adminNotes || resolutionDecision.resolutionType || resolution,
         before: { status: priorDisputeStatus },
         after: {
           // REM-120: the DECISION, not the request. Both audit rows -- this one written before the work and the
@@ -8159,8 +8165,12 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
       // this code contains no reversal or retry mechanism -- inventing one would be worse than the
       // missing audit row. What must be true is that the operator is told exactly that, and that the
       // gap is recorded durably for a second administrator to reconcile.
+      // The DECISION again: an unnormalised request that was accepted as a refund must be reported as
+      // one, or the reconciliation row would understate what may already have left the account.
       const externalEffectPossible =
-        (resolutionType === "REFUND_FULL" || resolutionType === "REFUND_PARTIAL") && Number(resolutionAmount || 0) > 0;
+        (resolutionDecision.resolutionType === "REFUND_FULL" ||
+          resolutionDecision.resolutionType === "REFUND_PARTIAL") &&
+        resolutionDecision.amountUgx > 0;
 
       const reconciliation = await recordAuditReconciliation({
         operation: "DISPUTE_RESOLVE",
@@ -8189,7 +8199,7 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
       console.error("DISPUTE RESOLVE AUDIT FAILED - decision stands, audit record missing", {
         disputeId,
         resolution,
-        resolutionType: resolutionType || "",
+        resolutionType: resolutionDecision.resolutionType,
         refundAttempted: externalEffectPossible,
         reconciliationId: reconciliation.reconciliationId,
         markerWritten: reconciliation.markerWritten,
@@ -8240,8 +8250,11 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
     success: true,
     disputeId,
     resolution,
-    resolutionType: resolutionType || "",
-    resolutionAmount: resolutionAmount || 0
+    // What was DECIDED in every field, matching the document this callable wrote. Echoing the raw
+    // request here meant a caller sending `refund_partial` was told `refund_partial` back while the
+    // dispute, the audit row and any refund all carry `REFUND_PARTIAL`.
+    resolutionType: resolutionDecision.resolutionType,
+    resolutionAmount: resolutionDecision.amountUgx
   };
 }));
 
