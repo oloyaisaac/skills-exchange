@@ -205,8 +205,28 @@ export function auditScopeClaims(documents, actual) {
     }
     for (const [re, expected, label] of present) {
       const match = re.exec(para);
-      if (Number(match[1]) !== Number(expected)) {
-        problems.push(`${name}: gap 2 quotes ${match[1]} for ${label}; the tree measures ${expected}`);
+      // Coverage PERCENTAGES are tolerant; every count is exact.
+      //
+      // The CI runner and a developer machine disagree on these two figures at the same commit with an
+      // identical denominator: 96.97 % vs 97.00 % pure-core, and the whole-codebase figure moved between
+      // two CI runs (75.84, then 75.86) with no document change in between. That is nondeterminism in
+      // WHICH lines get executed, not drift in the documents. An exact comparison therefore fails
+      // whichever number is written down -- it turned this step red twice, once for each environment,
+      // and neither run was wrong about its own measurement.
+      //
+      // 0.05 is deliberately just over the observed spread. It is not a licence to stop counting: a
+      // figure that has genuinely rotted (a suite that stopped running, a module that lost its tests)
+      // moves by far more than this, and the COUNTS -- handler tests, callable tests, exports, compiled
+      // lines -- stay exact, because those are the claims that silently go stale by design.
+      const tolerance = label.includes("coverage") ? 0.05 : 0;
+      const quoted = Number(match[1]);
+      const actual = Number(expected);
+      if (Math.abs(quoted - actual) > tolerance + Number.EPSILON) {
+        const note = tolerance
+          ? ` (a coverage percentage is accepted within ±${tolerance} because the runner and a local` +
+            ` machine measure slightly different executed-line counts; anything larger is a real drift)`
+          : "";
+        problems.push(`${name}: gap 2 quotes ${match[1]} for ${label}; the tree measures ${expected}${note}`);
       }
     }
   }
