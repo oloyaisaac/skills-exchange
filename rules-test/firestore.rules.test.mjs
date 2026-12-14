@@ -480,6 +480,12 @@ test("server-owned release and PIN fields cannot be written by a client", async 
     { releasedBy: STRANGER },
     { payoutAmountUgx: 999999 },
     { platformFeeUgx: 0 },
+    { remainingEscrowUgx: 999999 },
+    { refundedUgx: 1 },
+    { lastRefundRef: "forged" },
+    { refundEscrowReconciliationRequired: false },
+    { releasePayoutRef: "forged" },
+    { releaseProviderReferenceId: "forged" },
     { doorstepPin: "1234" },
     { doorstepPinHash: "forged" },
     { doorstepPinAttempts: 0 },
@@ -522,6 +528,13 @@ test("canonical new request with validated price shape satisfies the create rule
     assignedProviderUid: null, budget: 27506, laborTotal: 25005, materialsSubtotal: 0,
     platformFee: 2501, grandTotal: 27506,
   })));
+  for (const field of ["remainingEscrowUgx", "refundedUgx", "lastRefundRef", "refundEscrowReconciliationRequired", "releasePayoutRef", "releaseProviderReferenceId"]) {
+    await assertFails(setDoc(doc(owner, "jobs", `forged_${field}`), baseJob({
+      status: "REQUESTED", escrowStatus: "QUOTE_PENDING", assignedProviderId: null,
+      assignedProviderUid: null, budget: 27506, laborTotal: 25005, materialsSubtotal: 0,
+      platformFee: 2501, grandTotal: 27506, [field]: 1,
+    })));
+  }
   // GAP-008 AC3: the refusal below must be about the forged price, so the age precondition is met
   // first -- otherwise this test would pass for the wrong reason.
   await confirmAge(STRANGER);

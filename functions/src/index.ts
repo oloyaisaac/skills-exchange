@@ -350,7 +350,7 @@ import type { ReportRecord, ReportStatus } from "./reports";
 import { applyRating, displayRating, ratingDocumentId, reviewRating } from "./ratingsCore";
 import { describeSosDispatch, dispatchChatMessage } from "./sosStatus";
 import { decideRefund, buildRefundPayload, summariseRefundHistory } from "./refund";
-import { decideRefundStatus, applyRefundToEscrow, customerPaidUgx } from "./refundStatus";
+import { decideRefundStatus, applyRefundToEscrow, customerPaidUgx, refundPendingEscrowStatus } from "./refundStatus";
 import { APP_CHECK, CALLABLE_RUNTIME, PROVIDER_CALL, callable, providerCallable } from "./runtime";
 import { enforceRate, type RateRecord, type RateStore } from "./rateLimit";
 import { withAppCheck } from "./appCheck";
@@ -3679,9 +3679,16 @@ async function performEscrowRefund(
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
   });
 
-  await db.collection("jobs").doc(jobId).update({
-    escrowStatus: "REFUND_PENDING",
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  // Re-read the state transactionally: a release may have completed while the provider was called.
+  const refundJobRef = db.collection("jobs").doc(jobId);
+  await db.runTransaction(async (tx) => {
+    const current = await tx.get(refundJobRef);
+    if (!current.exists) throw new functions.https.HttpsError("not-found", "Refund requested but job no longer exists; reconcile manually.");
+    const job = current.data() || {};
+    tx.update(refundJobRef, {
+      escrowStatus: refundPendingEscrowStatus(job.escrowStatus, job.releasePayoutRef),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
   });
   return { refundRef, status: "PENDING" };
 }
@@ -3887,27 +3894,40 @@ async function applyRefundEffect(refundRef: string, refund: Record<string, unkno
     // keep the job-derived amount
   }
 
-  const escrow = applyRefundToEscrow({
-    fundedUgx: funded,
-    previouslyRefundedUgx: previouslyRefunded,
-    refundAmountUgx: refundedThisTime,
-  });
-
-  await jobRef.update({
-    escrowStatus: escrow.escrowStatus,
-    refundedUgx: escrow.refundedTotalUgx,
-    remainingEscrowUgx: escrow.remainingEscrowUgx,
-    lastRefundRef: refundRef,
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  // Read the state in the transaction that writes it: a payout may have been recorded since
+  // the earlier read. Never turn a terminal release/refund back into funded escrow.
+  const escrow = await db.runTransaction(async (tx) => {
+    const fresh = await tx.get(jobRef);
+    if (!fresh.exists) throw new functions.https.HttpsError("not-found", "Refund settled but job no longer exists; reconcile manually.");
+    const current = fresh.data() || {};
+    const result = applyRefundToEscrow({
+      fundedUgx: funded,
+      previouslyRefundedUgx: previouslyRefunded,
+      refundAmountUgx: refundedThisTime,
+      currentEscrowStatus: current.escrowStatus,
+      releasePayoutRef: current.releasePayoutRef,
+    });
+    tx.update(jobRef, {
+      escrowStatus: result.escrowStatus,
+      refundedUgx: result.refundedTotalUgx,
+      remainingEscrowUgx: result.remainingEscrowUgx,
+      ...(result.remainingEscrowUgx === null || result.refundedTotalUgx > funded
+        ? { refundEscrowReconciliationRequired: true } : {}),
+      lastRefundRef: refundRef,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return result;
   });
 
   await db.collection("notifications").add({
     userId: job.postedByUid || "",
     type: escrow.fullyRefunded ? "REFUND_COMPLETED" : "REFUND_PARTIAL",
     jobId,
-    message: escrow.fullyRefunded
-      ? `Your escrow for this job was refunded (UGX ${escrow.refundedTotalUgx}).`
-      : `UGX ${refundedThisTime} of your escrow was refunded; UGX ${escrow.remainingEscrowUgx} is still held for the job.`,
+    message: escrow.remainingEscrowUgx === null
+      ? `UGX ${refundedThisTime} was refunded. The remaining escrow balance requires reconciliation.`
+      : escrow.fullyRefunded
+        ? `Your escrow for this job was refunded (UGX ${escrow.refundedTotalUgx}).`
+        : `UGX ${refundedThisTime} of your escrow was refunded; UGX ${escrow.remainingEscrowUgx} is still held for the job.`,
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
     read: false,
   }).catch(() => undefined);

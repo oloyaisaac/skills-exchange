@@ -16,7 +16,9 @@ export interface AdvanceJobView {
   assignedProviderUid?: unknown;
   assignedWorkerId?: unknown;
   escrowStatus?: unknown;
+  releasePayoutRef?: unknown;
   materialsSubtotal?: unknown;
+  remainingEscrowUgx?: unknown;
   materialAdvanceStatus?: unknown;
   materialAdvanceAmount?: unknown;
 }
@@ -63,6 +65,9 @@ export function decideMaterialAdvance(
   if (!callerUid || job.postedByUid !== callerUid) {
     return { kind: "REJECT", code: "permission-denied", message: "Only the resident who posted the job can request a material advance." };
   }
+  if (typeof job.releasePayoutRef === "string" && job.releasePayoutRef.trim() !== "") {
+    return { kind: "REJECT", code: "failed-precondition", message: "A release is already recorded; an advance requires reconciliation." };
+  }
   const escrow = String(job.escrowStatus || "").trim().toUpperCase();
   if (escrow !== "FUNDS_LOCKED_IN_ESCROW") {
     return {
@@ -93,6 +98,12 @@ export function decideMaterialAdvance(
       code: "invalid-argument",
       message: "This job has no materials budget to advance against.",
     };
+  }
+  if (job.remainingEscrowUgx !== undefined) {
+    const remaining = job.remainingEscrowUgx;
+    if (typeof remaining !== "number" || !Number.isSafeInteger(remaining) || remaining < amount) {
+      return { kind: "REJECT", code: "failed-precondition", message: "Remaining escrow cannot fund this advance; settlement review is required." };
+    }
   }
   return { kind: "ALLOW", amountUgx: amount, workerUid, materialsSubtotal: subtotal };
 }

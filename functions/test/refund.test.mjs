@@ -143,3 +143,14 @@ test("a history row with an unreadable amount is treated as zero, not as a free 
   const history = summariseRefundHistory([{ amount: undefined, status: "SUCCESS" }]);
   assert.equal(history.settledOrInFlightUgx, 0);
 });
+
+test("refunds require positive safe whole-shilling settlement and request amounts", () => {
+  const tx = { status: "SUCCESS", amount: 100_000, providerReferenceId: "ref", currency: "UGX" };
+  for (const amount of [0, -1, 0.5, 1.5, Number.MAX_SAFE_INTEGER + 1, Infinity, NaN]) {
+    assert.equal(decideRefund(tx, amount).kind, "REJECT");
+  }
+  assert.equal(decideRefund(tx, 1).kind, "REFUND");
+  assert.equal(decideRefund(tx, 100_000).kind, "REFUND");
+  assert.equal(decideRefund(tx, 100_001).kind, "REJECT");
+  assert.equal(decideRefund({ ...tx, amount: 100_000.5 }, 1).kind, "REJECT");
+});

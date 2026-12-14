@@ -78,7 +78,7 @@ test("escrow: a second partial refund accumulates, and a full refund closes the 
 test("escrow: a refund larger than the funding never drives the escrow negative", () => {
   const over = applyRefundToEscrow({ fundedUgx: 50000, previouslyRefundedUgx: 0, refundAmountUgx: 80000 });
   assert.equal(over.remainingEscrowUgx, 0);
-  assert.equal(over.refundedTotalUgx, 50000, "the excess is a reconciliation discrepancy, not an escrow credit");
+  assert.equal(over.refundedTotalUgx, 80000, "record the actual refund, including the reconciliation discrepancy");
   assert.equal(over.fullyRefunded, true);
 
   const garbage = applyRefundToEscrow({ fundedUgx: "nonsense", refundAmountUgx: null });
@@ -244,4 +244,78 @@ test("the never-funded cancellation fixture still owes nothing, through the real
   // The funded counterpart still owes the full collection.
   const funded = { status: "IN_PROGRESS", escrowStatus: "FUNDS_LOCKED_IN_ESCROW", escrowAmount: 400_000, grandTotal: 400_000, laborTotal: 400_000 };
   assert.equal(customerPaidUgx(funded), 400_000);
+});
+
+test("refund initiation preserves terminal escrow and recognises a prior payout reference", async () => {
+  const { refundPendingEscrowStatus } = await import("../lib/refundStatus.js");
+  assert.equal(refundPendingEscrowStatus("RELEASED_TO_WORKER", "PAYOUT-job"), "RELEASED_TO_WORKER");
+  assert.equal(refundPendingEscrowStatus("REFUNDED", null), "REFUNDED");
+  assert.equal(refundPendingEscrowStatus("REFUND_PENDING", "PAYOUT-job"), "RELEASED_TO_WORKER");
+  assert.equal(refundPendingEscrowStatus("FUNDS_LOCKED_IN_ESCROW", null), "REFUND_PENDING");
+});
+
+test("partial and full post-release refunds preserve the release and do not assert an escrow balance", () => {
+  for (const amount of [30_000, 100_000]) {
+    const after = applyRefundToEscrow({ fundedUgx: 100_000, refundAmountUgx: amount,
+      currentEscrowStatus: "RELEASED_TO_WORKER", releasePayoutRef: "PAYOUT-job" });
+    assert.equal(after.escrowStatus, "RELEASED_TO_WORKER");
+    assert.equal(after.refundedTotalUgx, amount);
+    assert.equal(after.remainingEscrowUgx, null);
+    assert.equal(after.fullyRefunded, amount === 100_000);
+  }
+});
+
+test("terminal refunds remain terminal, including a legacy pending state with a release reference", () => {
+  const input = { fundedUgx: 100_000, refundAmountUgx: 10_000 };
+  const alreadyRefunded = applyRefundToEscrow({ ...input, currentEscrowStatus: "REFUNDED" });
+  assert.equal(alreadyRefunded.escrowStatus, "REFUNDED");
+  assert.equal(alreadyRefunded.remainingEscrowUgx, null);
+  const legacy = applyRefundToEscrow({ ...input, currentEscrowStatus: "REFUND_PENDING", releasePayoutRef: "PAYOUT-job" });
+  assert.equal(legacy.escrowStatus, "RELEASED_TO_WORKER");
+  assert.equal(legacy.remainingEscrowUgx, null);
+});
+
+test("refund after release cannot make an owner eligible for another release or advance", async () => {
+  const { decideEscrowRelease } = await import("../lib/escrowRelease.js");
+  const { decideMaterialAdvance } = await import("../lib/materialAdvance.js");
+  const job = { postedByUid: "owner", assignedProviderUid: "worker", status: "COMPLETED",
+    escrowStatus: "RELEASED_TO_WORKER", releasePayoutRef: "PAYOUT-job", materialsSubtotal: 40_000, laborTotal: 60_000 };
+  const after = applyRefundToEscrow({ fundedUgx: 100_000, refundAmountUgx: 10_000,
+    currentEscrowStatus: job.escrowStatus, releasePayoutRef: job.releasePayoutRef });
+  const updated = { ...job, escrowStatus: after.escrowStatus };
+  assert.equal(decideEscrowRelease(updated, "worker", "+256700000001").kind, "ALREADY_RELEASED");
+  assert.equal(decideMaterialAdvance(updated, "owner").kind, "REJECT");
+  assert.equal(decideMaterialAdvance(updated, "admin").code, "permission-denied");
+  assert.equal(decideMaterialAdvance(updated, "worker").code, "permission-denied");
+  // Already-regressed historical rows are not rewritten, but their release reference still blocks money.
+  const regressed = { ...updated, escrowStatus: "FUNDS_LOCKED_IN_ESCROW" };
+  assert.equal(decideEscrowRelease(regressed, "worker", "+256700000001").kind, "REJECT");
+  assert.equal(decideMaterialAdvance(regressed, "owner").kind, "REJECT");
+});
+
+test("partially refunded escrow cannot release or advance more than remains", async () => {
+  const { decideEscrowRelease } = await import("../lib/escrowRelease.js");
+  const { decideMaterialAdvance } = await import("../lib/materialAdvance.js");
+  const job = { postedByUid: "owner", assignedProviderUid: "worker", status: "COMPLETED",
+    escrowStatus: "FUNDS_LOCKED_IN_ESCROW", materialsSubtotal: 40_000, laborTotal: 60_000 };
+  const release = j => decideEscrowRelease(j, "worker", "+256700000001").kind;
+  const advance = j => decideMaterialAdvance(j, "owner").kind;
+  assert.equal(release(job), "RELEASE");
+  assert.equal(advance(job), "ALLOW");
+  assert.equal(release({ ...job, remainingEscrowUgx: 19_999 }), "REJECT");
+  assert.equal(advance({ ...job, remainingEscrowUgx: 19_999 }), "REJECT");
+  assert.equal(advance({ ...job, remainingEscrowUgx: 20_000 }), "ALLOW");
+  for (const bad of [null, -1, 1.5, "100000"]) {
+    assert.equal(release({ ...job, remainingEscrowUgx: bad }), "REJECT");
+    assert.equal(advance({ ...job, remainingEscrowUgx: bad }), "REJECT");
+  }
+});
+
+test("provider refund success with malformed amount or mismatched currency requires reconciliation", () => {
+  for (const amount of ["bad", 20_000.5, Infinity]) {
+    assert.equal(decideRefundStatus(refund(), { kind: "ok", status: "SUCCESS", amount }).kind, "FLAG");
+  }
+  assert.equal(decideRefundStatus(refund(), { kind: "ok", status: "SUCCESS", amount: 20_000, currency: "USD" }).kind, "FLAG");
+  assert.equal(decideRefundStatus(refund(), { kind: "ok", status: "SUCCESS", amount: 20_000, currency: "ugx" }).kind, "SETTLE");
+  assert.equal(decideRefundStatus(refund(), { kind: "ok", status: "SUCCESS" }).kind, "SETTLE");
 });

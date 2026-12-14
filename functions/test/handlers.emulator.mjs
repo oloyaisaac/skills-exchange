@@ -565,6 +565,18 @@ test("a payout claim is refused when the job changed after validation", async ()
   assert.equal(result, "job_changed");
   assert.equal((await db.collection("payouts").doc("PAYOUT-stale").get()).exists, false,
     "a refused claim must not leave a document behind");
+  // A concurrent settled refund changes the payable balance even when status stays funded.
+  await seedPayoutJob();
+  const beforeRefund = (await db.collection("jobs").doc("job_1").get()).data();
+  await db.collection("jobs").doc("job_1").update({ remainingEscrowUgx: 10_000 });
+  const reduced = await reservePayoutTransaction(db, {
+    payoutId: "PAYOUT-refund-race", jobId: "job_1", payoutKind: "RELEASE",
+    workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000,
+    currency: "UGX", provider: "MTN_MOMO", status: "PAYOUT_RESERVED",
+    clientUid: "owner_1", releasedBy: "owner_1", transactionId: "MOMO-1", providerReferenceId: "ref-1",
+  }, beforeRefund, () => 1234);
+  assert.equal(reduced, "job_changed");
+  assert.equal((await db.collection("payouts").doc("PAYOUT-refund-race").get()).exists, false);
 });
 
 /**

@@ -386,6 +386,9 @@ service cloud.firestore {
                  // list it here. `refundOwedUgx` in particular is an amount an operator will pay out:
                  // a client that could write it could ask to be refunded any figure it liked.
                  'refundOwedUgx', 'providerOwedUgx', 'refundAuthority', 'splitSettlementRequired',
+                 // Reconciliation and release markers determine whether money may be paid again.
+                 'remainingEscrowUgx', 'refundedUgx', 'lastRefundRef', 'refundEscrowReconciliationRequired',
+                 'releasePayoutRef', 'releaseProviderReferenceId',
                  'cancelledAt', 'cancelledByUid', 'cancelledByRole', 'cancellationCase',
                  'cancellationPolicyVersion', 'cancellationReason',
                  // PHASE 4 / §11: the total both parties accepted. Written by `acceptJobAgreement`
@@ -1524,7 +1527,9 @@ service cloud.firestore {
         hasConfirmedAgeEligibility(request.auth.uid) &&
         request.resource.data.status == 'REQUESTED' &&
         request.resource.data.escrowStatus == 'QUOTE_PENDING' &&
-        !request.resource.data.keys().hasAny(['activeCollectionId', 'escrowLockedAt', 'escrowLockedByTransactionId']) &&
+        !request.resource.data.keys().hasAny(['activeCollectionId', 'escrowLockedAt', 'escrowLockedByTransactionId',
+          'remainingEscrowUgx', 'refundedUgx', 'lastRefundRef', 'refundEscrowReconciliationRequired',
+          'releasePayoutRef', 'releaseProviderReferenceId']) &&
         request.resource.data.postedByUid == request.auth.uid &&
         // GAP-026: the fee-policy stamp cannot be forged onto a NEW job.
         //

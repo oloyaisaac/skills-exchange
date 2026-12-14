@@ -51,12 +51,15 @@ export function decideRefundStatus(refund: RefundView, provider: ProviderRefundV
     const providerAmount = provider.amount === undefined || provider.amount === null
       ? null
       : Number(provider.amount);
-    if (providerAmount !== null && Number.isFinite(providerAmount) && providerAmount !== Number(refund.amount ?? 0)) {
+    if (providerAmount !== null && (!Number.isSafeInteger(providerAmount) || providerAmount !== Number(refund.amount ?? 0))) {
       return {
         kind: "FLAG",
         status: "NEEDS_RECONCILIATION",
         note: `refund amount mismatch: provider ${providerAmount}, stored ${refund.amount}`,
       };
+    }
+    if (provider.currency != null && String(provider.currency).trim().toUpperCase() !== String(refund.currency || "").trim().toUpperCase()) {
+      return { kind: "FLAG", status: "NEEDS_RECONCILIATION", note: "refund currency mismatch" };
     }
     return { kind: "SETTLE", status: "SUCCESS", note: "provider confirmed the refund" };
   }
@@ -68,18 +71,29 @@ export function decideRefundStatus(refund: RefundView, provider: ProviderRefundV
 }
 
 export interface EscrowAfterRefund {
-  /** Escrow that remains locked for the worker after this refund. */
-  remainingEscrowUgx: number;
+  /** Recorded remainder before release, or null when a payout makes the balance unknown. */
+  remainingEscrowUgx: number | null;
   /** Total refunded across every successful refund for the job, including this one. */
   refundedTotalUgx: number;
   /** Fully refunded, so the escrow is no longer payable. */
   fullyRefunded: boolean;
   /**
-   * The escrow status the job document should carry. A partial refund leaves the *remaining* money
-   * locked and still payable (`FUNDS_LOCKED_IN_ESCROW`); it must not invent a status the payout path
-   * does not recognise, or the worker could never be paid what is still owed.
+   * A terminal status stays terminal; otherwise a partial refund leaves a funded state whose
+   * remaining balance is still subject to payout validation and settlement review.
    */
-  escrowStatus: "REFUNDED" | "FUNDS_LOCKED_IN_ESCROW";
+  escrowStatus: "REFUNDED" | "RELEASED_TO_WORKER" | "FUNDS_LOCKED_IN_ESCROW";
+}
+
+/** A release reference is evidence of an initiated payout, not proof of provider settlement. */
+export function hasReleaseEvidence(status: unknown, releasePayoutRef: unknown): boolean {
+  return status === "RELEASED_TO_WORKER" || (typeof releasePayoutRef === "string" && releasePayoutRef.trim().length > 0);
+}
+
+/** Starting a refund must not reopen either terminal escrow state. */
+export function refundPendingEscrowStatus(status: unknown, releasePayoutRef: unknown): string {
+  if (status === "REFUNDED") return "REFUNDED";
+  if (hasReleaseEvidence(status, releasePayoutRef)) return "RELEASED_TO_WORKER";
+  return "REFUND_PENDING";
 }
 
 /**
@@ -94,18 +108,24 @@ export function applyRefundToEscrow(input: {
   fundedUgx: unknown;
   previouslyRefundedUgx?: unknown;
   refundAmountUgx: unknown;
+  currentEscrowStatus?: unknown;
+  releasePayoutRef?: unknown;
 }): EscrowAfterRefund {
   const funded = Math.max(0, Math.round(Number(input.fundedUgx) || 0));
   const previouslyRefunded = Math.max(0, Math.round(Number(input.previouslyRefundedUgx) || 0));
   const amount = Math.max(0, Math.round(Number(input.refundAmountUgx) || 0));
-  const refundedTotal = Math.min(funded, previouslyRefunded + amount);
+  // Preserve the observed total even when it exceeds funding; clamping would hide an over-refund.
+  const refundedTotal = previouslyRefunded + amount;
   const remaining = Math.max(0, funded - refundedTotal);
   const fullyRefunded = remaining === 0;
+  const released = hasReleaseEvidence(input.currentEscrowStatus, input.releasePayoutRef);
+  const alreadyRefunded = input.currentEscrowStatus === "REFUNDED";
   return {
-    remainingEscrowUgx: remaining,
+    // Collection minus refunds does not establish the balance after an initiated payout.
+    remainingEscrowUgx: released || (alreadyRefunded && !fullyRefunded) ? null : remaining,
     refundedTotalUgx: refundedTotal,
     fullyRefunded,
-    escrowStatus: fullyRefunded ? "REFUNDED" : "FUNDS_LOCKED_IN_ESCROW",
+    escrowStatus: alreadyRefunded ? "REFUNDED" : released ? "RELEASED_TO_WORKER" : fullyRefunded ? "REFUNDED" : "FUNDS_LOCKED_IN_ESCROW",
   };
 }
 

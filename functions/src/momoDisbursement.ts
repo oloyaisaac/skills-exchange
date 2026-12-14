@@ -94,6 +94,8 @@ export interface JobRecordPayout {
   postedByUid?: string | null;
   status?: string | null;
   escrowStatus?: string | null;
+  releasePayoutRef?: string | null;
+  remainingEscrowUgx?: number | null;
   laborTotal?: number | null;
   materialsSubtotal?: number | null;
   grandTotal?: number | null;
@@ -696,20 +698,30 @@ export function validatePayoutInput(input: {
     return { ok: false, error: { code: "job_not_found", message: "Job not found." } };
   }
 
+  // The core re-reads the job after the wrapper's ownership check. Revalidate against that
+  // current document, including for aliases and advance payouts.
+  if (!input.callerUid || input.job.postedByUid !== input.callerUid) {
+    return { ok: false, error: { code: "not_job_owner", message: "Only the job owner may initiate this payout." } };
+  }
   const status = (input.job.status || "").trim().toUpperCase();
   const escrowStatus = (input.job.escrowStatus || "").trim().toUpperCase();
   if (!PAYOUT_ALLOWED_JOB_STATUSES.includes(status)) {
     return { ok: false, error: { code: "invalid_job_state", message: `Job is not eligible for payout (status: ${(input.job.status ?? "").trim()}).` } };
   }
-  if (COLLECTION_FUNDED_ESCROW_STATUSES.includes(escrowStatus)) {
-    // Funds are still in escrow (or released), the worker is not yet paid.
-  } else {
+  if (escrowStatus !== "FUNDS_LOCKED_IN_ESCROW" ||
+      (typeof input.job.releasePayoutRef === "string" && input.job.releasePayoutRef.trim() !== "")) {
     return { ok: false, error: { code: "job_not_escrowed", message: `Job escrow is already paid out (escrowStatus: ${(input.job.escrowStatus ?? "").trim()}).` } };
   }
 
   const amountUgx = input.requestedAmountUgx;
   if (typeof amountUgx !== "number" || amountUgx <= 0) {
     return { ok: false, error: { code: "amount_mismatch", message: "Amount must be a positive number." } };
+  }
+  if (input.job.remainingEscrowUgx !== undefined) {
+    const remaining = input.job.remainingEscrowUgx;
+    if (typeof remaining !== "number" || !Number.isSafeInteger(remaining) || remaining < amountUgx) {
+      return { ok: false, error: { code: "amount_mismatch", message: "Remaining escrow cannot fund this payout; settlement review is required." } };
+    }
   }
   const expectedAmount = typeof input.expectedAmountUgx === "number"
     ? input.expectedAmountUgx

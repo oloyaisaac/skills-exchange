@@ -89,7 +89,7 @@ jobs:
             # 2279 = remote's 2218 plus the 61 this branch adds (REM-128 reports +7,
             # accountDeletion hold +3, GAP-004 fee-ledger +5, plus the tests that arrive with the
             # GAP-007/008/009 modules). Re-measured after the consolidation merge, not copied.
-            grep -qx "# pass 2449" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 2457" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
