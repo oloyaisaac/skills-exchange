@@ -195,6 +195,15 @@ cancellation/refund-status tests. Focused tests passed 45/45; full `npm test` pa
 in-flight collection was extended but has not run locally; subsequent CI must verify it. No live
 refund, payout, deployment or fee-policy change was made.
 
+## Snapshot-create CI follow-up
+
+For `4ab7d84`, [CI 49348496215](https://github.com/oloyaisaac/skills-exchange/actions/runs/49348496215)
+was cancelled after the next push. Before cancellation, Firestore rules emulator **passed** the new
+create-time assertions; documentation checks **failed** because the self-test count rose from 113 to
+114 and `TEST_STRATEGY.md` was not updated. That count is now corrected. Handler and backend jobs were
+cancelled, so they do not verify the corrected cancellation fixture. Android runs 49347741702 and
+49348496128 were cancelled by newer pushes; neither is a pass.
+
 ## Cancellation after a partial refund
 
 **TASK 12–15: IN_PROGRESS.** Refund settlement can leave `escrowStatus` funded while recording a
