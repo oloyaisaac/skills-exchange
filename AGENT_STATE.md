@@ -1,3 +1,62 @@
+## 2026-11-24 (FEE POLICY IMPLEMENTATION) — the policy was already right; the statement about it was not
+
+**Branch `arena/15535ed2-skills-exchange` at `da0a6e2`. Nothing merged, nothing deployed, no MoMo
+transaction, no refund policy invented.**
+
+The owner's fee decision (D-2026-11-24-48) was already implemented and correct in
+`workerDeductedQuote.ts`, `escrowRelease`, `feeLedger` and the collection guard. So the useful work was
+not re-implementing it — it was finding what disagreed with it. Four things did.
+
+### The one that mattered: the worker's own earnings statement was wrong
+
+`getMyEarningsStatement` read `jobs.platformCommission` and `jobs.grandTotal`. **Nothing in this
+repository has ever written `platformCommission`**, and a job priced under the approved policy has no
+`grandTotal` — the snapshot writes `customerTotalUgx`. Measured, not guessed:
+
+```
+a worker paid 90,000 on a 100,000 job was told:
+  grossTotal 100,000 | commissionTotal 0 | netTotal 100,000
+```
+
+The single document a worker reads about their own money overstated their pay by 10,000 and reported
+zero platform revenue. It survived review because the mapping was three lines inside a Firestore
+callback, where only a real database could reach it. It is now the pure, tested `statementJobFields`,
+and the statement reports the two 5% charges separately as the policy requires.
+
+### The other three
+
+- **Four dead imports of the retired surcharge module** sat in `index.ts`: `computeStampedQuote`,
+  `validateStoredQuote`, `LEGACY_PLATFORM_FEE_BPS`, `LEGACY_PLATFORM_FEE_POLICY_VERSION`. None was
+  called. `validateStoredQuote` checks `labour + materials + fee == grandTotal` — the wrong identity —
+  and refuses every correctly priced job, so having it one autocomplete away was the risk.
+- **The doc comment above `priceJobQuote` described the retired surcharge model** (10% added to the
+  customer's total) directly above code implementing the worker deduction. The code was right and the
+  prose was wrong, which is the more dangerous arrangement.
+- **`pricing.ts` is the surcharge model and is now unreachable.** Recorded as RETIRED in both
+  reachability guards, and `check_platform_fee_single_source` now refuses any live import of it —
+  mutation-checked by re-adding one.
+
+### Evidence
+
+| Check | Result |
+|---|---|
+| CI `49261094360` | **8/8 success** (emulator suites included) |
+| Android `49261094268` | **2/2 success**, R8 included |
+| Backend unit | **2424/2424** (was 2395), coverage **97.23 %** |
+| Callables | **317/317** |
+| Documentation | **251/251** |
+
+27 new tests in `functions/test/workerFeeLifecycle.test.mjs` walk one job through quote → snapshot →
+collection → release → ledger → statement and assert the stages agree. Sabotage-verified in five
+directions, including restoring the exact statement defect (4 tests red).
+
+### Deliberately NOT done
+No refund or clawback policy — D-2026-11-24-48 leaves partial refunds to the owner, and a test asserts
+no refund path books or reverses revenue. No device test exists. No MoMo call was made. GAP-026 stays
+**IN_PROGRESS**.
+
+---
+
 ## 2026-11-24 (FINAL THIS TURN) — CI green at `775250a`, and the coverage disagreement is documented rather than hidden
 
 **Branch `arena/15535ed2-skills-exchange` at `775250a`. Nothing merged, nothing deployed, no real

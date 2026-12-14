@@ -1,3 +1,27 @@
+## FEE POLICY — authoritative across the lifecycle (2026-11-24)
+
+**Nothing merged, nothing deployed, no refund policy invented.**
+
+| Item | Status | Why |
+|---|---|---|
+| 5% commission + 5% maintenance on labour | **DONE** (was already correct) | `workerDeductedQuote.ts`, enforced at import time |
+| Customer pays no platform fee | **DONE** | `momoCollection` refuses a surcharge-bearing job |
+| Worker monthly statement | **DONE (defect fixed)** | Reported zero deduction and gross as net |
+| Retired surcharge module unreachable | **DONE** | Dead imports removed; guards refuse new ones |
+| Refund treatment of the deduction | **BLOCKED — owner decision** | `D-2026-11-24-48` leaves partial refunds open |
+| Instrumented / device test | **NOT STARTED** | `app/src/androidTest` is the generated template |
+| Real MoMo collection or payout | **NEVER RUN** | provider-UNVERIFIED |
+
+### The defect worth remembering
+
+The fee arithmetic was right everywhere it was tested, and wrong where nobody could test it: the monthly
+statement mapped two job fields that no writer produces, inside a Firestore callback. A worker paid
+90,000 on a 100,000 job was told 100,000 with zero commission. It is now `statementJobFields`, a pure
+function with its own tests — because the reason it survived is that it was unreachable without a
+database, not that it was subtle.
+
+---
+
 ## PAY-005 / GAP-026 — reservation tests + public-repo audit (2026-11-24, second pass)
 
 **Nothing merged, nothing deployed, no credential rotated, no real financial transaction.**

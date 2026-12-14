@@ -1,3 +1,28 @@
+## 2026-11-24 — the fee policy was right; the worker's statement of it was not
+
+**Commit `da0a6e2`. Nothing deployed, no rate changed, no refund policy invented.**
+
+### Fixed: the monthly earnings statement reported zero deduction
+
+`getMyEarningsStatement` read `jobs.platformCommission` (never written by anything) and `jobs.grandTotal`
+(absent on policy-priced jobs). A worker paid 90,000 on a 100,000 job was told they earned 100,000 with
+nothing deducted. The mapping is now the pure, tested `statementJobFields`, and the two 5% charges are
+reported separately as `commissionComponent` / `maintenanceComponent`.
+
+### Fixed: four dead imports of the retired surcharge module
+
+`computeStampedQuote`, `validateStoredQuote`, `LEGACY_PLATFORM_FEE_BPS` and
+`LEGACY_PLATFORM_FEE_POLICY_VERSION` were imported into `index.ts` and called by nothing.
+
+### Fixed: a doc comment describing the retired model above the live one
+
+### Added: `functions/test/workerFeeLifecycle.test.mjs` — 27 lifecycle tests
+
+### Added: the retired surcharge module cannot be imported by a live path
+
+`check_platform_fee_single_source` refuses it; `check_orphaned_exports` and
+`check_policy_modules_are_reachable` record `pricing.ts` as retired.
+
 ## 2026-11-24 — the reservation transaction gets real tests; the public history gets audited
 
 **Commits `e6db481`, `fcdeaf4`, `1f7431e`. Nothing deployed, no rate changed, no credential rotated, no

@@ -2732,3 +2732,31 @@ and false claims about money paths are worse than gaps because they stop anyone 
 double models read sets, conflict detection and retry; it does not model isolation levels, latency or
 multi-region behaviour. Claims about the deployed system still need the emulator — see
 `D-2026-11-24-17`.
+
+### D-2026-11-24-50 - A money field read at a call site must name a field a writer actually produces
+
+**Status:** Active. **Date:** 2026-11-24.
+
+**Context.** `getMyEarningsStatement` read `jobs.platformCommission` and `jobs.grandTotal`. No writer in
+this repository produces `platformCommission`, and a job priced under `D-2026-11-24-48` carries
+`customerTotalUgx` rather than `grandTotal`. Every job therefore produced a statement line with
+`commission: 0` and `netTotal == grossTotal`: a worker paid 90,000 on a 100,000 job was told they had
+earned 100,000 with nothing deducted.
+
+The defect survived because the mapping was three lines inside a Firestore callback. Existing tests
+covered the statement builder, which was correct; nothing could reach the mapping without a real
+database. **The arithmetic was right everywhere it was tested and wrong where it could not be.**
+
+**Decision.** Any mapping from a stored document to a money-bearing value is a pure function taking the
+row and returning the shaped result, so a test can call it with a row in the exact shape the writers
+produce. `statementJobFields` is the first; the rule applies to the next one before it is written rather
+than after it is found.
+
+**Consequences.** The statement now reports `commissionComponent` and `maintenanceComponent` separately,
+which `D-2026-11-24-48` requires the two charges to remain, and the total when a record has only one. A
+missing component is reported as zero rather than back-filled by halving the other — the same reasoning
+`platformRevenueByStream` uses for legacy surcharge revenue: halving would invent an allocation nobody
+decided.
+
+**Not decided here.** What happens to the deduction when a job is partially refunded. That remains open
+under `D-2026-11-24-48`, and no code implements a clawback.
