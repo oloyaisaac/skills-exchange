@@ -1,4 +1,4 @@
-import { calculateWorkerDeductedQuote } from "./workerDeductedQuote";
+import { calculateWorkerDeductedQuote, workerDeductionAtBps } from "./workerDeductedQuote";
 
 // REM-026: release policy for escrow payouts. Pure, so it can be tested without Firestore.
 //
@@ -55,7 +55,114 @@ export interface ReleaseJobView {
    * materials.
    */
   customerTotalUgx?: unknown;
+  /**
+   * The snapshot's own fee components and the rate it was priced at.
+   *
+   * These exist so the payout can be RECONCILED against the record it is taken from. Without them
+   * `decideEscrowRelease` paid `workerNetEarningsUgx` verbatim and bounded it only by
+   * `customerTotalUgx`, which accepted a snapshot whose fee was recorded as zero -- the worker was
+   * paid the platform's 10% as well as their own earnings. See `reconcileSnapshotPayout`.
+   */
+  commissionUgx?: unknown;
+  maintenanceUgx?: unknown;
+  platformFeeUgx?: unknown;
+  pricingCommissionBps?: unknown;
+  pricingMaintenanceBps?: unknown;
+  pricingPolicyVersion?: unknown;
   releasePayoutRef?: unknown;
+}
+
+/**
+ * Does this stored snapshot's own arithmetic support the net it claims to pay?
+ *
+ * WHY THIS EXISTS. `decideEscrowRelease` pays `workerNetEarningsUgx` VERBATIM, because a committed
+ * price must not be recomputed at today's rate. That is correct and stays. The defect was that
+ * "verbatim" was the ONLY check: the payout was bounded by `customerTotalUgx` and nothing else, so a
+ * snapshot carrying `platformFeeUgx: 0, workerNetEarningsUgx: customerTotalUgx` -- a record whose
+ * deductions were never applied -- released the full customer total to the worker, including the
+ * platform's 10%. Reproduced before this guard existed:
+ *
+ *   labour 100,000, customer 100,000, commission 0, maintenance 0, fee 0, net 100,000 -> RELEASE 100,000
+ *
+ * The platform lost its entire fee and the fee ledger would not reconcile against the payout.
+ *
+ * WHAT IT DOES NOT DO. It never reads the current rate constants. A snapshot states the rate it was
+ * priced at (`pricingCommissionBps` / `pricingMaintenanceBps`) and is re-derived at THAT rate, so a
+ * job priced before a rate change still pays what it agreed -- the failure the snapshot exists to
+ * prevent. Recomputing at today's constants would rewrite history, which is forbidden.
+ *
+ * Returns null when the snapshot is internally consistent, or the sentence explaining why not.
+ */
+export function reconcileSnapshotPayout(job: ReleaseJobView, net: number): string | null {
+  // The two stamped rates are the record's own statement of what it was priced at. `0` is a real
+  // rate (a zero-fee policy) so this is a presence check, not a truthiness one.
+  const commissionBps = job.pricingCommissionBps;
+  const maintenanceBps = job.pricingMaintenanceBps;
+  if (commissionBps === undefined || maintenanceBps === undefined) {
+    // A snapshot WITH a net but WITHOUT the rates it was priced at cannot be reconciled: there is no
+    // rate to check it against, and the only alternatives are trusting it blindly (the defect) or
+    // applying today's rate (rewriting history). Refusing is the one answer that moves no money.
+    return (
+      "This job's pricing snapshot does not record the fee rates it was priced at, so the payout " +
+      "cannot be reconciled against it. Nothing has been paid; the job needs its snapshot corrected."
+    );
+  }
+  if (
+    !Number.isSafeInteger(commissionBps) ||
+    !Number.isSafeInteger(maintenanceBps) ||
+    (commissionBps as number) < 0 ||
+    (maintenanceBps as number) < 0
+  ) {
+    return "This job's pricing snapshot records fee rates that are not whole non-negative basis points; refusing to pay against it.";
+  }
+  const labor = Number(job.laborTotal);
+  if (!Number.isSafeInteger(labor) || labor <= 0) {
+    return "This job's pricing snapshot records a labour base that is not a positive whole UGX amount; refusing to pay against it.";
+  }
+  // Re-derive at the SNAPSHOT's own rates. `workerDeductedQuote` fixes the rate as a constant; this
+  // is the reconciliation of a STORED record against itself, so the rate comes from the record --
+  // see `workerDeductionAtBps`, which exists for exactly this caller and shares the rounding rule
+  // with the current-policy calculator rather than repeating it.
+  let expected: { commissionUgx: number; maintenanceUgx: number; platformFeeUgx: number };
+  try {
+    expected = workerDeductionAtBps(labor, commissionBps, maintenanceBps);
+  } catch (error) {
+    return `This job's pricing snapshot records fee rates that cannot be applied to its labour base (${(error as Error).message}); refusing to pay against it.`;
+  }
+  const expectedFee = expected.platformFeeUgx;
+  const expectedCommission = expected.commissionUgx;
+  const expectedMaintenance = expected.maintenanceUgx;
+  const recorded = [job.commissionUgx, job.maintenanceUgx, job.platformFeeUgx];
+  if (recorded.some((value) => !Number.isSafeInteger(Number(value)))) {
+    return "This job's pricing snapshot is missing a fee component it was priced with; refusing to pay against it.";
+  }
+  if (
+    Number(job.commissionUgx) !== expectedCommission ||
+    Number(job.maintenanceUgx) !== expectedMaintenance ||
+    Number(job.platformFeeUgx) !== expectedFee
+  ) {
+    return (
+      `This job's pricing snapshot does not reconcile: at the recorded ${commissionBps}/${maintenanceBps} bps ` +
+      `on ${labor} UGX labour the fees are ${expectedCommission} + ${expectedMaintenance}, but the snapshot ` +
+      `records ${String(job.commissionUgx)} + ${String(job.maintenanceUgx)}. Refusing to pay a figure that ` +
+      `does not add up; nothing has been paid.`
+    );
+  }
+  // The snapshot's own total must be the record's components: "gross less deductions" is what a net IS.
+  // `customerTotalUgx` carries any additional non-labour charges, which are paid in full and are not in
+  // the fee base, so the reconciling identity is net + fee == customerTotal.
+  const customerTotal = Number(job.customerTotalUgx);
+  if (!Number.isSafeInteger(customerTotal)) {
+    return "This job's pricing snapshot records no usable customer total; refusing to pay against it.";
+  }
+  if (expectedFee + net !== customerTotal) {
+    return (
+      `This job's pricing snapshot records a net of ${net} against a customer total of ${customerTotal} ` +
+      `and fees of ${expectedFee}; the three do not reconcile (net + fee must equal the customer total). ` +
+      `Refusing to pay; nothing has been paid.`
+    );
+  }
+  return null;
 }
 
 export type ReleaseDecision =
@@ -170,6 +277,16 @@ export function decideEscrowRelease(
         code: "failed-precondition",
         message: "This job's pricing snapshot would pay the worker more than was collected; refusing.",
       };
+    }
+    // THE SNAPSHOT MUST ADD UP AGAINST ITSELF. The bound above is a ceiling; it says nothing about
+    // whether the record's fee components support the net it claims to pay. A snapshot whose
+    // deductions were never applied paid the worker the platform's fee as well (see
+    // `reconcileSnapshotPayout`, where the reproduction lives). Checked at the record's OWN stamped
+    // rates, never at today's constants, so a job priced under a previous rate still pays what it
+    // agreed.
+    const mismatch = reconcileSnapshotPayout(job, net);
+    if (mismatch) {
+      return { kind: "REJECT", code: "failed-precondition", message: mismatch };
     }
     amount = net;
   } else if (job.laborTotal != null) {

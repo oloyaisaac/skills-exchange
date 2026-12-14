@@ -523,3 +523,169 @@ test("a job cancelled before release books no fee at all", () => {
   const snapshotOnly = buildPricingSnapshot({ servicePrice: 100_000, materialsCost: 0 });
   assert.ok(!Object.keys(snapshotOnly).includes("feeLedgerId"));
 });
+
+// ---------------------------------------------------------------------------------------------
+// 10. A stored snapshot must add up against ITSELF before it pays (TASK 08 reconciliation).
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The snapshot branch of `decideEscrowRelease` pays `workerNetEarningsUgx` VERBATIM, because a
+ * committed price must not be recomputed at today's rate. That is the design and it stays.
+ *
+ * What it did NOT do was check that the record's own fee components support the net it claims. The
+ * payout was bounded by `customerTotalUgx` and nothing else, so a snapshot whose deductions were
+ * never applied -- `platformFeeUgx: 0, workerNetEarningsUgx: customerTotalUgx` -- released the full
+ * customer total to the worker, platform fee included. Reproduced against the code before the guard:
+ *
+ *   labour 100,000, customer 100,000, commission 0, maintenance 0, fee 0, net 100,000 -> RELEASE 100,000
+ *
+ * The platform lost its entire 10% and the ledger could not reconcile against the payout.
+ */
+test("a snapshot whose deductions were never applied is refused, not paid", () => {
+  const forged = {
+    ...FUNDED,
+    laborTotal: 100_000,
+    materialsSubtotal: 0,
+    customerTotalUgx: 100_000,
+    commissionUgx: 0,
+    maintenanceUgx: 0,
+    platformFeeUgx: 0,
+    workerNetEarningsUgx: 100_000,
+    pricingCommissionBps: 500,
+    pricingMaintenanceBps: 500,
+    pricingPolicyVersion: "worker-deducted-v1",
+  };
+  const decision = decideEscrowRelease(forged, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
+  assert.equal(decision.kind, "REJECT");
+  assert.match(decision.message, /does not reconcile/i);
+});
+
+test("a snapshot whose fee split is not the policy split is refused", () => {
+  // Same total fee, same net, but the 5,000/5,000 split replaced by 9,000/1,000. The total adds up
+  // and the net adds up; only the SPLIT is wrong, which is what "the two streams stay separately
+  // identifiable" means in a stored record.
+  const wrongSplit = {
+    ...FUNDED,
+    laborTotal: 100_000,
+    customerTotalUgx: 100_000,
+    commissionUgx: 9_000,
+    maintenanceUgx: 1_000,
+    platformFeeUgx: 10_000,
+    workerNetEarningsUgx: 90_000,
+    pricingCommissionBps: 500,
+    pricingMaintenanceBps: 500,
+  };
+  const decision = decideEscrowRelease(wrongSplit, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
+  assert.equal(decision.kind, "REJECT");
+  assert.match(decision.message, /does not reconcile/i);
+});
+
+test("a snapshot whose net does not equal customer total less the fee is refused", () => {
+  const netOff = {
+    ...FUNDED,
+    laborTotal: 100_000,
+    customerTotalUgx: 100_000,
+    commissionUgx: 5_000,
+    maintenanceUgx: 5_000,
+    platformFeeUgx: 10_000,
+    workerNetEarningsUgx: 95_000, // should be 90,000
+    pricingCommissionBps: 500,
+    pricingMaintenanceBps: 500,
+  };
+  const decision = decideEscrowRelease(netOff, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
+  assert.equal(decision.kind, "REJECT");
+  assert.match(decision.message, /do not reconcile/i);
+});
+
+test("a snapshot that does not record the rates it was priced at is refused rather than trusted", () => {
+  // Without the stamped rates there is nothing to reconcile against, and the only alternatives are
+  // paying it blindly (the defect) or applying today's constants (rewriting history). Neither is
+  // acceptable, so the payout stops.
+  const unstamped = {
+    ...FUNDED,
+    laborTotal: 100_000,
+    customerTotalUgx: 100_000,
+    commissionUgx: 5_000,
+    maintenanceUgx: 5_000,
+    platformFeeUgx: 10_000,
+    workerNetEarningsUgx: 90_000,
+  };
+  const decision = decideEscrowRelease(unstamped, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
+  assert.equal(decision.kind, "REJECT");
+  assert.match(decision.message, /does not record the fee rates/i);
+});
+
+test("a snapshot priced at a PREVIOUS rate reconciles at that rate, not today's", () => {
+  // The reason the reconciliation takes the rate from the record. A job priced under an 8% total
+  // (400 + 400 bps, a policy this build no longer uses) must pay what it agreed: 8,000 of fee on
+  // 100,000 labour, split 4,000 + 4,000, netting 92,000.
+  //
+  // Re-deriving it at TODAY's 1,000 bps would compute a 10,000 fee, find the record's 8,000 and
+  // refuse a perfectly valid historical job. That is the failure this test exists to pin down.
+  const historic = {
+    ...FUNDED,
+    laborTotal: 100_000,
+    customerTotalUgx: 100_000,
+    commissionUgx: 4_000,
+    maintenanceUgx: 4_000,
+    platformFeeUgx: 8_000,
+    workerNetEarningsUgx: 92_000,
+    pricingCommissionBps: 400,
+    pricingMaintenanceBps: 400,
+    pricingPolicyVersion: "worker-deducted-v1",
+  };
+  const decision = decideEscrowRelease(historic, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
+  assert.equal(decision.kind, "RELEASE", decision.kind === "REJECT" ? decision.message : "");
+  assert.equal(decision.amount, 92_000);
+
+  // And today's policy would compute a different fee for the same labour, so this is a real
+  // difference and not a coincidence.
+  assert.equal(calculateWorkerDeductedQuote(100_000, 0).platformFeeUgx, 10_000);
+});
+
+test("a snapshot whose rates are not whole basis points is refused", () => {
+  for (const patch of [
+    { pricingCommissionBps: "500" },
+    { pricingMaintenanceBps: 1.5 },
+    { pricingCommissionBps: -500 },
+    { pricingCommissionBps: 9_000, pricingMaintenanceBps: 9_000 }, // 180% of labour
+  ]) {
+    const decision = decideEscrowRelease(
+      {
+        ...FUNDED,
+        laborTotal: 100_000,
+        customerTotalUgx: 100_000,
+        commissionUgx: 5_000,
+        maintenanceUgx: 5_000,
+        platformFeeUgx: 10_000,
+        workerNetEarningsUgx: 90_000,
+        pricingCommissionBps: 500,
+        pricingMaintenanceBps: 500,
+        ...patch,
+      },
+      FUNDED.assignedProviderUid,
+      FUNDED.workerMomoNumber,
+    );
+    assert.equal(decision.kind, "REJECT", JSON.stringify(patch));
+  }
+});
+
+test("every honest lifecycle snapshot still releases exactly its net", () => {
+  // The guard must not refuse a single legitimate job. Every shape the two writers produce is run
+  // through the release path, including the awkward ones: an odd shilling, a one-shilling labour,
+  // materials, and separately identified additional charges.
+  for (const [labour, materials, additional] of [
+    [100_000, 0, 0],
+    [100_000, 50_000, 0],
+    [100_000, 50_000, 7_500],
+    [105, 0, 0],
+    [15, 0, 0],
+    [1, 0, 0],
+    [999, 1_000, 250],
+  ]) {
+    const { snapshot, job } = lifecycle(labour, materials, { additionalCharges: additional });
+    const decision = decideEscrowRelease(job, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
+    assert.equal(decision.kind, "RELEASE", `${labour}/${materials}/${additional}: ${decision.kind}`);
+    assert.equal(decision.amount, snapshot.workerNetEarningsUgx);
+  }
+});

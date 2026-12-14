@@ -116,6 +116,53 @@ export function calculateWorkerDeductedQuote(laborUgx: unknown, materialsPayable
 }
 
 /**
+ * A stored record's fee, re-derived at the rates that record itself was priced at.
+ *
+ * WHY THIS IS NOT `calculateWorkerDeductedQuote`. That function is the CURRENT policy: its rates are
+ * the module constants. A stored job carries the rate it was priced at, and reconciling it against
+ * the current constants would re-price history the moment the owner changes a rate -- the exact
+ * failure the pricing snapshot exists to prevent. So the rate is a PARAMETER here and the caller
+ * passes the record's own `pricingCommissionBps` / `pricingMaintenanceBps`.
+ *
+ * The arithmetic is deliberately the same single rounded total and split as
+ * `calculateWorkerDeductedQuote` (half-up on the combined deduction, odd shilling to maintenance),
+ * and it delegates to `platformFeeFromBps` so the rounding rule still lives in one file. It is kept
+ * beside that function so the two cannot drift: a change to the split belongs in this file, once.
+ *
+ * Throws on a non-positive labour base, on negative or non-integer rates, or on a combined rate above
+ * 100% -- a record claiming to deduct more than the labour it is deducting from is corrupt, and it
+ * must fail where someone sees it rather than being clamped to something payable.
+ */
+export function workerDeductionAtBps(
+  laborUgx: unknown,
+  commissionBps: unknown,
+  maintenanceBps: unknown,
+): { commissionUgx: number; maintenanceUgx: number; platformFeeUgx: number } {
+  if (typeof laborUgx !== "number" || !Number.isSafeInteger(laborUgx) || laborUgx <= 0) {
+    throw new Error("Labour must be a positive safe integer in whole UGX.");
+  }
+  for (const [name, value] of [
+    ["commissionBps", commissionBps],
+    ["maintenanceBps", maintenanceBps],
+  ] as const) {
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+      throw new Error(`${name} must be a non-negative whole number of basis points.`);
+    }
+  }
+  const commissionBpsValue = commissionBps as number;
+  const maintenanceBpsValue = maintenanceBps as number;
+  const totalBps = commissionBpsValue + maintenanceBpsValue;
+  if (totalBps > 10_000) {
+    throw new Error(
+      `Combined deduction of ${totalBps} bps exceeds 100% of labour; a stored record claiming that is corrupt.`,
+    );
+  }
+  const platformFeeUgx = platformFeeFromBps(laborUgx, totalBps);
+  const commissionUgx = Math.floor(platformFeeUgx / 2);
+  return { commissionUgx, maintenanceUgx: platformFeeUgx - commissionUgx, platformFeeUgx };
+}
+
+/**
  * The policy's own arithmetic, asserted at load time.
  *
  * `WORKER_TOTAL_DEDUCTION_BPS` is the sum of the two components, so this can only fail if someone
