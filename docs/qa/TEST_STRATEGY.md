@@ -185,7 +185,7 @@ follow-up, and it should be raised only against a measured number.
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
    ({PERCENT} %) and sits at 44.73 % lines, which is why the whole-codebase figure is 75.73 % against a
-   97.02 % pure-core gate. The 224 handler tests and 317 callable tests exercise the safety and money
+   96.99 % pure-core gate. The 224 handler tests and 317 callable tests exercise the safety and money
    callables; of the 120 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
    test. (Figures measured 2026-11-24 by running both suites with --experimental-test-coverage. The
    previous text quoted 33.19 / 74.03 / 97.66 / 98 / 85 / 55 and every one of them had gone stale;
