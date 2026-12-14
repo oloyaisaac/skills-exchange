@@ -1100,7 +1100,10 @@ export const proposeRevision = functions.runWith(callable()).https.onCall(async 
     // `customerPaidUgx` rather than `grandTotal`: a job priced under D-2026-11-24-48 has no
     // `grandTotal`, so the approved total read 0 and a revision's delta was validated against
     // nothing. Same missing field, fourth reader.
-    currentApprovedTotal: invoiceTotal({ description: "", amount: customerPaidUgx(job) ?? 0 }, existing),
+    currentApprovedTotal: invoiceTotal(
+      { description: "", amount: customerPaidUgx(job, ["grandTotal", "budget"]) ?? 0 },
+      existing,
+    ),
     existing,
   });
   if (!check.ok) throw new functions.https.HttpsError("invalid-argument", check.problem);
@@ -1211,7 +1214,9 @@ export const getJobInvoiceView = functions.runWith(callable()).https.onCall(asyn
   // so reading `grandTotal` alone produced an invoice of 0 for it.
   const quote = {
     description: typeof job.title === "string" ? job.title : "Job",
-    amount: customerPaidUgx(job) ?? 0,
+    // Same legacy precedence as `jobInvoicing`'s statement line, so the invoice and the statement
+    // cannot disagree about what the customer owes for one job.
+    amount: customerPaidUgx(job, ["grandTotal", "budget"]) ?? 0,
   };
   const lines = billableLines(quote, revisions);
   const status = String(job.invoiceStatus || "DRAFT");
@@ -2904,7 +2909,9 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
   // Collected money and labour come from the document.
   //
   // What the resident paid, from whichever field priced the job (`customerPaidUgx` -- see its own
-  // comment for the three readers that each omitted `customerTotalUgx`).
+  // comment for the readers that each omitted `customerTotalUgx`). The default order here is this
+  // site's own: `escrowAmount` before `grandTotal`, because a legacy never-funded row carries
+  // `escrowAmount: 0` next to its quoted `grandTotal` -- and 0 means "nothing was collected".
   const collectedUgx = Math.round(Number(customerPaidUgx(job) ?? 0));
   // What the worker is owed. `laborTotal` is written by every path that prices a job, snapshot or
   // surcharge, so it is read first and the legacy fields only stand in for rows without one.
@@ -3865,7 +3872,7 @@ async function applyRefundEffect(refundRef: string, refund: Record<string, unkno
   // recorded as `fullyRefunded: true` with `remainingEscrowUgx: 0` -- 50,000 of the resident's money
   // marked settled when it was still owed. `grandTotal` and `budget` remain the fallbacks for rows
   // written before the snapshot existed; `laborTotal` is the last resort it always was.
-  const fundedFromJob = Number(customerPaidUgx(job) ?? 0);
+  const fundedFromJob = Number(customerPaidUgx(job, ["grandTotal", "laborTotal", "budget"]) ?? 0);
   let funded = Math.round(fundedFromJob);
   try {
     const txSnap = await db.collection("momo_transactions")

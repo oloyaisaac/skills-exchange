@@ -112,9 +112,8 @@ export function applyRefundToEscrow(input: {
 /**
  * What the CUSTOMER paid into escrow for this job, from whichever field priced it.
  *
- * WHY THIS EXISTS. Three readers each wrote their own chain, and all three omitted
- * `customerTotalUgx` -- the ONLY field a job priced under D-2026-11-24-48 carries. Measured before
- * this function existed:
+ * WHY THIS EXISTS. Four readers each wrote their own chain, and each omitted `customerTotalUgx` --
+ * the ONLY field a job priced under D-2026-11-24-48 carries. Measured before this function existed:
  *
  *   `cancelJob`      read `escrowAmount ?? grandTotal`              -> 0, so `refundOwedUgx` was 0
  *                    for a resident who had paid 150,000.
@@ -122,34 +121,48 @@ export function applyRefundToEscrow(input: {
  *                    100,000 partial refund recorded `fullyRefunded: true` with 50,000 still owed.
  *   `escrowAlerting` read `grandTotal ?? escrowAmount`              -> undefined, so a funded job graded
  *                    UNREADABLE and the sweep reported `atRiskUgx: 0`.
+ *   the two invoice readers read `grandTotal` alone                 -> an invoice of 0.
  *
- * One function, one order, so the next reader does not write a fourth chain -- the rule
- * `D-2026-11-24-50` set for mappings from a stored row to a money figure.
+ * One function, so the next reader does not write a fifth chain -- the rule `D-2026-11-24-50` set for
+ * mappings from a stored row to a money figure.
  *
- * ORDER. `customerTotalUgx` (the committed price under the current policy), then `grandTotal` (the
- * retired surcharge model's customer total), then `escrowAmount` (the reserved amount), then
- * `budget` (the earliest field) and last `laborTotal`. Each is the same thing -- what the customer
- * paid -- under a different field name, so this picks between names, not between meanings.
+ * ORDER, AND WHY IT IS NOT ONE FIXED ORDER. The legacy chains disagreed with each other, and each
+ * was written for a reason: `cancelJob` reads `escrowAmount` FIRST because that is the field that
+ * says how much is actually held, and a legacy never-funded row carries `escrowAmount: 0` next to a
+ * quoted `grandTotal`. Flattening the three chains into one order silently made such a row refund
+ * its full quote -- which is how this function's first version broke the cancellation handler test.
+ * So each caller keeps its OWN legacy order; this function only puts `customerTotalUgx` in front of
+ * it, because a job priced under the policy has that field and no other.
  *
- * A value that is not a whole non-negative UGX number is SKIPPED rather than coerced, and a job
- * with none of the fields returns `undefined` rather than 0: a 0 would read as "nothing at risk",
- * which is the fail-open direction this whole area exists to avoid.
+ * ZERO IS AN ANSWER. A whole number of 0 means "nothing was collected" and is returned as 0, not
+ * treated as missing. Only `undefined`, a non-number, a non-integer or a negative is skipped.
+ *
+ * `undefined` is returned only when no candidate is readable at all -- never 0, because 0 reads as
+ * "nothing owed", which is the fail-open direction this whole area exists to avoid.
+ *
+ * The order parameter is a closed list of the chains that actually exist in the codebase, spelled
+ * out at each call site so a reader can see its precedence without opening this file.
  */
-export function customerPaidUgx(job: {
-  customerTotalUgx?: unknown;
-  grandTotal?: unknown;
-  escrowAmount?: unknown;
-  budget?: unknown;
-  laborTotal?: unknown;
-}): number | undefined {
-  for (const candidate of [
-    job.customerTotalUgx,
-    job.grandTotal,
-    job.escrowAmount,
-    job.budget,
-    job.laborTotal,
-  ]) {
-    if (typeof candidate === "number" && Number.isSafeInteger(candidate) && candidate > 0) {
+export type CustomerPaidField = "customerTotalUgx" | "grandTotal" | "escrowAmount" | "budget" | "laborTotal";
+
+export function customerPaidUgx(
+  job: {
+    customerTotalUgx?: unknown;
+    grandTotal?: unknown;
+    escrowAmount?: unknown;
+    budget?: unknown;
+    laborTotal?: unknown;
+  },
+  /**
+   * The legacy precedence for this caller, after `customerTotalUgx` which is always first.
+   * Defaults to the `cancelJob` order -- `escrowAmount` before `grandTotal` -- because that is the
+   * one that understands a legacy `escrowAmount: 0` as "never funded".
+   */
+  legacyOrder: readonly CustomerPaidField[] = ["escrowAmount", "grandTotal", "budget", "laborTotal"],
+): number | undefined {
+  for (const field of ["customerTotalUgx", ...legacyOrder] as readonly CustomerPaidField[]) {
+    const candidate = job[field];
+    if (typeof candidate === "number" && Number.isSafeInteger(candidate) && candidate >= 0) {
       return candidate;
     }
   }
