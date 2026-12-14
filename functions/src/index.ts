@@ -7769,7 +7769,7 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
     .collection("disputes")
     .where("jobId", "==", jobId)
     .where("reportedBy", "==", callerUid)
-    .where("status", "in", ["OPEN", "AWAITING_RESPONSE", "UNDER_REVIEW", "EVIDENCE"])
+    .where("status", "in", ["OPEN", "AWAITING_RESPONSE", "UNDER_REVIEW", "UNDER_INVESTIGATION", "EVIDENCE", "DECIDED", "APPEALED"])
     .limit(1)
     .get();
   if (!live.empty) {
@@ -7809,18 +7809,45 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
   // and the rules both key on `jobId`/`reportedBy`/`reportedUserId`/`status` -- plus the fields the
   // lifecycle added (category, description, the pre-recorded deadline). Writing the workflow record
   // verbatim would produce a document the settlement gate could not read.
-  await disputeRef.create({
-    jobId,
-    reportedBy: callerUid,
-    reportedUserId: respondentUid,
-    status: "AWAITING_RESPONSE",
-    category: record.category,
-    description: record.description,
-    responseDeadline: record.responseDeadline,
-    submittedAt: record.submittedAt,
-    evidence: [],
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  const lockId = crypto.createHash("sha256").update(JSON.stringify([jobId, callerUid])).digest("hex");
+  const filingLock = db.collection("dispute_filing_locks").doc(lockId);
+  await db.runTransaction(async tx => {
+    const currentJob = await tx.get(db.collection("jobs").doc(jobId));
+    const lock = await tx.get(filingLock);
+    const current = currentJob.data() ?? {};
+    if (!currentJob.exists || String(current.postedByUid ?? "").trim() !== ownerUid ||
+        String(current.assignedProviderUid ?? current.workerId ?? "").trim() !== workerUid) {
+      throw new functions.https.HttpsError("failed-precondition", "Job parties changed; review and file again.");
+    }
+    if (lock.exists) {
+      const previousId = lock.get("lastDisputeId");
+      if (lock.get("jobId") !== jobId || lock.get("reportedBy") !== callerUid ||
+          typeof previousId !== "string" || !previousId || previousId.includes("/")) {
+        throw new functions.https.HttpsError("failed-precondition", "Dispute filing history needs review.");
+      }
+      const previous = await tx.get(db.collection("disputes").doc(previousId));
+      if (!previous.exists || previous.get("jobId") !== jobId || previous.get("reportedBy") !== callerUid) {
+        throw new functions.https.HttpsError("failed-precondition", "Dispute filing history needs review.");
+      }
+      // Unknown states cannot establish that an earlier dispute has ended.
+      if (!["RESOLVED", "WITHDRAWN"].includes(previous.get("status"))) {
+        throw new functions.https.HttpsError("already-exists", "You already have an open dispute on this job. Add evidence to it instead.");
+      }
+    }
+    tx.create(disputeRef, {
+      jobId,
+      reportedBy: callerUid,
+      reportedUserId: respondentUid,
+      status: "AWAITING_RESPONSE",
+      category: record.category,
+      description: record.description,
+      responseDeadline: record.responseDeadline,
+      submittedAt: record.submittedAt,
+      evidence: [],
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    tx.set(filingLock, { jobId, reportedBy: callerUid, lastDisputeId: disputeRef.id });
   });
 
   // Tell the respondent. Best-effort and after the write: a notification failure must not lose a

@@ -53,6 +53,31 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — callable dispute filing concurrency
+
+**TASK 14 / 15 / 20: IN_PROGRESS.** `fileDispute`'s duplicate query and document creation were
+separate, allowing simultaneous callable requests by one party to both create live disputes. Its
+status filter also omitted `UNDER_INVESTIGATION`, `DECIDED` and `APPEALED`. The callable now uses a
+server-only per-job/party filing lock, rereads current job parties inside the transaction, checks the
+prior locked dispute and creates the new dispute and lock atomically. Unknown or damaged lock history
+requires review, and an already-resolved/withdrawn locked dispute is preserved. The existing query
+also includes the missing live lifecycle states. A new race test and lifecycle test await emulator CI.
+
+This is **not** a complete dispute boundary: Firestore rules still permit direct client creates, and
+Android still contains a direct mirror path. Those writes do not take this lock and can bypass the
+callable's validation. Migrating that path, rules, and all update/appeal flows needs coordinated work;
+this change does not claim to serialize disputes with payout reservations or prevent all duplicate
+filings. No user report was removed or automatically refused after a payout.
+
+Local build and backend **2468/2468**, pure coverage **2151/2151** (97.05% lines / 90.26% branches /
+96.31% functions), count, race, claim, fee, switch, contract, reachability and transparency checks
+passed. The two new emulator tests have not run locally.
+
+`e36be41` passed all eight jobs in [CI 49377263229](https://github.com/oloyaisaac/skills-exchange/actions/runs/49377263229),
+including all **251 handler emulator tests**, and both jobs in
+[Android 49377262480](https://github.com/oloyaisaac/skills-exchange/actions/runs/49377262480).
+That passing contention test is evidence for this run, not proof of the earlier error's root cause.
+
 ## Continuation — cancellation boundary and refund query retry
 
 **TASK 12 / 13 / 15: IN_PROGRESS.** `cancelJob` pinned job facts but did not read payout, advance or

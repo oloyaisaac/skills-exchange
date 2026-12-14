@@ -309,6 +309,7 @@ const RESET_COLLECTIONS = [
   "refund_reservation_locks",
   "reconciliation_cases",
   "disputes",
+  "dispute_filing_locks",
   "notifications",
   "reports",
   "ratings",
@@ -2455,6 +2456,35 @@ test("one live dispute per job per raiser, so a filing cannot freeze payment ind
     (e) => { assert.equal(e.code, "already-exists"); return true; }
   );
   assert.equal((await db.collection("disputes").get()).size, 1, "only the first filing exists");
+});
+
+test("concurrent callable filings for the same party produce one live dispute", async () => {
+  await reset();
+  await seedDisputableJob();
+  const body = { jobId: "job_d1", category: "non_completion", description: "The worker did not finish the agreed work." };
+  const results = await Promise.allSettled(Array.from({ length: 5 }, () => callable.fileDispute(body, RESIDENT)));
+  assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+  assert.equal(results.filter(result => result.status === "rejected" && result.reason.code === "already-exists").length, 4);
+  const disputes = await db.collection("disputes").where("jobId", "==", "job_d1").get();
+  assert.equal(disputes.size, 1);
+  const notices = await db.collection("notifications").where("type", "==", "DISPUTE_FILED").get();
+  assert.equal(notices.size, 1);
+});
+
+test("filing recognizes investigated and appealed disputes and allows a resolved prior one", async () => {
+  await reset();
+  await seedDisputableJob();
+  const body = { jobId: "job_d1", category: "non_completion", description: "The worker did not finish the agreed work." };
+  const first = await callable.fileDispute(body, RESIDENT);
+  const ref = db.collection("disputes").doc(first.disputeId);
+  for (const status of ["UNDER_INVESTIGATION", "DECIDED", "APPEALED"]) {
+    await ref.update({ status });
+    await assert.rejects(callable.fileDispute(body, RESIDENT), error => error.code === "already-exists", status);
+  }
+  await ref.update({ status: "RESOLVED" });
+  const second = await callable.fileDispute(body, RESIDENT);
+  assert.notEqual(first.disputeId, second.disputeId);
+  assert.equal((await ref.get()).get("status"), "RESOLVED");
 });
 
 test("an unauthenticated caller cannot file a dispute", async () => {
