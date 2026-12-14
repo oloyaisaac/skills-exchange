@@ -2325,6 +2325,60 @@ async function recordPlatformFee(
   } catch {
     collectionTransactionId = null;
   }
+  // THE COMMITTED SNAPSHOT, when the job carries one, is what the ledger must record.
+  //
+  // `escrowRelease` paid the snapshot's `workerNetEarningsUgx` verbatim; recomputing the same job here
+  // from today's constants produced an entry that differed from the money that moved in two ways that
+  // are live today: agreed additional (non-labour) charges are paid to the worker in full but were not
+  // computed here, and a job priced under an earlier stamped rate would be re-priced at today's. A
+  // ledger that disagrees with the payout is worse than one with a gap, because it validates: measured
+  // before this fix, a 100,000-labour job with 7,500 of agreed extras paid 97,500 while the ledger
+  // recorded a payout of 90,000 and passed `validateFeeLedger`.
+  //
+  // The snapshot is read defensively -- every field is type-checked -- because a malformed record must
+  // fall back to the recomputation rather than writing a partial snapshot's worth of nulls.
+  const snapshotCandidate = (() => {
+    const n = (v: unknown): number | null =>
+      typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
+    const laborTotal = n(jobData.laborTotal);
+    const materialsSubtotal = n(jobData.materialsSubtotal ?? 0);
+    const additionalChargesUgx = n(jobData.additionalChargesUgx ?? 0);
+    const customerTotalUgx = n(jobData.customerTotalUgx);
+    const commissionUgx = n(jobData.commissionUgx);
+    const maintenanceUgx = n(jobData.maintenanceUgx);
+    const platformFeeUgx = n(jobData.platformFeeUgx);
+    const workerNetEarningsUgx = n(jobData.workerNetEarningsUgx);
+    const pricingCommissionBps = n(jobData.pricingCommissionBps);
+    const pricingMaintenanceBps = n(jobData.pricingMaintenanceBps);
+    if (
+      laborTotal === null ||
+      materialsSubtotal === null ||
+      additionalChargesUgx === null ||
+      customerTotalUgx === null ||
+      commissionUgx === null ||
+      maintenanceUgx === null ||
+      platformFeeUgx === null ||
+      workerNetEarningsUgx === null ||
+      pricingCommissionBps === null ||
+      pricingMaintenanceBps === null
+    ) {
+      return null;
+    }
+    return {
+      laborTotal,
+      materialsSubtotal,
+      additionalChargesUgx,
+      customerTotalUgx,
+      commissionUgx,
+      maintenanceUgx,
+      platformFeeUgx,
+      workerNetEarningsUgx,
+      pricingCommissionBps,
+      pricingMaintenanceBps,
+      pricingPolicyVersion:
+        typeof jobData.pricingPolicyVersion === "string" ? jobData.pricingPolicyVersion : undefined,
+    };
+  })();
   const entry = buildWorkerDeductedFeeLedger({
     jobId,
     quote: calculateWorkerDeductedQuote(feeLabor, feeMaterials),
@@ -2336,6 +2390,7 @@ async function recordPlatformFee(
     authorisationBasis: authorisation.basis,
     authorisationReason: authorisation.reason,
     now: Date.now(),
+    snapshot: snapshotCandidate,
   });
   const check = validateFeeLedger(entry);
   if (!check.ok) {

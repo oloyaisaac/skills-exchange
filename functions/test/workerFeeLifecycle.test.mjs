@@ -34,6 +34,7 @@ import { buildPricingSnapshot, pricingSnapshotJobFields } from "../lib/pricingSn
 import { buildWorkerDeductedFeeLedger, validateFeeLedger } from "../lib/feeLedger.js";
 import { decideEscrowRelease } from "../lib/escrowRelease.js";
 import { buildMonthlyStatement, statementJobFields } from "../lib/jobInvoicing.js";
+import { validateCollectionInput } from "../lib/momoCollection.js";
 
 /** A job document as the snapshot would leave it, plus whatever the stage under test needs. */
 function jobFrom(snapshot, extra = {}) {
@@ -688,4 +689,150 @@ test("every honest lifecycle snapshot still releases exactly its net", () => {
     assert.equal(decision.kind, "RELEASE", `${labour}/${materials}/${additional}: ${decision.kind}`);
     assert.equal(decision.amount, snapshot.workerNetEarningsUgx);
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// 11. The ledger must record what was COMMITTED, not what today's constants recompute (TASK 09).
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * `escrowRelease` pays the snapshot's `workerNetEarningsUgx` verbatim, and the snapshot is the
+ * committed price: it includes agreed additional (non-labour) charges and it may have been priced at
+ * a rate this build no longer uses.
+ *
+ * `recordPlatformFee` did not read it. It called `calculateWorkerDeductedQuote(labour, materials)` and
+ * built the ledger from THAT, so on a job with agreed extras the ledger disagreed with the money that
+ * moved -- and it passed validation, so nothing noticed.
+ *
+ * Measured before the fix, on 100,000 labour + 7,500 of agreed transport:
+ *   release paid 97,500 | ledger recorded workerPayoutUgx 90,000, grandTotalUgx 100,000 | ok: true
+ */
+test("the ledger records the committed snapshot, including agreed additional charges", () => {
+  const snapshot = buildPricingSnapshot({
+    servicePrice: 100_000,
+    materialsCost: 0,
+    additionalCharges: 7_500,
+  });
+  const job = { ...pricingSnapshotJobFields(snapshot) };
+
+  const ledger = buildWorkerDeductedFeeLedger({
+    jobId: "job_extra",
+    quote: calculateWorkerDeductedQuote(job.laborTotal, job.materialsSubtotal),
+    authorisedBy: "owner_uid",
+    now: Date.UTC(2026, 10, 5),
+    snapshot: job,
+  });
+
+  assert.equal(validateFeeLedger(ledger).ok, true, JSON.stringify(validateFeeLedger(ledger)));
+  assert.equal(ledger.workerPayoutUgx, 97_500, "the worker is paid the extra charge in full");
+  assert.equal(ledger.grandTotalUgx, 107_500, "and the customer pays it");
+  assert.equal(ledger.platformFeeUgx, 10_000, "the extra charge is not in the fee base");
+  assert.equal(ledger.additionalChargesUgx, 7_500);
+
+  // The release path, asked the same question, must agree with the ledger to the shilling.
+  const release = decideEscrowRelease(
+    { ...job, ...FUNDED },
+    FUNDED.assignedProviderUid,
+    FUNDED.workerMomoNumber,
+  );
+  assert.equal(release.kind, "RELEASE");
+  assert.equal(release.amount, ledger.workerPayoutUgx);
+});
+
+test("the ledger records a snapshot's own stamped rate rather than re-pricing it at today's", () => {
+  // A job committed at 8,000 of fee on 100,000 labour (400 + 400 bps). Today's constants would say
+  // 10,000. The ledger must record what was committed: recomputing here is the "do not recalculate
+  // historical fees using a newly changed policy" failure in the one record a dispute reads.
+  const historic = {
+    ...FUNDED,
+    laborTotal: 100_000,
+    materialsSubtotal: 0,
+    additionalChargesUgx: 0,
+    customerTotalUgx: 100_000,
+    commissionUgx: 4_000,
+    maintenanceUgx: 4_000,
+    platformFeeUgx: 8_000,
+    workerNetEarningsUgx: 92_000,
+    pricingCommissionBps: 400,
+    pricingMaintenanceBps: 400,
+    pricingPolicyVersion: "worker-deducted-v1",
+  };
+
+  const ledger = buildWorkerDeductedFeeLedger({
+    jobId: "job_historic",
+    quote: calculateWorkerDeductedQuote(1, 0), // today's policy, deliberately different
+    authorisedBy: "owner_uid",
+    now: Date.UTC(2026, 10, 5),
+    snapshot: historic,
+  });
+
+  assert.equal(ledger.platformFeeUgx, 8_000);
+  assert.equal(ledger.workerPayoutUgx, 92_000);
+  assert.equal(ledger.platformFeeBps, 800, "the recorded rate travels with the entry");
+  assert.equal(validateFeeLedger(ledger).ok, true);
+});
+
+test("without a snapshot the ledger still derives from the policy, unchanged", () => {
+  // The pre-existing path, which must not regress: a job with no snapshot has no committed figures to
+  // read, so `quote` is the only authority available.
+  const ledger = buildWorkerDeductedFeeLedger({
+    jobId: "job_plain",
+    quote: calculateWorkerDeductedQuote(100_000, 50_000),
+    authorisedBy: "owner_uid",
+    now: Date.UTC(2026, 10, 5),
+  });
+  assert.equal(ledger.workerPayoutUgx, 140_000);
+  assert.equal(ledger.grandTotalUgx, 150_000);
+  assert.equal(ledger.additionalChargesUgx, undefined, "no extra charge field on a plain entry");
+  assert.equal(validateFeeLedger(ledger).ok, true);
+});
+
+test("the collection asks for the same total the snapshot committed, including agreed extras", () => {
+  // Before this fix a job carrying additional charges could not be COLLECTED at all: the expected
+  // total was `labour + materials`, so the committed `customerTotalUgx` (labour + materials + extras)
+  // was refused as "Grand total mismatch: expected 100000". Every such job was un-fundable.
+  const snapshot = buildPricingSnapshot({
+    servicePrice: 100_000,
+    materialsCost: 0,
+    additionalCharges: 7_500,
+  });
+  const job = {
+    ...pricingSnapshotJobFields(snapshot),
+    postedByUid: "owner_uid",
+    status: "QUOTE_ACCEPTED",
+    escrowStatus: "QUOTE_PENDING",
+    momoPhoneNumber: "+256772000111",
+    currency: "UGX",
+    grandTotal: snapshot.customerTotalUgx,
+  };
+
+  const result = validateCollectionInput({ job, callerUid: "owner_uid" });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.amountUgx, 107_500);
+  assert.equal(result.amountUgx, snapshot.customerTotalUgx);
+});
+
+test("a job whose grandTotal excludes the agreed extras is still refused at collection", () => {
+  // The other direction: the customer must not be under-charged either. `grandTotal = labour +
+  // materials` on a job with extras is a mismatch against the committed price, and the snapshot guard
+  // catches it.
+  const snapshot = buildPricingSnapshot({
+    servicePrice: 100_000,
+    materialsCost: 0,
+    additionalCharges: 7_500,
+  });
+  const job = {
+    ...pricingSnapshotJobFields(snapshot),
+    postedByUid: "owner_uid",
+    status: "QUOTE_ACCEPTED",
+    escrowStatus: "QUOTE_PENDING",
+    momoPhoneNumber: "+256772000111",
+    currency: "UGX",
+    grandTotal: 100_000, // excludes the agreed extras
+  };
+  const result = validateCollectionInput({ job, callerUid: "owner_uid" });
+  assert.equal(result.ok, false);
+  // Refused against the labour + materials + extras figure, naming it, so an operator can see which
+  // number was expected rather than a bare "mismatch".
+  assert.match(result.error.message, /107500/);
 });
