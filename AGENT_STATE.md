@@ -1,3 +1,63 @@
+## 2026-11-24 (later) — CI FAILURE INVESTIGATION: every current check is billing-blocked; the last real failures were mine and are already fixed
+
+**Branch `arena/15535ed2-skills-exchange` at `eb51ecd`. No workflow file was changed. Nothing merged or
+deployed.** This entry exists because "all checks red" was being read as "the code is broken". It is not.
+
+### What the run data actually shows
+
+Every job on the current SHA (`eb51ecd`, runs `49227991411` / `49227990417`) executed **zero steps**:
+`"steps": []`, started and completed one second apart. Every one of the ten jobs carries the same
+annotation: *"The job was not started because recent account payments have failed or your spending limit
+needs to be increased."* So for the current head, **no runner ever started** — the repository is
+unverified, not broken. The failure is account-level, and only the owner can clear it.
+
+The last Android jobs that genuinely executed ran at `7da06d0` (2026-12-13T20:25Z). There the toolchain
+**worked**: `Install Android SDK` and `Set up Gradle` both succeeded, so `compileSdk = 37`, AGP 9.3.2,
+Gradle 9.5.0 and JDK 21 all resolve. Those jobs then failed on exactly two Kotlin errors of mine
+(`viewerUid` unresolved in `JobPipelineCard`; a named argument after a trailing lambda). Both were fixed
+by `701169d`, which is an ancestor of HEAD — so the last real compile failures are **already repaired**,
+and nothing has executed against the fix since.
+
+### Verified locally on this tree (everything here actually ran)
+
+| Check | Result |
+|---|---|
+| Documentation job, all 251 steps in order | **251/251 pass**, including every `--selftest` |
+| Backend `npm ci` / `tsc` / `npm test` | build clean, **2383/2383** |
+| Backend `test:coverage` | **97.02%** lines (floor 90%), branches 89.97 (floor 80%) |
+| `check_build_freshness` | OK |
+| `check_client_server_fee_parity`, `check_prohibited_services_parity` (+selftests) | OK |
+| Supply chain: hygiene, SBOM/licences, `npm audit --audit-level=high` (root, functions, rules-test) | OK, 618 components, 0 high/critical |
+| Secret scan | clean |
+| `check_workflow_structure`, `check_ci_integrity --require-differential` | 3 workflows parse; 370 steps, 0 mismatches |
+| New Kotlin (`ServerPricing`, `PriceSource`, `AcceptedQuoteAmounts`, `FakePriceSource`) standalone compile | 0 errors |
+
+Suite pins were re-counted against the real files and are **correct, not stale**: handlers 224 (172 + 10
++ 10 + 8 + 12 + 12), rules 206 / pass 193, auth 7, SOS 6.
+
+One self-inflicted finding: a `firebase-tools@13` install I made with `--no-save` left `fuzzy@0.1.3`
+extraneous and unlicensed, which turned the supply-chain check red. Removing the artefact restored it to
+green. CI's Supply chain job never installs firebase-tools, so this was local only — recorded because the
+red was real and its cause was not the repository.
+
+### Still genuinely unverified, and why
+
+- **Android compile, unit tests, release assemble, R8**: no Android SDK and no reachable Gradle/Maven
+  host in this sandbox (`services.gradle.org`, `dl.google.com`, `repo.maven.apache.org` all HTTP 000).
+- **All four emulator suites** (handlers, rules/auth, SOS): `firebase-tools` downloads the Firestore
+  emulator jar from `storage.googleapis.com`, which is unreachable here. Source-text substitutes were
+  deliberately not used.
+- **`check_lint_report` plain**: exits 1 without `app/build/reports/lint-results-debug.xml`. CI only runs
+  its `--selftest` (exit 0), so this is not a CI failure — an earlier note calling it a failing check was
+  wrong and is corrected here.
+
+### What the owner must do, and cannot be done from the repository
+
+Clear the billing block (Settings → Billing, or the account's spending limit), then re-run. Until that
+happens every check reports red regardless of the code, and **no claim of CI-green is honest**. The first
+thing to read after the re-run is the Android compile job: it is the only one whose content is genuinely
+unproven at HEAD.
+
 ## 2026-11-24 — PAY-005/GAP-026: the price is committed on the real path; CI is blocked on billing
 
 **Commits `4144db7`, `7da06d0`, `701169df`, `644f55e3` on `arena/15535ed2-skills-exchange`. Nothing
