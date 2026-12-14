@@ -23,8 +23,18 @@ export async function reserveCollectionTransaction(
     if (!validation.ok) return validation;
     // A request must not silently change price, split, payer, ownership or state while waiting for
     // provider credentials, even when the optional client amount was absent.
+    // GAP-026: the committed pricing snapshot is pinned too.
+    //
+    // This list previously stopped at the fields the collection itself reads, and the snapshot was not
+    // among them -- so the amount collected was re-validated inside the transaction while the figure
+    // the PAYOUT will reconcile against could change underneath it. A snapshot rewritten between the
+    // first validation and this commit would have produced a collection priced against one snapshot
+    // and a release priced against another, with neither side noticing. `escrowRelease` reads
+    // `customerTotalUgx` and pays `workerNetEarningsUgx`, so both are pinned here; the version field is
+    // pinned because it is what marks a job as snapshot-bearing at all.
     const pinnedFields: (keyof JobRecord)[] = ["postedByUid", "assignedProviderId", "assignedProviderUid", "assignedProvider", "assignedWorkerId", "escrowAmount", "status", "escrowStatus", "grandTotal",
-      "budget", "laborTotal", "materialsSubtotal", "platformFee", "momoPhoneNumber", "currency"];
+      "budget", "laborTotal", "materialsSubtotal", "platformFee", "momoPhoneNumber", "currency",
+      "customerTotalUgx", "workerNetEarningsUgx", "pricingSnapshotVersion"];
     if (pinnedFields.some(key => !Object.is(job?.[key], expectedJob[key]))) {
       return { ok: false, error: { code: "amount_mismatch", message: "Job pricing or state changed; review before retrying." } };
     }

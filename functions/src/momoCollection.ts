@@ -176,6 +176,15 @@ export interface JobRecord {
   laborTotal?: number | null;
   materialsSubtotal?: number | null;
   platformFee?: number | null;
+  /**
+   * GAP-026: the COMMITTED pricing snapshot, written only by the server (`onJobPricedByQuote`,
+   * `acceptJobAgreement`) and never by a client -- `firestore.rules` forbids it. Read here because the
+   * amount this path collects must be the same figure `escrowRelease` will reconcile the payout
+   * against; see `validateCollectionInput`.
+   */
+  customerTotalUgx?: number | null;
+  workerNetEarningsUgx?: number | null;
+  pricingSnapshotVersion?: string | null;
 }
 
 export interface ValidateCollectionInput {
@@ -296,6 +305,77 @@ export function validateCollectionInput(input: ValidateCollectionInput): Validat
     };
   }
   const trustedAmount = trustedAmountRaw;
+
+  // ===========================================================================================
+  // GAP-026: THE PRICE PREPARED HERE MUST BE THE PRICE THE PAYOUT WILL RECONCILE AGAINST.
+  // ===========================================================================================
+  //
+  // This path used to trust `grandTotal` and nothing else. `escrowRelease` does not: it pays
+  // `workerNetEarningsUgx` from the committed snapshot and bounds that payout by `customerTotalUgx`
+  // -- see the comment there, where a snapshot-bearing job was rejected because the ceiling was read
+  // from the wrong field. So the two ends of one job's money were reading DIFFERENT fields: the
+  // collection asked for `grandTotal`, and the release checked against `customerTotalUgx`. A job whose
+  // snapshot said one number and whose `grandTotal` said another would collect the second and then
+  // refuse to pay out against the first -- money held with no payout path.
+  //
+  // Nothing here recomputes the price. The snapshot is the authority; this only refuses to collect a
+  // figure that disagrees with it. The snapshot is written by the server after acceptance, and
+  // `firestore.rules` stops a client writing it, so this cannot be steered from a device.
+  //
+  // A job with NO snapshot is not refused: those are the rows priced before the snapshot existed, and
+  // `escrowRelease` has a documented fallback for exactly them.
+  if (job.pricingSnapshotVersion != null) {
+    const snapshotTotal = job.customerTotalUgx;
+    if (snapshotTotal == null) {
+      return {
+        ok: false,
+        error: {
+          code: "amount_mismatch",
+          message:
+            "This job carries a pricing snapshot with no customer total; the amount to collect cannot be verified. Nothing has been charged.",
+        },
+      };
+    }
+    if (!Number.isSafeInteger(snapshotTotal) || snapshotTotal <= 0) {
+      return {
+        ok: false,
+        error: {
+          code: "amount_mismatch",
+          message: "This job's pricing snapshot records an amount that is not a positive whole UGX figure; refusing to collect it.",
+        },
+      };
+    }
+    if (snapshotTotal !== trustedAmount) {
+      return {
+        ok: false,
+        error: {
+          code: "amount_mismatch",
+          message: `This job's committed price is ${snapshotTotal} but the collection would ask for ${trustedAmount}. The two must agree before money moves; nothing has been charged.`,
+        },
+      };
+    }
+    // A snapshot that pays the worker MORE than the customer is asked for is a corrupt record, not a
+    // collection. `escrowRelease` would refuse it later; refusing it here means no money is held.
+    const snapshotNet = job.workerNetEarningsUgx;
+    if (snapshotNet != null) {
+      if (!Number.isSafeInteger(snapshotNet) || snapshotNet < 0) {
+        return {
+          ok: false,
+          error: { code: "amount_mismatch", message: "This job's pricing snapshot records an invalid worker net amount; refusing to collect." },
+        };
+      }
+      if (snapshotNet > snapshotTotal) {
+        return {
+          ok: false,
+          error: {
+            code: "amount_mismatch",
+            message: "This job's pricing snapshot would pay the worker more than the customer is asked for; refusing to collect.",
+          },
+        };
+      }
+    }
+  }
+
   // The release policy selects labour, then escrowAmount, then budget. For legacy jobs
   // without labour, validate that exact fallback before asking the provider for money.
   if (job.laborTotal == null) {
