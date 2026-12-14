@@ -53,6 +53,30 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — serialize canonical refund, payout and advance reservations
+
+**TASK 10 / 12 / 15: IN_PROGRESS.** The refund reservation lock and canonical payout/advance
+reservations previously occupied different Firestore documents, so each could validate without seeing
+the other's in-flight claim. This is a disabled-path race; no real duplicate payment or refund is
+claimed. All three transactions now read the job and refund lock in the same order. Refund reservation
+writes that lock and checks the canonical release and advance claims/slot, including the legacy release
+mirror. Release and advance reservation refuse any existing refund lock. Existing evidence is retained.
+A release already recorded on the job may still be followed by a refund under the existing path; the
+worker payout is never reversed or modified. An advance record blocks automatic refund until review.
+
+This is deliberately conservative: even a refund attempt that failed before the provider was called
+leaves the job unable to auto-release, pending a reviewed reconciliation process. It does not prove
+historical noncanonical payout/refund records absent, settle the financial consequences of a
+post-release refund or advance, or fix the separate settlement and dispute/cancellation races.
+Firestore transactions use server-side document contention, not a process-local mutex. Four emulator
+regressions exercise both concurrent reservation orders, conflicting history, and preservation of the
+worker payout after release. They await CI. Local build, backend **2465/2465**, pure coverage
+**2148/2148** (97.25% lines / 90.39% branches / 96.89% functions), concurrency, count, claim, fee,
+switch, contract, reachability and transparency checks passed. No emulator was run locally.
+
+The `7605183` Android run was cancelled by a newer run; it did not pass. The later CI and Android
+runs for `367fa20` were still in progress at this check.
+
 ## Continuation — pricing-boundary CI and payout status gap
 
 `7605183` passed all eight jobs in [CI 49374527464](https://github.com/oloyaisaac/skills-exchange/actions/runs/49374527464),

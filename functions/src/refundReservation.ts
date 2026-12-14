@@ -2,6 +2,7 @@
 // same ID, NOT the refundable balance. Production uses reserveRefundAgainstCollection instead.
 import type { Firestore } from "firebase-admin/firestore";
 import { decideRefund, summariseRefundHistory } from "./refund";
+import { hasReleaseEvidence } from "./refundStatus";
 
 /**
  * AUDIT-R39c: the durable refund claim.
@@ -135,15 +136,27 @@ export async function reserveRefundAgainstCollection(
   const paymentRef = db.collection("momo_transactions").doc(paymentId);
   const history = db.collection("refunds").where("jobId", "==", jobId).limit(500);
   return db.runTransaction(async tx => {
-    // Acquire the per-job lock before reading the history query. Starting those reads in parallel can
-    // let contending transactions lock the query and the lock document in opposite orders, causing
-    // the transaction to time out instead of serializing. Keep every read before the writes below.
+    // Money reservations read the job and refund lock in the same order. The lock write below
+    // conflicts with any release/advance transaction that has read it, and the opposing payout
+    // documents let this transaction observe a payout which won first.
+    const jobSnap = await tx.get(jobRef);
     const lockSnap = await tx.get(lock);
-    const [jobSnap, paymentSnap, rows] = await Promise.all([
-      tx.get(jobRef), tx.get(paymentRef), tx.get(history),
-    ]);
+    const releaseSnap = await tx.get(db.collection("payouts").doc(`PAYOUT-${jobId}`));
+    const advanceSlotSnap = await tx.get(db.collection("materialAdvances").doc(jobId));
+    const advanceSnap = await tx.get(db.collection("payouts").doc(`ADVANCE-${jobId}`));
+    const legacyReleaseSnap = await tx.get(db.collection("momo_payouts").doc(`PAYOUT-${jobId}`));
+    const paymentSnap = await tx.get(paymentRef);
+    const rows = await tx.get(history);
     if (!jobSnap.exists || jobSnap.get("moneyMovementFrozen") === true) {
       return { ok: false as const, message: "Job is missing or money movement is frozen." };
+    }
+    // A release reservation does not prove payment. A job already recording a release remains
+    // eligible for the existing post-release refund path, without touching or recovering the worker's
+    // payout. An advance, even a failed-looking one, requires independent reconciliation.
+    if (advanceSlotSnap.exists || advanceSnap.exists ||
+        ((releaseSnap.exists || legacyReleaseSnap.exists) &&
+         !hasReleaseEvidence(jobSnap.get("escrowStatus"), jobSnap.get("releasePayoutRef")))) {
+      return { ok: false as const, message: "A payout reservation needs reconciliation before refunding." };
     }
     const payment = paymentSnap.data();
     if (!payment || payment.jobId !== jobId) {

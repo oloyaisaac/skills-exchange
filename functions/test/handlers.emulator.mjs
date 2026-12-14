@@ -908,6 +908,84 @@ test("a terminal partial refund permits only the remaining balance, and malforme
   assert.equal((await attempt(1)).ok, false);
 });
 
+test("concurrent refund and canonical release reservations cannot both win", async () => {
+  await reset();
+  await seedPayoutJob();
+  await db.collection("momo_transactions").doc("refund-payment").set({ jobId: "job_1", status: "SUCCESS",
+    amount: 50000, currency: "UGX", providerReferenceId: "collection-ref" });
+  const job = (await db.collection("jobs").doc("job_1").get()).data();
+  const payout = { payoutId: "PAYOUT-job_1", jobId: "job_1", payoutKind: "RELEASE",
+    workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000, currency: "UGX",
+    provider: "MTN_MOMO", status: "PAYOUT_RESERVED", clientUid: "owner_1", releasedBy: "owner_1",
+    transactionId: "payout-tx", providerReferenceId: "payout-ref" };
+  const [refund, release] = await Promise.all([
+    reserveRefundAgainstCollection(db, "job_1", "refund-payment", { amount: 10000, reason: "reviewed", actor: "admin" }, () => 1234),
+    reservePayoutTransaction(db, payout, job, () => 1234),
+  ]);
+  assert.equal([refund.ok, release === "reserved"].filter(Boolean).length, 1);
+  assert.equal((await db.collection("refund_reservation_locks").doc("job_1").get()).exists, refund.ok);
+  assert.equal((await db.collection("payouts").doc(payout.payoutId).get()).exists, release === "reserved");
+});
+
+test("concurrent refund and material advance slot cannot both win", async () => {
+  await reset();
+  await seedPayoutJob();
+  await db.collection("momo_transactions").doc("refund-payment").set({ jobId: "job_1", status: "SUCCESS",
+    amount: 50000, currency: "UGX", providerReferenceId: "collection-ref" });
+  const input = { jobId: "job_1", callerUid: "owner_1", provider: "MTN_MOMO", maskedWorkerNumber: "***0000",
+    expected: { kind: "ALLOW", amountUgx: 2500, materialsSubtotal: 5000, workerUid: "worker_1" } };
+  const [refund, advance] = await Promise.all([
+    reserveRefundAgainstCollection(db, "job_1", "refund-payment", { amount: 10000, reason: "reviewed", actor: "admin" }, () => 1234),
+    reserveMaterialAdvanceSlot(db, input, () => 1234),
+  ]);
+  assert.equal([refund.ok, advance === "reserved"].filter(Boolean).length, 1);
+  assert.equal((await db.collection("refund_reservation_locks").doc("job_1").get()).exists, refund.ok);
+  assert.equal((await db.collection("materialAdvances").doc("job_1").get()).exists, advance === "reserved");
+});
+
+test("refund and payout reservations hold conflicting history without changing it", async () => {
+  await reset();
+  await seedPayoutJob();
+  await db.collection("momo_transactions").doc("refund-payment").set({ jobId: "job_1", status: "SUCCESS",
+    amount: 50000, currency: "UGX", providerReferenceId: "collection-ref" });
+  const refund = () => reserveRefundAgainstCollection(db, "job_1", "refund-payment", { amount: 10000, reason: "reviewed", actor: "admin" }, () => 1234);
+  for (const [collection, id] of [["payouts", "PAYOUT-job_1"], ["momo_payouts", "PAYOUT-job_1"],
+    ["materialAdvances", "job_1"], ["payouts", "ADVANCE-job_1"]]) {
+    const ref = db.collection(collection).doc(id);
+    const evidence = { status: "FAILED", providerReferenceId: "original" };
+    await ref.set(evidence);
+    assert.equal((await refund()).ok, false, `${collection}/${id}`);
+    assert.deepEqual((await ref.get()).data(), evidence);
+    await ref.delete();
+  }
+  const lock = db.collection("refund_reservation_locks").doc("job_1");
+  await lock.set({ version: 1 });
+  const job = (await db.collection("jobs").doc("job_1").get()).data();
+  const payout = { payoutId: "PAYOUT-job_1", jobId: "job_1", payoutKind: "RELEASE",
+    workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000, currency: "UGX",
+    provider: "MTN_MOMO", status: "PAYOUT_RESERVED", clientUid: "owner_1", releasedBy: "owner_1",
+    transactionId: "payout-tx", providerReferenceId: "payout-ref" };
+  assert.equal(await reservePayoutTransaction(db, payout, job, () => 1234), "already_reserved");
+  assert.equal(await reserveMaterialAdvanceSlot(db, { jobId: "job_1", callerUid: "owner_1", provider: "MTN_MOMO", maskedWorkerNumber: "***0000",
+    expected: { kind: "ALLOW", amountUgx: 2500, materialsSubtotal: 5000, workerUid: "worker_1" } }, () => 1234), "already_exists");
+  assert.deepEqual((await lock.get()).data(), { version: 1 });
+});
+
+test("a post-release refund claim never modifies the worker payout", async () => {
+  await reset();
+  await seedPayoutJob();
+  await db.collection("jobs").doc("job_1").update({ escrowStatus: "RELEASED_TO_WORKER", releasePayoutRef: "PAYOUT-job_1" });
+  await db.collection("momo_transactions").doc("refund-payment").set({ jobId: "job_1", status: "SUCCESS",
+    amount: 50000, currency: "UGX", providerReferenceId: "collection-ref" });
+  const payoutRef = db.collection("payouts").doc("PAYOUT-job_1");
+  const payout = { status: "PAYOUT_PENDING", amount: 45000, providerReferenceId: "worker-ref" };
+  await payoutRef.set(payout);
+  const result = await reserveRefundAgainstCollection(db, "job_1", "refund-payment", { amount: 10000, reason: "reviewed", actor: "admin" }, () => 1234);
+  assert.equal(result.ok, true);
+  assert.deepEqual((await payoutRef.get()).data(), payout);
+  assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "RELEASED_TO_WORKER");
+});
+
 test("the same refund amount cannot be claimed twice, and different amounts are different claims", async () => {
   // REM-027. This test used to assert the opposite for the second half: that a 5,000 claim on a job
   // already claimed at 20,000 was refused "because the job is the unit of refundability". That made

@@ -25,6 +25,9 @@ export async function reserveMaterialAdvanceSlot(
   const payoutRef = db.collection("payouts").doc(`ADVANCE-${input.jobId}`);
   return db.runTransaction(async tx => {
     const jobSnap = await tx.get(jobRef);
+    // Shares the per-job refund reservation boundary with the final payout claim.
+    const refundLock = await tx.get(db.collection("refund_reservation_locks").doc(input.jobId));
+    if (refundLock.exists) return "already_exists" as const;
     const releaseSnap = await tx.get(releaseRef);
     const slotSnap = await tx.get(slotRef);
     const payoutSnap = await tx.get(payoutRef);

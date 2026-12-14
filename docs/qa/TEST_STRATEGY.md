@@ -14,7 +14,7 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 | Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **2000** | local + CI; the `npm test` suite pins 2218 including the 285 callables | yes |
 | Backend coverage floor | same 84 pure-core files | `npm run test:coverage` | **2148** | CI, same job; thresholds 90/80/90 | yes |
 | Backend callables (guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **102** | local + CI; count pinned to 102 | yes |
-| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **244** | CI (`Backend handler tests`), count pinned to 244 in CI | yes |
+| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **248** | CI (`Backend handler tests`), count pinned to 248 in CI | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **206** (193 executed + 13 gated Storage) | **YES — CI run 48855966614 at `4fdcb70`** ran the whole suite green, and un-gating it (run 48860487842) produced `pass 174 / fail 13 / skipped 0`, which proves all 174 Firestore assertions execute. The 175th is the must-succeed regression test for the jobs-update evaluation error (run 48865474301). The 181st-182nd are GAP-009: a job the content moderator marked REFUSED, and one merely hidden, are both refused a quote while the SAME request against an ordinary open job is accepted in the same test — without that control, a rule that denied every quote would pass. The 176th-180th are SEC-003's denial-assertion self-test, which needs no emulator: it proves a "denied" assertion can distinguish a rule denial from `storage/unknown`, the error the gated Storage tests would otherwise report as a PASS. | **YES** |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
 | Storage rules — structure | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
@@ -36,7 +36,7 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 | Instrumented (device) tests | `app/src/androidTest` | — | 1 template | nowhere | **no** — see §7 |
 
 The supply-chain count reads **238** from a clean `functions/` install (MIT 177, Apache-2.0 35,
-BSD-3-Clause 12, ISC 11, 0BSD 1, BSD-2-Clause 1). This table said 244 until the post-merge remediation
+BSD-3-Clause 12, ISC 11, 0BSD 1, BSD-2-Clause 1). This table said 248 until the post-merge remediation
 re-measured it; 238 is what both `main` (`c176fae`) and the remediation branch produce, so the figure
 had drifted from the lockfile rather than from any code change. Note that a sandbox with a stray
 `firebase-tools` reports 640 components and fails on an unlicensed `fuzzy@0.1.3` — the count is only
@@ -54,15 +54,15 @@ A gate is a command that fails the pull request. The following are blocking toda
 1. `functions`: install, `tsc` build, `npm test` (2465 = 2148 pure-core + 317 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
    (2148 pure-core tests only), and `npm run test:callables` (317, pinned) as its own gate.
-2. `functions-handlers`: the 244 handler tests on the Firestore emulator; the step asserts
-   `# pass 244` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
+2. `functions-handlers`: the 248 handler tests on the Firestore emulator; the step asserts
+   `# pass 248` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
 3. `rules`: 206 emulator tests (193 executed, 13 gated) asserted `# tests 206`, `# pass 193` and
    `# fail 0`, plus the static Storage-rules check. The count is pinned twice because the suite
    prints it twice; both pins are checked, because a guard that reads one of two tripwires cannot be
    right about the pair.
 
    These figures were wrong here while the workflow was right: this paragraph said `# pass 98` for
-   handlers and 141/131 for rules while the pins were 244 and 203/190 -- and it said 209 and 149/139
+   handlers and 141/131 for rules while the pins were 248 and 203/190 -- and it said 209 and 149/139
    in the very sentence claiming the drift could not recur. Both sets were once true, so nothing
    looked broken; the document simply stopped tracking the workflow. That sentence was itself false
    until now: `check_suite_counts` read the TABLE rows above but never this list, so this list had no
@@ -185,7 +185,7 @@ follow-up, and it should be raised only against a measured number.
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
    ({PERCENT} %) and sits at 44.71 % lines, which is why the whole-codebase figure is 75.97 % against a
-   97.21 % pure-core gate. The 244 handler tests and 317 callable tests exercise the safety and money
+   97.21 % pure-core gate. The 248 handler tests and 317 callable tests exercise the safety and money
    callables; of the 120 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
    test. (Figures measured 2026-11-24 by running both suites with --experimental-test-coverage. The
    previous text quoted 33.19 / 74.03 / 97.66 / 98 / 85 / 55 and every one of them had gone stale;

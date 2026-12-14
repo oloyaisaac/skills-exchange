@@ -51,6 +51,10 @@ export async function reservePayoutTransaction(
 
     const kind = record.payoutKind || "RELEASE";
     if (kind === "RELEASE" || kind === "ADVANCE") {
+      // A refund claim writes this same per-job document; even a failed-looking earlier attempt
+      // may require reconciliation. Never infer a safe remaining payout from a local status.
+      const refundLock = await tx.get(db.collection("refund_reservation_locks").doc(record.jobId));
+      if (refundLock.exists) return "already_reserved" as const;
       // Both kinds read these documents in the same order. In the current callable the advance slot
       // is created before its payout request. A release must not ignore that slot, and an advance
       // must not pass an already-reserved release. Both records are retained for reconciliation.
