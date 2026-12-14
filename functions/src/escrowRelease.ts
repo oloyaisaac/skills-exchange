@@ -1,4 +1,9 @@
+import { calculateWorkerDeductedQuote } from "./workerDeductedQuote";
+
 // REM-026: release policy for escrow payouts. Pure, so it can be tested without Firestore.
+//
+// D-2026-11-24-48: the amount released is the worker's NET earnings -- gross labour and materials
+// minus 5% commission and 5% maintenance on labour. See `calculateWorkerDeductedQuote`.
 //
 // The caller supplies only jobId/workerId. The amount comes from the job's escrow record and the
 // wallet from the worker's profile; the policy refuses anything that is not a funded, completed
@@ -25,6 +30,31 @@ export interface ReleaseJobView {
    * legacy `escrowAmount`/`budget` fallbacks.
    */
   laborTotal?: unknown;
+  /**
+   * D-2026-11-24-48: materials payable to the worker alongside labour.
+   *
+   * The customer pays labour + materials; the worker receives both, LESS the two 10%-of-labour
+   * deductions. Materials are never reduced by the fee, so they have to be carried through the payout
+   * amount rather than being paid out of a separate bucket.
+   */
+  materialsSubtotal?: unknown;
+  /**
+   * The committed pricing snapshot's decision, if one was recorded.
+   *
+   * When present the payout uses it VERBATIM instead of recomputing. That is the whole point of a
+   * snapshot: a job priced under a policy must be paid under that policy even if the rate changes
+   * before the release happens. A missing snapshot means the job predates the policy or was priced by
+   * an older path, and the amount is then derived from the approved policy here.
+   */
+  workerNetEarningsUgx?: unknown;
+  /**
+   * What the collection actually asked the customer for, derived by the approved policy.
+   *
+   * The ceiling a snapshot payout is checked against. `escrowAmount` is written by clients and on a
+   * policy-priced job holds labour only, so it is the wrong bound for a payout that also carries
+   * materials.
+   */
+  customerTotalUgx?: unknown;
   releasePayoutRef?: unknown;
 }
 
@@ -97,8 +127,74 @@ export function decideEscrowRelease(
       message: "Worker ID does not match assigned worker for this job.",
     };
   }
-  const amount = Number(job.laborTotal ?? job.escrowAmount ?? job.budget ?? 0);
-  if (!Number.isSafeInteger(amount) || amount <= 0) {
+  // ============================ THE APPROVED DEDUCTION (D-2026-11-24-48) ============================
+  //
+  // The worker is paid GROSS minus 5% commission minus 5% maintenance, both on LABOUR only. Before
+  // this, the payout was the full labour total and the platform fee was never collected from anyone:
+  // the customer was charged a surcharge that went to the platform on top, and the worker received
+  // 100% of their labour. Under the approved policy the platform's revenue comes out of the worker's
+  // earnings instead, so a payout that still returns full labour would pay the worker the platform's
+  // money and leave the ledger unable to reconcile.
+  //
+  // The snapshot wins when it exists. Recomputing a historical job at today's rate is exactly the
+  // "do not recalculate historical fees using a newly changed policy" failure, and the snapshot is the
+  // only record that can prevent it.
+  const snapshotNet = job.workerNetEarningsUgx;
+  let amount: number;
+  if (snapshotNet != null) {
+    const net = Number(snapshotNet);
+    if (!Number.isSafeInteger(net) || net < 0) {
+      return {
+        kind: "REJECT",
+        code: "failed-precondition",
+        message: "This job's pricing snapshot records an invalid worker net amount.",
+      };
+    }
+    // A snapshot that pays more than the escrow holds is a corrupt record, not a payout.
+    //
+    // THE SNAPSHOT'S OWN TOTAL COMES FIRST. `escrowAmount` is a client-written field and, on a job
+    // priced under this policy, it holds the LABOUR figure -- while the worker is owed labour less the
+    // deductions PLUS materials. Bounding the payout by labour alone refused every snapshot-bearing job
+    // that had materials: the first end-to-end run of a committed snapshot rejected 117,000 against a
+    // 80,000 "escrow", and the release path would have been dead on the live path even after the
+    // snapshot was finally written. `customerTotalUgx` is the amount the collection was actually asked
+    // for, derived by the policy, so it is the right ceiling.
+    //
+    // The other fields stay as fallbacks for rows written by the older paths, which have no snapshot.
+    const escrowHeld = Number(
+      job.customerTotalUgx ?? job.escrowAmount ?? job.laborTotal ?? 0,
+    );
+    if (Number.isSafeInteger(escrowHeld) && net > escrowHeld) {
+      return {
+        kind: "REJECT",
+        code: "failed-precondition",
+        message: "This job's pricing snapshot would pay the worker more than was collected; refusing.",
+      };
+    }
+    amount = net;
+  } else if (job.laborTotal != null) {
+    const labor = Number(job.laborTotal);
+    const materials = Number(job.materialsSubtotal ?? 0);
+    if (!Number.isSafeInteger(labor) || labor <= 0 || !Number.isSafeInteger(materials) || materials < 0) {
+      return { kind: "REJECT", code: "failed-precondition", message: "Job has no valid whole-UGX payable amount." };
+    }
+    // One implementation of the approved policy, shared with `priceJobQuote` and the ledger. Writing the
+    // percentages a second time here is the defect `check_platform_fee_single_source` exists to refuse.
+    amount = calculateWorkerDeductedQuote(labor, materials).workerEntitlementUgx;
+  } else {
+    // No labour component: a legacy job priced before quotes were itemised. The fee cannot be computed
+    // without a labour base, and inventing one would take a percentage of an unknown. The legacy
+    // `escrowAmount`/`budget` fallback is paid in full, which is what those jobs agreed.
+    const legacyAmount = Number(job.escrowAmount ?? job.budget ?? 0);
+    if (!Number.isSafeInteger(legacyAmount) || legacyAmount <= 0) {
+      return { kind: "REJECT", code: "failed-precondition", message: "Job has no valid whole-UGX payable amount." };
+    }
+    // Deliberately NOT an early return: the wallet check below must run for every release. An early
+    // `return { kind: "RELEASE" }` here released money to a worker with no valid mobile-money number,
+    // which the `badWallet` assertion caught when this branch was first written.
+    amount = legacyAmount;
+  }
+  if (!Number.isSafeInteger(amount) || amount < 0) {
     return { kind: "REJECT", code: "failed-precondition", message: "Job has no valid whole-UGX payable amount." };
   }
   if (!MOMO_NUMBER.test(workerMomoNumber)) {

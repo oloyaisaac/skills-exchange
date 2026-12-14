@@ -169,7 +169,14 @@ abstract class AppDatabase : RoomDatabase() {
                 database.execSQL("ALTER TABLE skill_endorsements_new RENAME TO skill_endorsements")
                 database.execSQL("CREATE INDEX IF NOT EXISTS index_skill_endorsements_providerId ON skill_endorsements(providerId)")
 
-                // Recreate job_posts with foreign key and indexes
+                // Recreate job_posts with foreign key and indexes.
+                //
+                // D-2026-11-24-48: `platformFee` defaults to 0.0 and `grandTotal` to the labour total,
+                // NOT the old 12.0 / 132.0. Those defaults baked a 10% customer surcharge into any row
+                // that did not name the column, and `momoCollection` now refuses to collect a job whose
+                // stored platform fee is non-zero -- so the old values would have produced rows this
+                // build cannot charge for. The comment lives here rather than inside the DDL because
+                // that string is passed to `execSQL` and is SQL, not Kotlin.
                 database.execSQL("""
                     CREATE TABLE IF NOT EXISTS job_posts_new (
                         id TEXT PRIMARY KEY NOT NULL,
@@ -192,8 +199,8 @@ abstract class AppDatabase : RoomDatabase() {
                         laborRate REAL NOT NULL DEFAULT 60.0,
                         laborTotal REAL NOT NULL DEFAULT 120.0,
                         materialsSubtotal REAL NOT NULL DEFAULT 0.0,
-                        platformFee REAL NOT NULL DEFAULT 12.0,
-                        grandTotal REAL NOT NULL DEFAULT 132.0,
+                        platformFee REAL NOT NULL DEFAULT 0.0,
+                        grandTotal REAL NOT NULL DEFAULT 120.0,
                         materialReceiptsCsv TEXT NOT NULL DEFAULT '',
                         beforePhotoUrl TEXT,
                         afterPhotoUrl TEXT,

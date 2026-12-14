@@ -7,8 +7,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { calculateWorkerDeductedQuote } from "../lib/workerDeductedQuote.js";
-
-import { buildFeeLedger, validateFeeLedger, feeLedgerId, platformRevenueUgx } from "../lib/feeLedger.js";
+import { buildFeeLedger, buildWorkerDeductedFeeLedger, validateFeeLedger, feeLedgerId, platformRevenueUgx, platformRevenueByStream } from "../lib/feeLedger.js";
 import { computeQuote, computeStampedQuote } from "../lib/pricing.js";
 
 const QUOTE = computeQuote(120000, 40000); // fee 12000, total 172000
@@ -298,3 +297,5 @@ test("GAP-026: a pre-stamp entry still validates against the legacy rate", () =>
   const wrong = { ...entry, platformFeeUgx: 100, grandTotalUgx: 100_100 };
   assert.equal(validateFeeLedger(wrong).ok, false);
 });
+
+// =====================================================================================

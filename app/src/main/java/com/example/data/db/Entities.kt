@@ -311,8 +311,20 @@ data class JobPostEntity(
     var laborRate: Double = 60.0,
     var laborTotal: Double = 120.0,
     var materialsSubtotal: Double = 0.0,
-    var platformFee: Double = 12.0,
-    var grandTotal: Double = 132.0,
+    /**
+     * D-2026-11-24-48: the CUSTOMER pays no platform fee, so the default is zero.
+     *
+     * This defaulted to 12.0 against a grandTotal of 132.0 -- a 10% customer surcharge built into every
+     * row that did not name the field. Nothing in the app inserts a job without setting it, so it was
+     * latent rather than live, but a default is a decision made on the caller's behalf: any future write
+     * path, fixture or test factory that omitted it would store a surcharge the policy forbids, and
+     * `momoCollection` would then refuse to collect on that job. The default now matches the policy.
+     *
+     * `grandTotal` defaults to the labour total it describes (120.0), not 132.0, for the same reason:
+     * the stored total a customer is charged must equal labour + materials.
+     */
+    var platformFee: Double = 0.0,
+    var grandTotal: Double = 120.0,
     var materialReceiptsCsv: String = "",
     var beforePhotoUrl: String? = null,
     var afterPhotoUrl: String? = null,

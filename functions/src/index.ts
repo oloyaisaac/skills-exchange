@@ -13,6 +13,8 @@ import {
   type AgreementVersion,
   type Acceptance,
 } from "./jobAgreement";
+import { buildPricingSnapshot, pricingSnapshotJobFields } from "./pricingSnapshot";
+import { decidePricingSnapshot } from "./quoteSnapshotTrigger";
 import { validateNewReconciliationCase, validateEvidenceFingerprint } from "./reconciliationCase";
 import { confirmationRevision, updateConfirmationIfUnchanged } from "./confirmationUpdate";
 import { commitSuccessfulConfirmation } from "./confirmationSuccess";
@@ -301,8 +303,10 @@ import {
 import type { WalletEntry } from "./wallet";
 import { decideMaterialAdvance } from "./materialAdvance";
 import { computeStampedQuote, validateStoredQuote } from "./pricing";
+import { calculateWorkerDeductedQuote } from "./workerDeductedQuote";
 import { LEGACY_PLATFORM_FEE_BPS, LEGACY_PLATFORM_FEE_POLICY_VERSION } from "./platformFee";
-import { buildFeeLedger, validateFeeLedger, feeLedgerId } from "./feeLedger";
+import { buildFeeLedger, buildWorkerDeductedFeeLedger, validateFeeLedger, feeLedgerId, platformRevenueByStream } from "./feeLedger";
+import type { FeeLedgerEntry as FeeLedgerEntryRecord } from "./feeLedger";
 import {
   RETENTION_POLICY,
   anonymisePatch,
@@ -2264,9 +2268,42 @@ async function recordPlatformFee(
     reason: string;
   }
 ): Promise<void> {
-  const quote = validateStoredQuote(jobData as { laborTotal?: unknown });
-  if (!quote.ok) {
-    console.warn(`platform fee not recorded for ${jobId}: ${quote.message}`);
+  // D-2026-11-24-48: the ledger records the APPROVED worker-deducted policy, not the legacy surcharge.
+  //
+  // `validateStoredQuote` verifies the surcharge identity (labour + materials + fee == grandTotal),
+  // which is the WRONG equation under the approved policy: the customer pays labour + materials and the
+  // fee comes out of the worker. Worse, it refuses a job that does not satisfy it, so every correctly
+  // priced job under this policy would have been rejected here and booked no revenue.
+  //
+  // The amount is derived from the job's labour and materials by the policy module, then validated by
+  // `validateFeeLedger` against that model's own arithmetic. Labour is required: without it the fee base
+  // is unknown, and inventing a base is how a percentage gets taken of the wrong number.
+  const feeLabor = jobData?.laborTotal;
+  const feeMaterials = jobData?.materialsSubtotal ?? 0;
+  if (
+    typeof feeLabor !== "number" ||
+    !Number.isSafeInteger(feeLabor) ||
+    feeLabor <= 0 ||
+    typeof feeMaterials !== "number" ||
+    !Number.isSafeInteger(feeMaterials) ||
+    feeMaterials < 0
+  ) {
+    // Deliberately NOT silent. A job whose fee cannot be computed is a job the platform does not bill,
+    // and the operator has to see it.
+    console.error(`platform fee NOT recorded for ${jobId}: job has no computable labour amount for the approved policy.`);
+    try {
+      await db.collection("admin_audit_reconciliation").add({
+        kind: "PLATFORM_FEE_UNPRICEABLE",
+        jobId,
+        payoutId,
+        laborTotal: feeLabor ?? null,
+        materialsSubtotal: feeMaterials ?? null,
+        recordedAt: admin.firestore.FieldValue.serverTimestamp(),
+        status: "PENDING",
+      });
+    } catch (markerError) {
+      console.error(`unpriceable fee AND marker failed for ${jobId}: ${scrubForLog((markerError as Error).message)}`);
+    }
     return;
   }
   let collectionTransactionId: string | null = null;
@@ -2281,9 +2318,9 @@ async function recordPlatformFee(
   } catch {
     collectionTransactionId = null;
   }
-  const entry = buildFeeLedger({
+  const entry = buildWorkerDeductedFeeLedger({
     jobId,
-    quote: quote.quote,
+    quote: calculateWorkerDeductedQuote(feeLabor, feeMaterials),
     collectionTransactionId,
     payoutId,
     // GAP-004: the financial record names WHO authorised the movement and on what basis. Taken from
@@ -3889,28 +3926,133 @@ export const priceJobQuote = functions.runWith(callable()).https.onCall(async (d
   if (typeof rawMaterials !== "number" || !Number.isSafeInteger(rawMaterials) || rawMaterials < 0) {
     throw new functions.https.HttpsError("invalid-argument", "materialsSubtotal must be a nonnegative whole UGX amount.");
   }
-  const laborTotal = rawLabor;
-  const materialsSubtotal = rawMaterials;
 
-  // One implementation of the arithmetic, in `platformFee.ts`, reached through `computeStampedQuote`.
-  // A second copy here is the defect `check_platform_fee_single_source` exists to refuse.
+  // THE APPROVED POLICY, AND NOTHING FROM THE REQUEST.
+  //
+  // D-2026-11-24-48: the worker pays 5% commission + 5% maintenance on LABOUR; the customer pays
+  // labour + materials and no platform fee at all. This replaced the customer-surcharge model that
+  // `computeStampedQuote` implements, so this callable no longer calls it. Every rate comes from the
+  // policy module; a caller that supplies `commissionBps`, `platformFee`, `workerNet` or a policy id
+  // is ignored rather than trusted, because a price the requester can set is not a price.
+  //
+  // `calculateWorkerDeductedQuote` refuses non-integers, zero and unsafe amounts by throwing; those
+  // are argument errors, not internal failures, so they map to `invalid-argument`.
   let quote;
   try {
-    quote = computeStampedQuote(laborTotal, materialsSubtotal, {
-      policyVersion: LEGACY_PLATFORM_FEE_POLICY_VERSION,
-      platformFeeBps: LEGACY_PLATFORM_FEE_BPS,
-    });
+    quote = calculateWorkerDeductedQuote(rawLabor, rawMaterials);
   } catch (error) {
     throw new functions.https.HttpsError("invalid-argument", (error as Error).message);
   }
 
+  // Field names follow the approved brief so the Android client and any report can name the same
+  // things, and the two fee components stay separately identifiable from here onward.
   return {
-    laborTotal: quote.laborTotal,
-    materialsSubtotal: quote.materialsSubtotal,
-    platformFee: quote.platformFee,
-    grandTotal: quote.grandTotal,
-    platformFeePolicyVersion: quote.platformFeePolicyVersion,
-    platformFeeBps: quote.platformFeeBps,
+    policyVersion: quote.policyVersion,
+    laborAmount: quote.laborUgx,
+    materialsAmount: quote.materialsPayableUgx,
+    customerTotal: quote.customerTotalUgx,
+    customerPlatformFee: quote.customerPlatformFeeUgx,
+    commissionBps: quote.commissionBps,
+    maintenanceBps: quote.maintenanceBps,
+    totalFeeBps: quote.totalFeeBps,
+    commissionAmount: quote.commissionUgx,
+    maintenanceAmount: quote.maintenanceUgx,
+    totalWorkerDeduction: quote.platformFeeUgx,
+    workerGrossEarnings: quote.workerGrossUgx,
+    workerNetEarnings: quote.workerEntitlementUgx,
+  };
+});
+
+/**
+ * D-2026-11-24-48: platform revenue, reported per stream.
+ *
+ * The brief requires the admin to distinguish 5% commission from 5% maintenance, and until now nothing
+ * read `platform_fees` at all -- the collection had exactly one writer and no reader, so "our revenue"
+ * was a question no code could answer. `platformRevenueByStream` is the only implementation; this
+ * callable is its reporting surface.
+ *
+ * Two things are deliberately NOT done here:
+ *
+ *   * No range is unbounded. An operator passes a `YYYY-MM` period and the read is a bounded query on
+ *     `recordedAt`, because a full-collection scan of every fee ever booked is a query that gets slower
+ *     for ever and is one bad month away from a timeout.
+ *   * Legacy entries are reported as `unsplitUgx`, not folded into either stream. They recorded one
+ *     undifferentiated fee under the retired surcharge model, and halving that total would invent a
+ *     50/50 split that nothing decided. The count is returned alongside so an operator can see how much
+ *     of the history predates the split.
+ */
+export const getPlatformRevenueReport = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to view revenue.");
+  await requireCapability(context, "payment.read");
+
+  // ABSENT means "this month"; anything PRESENT must be a well-formed period. `typeof x === "string"`
+  // as the only test silently swallowed every wrong TYPE -- a caller sending the number 2026 got the
+  // current month's revenue and no error, which is the worst of both: a number that looks accepted and
+  // a report that answers a different question. Found by executing the callable with `2026`, not by
+  // reading it.
+  const period = data?.period === undefined || data?.period === null
+    ? periodOf(Date.now())
+    : typeof data.period === "string"
+      ? data.period.trim()
+      : "";
+  if (!/^\d{4}-\d{2}$/.test(period)) {
+    throw new functions.https.HttpsError("invalid-argument", "period must be YYYY-MM.");
+  }
+  const [year, month] = period.split("-").map(Number);
+  const from = Date.UTC(year, month - 1, 1);
+  const to = Date.UTC(year, month, 1);
+
+  // `recordedAt` is written as a server timestamp, so it is a Firestore Timestamp rather than the
+  // millisecond integer the builder's `now` argument carries. The lower bound is converted to match, or
+  // the query silently matches nothing -- the failure mode `check_retention_targets` exists for.
+  //
+  // A SINGLE `>=` bound plus `orderBy`, NOT two-sided `>=`/`<`. A two-sided range on one field asks
+  // Firestore to plan a query that the composite-index checker reads as `recordedAt+recordedAt`, and
+  // there is no composite index that satisfies it (a single-field one is automatic and cannot be
+  // declared). It is also unnecessary: the read is bounded by `limit`, and the upper edge is applied
+  // below in memory, so a month's window costs one index scan and no deploy step. Matches the shape
+  // `getSafetyMetrics` and the retention sweep already use.
+  const snap = await db
+    .collection("platform_fees")
+    .where("recordedAt", ">=", admin.firestore.Timestamp.fromMillis(from))
+    .orderBy("recordedAt", "asc")
+    .limit(5_000)
+    .get();
+
+  const entries = snap.docs
+    .filter((d) => {
+      // The upper edge, in memory. A `recordedAt` written as a server timestamp read back from a Fake
+      // or a missing field must not silently pass, so a non-Timestamp is excluded rather than trusted.
+      const at = d.get("recordedAt");
+      const millis = typeof at?.toMillis === "function" ? at.toMillis() : Number.NaN;
+      return Number.isFinite(millis) && millis >= from && millis < to;
+    })
+    .map((d) => d.data() as unknown as FeeLedgerEntryRecord);
+  const byStream = platformRevenueByStream(entries);
+  // Counted separately from the money because a report that says "0 unsplit" without saying how many
+  // records that represents cannot be checked against the collection size.
+  const legacyEntries = entries.filter((e) => e.commissionUgx === undefined || e.maintenanceUgx === undefined).length;
+
+  return {
+    period,
+    currency: "UGX",
+    commissionUgx: byStream.commissionUgx,
+    maintenanceUgx: byStream.maintenanceUgx,
+    totalPlatformRevenueUgx: byStream.commissionUgx + byStream.maintenanceUgx,
+    // Reported, NOT included in `totalPlatformRevenueUgx`: it predates the split and belongs to the
+    // retired surcharge model.
+    unsplitLegacyUgx: byStream.unsplitUgx,
+    legacyEntryCount: legacyEntries,
+    entryCount: entries.length,
+    // Measured on the RAW page, because the cap applies to the query and the window filter runs after
+    // it. A full page means the scan stopped at the cap and the month's tail is missing.
+    //
+    // Checked, not assumed: under the current query shape (lower bound on `recordedAt`, ascending
+    // order) rows past the month's end sort LAST, so a full page is already all in-window and the two
+    // ways of writing this agree -- I confirmed that by sabotaging `entries.length` and watching the
+    // test still pass. It is written against the page anyway so that a future change to the ordering
+    // (descending, or dropping `orderBy`) cannot silently turn "capped" into "complete".
+    truncated: snap.docs.length === 5_000,
   };
 });
 
@@ -5202,6 +5344,53 @@ export const onJobChanged = functions.firestore
       // retries a failed trigger, and a permanent failure (a rule, a permission) would retry forever.
       // Logged with the job id so the gap is findable.
       console.error(`onJobChanged: could not record history for job ${jobId}`, error);
+    }
+  });
+
+/**
+ * D-2026-11-24-48: COMMIT THE PRICE when a quote acceptance prices a job.
+ *
+ * `acceptJobAgreement` writes a snapshot when a formal agreement binds, but the common path never forms
+ * one: the resident accepts a worker's quote, the app applies the price, and the job simply becomes
+ * ACCEPTED. Those jobs had no snapshot, so `escrowRelease` fell back to deriving the payout at release
+ * time -- from whatever rate the code held THEN. A committed price is the whole point of the snapshot
+ * branch, so the path that actually prices most jobs needed a writer.
+ *
+ * WHY A TRIGGER AND NOT THE APP. The device knows the price; it just applied it. It must not write the
+ * snapshot: a client that can write `workerNetEarningsUgx` decides what the worker is paid, and
+ * `firestore.rules` would then have to trust a number a phone chose. This re-derives every figure on the
+ * SERVER from the document that was actually stored, through the same `workerDeductedQuote` the quote
+ * callable, the ledger and the release path use.
+ *
+ * WHY IT DOES NOT THROW. A trigger cannot reject the write that woke it, and Firestore retries a failed
+ * trigger. A job whose stored figures cannot produce a snapshot is left on the legacy path and logged,
+ * so an operator sees it; refusing the whole acceptance would strand a job both parties already agreed.
+ */
+export const onJobPricedByQuote = functions.firestore
+  .document("jobs/{jobId}")
+  .onUpdate(async (change, context) => {
+    const after = change.after.data() as Record<string, unknown> | undefined;
+    if (!after) return;
+
+    const decision = decidePricingSnapshot(after as never);
+    if (decision.kind === "SKIP") return; // nothing to do; the common case on most updates
+    if (decision.kind === "REFUSE") {
+      // Not silent: the job keeps working on the legacy path, but the reason it was not snapshotted is
+      // recorded where an operator can find it, rather than being inferred from a missing field later.
+      console.error(
+        `onJobPricedByQuote: job ${context.params.jobId} was not snapshotted -- ${decision.reason}. ` +
+          `The payout will use the legacy path; correct the stored amount and re-accept to commit a price.`
+      );
+      return;
+    }
+
+    try {
+      await change.after.ref.update(decision.fields);
+    } catch (error) {
+      // Retried by Firestore. Logged with the id so a permanently-unwritable job is findable rather
+      // than looking like one that silently never got a price.
+      console.error(`onJobPricedByQuote: could not write the pricing snapshot for job ${context.params.jobId}`, error);
+      throw error;
     }
   });
 
@@ -7438,10 +7627,36 @@ export const acceptJobAgreement = functions.runWith(callable()).https.onCall(asy
   // dispute is argued against is the number both parties accepted, not the last value somebody typed
   // into the job document.
   if (binding) {
+    // D-2026-11-24-48: COMMIT THE PRICE HERE.
+    //
+    // A binding agreement is the moment the price stops being a proposal, so it is the moment the
+    // pricing snapshot is written. `escrowRelease` has always had a branch that pays a committed
+    // `workerNetEarningsUgx` verbatim, with a comment explaining that a job must be paid under the
+    // policy it was priced under -- and nothing ever wrote the field, so that branch was unreachable
+    // and every payout recomputed at release time. This is the writer.
+    //
+    // The fee base is `terms.servicePrice` (LABOUR). `agreementTotal` adds `materialsCost` and
+    // `additionalCharges` and is what the CUSTOMER pays; it is never the base, because the approved
+    // policy charges 5% + 5% on labour only and a percentage of the total would take commission on
+    // parts and reimbursables.
+    const snapshotFields = (() => {
+      try {
+        return pricingSnapshotJobFields(buildPricingSnapshot(version.terms));
+      } catch {
+        // An agreement whose labour is not a positive whole UGX amount predates the pricing policy (or
+        // was written before terms were validated). It gets NO snapshot rather than a guessed one:
+        // `escrowRelease` then takes its legacy path and pays the agreed amount in full, which is what
+        // those jobs agreed. Refusing the acceptance here would strand a job whose agreement the
+        // parties have already signed, so the acceptance stands and only the snapshot is skipped.
+        return null;
+      }
+    })();
+
     await db.collection("jobs").doc(jobId).update({
       agreedTotalUgx: agreementTotal(version.terms),
       agreementBindingVersion: version.version,
       agreementContentHash: version.contentHash,
+      ...(snapshotFields ?? {}),
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
   }

@@ -51,9 +51,6 @@ export const KNOWN_UNREACHABLE = {
   "restoreValidation.ts":
     "assesses whether a backup restore is safe. Only meaningful once a restore path exists, which " +
     "is an owner/ops action rather than application code.",
-  "workerDeductedQuote.ts":
-    "the worker-deducted fee model. Its adoption is an open product decision, so the code is " +
-    "staged on purpose until that decision is made.",
 };
 
 function tsFiles(dir, out = []) {

@@ -409,7 +409,24 @@ service cloud.firestore {
                  // throw and stops `recordPlatformFee` from ever recording the fee at all. Nothing
                  // legitimate breaks: the stamp is written by the server, and every job predating it
                  // simply has neither field.
-                 'platformFeePolicyVersion', 'platformFeeBps']);
+                 'platformFeePolicyVersion', 'platformFeeBps',
+                 // D-2026-11-24-48: THE COMMITTED PRICE. Written by `onJobPricedByQuote` (and
+                 // `acceptJobAgreement` on the formal-agreement path) and read back VERBATIM by
+                 // `escrowRelease` -- `workerNetEarningsUgx` is literally what the worker is paid.
+                 //
+                 // This is the most valuable field a client could ever write on a job: setting it to any
+                 // figure it liked would name its own payout, and `escrowRelease` pays a snapshot
+                 // without recomputing precisely so a committed price cannot drift. The rules must make
+                 // that impossible, not merely unusual.
+                 //
+                 // Following the warning above: this list is ENUMERATED, so every field the snapshot
+                 // writer adds must be listed here or it is client-writable the day it ships.
+                 // `scripts/check_snapshot_fields_are_server_owned.mjs` reads the writer's own field set
+                 // and fails when one is missing, so the two cannot drift apart again.
+                 'workerNetEarningsUgx', 'customerTotalUgx', 'commissionUgx', 'maintenanceUgx',
+                 'platformFeeUgx', 'pricingSnapshotVersion', 'pricingSnapshotSource',
+                 'pricingPolicyVersion', 'pricingCommissionBps', 'pricingMaintenanceBps',
+                 'additionalChargesUgx']);
     }
 
 
@@ -821,11 +838,16 @@ service cloud.firestore {
         // stops `recordPlatformFee` from recording the fee at all, so the platform collects nothing on
         // the job. An ABSENT stamp is legacy data and stays allowed; a PRESENT one must be internally
         // consistent, and `serverOwnedJobFieldsTouched` stops it being added to a job after the fact.
+        // D-2026-11-24-48: a stamp, when present, must be one of the two policies this build can
+        // honour -- the legacy surcharge (historical jobs, still readable) or the approved
+        // worker-deducted policy. Everything else is refused, so a client cannot invent a
+        // zero-fee policy id and have `stampedFeePolicy` trust it.
         && (!request.resource.data.keys().hasAny(['platformFeePolicyVersion', 'platformFeeBps'])
           || (request.resource.data.platformFeePolicyVersion is string
-            && request.resource.data.platformFeePolicyVersion == 'legacy-customer-surcharge-v1'
+            && (request.resource.data.platformFeePolicyVersion == 'legacy-customer-surcharge-v1'
+              || request.resource.data.platformFeePolicyVersion == 'worker-deducted-v1')
             && request.resource.data.platformFeeBps is int
-            && request.resource.data.platformFeeBps == 1000));
+            && (request.resource.data.platformFeeBps == 1000)));
       // N8: this branch used to read `hasOnly([])`, which is true only when NO field changed at
       // all. It therefore allowed exactly the writes that do nothing and denied every real edit --
       // the opposite of what its own comment claimed, so the "allowlist" protected nothing.
@@ -1518,7 +1540,8 @@ service cloud.firestore {
         // build can honour -- the same clause the `job_quotes` create rule already carries.
         (!request.resource.data.keys().hasAny(['platformFeePolicyVersion', 'platformFeeBps'])
           || (request.resource.data.platformFeePolicyVersion is string
-            && request.resource.data.platformFeePolicyVersion == 'legacy-customer-surcharge-v1'
+            && (request.resource.data.platformFeePolicyVersion == 'legacy-customer-surcharge-v1'
+              || request.resource.data.platformFeePolicyVersion == 'worker-deducted-v1')
             && request.resource.data.platformFeeBps is int
             && request.resource.data.platformFeeBps == 1000)) &&
         hasPinnedJobLocation();

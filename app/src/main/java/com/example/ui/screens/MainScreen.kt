@@ -98,6 +98,13 @@ fun MainScreen(
     // the drawer, worker gate, wallet, identity sheet and guarantor sheet can no longer render
     // another account's cached profile.
     val currentUserProfile by viewModel.currentUserByUid.collectAsStateWithLifecycle()
+    // D-2026-11-24-48: WHO IS LOOKING decides which face of the money a job card shows.
+    //
+    // Hoisted here, once, because the job card renders the worker's 5% + 5% breakdown only to the
+    // worker on THAT job -- a person can be the worker on one job and the customer on another, so this
+    // cannot be a screen-wide yes/no. It is also the same expression the incapacity sheet already uses
+    // (`job.assignedProviderUid == myUid`), kept identical so the two cannot disagree.
+    val viewerUid = viewModel.firebaseUser.collectAsStateWithLifecycle().value?.uid
     val isWorkerApprovedAndActivated by viewModel.isWorkerApprovedAndActivated.collectAsStateWithLifecycle()
     val activeMobileTab by viewModel.activeMobileTab.collectAsStateWithLifecycle()
     val gpsState by viewModel.gpsLocationState.collectAsStateWithLifecycle()
@@ -800,7 +807,9 @@ fun MainScreen(
                                     quoteComparisonJob = job
                                     isQuoteComparisonOpen = true
                                 },
-                                onCancelTask = { job, reason -> viewModel.cancelJob(job.id, reason) }
+                                viewerUid = viewerUid,
+                                onCancelTask = { job, reason -> viewModel.cancelJob(job.id, reason) },
+                                modifier = Modifier.fillMaxSize()
                             )
                                 }
                                 MobileTab.Providers, MobileTab.Map -> {
@@ -910,6 +919,7 @@ fun MainScreen(
                                     escrowJobTarget = it
                                     isEscrowSheetOpen = true
                                 },
+                                viewerUid = viewerUid,
                                 onCancelTask = { job, reason -> viewModel.cancelJob(job.id, reason) },
                                 onReportIncapacity = { job -> incapacityJob = job },
                                 modifier = Modifier.fillMaxSize()
@@ -1756,7 +1766,8 @@ fun MainScreen(
     // Scenario 3: worker incapacitation. Placed beside the bug sheet because both are "something is wrong
     // right now" doors; the backend for this one (reportWorkerIncapacity + the escrow freeze) is new.
     incapacityJob?.let { job ->
-        val myUid = viewModel.firebaseUser.collectAsStateWithLifecycle().value?.uid
+        // Same source as the job-card role check above, read once so the two cannot drift.
+        val myUid = viewerUid
         WorkerIncapacitySheet(
             isOpen = true,
             jobId = job.id,

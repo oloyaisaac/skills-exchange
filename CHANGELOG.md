@@ -1,3 +1,201 @@
+## 2026-11-24 — PAY-005/GAP-026: the price is committed on the real path, and the snapshot is server-owned
+
+**Commits `4144db7`, `7da06d0`, `701169df`, `644f55e3`. Nothing deployed, no rate changed, no real
+financial transaction executed.**
+
+### The gap this closed
+
+`acceptJobAgreement` writes a snapshot only when a FORMAL agreement binds. Most jobs never form one: the
+resident accepts a worker's quote, the app applies the price, and the job becomes ACCEPTED. Those jobs had
+no snapshot, so `escrowRelease` recomputed at release time — the exact failure a committed price exists
+to prevent. `onJobPricedByQuote` now derives every figure on the server from the stored document.
+
+The app could write this itself and must not: a client that can write `workerNetEarningsUgx` decides what
+a worker is paid.
+
+### A live security hole, found by asking who else could write the field
+
+`serverOwnedJobFieldsTouched()` enumerates field names, and the snapshot was not in the list. Any
+signed-in user could POST `workerNetEarningsUgx: 10000000` to their own job and the release path — which
+pays a snapshot VERBATIM rather than recomputing — would have honoured it. This was live from the moment
+`escrowRelease` gained its snapshot branch.
+
+All 11 snapshot fields are now server-owned, with a rules-emulator test that denies each one for both
+parties, plus `check_snapshot_fields_are_server_owned.mjs`, which reads the writer's real field set and
+compares it against the rules list in both directions. That guard failed on its first run — the trigger
+wrote `pricingSnapshotSource` and `pricingSnapshotJobFields` did not — which is the drift it exists for.
+
+### Two bugs in my own work, caught by machines rather than by me
+
+1. `Number("100000")` is 100000, so a job storing a STRING labour total produced a snapshot. Caught by
+   writing the refusal test, not by reading the code.
+2. `viewerUid` did not resolve, because the money block lives in `JobPipelineCard`, a separate composable
+   that never received it. Then, after fixing that, CI found a second one: a named argument after a
+   trailing lambda. Both are Kotlin-compile failures I cannot reproduce here.
+
+### A guard that only worked on my machine
+
+`check_snapshot_fields_are_server_owned` imported the COMPILED writer and passed locally, where
+`functions/lib` exists. `Documentation checks` runs `npm ci` without building the functions, so it failed
+in CI every time. It now parses the writer's source. Verified both ways: it still fails when a field is
+removed from the rules list, and passes in a tree with `functions/lib` deleted.
+
+### DEMO DATA AND UI
+
+- `JobPostEntity` defaulted to `platformFee = 12.0` / `grandTotal = 132.0` — a 10% customer surcharge
+  built into any row that omitted the field, mirrored as SQL column defaults. Now 0.0 / 120.0.
+- The job card showed one money block to both parties, including a "Trust & Safety Platform Fee (~10%)"
+  line to the customer, who pays no fee. It now renders the worker's labour / 5% / 5% / net when the
+  viewer is the worker on that job, and the total only when they are the customer.
+
+### VERIFICATION STATUS: INCOMPLETE, and the reason is not the code
+
+`701169df` ran with Documentation checks GREEN and only the two Gradle jobs red — the Kotlin errors above.
+`644f55e3` fixed them, and **no CI job has run against it**: every workflow on the last four runs failed
+in 2-3 seconds with
+
+> "The job was not started because recent account payments have failed or your spending limit needs to be
+> increased."
+
+That is a billing condition on the GitHub account, not a result. **The Kotlin in `644f55e3` is therefore
+UNVERIFIED by a compiler**, and the honest status of the UI change is `VERIFICATION_PENDING` until a run
+completes. I did not and will not mark it otherwise.
+
+## 2026-11-24 — GAP-026/PAY-005: the price is committed at acceptance, and the payout path it feeds refused to pay
+
+**Change commit follows this entry. Nothing deployed, no rate changed, no commission settings touched, no
+real financial transaction executed.**
+
+### The dead branch
+
+`escrowRelease` has always had a branch that pays a job's stored `workerNetEarningsUgx` verbatim, with a
+comment explaining exactly why it exists: a job priced under a policy must be paid under that policy even
+if the rate changes before the money moves. **Nothing in the tree ever wrote that field.** The branch was
+unreachable, so every payout recomputed at release time — the precise failure the branch was written to
+prevent. A guard reading the source would have passed; only asking "who writes this?" finds it.
+
+`pricingSnapshot.ts` builds the record and `acceptJobAgreement` writes it when both parties are bound,
+because that is the moment a price stops being a proposal.
+
+### The labour base, stated as arithmetic
+
+An agreement's `terms` already separates the three amounts, and `agreementTotal` adds them:
+
+| field | meaning | in the fee base |
+| --- | --- | --- |
+| `servicePrice` | LABOUR | **yes — this is the only base** |
+| `materialsCost` | parts and equipment | no |
+| `additionalCharges` | reimbursables | no |
+
+80,000 labour + 45,000 materials: fee **8,000** (4,000 + 4,000), worker nets **117,000**, customer pays
+**125,000**. Charging on the 125,000 total would have been 12,500. A test asserts exactly that gap, so if
+the base ever becomes the total, it fails.
+
+### The bug the first end-to-end run found
+
+Writing the snapshot was **not enough**. The first run of a real committed snapshot rejected the payout:
+
+```
+binding: true
+snapshot written: worker-deducted-v1 net 117000 fee 8000
+release decision: {"kind":"REJECT","code":"failed-precondition",
+                   "message":"This job's pricing snapshot would pay the worker more than was collected; refusing."}
+```
+
+The ceiling was `escrowAmount` — a **client-written** field that, on a policy-priced job, holds LABOUR
+only. The worker is owed labour less deductions **plus materials**, so every snapshot-bearing job with
+materials would have been unpayable. The bound is now the snapshot's own `customerTotalUgx`, which is what
+the collection actually asked for. Verified by re-running the same scenario end to end: **RELEASE
+117,000**. A second test keeps the bound honest — a snapshot paying more than the customer was charged is
+still refused.
+
+### Demo data was still charging the customer a surcharge
+
+Six seeded jobs carried `platformFee`, `safetyFee` and a `grandTotal` 10% above `laborTotal`, and `budget`
+values that matched neither. Those jobs are rendered in the app, so the demo contradicted the approved
+policy the real write paths now implement. All six now satisfy `grandTotal = laborTotal + materialsSubtotal`
+with `platformFee = 0`.
+
+I got this wrong once first: a line-window script bled across adjacent job blocks and produced
+`1.221e+06` and two blocks with the same total. I reverted the **whole file** and redid it by parsing each
+`JobPostEntity(` block to its closing parenthesis, then verified the result with an independent second pass
+(6 blocks, 0 violations). The first version is in the reflog only because it was never committed.
+
+### What is still not true
+
+- No real MoMo collection, no real payout, no production document read. This is emulator-and-fixture
+  evidence about arithmetic and control flow, not about money.
+- The app-side write path still does not persist a snapshot; only `acceptJobAgreement` does. A job that
+  never forms a binding agreement still falls back to the recompute path.
+- `PAY-005`, `INT-006` and `GAP-026` stay **IN_PROGRESS**. Production readiness is **not** claimed.
+
+### Counts
+
+Backend **2383** (2066 pure-core + 317 callable). Coverage: 44.7% `index.js`, 75.84% whole codebase,
+97.32% pure-core. Guard suite 146/148 — the same two environmental failures (`check_lint_report`,
+`verify_restore`).
+
+## 2026-11-24 — GAP-026/INT-006: the platform can finally read what it earned, and the reader had three defects
+
+**Change commit `305843d`. Nothing deployed, no rate changed, no commission settings touched, no real
+financial transaction executed.**
+
+### What was missing
+
+`platform_fees` had one writer (`recordPlatformFee`, rewritten under `ce64e96` to record commission and
+maintenance separately). It had **no reader at all**. The approved policy exists to keep two revenue
+streams identifiable, and nothing could report either of them — the design was only as good as the query
+that could not be asked.
+
+`getPlatformRevenueReport` takes `{ period: "YYYY-MM" }`, requires `payment.read`, and returns:
+
+```
+{"period":"2026-12","currency":"UGX","commissionUgx":5000,"maintenanceUgx":5000,
+ "totalPlatformRevenueUgx":10000,"unsplitLegacyUgx":11000,"legacyEntryCount":1,
+ "entryCount":2,"truncated":false}
+```
+
+Those figures are the output of running it against a seeded fixture, not an illustration.
+
+### Three defects, all found by executing the callable
+
+1. **A numeric period was silently ignored.** The gate was `typeof period === "string"`, so
+   `period: 2026` fell through to the default and returned the **current month's** revenue with no error.
+   A number that looks accepted, and a report that answers a different question — the worst pair. Present
+   but wrong-typed values are now refused; only absent/null defaults to this month.
+
+2. **The query needed an index the deploy refuses to create.** A two-sided `>=`/`<` range on one field is
+   read by `check_firestore_indexes` as `recordedAt+recordedAt`; a single-field index cannot be declared
+   (`firebase deploy` rejects it with HTTP 400 and aborts the entire deploy step). I declared one anyway,
+   and the guard told me why that was wrong. It is now one lower bound with `orderBy` and the upper edge
+   filtered in memory — the shape `getSafetyMetrics` already uses.
+
+3. **Two guard suites were right that the callable was unclassified.** It is now an explicit `READ_ONLY`
+   entry in `check_admin_audit_written` (46 gated callables) and a `payment.read` entry in
+   `check_capability_enforcement` (42 call sites, 21 of 27 capabilities), both re-pinned with the reason
+   recorded, because a count that moves without a reason is a rot nobody notices.
+
+### Two things I checked rather than assumed
+
+- **The boundary test is not vacuous.** I sabotaged the in-memory window to `return true` and confirmed
+  the test fails — then restored it. A boundary test that cannot fail is decoration.
+- **The `truncated` flag is honestly described.** I sabotaged it to measure the filtered entries instead
+  of the raw page and the test **still passed**, because with ascending order the out-of-window rows sort
+  last and never enter a full page. So the two formulations agree *today*. The comment in the code says
+  exactly that instead of claiming the raw-page measurement fixes a live bug it does not.
+
+### What this does not prove
+
+No real MoMo collection, no real payout, and no production `platform_fees` document has been read by
+this code. The report is verified against fixtures and the emulator, which is evidence about the query
+and the arithmetic, not about the money. `PAY-005` and `GAP-026` stay **IN_PROGRESS**.
+
+### Also in this commit
+
+Suite pins moved (`2373` backend, `317` callable), coverage figures re-measured (44.78% `index.js`,
+75.77% whole codebase, 120 `onCall` exports), and two `TRUST_SAFETY_GAP_MATRIX.md` / `TEST_STRATEGY.md`
+counts corrected to what the tree measures.
+
 ## 2026-11-24 — GAP-026/INT-006: the ledger records the rate it charged, and the server prices a job
 
 **Change commit `68f8502` (this docs commit follows it). Nothing deployed, no rate changed, no commission settings touched, no real

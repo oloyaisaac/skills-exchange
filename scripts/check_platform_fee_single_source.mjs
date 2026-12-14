@@ -15,9 +15,13 @@
  *   2. `PLATFORM_FEE_RATE` is DERIVED, not a literal. It used to read `= 0.1` and be read by nothing
  *      but an error string and a test, so editing it changed no amount of money. A bare literal
  *      assignment is refused.
- *   3. The four call sites still delegate: pricing, feeLedger, momoCollection, workerDeductedQuote
- *      each reference the shared function. Their presence is the point -- if one stops calling it,
- *      the single-source claim is false even though this file's first rule still holds.
+ *   3. The call sites that COMPUTE a fee still delegate: pricing, feeLedger, workerDeductedQuote and
+ *      commission each reference the shared function. Their presence is the point -- if one stops
+ *      calling it, the single-source claim is false even though this file's first rule still holds.
+ *   4. `momoCollection.ts` must compute NO fee at all. D-2026-11-24-48 made the customer's charge
+ *      labour + materials with no platform fee, so the collection path has no fee to delegate. It used
+ *      to be a delegator; it is now asserted to be fee-FREE, which is a stronger claim than "delegates"
+ *      and catches a silent return to adding a surcharge to what the resident is asked to pay.
  *
  * A source-text guard is weaker than the unit test beside it and is not offered as proof of
  * correctness. It exists because the unit test can only compare paths that already exist: the copy
@@ -30,7 +34,16 @@ const SRC = "functions/src";
 const OWNER = "platformFee.ts";
 
 /** Files that must delegate rather than compute. */
-const DELEGATORS = ["pricing.ts", "feeLedger.ts", "momoCollection.ts", "workerDeductedQuote.ts", "commission.ts"];
+const DELEGATORS = ["pricing.ts", "feeLedger.ts", "workerDeductedQuote.ts", "commission.ts"];
+
+/**
+ * Files that must contain NO fee computation whatsoever.
+ *
+ * `momoCollection` collects from the customer, and the approved policy charges the customer nothing
+ * beyond labour + materials. A fee reference reappearing here is either dead code or the surcharge
+ * coming back.
+ */
+const FEE_FREE = ["momoCollection.ts"];
 
 /** Shapes that mean somebody wrote the rule out again. */
 const COPY_PATTERNS = [
@@ -61,6 +74,21 @@ export function checkSingleSource(tree) {
           `${file}: reimplements the platform fee (${name}). It belongs in ${OWNER}; a second copy is how four of them drifted apart.`,
         );
       }
+    }
+  }
+
+  for (const file of FEE_FREE) {
+    const raw = tree[file];
+    if (raw === undefined) {
+      problems.push(`${file}: expected to be fee-free, but the file is missing.`);
+      continue;
+    }
+    const code = stripComments(raw);
+    if (/\b(legacyPlatformFee|platformFeeFromBps|platformFeeFromRate|PLATFORM_FEE_BPS)\b/.test(code)) {
+      problems.push(
+        `${file}: references a platform fee, but under the approved policy the CUSTOMER pays none. ` +
+          `The collection amount is labour + materials; a fee here is the retired surcharge coming back.`,
+      );
     }
   }
 
@@ -118,7 +146,7 @@ function selftest() {
     "platformFee.ts": "export function legacyPlatformFee(l){ return Math.floor(l / 10) + (l % 10 >= 5 ? 1 : 0); }",
     "pricing.ts": 'import { legacyPlatformFee } from "./platformFee";\nexport const PLATFORM_FEE_BPS = 1000;\nexport const PLATFORM_FEE_RATE = PLATFORM_FEE_BPS / 10_000;\nconst f = legacyPlatformFee(x);',
     "feeLedger.ts": 'import { legacyPlatformFee } from "./platformFee";\nconst e = legacyPlatformFee(x);',
-    "momoCollection.ts": 'import { legacyPlatformFee } from "./platformFee";\nconst e = legacyPlatformFee(x);',
+    "momoCollection.ts": 'const expectedTotal = labor + materials;',
     "workerDeductedQuote.ts": 'import { legacyPlatformFee } from "./platformFee";\nconst e = legacyPlatformFee(x);',
     "commission.ts": 'import { platformFeeFromBps } from "./platformFee";\nconst e = platformFeeFromBps(x, bps);',
   };
@@ -129,7 +157,11 @@ function selftest() {
     ["a comment describing the rule is not a copy", { ...clean, "notes.ts": "// was Math.floor(l / 10) + (l % 10 >= 5 ? 1 : 0)\n/* and Math.floor(x * bps / 10_000 + 0.5) */" }, 0],
     ["a delegator that stops delegating is refused", { ...clean, "feeLedger.ts": "const e = computeItSomehow(x);" }, 1],
     ["a literal PLATFORM_FEE_RATE is refused", { ...clean, "pricing.ts": clean["pricing.ts"] + "\nPLATFORM_FEE_RATE = 0.1;" }, 1],
-    ["a missing delegator is refused", (() => { const t = { ...clean }; delete t["momoCollection.ts"]; return t; })(), 1],
+    ["a missing delegator is refused", (() => { const t = { ...clean }; delete t["feeLedger.ts"]; return t; })(), 1],
+    // D-2026-11-24-48. The customer pays no fee, so a fee reference reappearing on the collection path
+    // is the retired surcharge returning. Asserted so the rule cannot be quietly deleted.
+    ["a fee reappearing on the customer collection path is refused", { ...clean, "momoCollection.ts": 'import { legacyPlatformFee } from "./platformFee";\nconst expectedTotal = labor + materials + legacyPlatformFee(labor);' }, 1],
+    ["a missing fee-free file is refused", (() => { const t = { ...clean }; delete t["momoCollection.ts"]; return t; })(), 1],
   ];
   let failures = 0;
   for (const [name, tree, expected] of cases) {

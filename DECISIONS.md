@@ -484,6 +484,14 @@ All significant architectural, design, and implementation decisions are recorded
 
 ### D-2026-11-19-3 - Draft worker-fee rounding and allocation
 
+> **PARTIALLY SUPERSEDED by `D-2026-11-24-48` (2026-11-24).** The ROUNDING RULE below — round the
+> combined 10% once, half-up, give the odd shilling to maintenance — is preserved verbatim and is now
+> live. What is superseded is the **Scope** paragraph: this said the rule was implemented "only in the
+> isolated `worker-deducted-v1` draft calculation" and that "existing customer-surcharge paths are
+> unchanged". The owner has since made the worker-deducted model the platform policy: it is no longer a
+> draft, the surcharge paths are retired, and the policy is live in `priceJobQuote`, `momoCollection`,
+> `escrowRelease` and `feeLedger`. Everything else in this record still holds.
+
 **Owner direction.** The owner selected the recommended rounding and assigned any odd shilling to
 app maintenance. We interpret "recommended" as the existing draft's half-up rounding of the total
 10% labour fee to a whole UGX. The combined fee is rounded once; commission receives the lower half
@@ -2611,3 +2619,91 @@ rather than being silenced. Re-introducing the old ledger behaviour fails 4 of t
 nothing yet persists its stamp, so AC1 is **partly** met and GAP-026 stays `IN_PROGRESS`. The model conflict
 (customer surcharge vs. `D-2026-11-19-3`'s worker-deducted vs. PAY-005's two distinct 5% charges) is
 untouched: `commission.ts` records one composite rate and cannot express PAY-005 at all.
+
+### D-2026-11-24-48 - FINAL PRICING POLICY: the worker pays 5% + 5% of labour, the customer pays nothing extra
+
+**Status: APPROVED BY THE OWNER. This supersedes every earlier statement about who bears the platform
+fee. It is the authoritative pricing policy of the platform.**
+
+**The decision.**
+
+- Customer platform fee: **0%**.
+- Customer commission: **0%**.
+- Customer maintenance fee: **0%**.
+- Worker commission: **5% of the agreed labour amount** (500 bps).
+- Worker maintenance fee: **5% of the agreed labour amount** (500 bps).
+- Total worker deduction: **10% of the agreed labour amount** (1,000 bps).
+- Materials and separately identified non-labour expenses (parts, equipment, transport, reimbursables)
+  are **excluded** from the fee base.
+- Both fees are **deducted from the worker's earnings**, never added to the customer's bill.
+
+Worked example, and the one the tests assert:
+
+```
+labour                100,000
+commission (5%)         5,000
+maintenance (5%)        5,000
+total deduction (10%)  10,000
+worker receives        90,000
+customer pays         100,000    <- not 110,000
+```
+
+**Why this supersedes what was there, and what was actually wrong.**
+
+Three models existed in writing and only one was implemented. `requirement_file.md` §13.1 (PAY-005)
+specified 5% worker commission **plus** 5% app fee, conceptually distinct — this decision adopts PAY-005
+verbatim, and PAY-005 is now **implemented** rather than "future". `D-2026-11-19-3` recorded the owner's
+direction as worker-deducted but scoped it to "the isolated `worker-deducted-v1` draft"; that draft is now
+the live policy and the scope limitation is lifted. The **live code**, however, implemented neither: it
+applied a 10% **customer surcharge** (`grandTotal = labour + materials + fee`) and paid the worker full
+labour. `commission.ts`'s composite `platformFeeBps` also could not express two distinct 5% charges, which
+is part of why nothing could be reconciled against PAY-005.
+
+**The trap this decision had to avoid, stated because it was nearly walked into.** Changing the rate alone
+would have **doubled the charge**. Under the surcharge model the customer already paid the fee on top and
+the worker received 100% of labour; adding a worker deduction without removing the surcharge would mean
+the customer pays 110,000 **and** the worker receives 90,000, with the platform taking 20,000 on a
+100,000 job. The two changes therefore had to land together: the customer's total lost its fee term at the
+same moment the worker's payout gained one. Both are asserted by test, in both directions.
+
+**What is now true in code.**
+
+| Path | Before | After |
+| --- | --- | --- |
+| `priceJobQuote` | returned the surcharge total (110,000) | returns the approved breakdown; customer total 100,000, commission 5,000, maintenance 5,000, net 90,000 |
+| `momoCollection` | collected `labour + materials + fee` | collects `labour + materials`; refuses a job still carrying a surcharge |
+| `escrowRelease` | paid the worker full labour | pays gross less the two deductions, preferring a committed snapshot |
+| `feeLedger` | one undifferentiated fee; surcharge identity only | `commissionUgx` + `maintenanceUgx` recorded separately; model-aware validation; `platformRevenueByStream` |
+| `JobMoney.kt` | `grandTotal = labour + materials + fee` | `grandTotal = labour + materials`; `workerFeeBreakdown` for the worker's disclosure |
+| Firestore rules | pinned the legacy surcharge stamp only | accept both the legacy and `worker-deducted-v1` stamps; refuse anything else |
+
+**Rounding, unchanged and deliberately so.** The combined 10% is rounded **once**, half-up, to a whole
+UGX, and then split — commission takes the lower half and maintenance the remainder. This preserves
+`D-2026-11-19-3` exactly (105 labour → 11 fee → 5 commission + 6 maintenance). Rounding each 5% separately
+was rejected: at 5 UGX labour it yields 0+0=0 against a true 0.5→1, and it lets the two components
+disagree with the 10% the worker was told. `assertPolicyRatesReconcile()` executes this example at import
+time, so an edit that breaks 5%+5%=10% fails every entry point rather than one test.
+
+**Historical records are not rewritten.** Legacy surcharge entries keep `platformFeeModel:
+"customer_surcharge"` and are validated against the surcharge identity they were written under. They are
+reported as `unsplitUgx` rather than being halved into the two new streams, because halving would invent
+an allocation that was never decided. No historical transaction is recalculated under the new policy.
+
+**Ambiguities this decision does NOT resolve, and which are therefore implemented conservatively:**
+
+1. **Partial refunds and disputes.** No existing decision states how a worker deduction is reversed when
+   only part of the labour is refunded. The implementation reverses proportionally only through the
+   snapshot mechanism (the job's committed net is what is paid, and a refund path reduces the collected
+   amount); no code invents a new partial-reversal rule. Where a case is undefined, `recordPlatformFee`
+   records the fee for the labour that was actually earned and leaves the remainder to an operator, with a
+   durable `admin_audit_reconciliation` record rather than a silent adjustment.
+2. **A job fully refunded before any work.** No fee is earned and none is recorded: `recordPlatformFee`
+   runs only on release, so a cancelled-before-release job books nothing. This is the safe direction
+   (under-collect rather than charge for work not done) and is documented rather than assumed.
+3. **Materials advanced by the platform** (PAY-004) reduce what the worker receives but are not labour,
+   so they are outside the fee base. The material-advance path is untouched by this decision.
+
+**Consequences.** `workerDeductedQuote.ts` left `KNOWN_UNWIRED_MODULES` and `KNOWN_UNREACHABLE` — it is no
+longer a draft. `commission.ts` remains unwired and is now **redundant as a pricing authority**: it records
+one composite rate and cannot express the two distinct charges this policy requires, so wiring it would
+mean replacing it rather than using it. That is recorded as a follow-up, not hidden.

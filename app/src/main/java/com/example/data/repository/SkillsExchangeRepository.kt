@@ -648,7 +648,12 @@ class SkillsExchangeRepository(
         val money = JobMoney.split(laborHours, laborRate, budget, materialsProvidedBy) ?: return null
         val laborTotal = money.laborTotal
         val materialsSubtotal = money.materialsSubtotal
-        val platformFee = money.platformFee
+        // D-2026-11-24-48: the job document records NO customer platform fee. The fee the worker
+        // bears is decided by the server at payout time and never stored as a customer charge --
+        // `momoCollection` refuses a job whose stored `platformFee` is non-zero, precisely so a stale
+        // surcharge cannot be collected. `money.platformFee` is still computed for the worker-facing
+        // breakdown, but persisting it here would describe a charge the resident does not pay.
+        val platformFee = 0.0
         val grandTotal = money.grandTotal
 
         val randomDoorstepPin = (1000..9999).random().toString()
@@ -1669,7 +1674,9 @@ class SkillsExchangeRepository(
                     grandTotal = priced.grandTotal,
                     laborTotal = priced.laborTotal,
                     materialsSubtotal = priced.materialsSubtotal,
-                    platformFee = priced.platformFee,
+                    // D-2026-11-24-48: no customer platform fee is stored (see `createJobRequest`).
+                    // The agreed total IS labour + materials; the worker's deduction is server-side.
+                    platformFee = 0.0,
                     laborRate = quote.proposedRate,
                     laborHours = quote.proposedHours
                 )
@@ -2254,7 +2261,7 @@ class SkillsExchangeRepository(
                 description = "Constant drip under shutoff valve near disposal unit. Customer provides new shutoff valve and Teflon tape on site.",
                 postedByResident = "Robert K. (Nakawa Division)",
                 district = "Nakawa Division",
-                budget = 455840.0,
+                budget = 416250.0,
                 urgency = "Today",
                 status = "In Progress",
                 assignedProviderId = "prov_1",
@@ -2262,14 +2269,14 @@ class SkillsExchangeRepository(
                 createdTimestamp = System.currentTimeMillis() - 3600000,
                 estimatedHours = 1.5,
                 materialsCost = 0.0,
-                safetyFee = 41625.0,
+                safetyFee = 0.0,
                 materialsProvidedBy = "RESIDENT",
                 laborHours = 1.5,
                 laborRate = 277500.0,
                 laborTotal = 416250.0,
                 materialsSubtotal = 0.0,
-                platformFee = 41625.0,
-                grandTotal = 457875.0,
+                platformFee = 0.0,
+                grandTotal = 416250.0,
                 // SEC-008: seeded jobs carry NO proof. These fields used to hold the names of two
                 // drawables bundled in the APK, which put a stock picture where the evidence a
                 // resident releases escrow against belongs -- in demo data. Absent is the honest
@@ -2289,7 +2296,7 @@ class SkillsExchangeRepository(
                 description = "Install NEMA 14-50 receptacle near main electrical panel in attached garage. Worker sources 50A breaker and 6/3 Romex wire.",
                 postedByResident = "Sarah M. (Kampala)",
                 district = "Kampala",
-                budget = 1333850.0,
+                budget = 1221000.0,
                 urgency = "This Week",
                 status = "Accepted",
                 assignedProviderId = "prov_2",
@@ -2297,14 +2304,14 @@ class SkillsExchangeRepository(
                 createdTimestamp = System.currentTimeMillis() - 7200000,
                 estimatedHours = 3.0,
                 materialsCost = 277500.0,
-                safetyFee = 94350.0,
+                safetyFee = 0.0,
                 materialsProvidedBy = "PROVIDER",
                 laborHours = 3.0,
                 laborRate = 314500.0,
                 laborTotal = 943500.0,
                 materialsSubtotal = 277500.0,
-                platformFee = 94350.0,
-                grandTotal = 1315350.0,
+                platformFee = 0.0,
+                grandTotal = 1221000.0,
                 paymentChannel = "MTN_MOMO",
                 momoPhoneNumber = "+256 751 883 910",
                 escrowStatus = "DEPOSIT_PROMPTED"
@@ -2316,7 +2323,7 @@ class SkillsExchangeRepository(
                 description = "2 squeaky oak floorboards in hallway and top riser on staircase flexes under weight. Resident provides screws and glue.",
                 postedByResident = "David B. (Wakiso)",
                 district = "Wakiso",
-                budget = 732600.0,
+                budget = 666000.0,
                 urgency = "Today",
                 status = "Requested",
                 assignedProviderId = null,
@@ -2324,14 +2331,14 @@ class SkillsExchangeRepository(
                 createdTimestamp = System.currentTimeMillis() - 10800000,
                 estimatedHours = 2.0,
                 materialsCost = 0.0,
-                safetyFee = 66600.0,
+                safetyFee = 0.0,
                 materialsProvidedBy = "RESIDENT",
                 laborHours = 2.0,
                 laborRate = 333000.0,
                 laborTotal = 666000.0,
                 materialsSubtotal = 0.0,
-                platformFee = 66600.0,
-                grandTotal = 732600.0,
+                platformFee = 0.0,
+                grandTotal = 666000.0,
                 paymentChannel = "MTN_MOMO",
                 momoPhoneNumber = "+256 774 302 911",
                 escrowStatus = "QUOTE_PENDING"
@@ -2343,7 +2350,7 @@ class SkillsExchangeRepository(
                 description = "Squealing noise when braking on front wheels. Have replacement ceramic pads ready on site.",
                 postedByResident = "Annette W. (Nakawa Division)",
                 district = "Nakawa Division",
-                budget = 661375.0,
+                budget = 601250.0,
                 urgency = "Today",
                 status = "Review",
                 assignedProviderId = "prov_3",
@@ -2351,14 +2358,14 @@ class SkillsExchangeRepository(
                 createdTimestamp = System.currentTimeMillis() - 14400000,
                 estimatedHours = 2.5,
                 materialsCost = 0.0,
-                safetyFee = 60125.0,
+                safetyFee = 0.0,
                 materialsProvidedBy = "RESIDENT",
                 laborHours = 2.5,
                 laborRate = 240500.0,
                 laborTotal = 601250.0,
                 materialsSubtotal = 0.0,
-                platformFee = 60125.0,
-                grandTotal = 661375.0,
+                platformFee = 0.0,
+                grandTotal = 601250.0,
                 // SEC-008: seeded jobs carry NO proof. These fields used to hold the names of two
                 // drawables bundled in the APK, which put a stock picture where the evidence a
                 // resident releases escrow against belongs -- in demo data. Absent is the honest
@@ -2376,7 +2383,7 @@ class SkillsExchangeRepository(
                 description = "10th grade student needing 2 hours/week problem solving prep for AP exams.",
                 postedByResident = "Gregory S. (Kira)",
                 district = "Kira",
-                budget = 407000.0,
+                budget = 370000.0,
                 urgency = "Scheduled",
                 status = "Completed",
                 assignedProviderId = "prov_4",
@@ -2384,14 +2391,14 @@ class SkillsExchangeRepository(
                 createdTimestamp = System.currentTimeMillis() - 86400000,
                 estimatedHours = 2.0,
                 materialsCost = 0.0,
-                safetyFee = 37000.0,
+                safetyFee = 0.0,
                 materialsProvidedBy = "NONE_NEEDED",
                 laborHours = 2.0,
                 laborRate = 185000.0,
                 laborTotal = 370000.0,
                 materialsSubtotal = 0.0,
-                platformFee = 37000.0,
-                grandTotal = 407000.0,
+                platformFee = 0.0,
+                grandTotal = 370000.0,
                 paymentChannel = "MTN_MOMO",
                 momoPhoneNumber = "+256 779 400 112",
                 escrowStatus = "RELEASED_TO_WORKER"
@@ -2403,7 +2410,7 @@ class SkillsExchangeRepository(
                 description = "Dust removal from baseboards, windowsills, and hardwood floors after kitchen remodeling.",
                 postedByResident = "Priya N. (Kampala)",
                 district = "Kampala",
-                budget = 732600.0,
+                budget = 666000.0,
                 urgency = "This Week",
                 status = "Requested",
                 assignedProviderId = null,
@@ -2411,14 +2418,14 @@ class SkillsExchangeRepository(
                 createdTimestamp = System.currentTimeMillis() - 28800000,
                 estimatedHours = 4.0,
                 materialsCost = 0.0,
-                safetyFee = 66600.0,
+                safetyFee = 0.0,
                 materialsProvidedBy = "RESIDENT",
                 laborHours = 4.0,
                 laborRate = 166500.0,
                 laborTotal = 666000.0,
                 materialsSubtotal = 0.0,
-                platformFee = 66600.0,
-                grandTotal = 732600.0,
+                platformFee = 0.0,
+                grandTotal = 666000.0,
                 paymentChannel = "MTN_MOMO",
                 momoPhoneNumber = "+256 770 551 234",
                 escrowStatus = "QUOTE_PENDING"

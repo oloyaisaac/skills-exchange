@@ -25,7 +25,7 @@
  */
 
 /** Currency used across the platform (Uganda Shilling). */
-import { legacyPlatformFee } from "./platformFee";
+
 
 export const MOMO_CURRENCY = "UGX";
 
@@ -245,21 +245,33 @@ export function validateCollectionInput(input: ValidateCollectionInput): Validat
         error: { code: "amount_mismatch", message: "Quote components must be safe whole UGX amounts." },
       };
     }
-    // One implementation, shared with pricing.ts, feeLedger.ts and workerDeductedQuote.ts. This
-    // used to say "positive integer division avoids floating-point errors", which was true of this
-    // copy and said nothing about the three others drifting away from it.
-    const expectedFee = legacyPlatformFee(labor);
-    const expectedTotal = labor + materials + expectedFee;
+    // D-2026-11-24-48: THE CUSTOMER PAYS NO PLATFORM FEE.
+    //
+    // Until this change the expected collection was `labour + materials + fee` -- the customer was
+    // asked for 110,000 on a 100,000 labour job. The owner has now made the final decision that the
+    // WORKER bears the 10% (5% commission + 5% maintenance) and the customer pays the agreed amount
+    // only. Collecting the old total now would over-collect from the customer by the full fee AND
+    // deduct it again from the worker, charging the platform twice for one job.
+    //
+    // The expected total is therefore `labour + materials`, with no fee term at all.
+    const expectedTotal = labor + materials;
     if (!Number.isSafeInteger(expectedTotal)) {
       return {
         ok: false,
         error: { code: "amount_mismatch", message: "Quote total exceeds the safe integer range." },
       };
     }
-    if (Number(job.platformFee) !== expectedFee) {
+    // A stored `platformFee` on a job is now the worker's deduction, not part of the customer's bill,
+    // and the server derives it -- so a client may not state a different one. Zero and absent are both
+    // accepted for legacy documents written before the policy changed, because those jobs genuinely
+    // recorded nothing; what is refused is a non-zero figure that the policy did not produce.
+    if (job.platformFee != null && Number(job.platformFee) !== 0) {
       return {
         ok: false,
-        error: { code: "amount_mismatch", message: `Platform fee mismatch: expected ${expectedFee}.` },
+        error: {
+          code: "amount_mismatch",
+          message: "This job records a customer platform fee. Under the approved policy the customer pays labour and materials only; re-quote the job before collecting.",
+        },
       };
     }
     if (Number(job.grandTotal) !== expectedTotal) {

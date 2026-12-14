@@ -1,3 +1,95 @@
+## PAY-005 / GAP-026 — price committed on the real path (2026-11-24)
+
+**Nothing deployed, no rate changed, no real financial transaction executed.**
+
+| Story | Status | Why |
+| --- | --- | --- |
+| PAY-005 | **IN_PROGRESS** | The payout path now has a committed price on BOTH routes (formal agreement, and accepted quote). Server-owned so a client cannot forge it. Still not done: no real collection, no real payout. |
+| GAP-026 | **IN_PROGRESS** | AC1 is now met on the server for both pricing routes. The Android UI change is compiled locally with kotlin-compiler against the repo's Compose stubs (no errors in the edited regions) but is still `VERIFICATION_PENDING`: no CI run and no `:app:assembleDebug` has compiled it. |
+| INT-006 | **IN_PROGRESS** | Unchanged. AC4 stays **blocked** on Bank of Uganda / MTN answers. |
+
+### Blocked on a human, not on code
+
+CI stopped running entirely: every job on the last runs failed in 2-3 seconds with "recent account
+payments have failed or your spending limit needs to be increased", including jobs that never read this
+branch (`Secret scan`, `Supply chain`). Re-running on `922b595` reproduced it. **Someone with access to
+the GitHub billing settings needs to clear that** before any Kotlin here can be verified by CI. I did not
+touch billing, and it is not something to guess at.
+
+### What "production ready" still needs, in order
+
+1. **A real staging MoMo collection and payout.** Every figure in this repository is emulator or unit
+   evidence. No money has ever moved. This is the single largest gap and no amount of code closes it.
+2. **Clear the billing block, then run CI.** `:app:assembleDebug` has never compiled the Android change.
+   The local kotlin-compiler run is evidence, not an Android build -- it cannot catch a wrong `com.google.*`
+   import or an AAPT/R8 problem.
+3. **INT-006 AC4** stays blocked on Bank of Uganda / MTN commercial terms. That is licensing, not code.
+4. **A real code review.** CodeRabbit has posted only an auto-summary -- zero inline findings, zero
+   reviews. This has not been reviewed by anyone.
+
+### Fixed this round
+
+- The escrow sheet showed `job.platformFee`, which the repository pins to `0.0` on every new job under the
+  current policy, so the worker's 10% deduction rendered as "UGX 0" on the one screen that explains money
+  to both parties. It now derives the figure from labour via `JobMoney.workerFeeBreakdown` (display only;
+  the server's `priceJobQuote` remains the authority).
+2. `EscrowAndProofSheet.kt` (~line 440) still renders `job.platformFee` to whoever opens it.
+3. A real collection and payout in a staging project before any claim of production readiness.
+
+## PAY-005 / GAP-026 — the price is committed at acceptance (2026-11-24)
+
+**Nothing deployed, no rate changed, no real financial transaction executed.**
+
+| Story | Status | Why |
+| --- | --- | --- |
+| PAY-005 (worker-deducted collection and payout) | **IN_PROGRESS** | The pricing snapshot now exists and the release path pays it: an 80,000 + 45,000 job releases **117,000** with an **8,000** fee, verified end to end against the callable and the release policy. Still not done: no real MoMo collection, no real payout, and the Android write path does not persist a snapshot. |
+| GAP-026 (commission on the live price path) | **IN_PROGRESS** | The price the customer accepts is now recorded on the job and read at release. AC1 is close, not closed: a job that never binds an agreement still recomputes at release time. |
+| INT-006 (replace the hardcoded 10%) | **IN_PROGRESS** | Unchanged this step. AC4 stays **blocked** on Bank of Uganda / MTN answers. |
+
+### Done
+
+- `pricingSnapshot.ts`: base is `servicePrice` (labour) only; materials and reimbursables pass through
+  untouched. 100,000 labour → 5,000 + 5,000 → net 90,000, customer 100,000.
+- `acceptJobAgreement` writes the snapshot when the agreement binds.
+- `escrowRelease` bounds a snapshot payout by `customerTotalUgx`. **This was a real defect found by
+  running the path**: the old bound was a client-written labour-only `escrowAmount`, so every
+  snapshot-bearing job with materials was unpayable.
+- Six demo jobs no longer charge the customer a surcharge.
+
+### Next, in order
+
+1. Persist the snapshot from the Android write path too, so a job priced without a binding agreement is
+   still committed at the agreed number.
+2. `JobPipelineKanban.kt:435` still renders `job.platformFee` with wording written for the old surcharge.
+3. A real collection and payout in a staging project before any claim of production readiness.
+
+## GAP-026 / INT-006 — the platform can read what it earned (2026-11-24)
+
+**Nothing deployed, no rate changed, no commission setting touched, no real financial transaction
+executed. Change commit `305843d`.**
+
+| Story | Status | Why |
+| --- | --- | --- |
+| GAP-026 (commission on the live price path) | **IN_PROGRESS** | AC1 is now met on the backend: the server prices a job and the platform can report the two streams separately. Still not closed: `priceJobQuote` persists no snapshot, so the price the customer accepted is not yet bound to the job record, and `escrowRelease`'s snapshot branch is unreachable until it is. |
+| INT-006 (replace the hardcoded 10% with `resolveFeePolicy`) | **IN_PROGRESS** | AC1/AC3 done. AC4 stays **blocked** on Bank of Uganda / MTN answers. |
+| PAY-005 (worker-deducted collection and payout) | **IN_PROGRESS** | Collection refuses a stored surcharge and payout nets the worker's fees, both verified in the emulator. No real MoMo collection or payout has been executed, so this cannot be called done. |
+
+### Done in this step
+
+- `getPlatformRevenueReport` callable: one `YYYY-MM` month, `payment.read`, commission and maintenance
+  reported separately, legacy unsplit fees reported but excluded from the total.
+- Three defects fixed, each found by **executing** the callable: a numeric period silently returning the
+  current month; a two-sided range needing an index the deploy refuses; the callable unclassified in two
+  guard suites.
+- Suite pins re-measured: backend **2373**, callables **317**; coverage 44.78% `index.js`, 75.77% whole.
+
+### Next, in order
+
+1. Persist the pricing snapshot on the job at acceptance, so `escrowRelease` reads a committed price
+   rather than recomputing — this is the last structural gap in the money path.
+2. `JobPipelineKanban.kt:435` still renders `job.platformFee` with wording written for the old surcharge.
+3. Run a real collection and payout in a staging project before any claim of production readiness.
+
 ## GAP-026 / INT-006 — the ledger records the rate it charged, and the server prices a job (2026-11-24)
 
 **Nothing deployed, no rate changed, no commission setting touched, no real financial transaction
@@ -231,7 +323,7 @@ tests, and was never wired into the path that needed it. MSG-002/004 (*documente
 MSG-005 (*called, effect never written*), and **MSG-013** (`smsWordingViolations` tested, never applied
 to a send, so a PII-leaking template would have shipped green).
 
-The repository has 148 guards covering collection, counts, rules parity and doc freshness. **None of them
+The repository has 149 guards covering collection, counts, rules parity and doc freshness. **None of them
 asks "is this tested helper reachable from production?"** A guard that lists helpers whose only callers
 are their own tests would have caught all four defects before a reviewer did.
 

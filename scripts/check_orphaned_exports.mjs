@@ -376,10 +376,9 @@ function moduleReachabilityProblems(files) {
  *
  *   * `commission.ts`        a configurable, dated fee-policy resolution. Writing it into the live path
  *                            means deciding the rate schedule.
- *   * `workerDeductedQuote.ts` the owner's WORKER-DEDUCTED arithmetic, which pays a worker 90,000 of a
- *                            100,000 labour job where the shipped surcharge pays 100,000. `feeLedger`
- *                            records the model now, so the two populations are distinguishable and the
- *                            switch is a decision plus a migration rather than a guess.
+ * (workerDeductedQuote.ts LEFT THIS LIST on 2026-11-24: D-2026-11-24-48 made it the approved policy
+ *  and `priceJobQuote`, `escrowRelease` and `feeLedger` now call it. The note that stood here recorded
+ *  why it was blocked -- a business decision nobody had made. That decision has now been made.)
  *   * `reconciliation.ts`    historical payout triage. Its own header says it "is not wired to the
  *                            disabled sweep and never settles or authorizes transfers" -- correct while
  *                            `OUTBOUND_PAYOUTS_ENABLED` is false, because there are no payouts to
@@ -407,7 +406,6 @@ const KNOWN_UNWIRED_MODULES = [
   "commission.ts",
   "consentLedger.ts",
   "reconciliation.ts",
-  "workerDeductedQuote.ts",
 ];
 
 /** Resolve a relative import specifier to an absolute .ts path, trying the extensionless forms. */

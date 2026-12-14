@@ -1,3 +1,124 @@
+## 2026-11-24 — PAY-005/GAP-026: the price is committed on the real path; CI is blocked on billing
+
+**Commits `4144db7`, `7da06d0`, `701169df`, `644f55e3` on `arena/15535ed2-skills-exchange`. Nothing
+deployed, no rate changed, no commission setting touched, no real financial transaction executed.**
+
+### Shipped
+
+1. **`onJobPricedByQuote`** commits the price when an accepted quote prices a job — the path that
+   actually prices most jobs and had no snapshot writer at all.
+2. **All 11 snapshot fields are server-owned.** Before this, any signed-in user could write
+   `workerNetEarningsUgx` on their own job and `escrowRelease` would pay it verbatim.
+3. **`check_snapshot_fields_are_server_owned.mjs`** pins that from both directions.
+4. **Android:** the job card shows the worker's labour / 5% / 5% / net, and the customer only the total.
+   `JobPostEntity` no longer defaults to a 12.0 surcharge on a 132.0 total.
+
+### Where verification actually stands — read this before anything else
+
+- `701169df`: Documentation checks **GREEN**; Compile/Release failed on two Kotlin errors of mine
+  (a named argument after a trailing lambda; `viewerUid` unresolved inside `JobPipelineCard`).
+- `644f55e3` fixes both. **No CI job has executed against it.** Every workflow on the last four runs died
+  in 2-3 seconds with "recent account payments have failed or your spending limit needs to be increased".
+
+So: the backend and guard work is verified locally and the docs job passed on the immediately preceding
+commit, but **the Kotlin is unverified by a compiler** and the Android change is `VERIFICATION_PENDING`.
+Nothing in this branch should be described as CI-green at `644f55e3`.
+
+### What is still not true
+
+No real MoMo collection, no real payout, no production document read. `PAY-005`, `INT-006` and
+`GAP-026` stay **IN_PROGRESS**. Production readiness is not claimed.
+
+## 2026-11-24 — PAY-005/GAP-026: the price is committed at acceptance; the payout branch it feeds was broken
+
+**Change commit follows on `arena/15535ed2-skills-exchange`. Nothing deployed, no rate changed, no
+commission setting touched, no real financial transaction executed.**
+
+### What changed
+
+1. **`pricingSnapshot.ts` (new)** builds the committed price from an agreement's terms. Base is
+   `terms.servicePrice` — LABOUR. `materialsCost` and `additionalCharges` are paid in full and never
+   charged.
+2. **`acceptJobAgreement` writes it** at the moment the agreement binds, so `escrowRelease`'s
+   snapshot branch is now reachable for the first time.
+3. **`escrowRelease` bounds a snapshot payout by `customerTotalUgx`**, not `escrowAmount`.
+4. **Six demo jobs** stopped charging the customer a surcharge.
+
+### The finding worth carrying forward
+
+The snapshot branch had existed for a long time with a correct comment and no writer. Writing the writer
+was still not enough: the first end-to-end run **rejected** the payout, because the ceiling was a
+client-written `escrowAmount` holding labour only while the worker was owed labour minus deductions plus
+materials. 117,000 against an 80,000 "escrow".
+
+Both defects are invisible to a source read. Neither is caught by a unit test of either function alone;
+it took driving `acceptJobAgreement` → stored document → `decideEscrowRelease` and looking at the result.
+
+### I made a mess and reverted it
+
+My first pass at the demo data used a ±16-line window around each `platformFee`, which bled across job
+boundaries and produced `1.221e+06` (not valid Kotlin) plus two blocks with identical totals. I reverted
+the entire file rather than patching over it, then parsed each `JobPostEntity(` block to its closing
+parenthesis and verified with an independent second pass: 6 blocks, 0 violations.
+
+### Evidence
+
+- Backend **2383 pass / 0 fail** (2066 pure-core + 317 callable).
+- Every new test was **sabotage-checked**: reverting the bound to `escrowAmount` fails the materials
+  regression test; reverting the window filter fails the month-boundary test.
+- Guard suite **146/148** — same two environmental failures throughout.
+- Android suite not run here (no JVM in this sandbox); the seed change is data-only and no test asserts
+  the old figures (grepped for every old total).
+
+### Still not true
+
+No real collection, no real payout. The **Android** write path does not yet persist a snapshot; only
+`acceptJobAgreement` does, so a job that never binds an agreement still recomputes at release. `PAY-005`,
+`INT-006`, `GAP-026` remain **IN_PROGRESS**.
+
+## 2026-11-24 — GAP-026/INT-006: the revenue reader exists, and it took three defects to get right
+
+**Change commit `305843d` on `arena/15535ed2-skills-exchange`. Nothing deployed, no rate changed, no
+commission setting touched, no real financial transaction executed.**
+
+### State of the workstream
+
+The worker-deducted model is integrated on the backend (`priceJobQuote`, `momoCollection`,
+`escrowRelease`, `feeLedger`) and on Android (`JobMoney`, `SkillsExchangeRepository` writing
+`platformFee = 0.0` on both write paths, the customer fee row removed from `QuickRequestDrawer`). What was
+still missing was any way to **read** `platform_fees` — one writer, no reader.
+
+`getPlatformRevenueReport` closes that. Gated on `payment.read`, one `YYYY-MM` month, commission and
+maintenance reported as separate numbers.
+
+### The three defects execution found
+
+| # | Defect | Found by | Fix |
+| --- | --- | --- | --- |
+| 1 | `period: 2026` (a number) fell through to the default and returned **this month's** revenue, silently | running the callable with `2026`, not reading it | wrong types refused; only absent/null defaults |
+| 2 | a two-sided range needed `recordedAt+recordedAt`, which has no declarable index; `firebase deploy` would have aborted the whole step with HTTP 400 | `check_firestore_indexes` | single lower bound + `orderBy`, upper edge filtered in memory |
+| 3 | the callable was unclassified in two guards | `check_admin_audit_written`, `check_capability_enforcement` | explicit `READ_ONLY` and `payment.read` entries, counts re-pinned with reasons |
+
+Defect 2 is the one worth remembering: I declared the single-field index the guard suggested, the guard
+then rejected it as automatic-and-undeployable, and the real fix was to change the query rather than the
+index file.
+
+### Evidence, and its limits
+
+- Boundary test **proved non-vacuous**: sabotaging the window filter to `return true` makes it fail.
+- `truncated` flag: sabotaging it to measure filtered entries did **not** fail the test, because ascending
+  order means out-of-window rows never enter a full page. The code comment says that instead of claiming
+  otherwise.
+- Backend suite **2373 pass / 0 fail**; callables **317**; Android unchanged at 972 in 114 files.
+- Guard suite **146/148** — the same two environmental failures throughout (`check_lint_report` needs a
+  Gradle lint report this sandbox cannot produce; `verify_restore` needs arguments).
+
+### What is still not true
+
+No real MoMo collection and no real payout have been executed. `escrowRelease`'s snapshot branch is
+still unreachable because `priceJobQuote` persists no snapshot. `PAY-005`, `INT-006` and `GAP-026` remain
+**IN_PROGRESS**, and production readiness is **not** claimed.
+
 ## 2026-11-24 — GAP-026/INT-006: the ledger now records the rate, so a rate change moves money
 
 **Change commit `68f8502` on `arena/15535ed2-skills-exchange`. Nothing deployed, no rate changed, no

@@ -89,7 +89,7 @@ jobs:
             # 2279 = remote's 2218 plus the 61 this branch adds (REM-128 reports +7,
             # accountDeletion hold +3, GAP-004 fee-ledger +5, plus the tests that arrive with the
             # GAP-007/008/009 modules). Re-measured after the consolidation merge, not copied.
-            grep -qx "# pass 2351" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 2383" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -139,7 +139,7 @@ jobs:
           set -o pipefail
           npm run test:callables 2>&1 | tee /tmp/callables.log | grep -E "^# (pass|fail) "
           grep -qx "# fail 0" /tmp/callables.log
-          grep -qx "# pass 310" "/tmp/callables.log"
+          grep -qx "# pass 317" "/tmp/callables.log"
 
   supply-chain:
     name: Supply chain (SBOM, licences, hygiene)
@@ -321,8 +321,8 @@ jobs:
           # jobs-update evaluation error found in run 48863643737, plus 13 Storage tests that are
           # skipped by default for the REM-014 reason recorded in storage.rules.test.mjs, plus the
           # 5 SEC-003 assertions that prove a "denied" test can tell a rule from a broken transport.
-          grep -qx "# tests 204" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 191" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 206" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 193" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing
@@ -986,6 +986,10 @@ jobs:
       # can write it, the poster clears the decision in one edit and the backstop is decoration.
       - run: node scripts/check_moderation_marker_is_server_owned.mjs --selftest
       - run: node scripts/check_moderation_marker_is_server_owned.mjs
+      # D-2026-11-24-48: `escrowRelease` pays `workerNetEarningsUgx` VERBATIM, so a client that could
+      # write it would name its own payout. `serverOwnedJobFieldsTouched()` is an enumerated list and the
+      # snapshot writer adds fields to it; this reads the writer's real field set and fails on a gap.
+      - run: node scripts/check_snapshot_fields_are_server_owned.mjs
       # GAP-009: the WRITE half above only proves a client cannot clear the marker. This is the half
       # that was missing -- a marker nothing READS. The quote rule admitted quotes on a refused job
       # because the refused job's status is still 'REQUESTED'.

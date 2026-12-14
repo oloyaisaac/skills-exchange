@@ -244,6 +244,12 @@ const MUST_AUDIT_READ = [
 
 /** Admin-gated callables that only READ, and disclose nothing private. Listed so the set is closed. */
 const READ_ONLY = [
+  // D-2026-11-24-48: aggregate revenue figures, not personal records and no bulk personal data -- it
+  // returns sums by stream for one month. It is capability-gated on `payment.read`, and an operator
+  // reading the platform's income is a disclosure worth attributing, so it is a deliberate READ_ONLY
+  // classification rather than an omission. A reviewer who thinks income totals merit their own record
+  // can move it to MUST_AUDIT_READ, which is what this list exists to force into the open.
+  "getPlatformRevenueReport",
   "getPendingVerificationQueue",
   "getSosQueue",
   // Reads one incident's dispatch status for the SOS console; writes nothing.
@@ -682,9 +688,10 @@ for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\
 // adding `checkAdminCaller`: dropping that one line took the total from 22 to 19 and the guard still
 // printed OK. A pinned number forces a re-read whenever the detected set changes, in either direction.
 // REM-121: 28 after `appealDispute` (raise is party-authenticated, decide gates on `dispute.decide`).
+// D-2026-11-24-48: 45 -> 46 for `getPlatformRevenueReport` (read-only, classified READ_ONLY above).
 // REM-027: 44 -> 45 for `readJobRefundStatus` (read-only, classified READ_ONLY above with the two other
 // refund reads). Re-pinned deliberately, not because a spelling stopped being recognised.
-const EXPECTED_GATED_TOTAL = 45;
+const EXPECTED_GATED_TOTAL = 46;
 if (gated.size !== EXPECTED_GATED_TOTAL) {
   errors.push(
     `the guard detects ${gated.size} admin-gated callables, but ${EXPECTED_GATED_TOTAL} were expected. ` +

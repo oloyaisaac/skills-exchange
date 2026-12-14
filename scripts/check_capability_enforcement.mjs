@@ -119,6 +119,10 @@ const PINNED_GATES = {
   // it is the same trust level -- deciding whether an account's own claims about itself are true.
   decideDataCorrection: ["user.suspend"],
   getSmsMessagingOverview: ["audit.read"],
+  // D-2026-11-24-48: platform revenue by stream. Gated on `payment.read` -- the same capability that
+  // admits the refund lookup -- because income totals are payment data and an operator who cannot read
+  // payments should not read what the platform earned from them.
+  getPlatformRevenueReport: ["payment.read"],
   // REM-097: writing audit evidence, which `audit.read` must not imply.
   openReconciliationCase: ["audit.reconcile"],
   recordReconciliationEvidenceFingerprint: ["audit.reconcile"],
