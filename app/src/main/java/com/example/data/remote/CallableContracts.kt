@@ -794,6 +794,23 @@ object CallableContracts {
         CallableContract(
             name = "readJobRefundStatus",
             required = mapOf("jobId" to CallableValueType.STRING)
+        ),
+        // GAP-026 / D-2026-11-24-48: THE SERVER PRICES THE JOB.
+        //
+        // The client used to be the pricing authority: `JobMoney` computed the fee, the client wrote
+        // the totals to the job, and the backend validated the result afterwards. That made the first
+        // number a resident saw a local calculation. This callable sends only the two amounts the
+        // server cannot derive (labour and materials); every rate comes from the server's policy.
+        //
+        // Note what is deliberately ABSENT from the request: no `commissionBps`, no `platformFee`, no
+        // `workerNet`. They are not optional fields -- the server ignores any it receives, and this
+        // contract refuses to send a payload carrying one, so a caller cannot even express a rate.
+        CallableContract(
+            name = "priceJobQuote",
+            required = mapOf(
+                "laborTotal" to CallableValueType.NUMBER,
+                "materialsSubtotal" to CallableValueType.NUMBER
+            )
         )
     )
 
