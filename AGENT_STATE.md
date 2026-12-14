@@ -1,3 +1,48 @@
+## 2026-11-24 (MISSION PHASES 1-3) — PR #231 opened, all 11 checks pass
+
+**PR #231 — https://github.com/oloyaisaac/skills-exchange/pull/231 — OPEN, MERGEABLE (`CLEAN`), NOT
+MERGED.** Base `main` (`019e193`), head `c67c53d`, 55 commits, 23 files, +2117/-54. The branch had 52
+commits ahead of `main` and **no open PR** — PRs #227-#230 were squash-merged and closed — so this PR
+carries the production-readiness mission, Phases 1-3.
+
+**All 11 checks pass** on `c67c53d`: CI 9/9 (including `Backend handler tests (Firestore emulator)`
+and `Backend build and tests`) and Android 2/2.
+
+### The five money defects fixed
+
+| Task | Where | Measured before |
+|---|---|---|
+| 08 | `escrowRelease` paid a snapshot's `workerNetEarningsUgx` verbatim, bounded only by `customerTotalUgx` | fee 0, net = customer total -> **RELEASE 100,000** |
+| 09 | `feeLedger` recomputed from labour+materials and ignored the snapshot; jobs with `additionalCharges` could not be collected | release 97,500 / ledger 90,000, `ok:true` |
+| 10 | material advance + release both pay the materials (recorded gap `D-2026-11-24-51`, tripwire test) | advance 25,000 + release 140,000 = **165,000 vs 140,000** |
+| 11 | five readers of "what the customer paid" each omitted `customerTotalUgx` | `refundOwedUgx` 0; partial refund marked `fullyRefunded:true`; escrow graded `UNREADABLE`, `atRiskUgx:0` |
+| 12 | `resolveDispute` compared the RAW request's `resolutionType` after the policy normalised it | lower-case `worker_suspended` recorded a suspension and **left the worker activated** |
+
+Every fix was sabotage-verified (reverted, watched go red, restored). Task 11's first version was
+itself a regression — flattened three different legacy `??` chains into one order and skipped a zero,
+which made the never-funded cancellation fixture owe 400,000 and turned the handler job red;
+`549ad20` restores each caller's own order and treats zero as an answer.
+
+### Not claimed
+
+No real MoMo call has ever run (provider-UNVERIFIED); nothing is deployed (GAP-001); no device or
+instrumented test (GAP-018/019). The TASK 12 emulator test was written but NOT executed here (no
+firebase CLI or Java in the sandbox) — it executes in the CI handler job, which passes on `c67c53d`.
+**Open finding, not fixed:** `applyRefundEffect` resets a `RELEASED_TO_WORKER` job to
+`FUNDS_LOCKED_IN_ESCROW` on a partial refund; a second payout is blocked by the terminal
+`payouts/PAYOUT-<jobId>` record and `REFUNDS_ENABLED = false` keeps it latent, but refund-after-release
+is an undecided policy. Owner decisions still open: `D-2026-11-24-48` partial refunds,
+`D-2026-11-24-51` advance offset. The working record is `docs/MISSION_30_TASK_LEDGER.md`.
+
+### The merge
+
+`main` moved on after the earlier squash-merges, so the branch had five conflicts (`ci.yml`,
+`AGENT_STATE.md`, `docs/qa/TEST_STRATEGY.md`, `workerFeeLifecycle.test.mjs`, `prd.json`). Every one is
+a file where both sides only ever added and the branch already contains all of `main`'s text, so the
+merge (`c67c53d`) takes the branch side and its tree is byte-identical to the branch tree.
+
+---
+
 ## 2026-11-24 (FEE POLICY) — PR #230 opened, all 11 checks pass
 
 **PR #230 — https://github.com/oloyaisaac/skills-exchange/pull/230 — OPEN, MERGEABLE, NOT MERGED.**
