@@ -53,6 +53,18 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — invalid quote snapshot inputs
+
+**TASK 07 / 15: IN_PROGRESS.** `decidePricingSnapshot` coerced values other than strings through
+`Number`, so a boolean labour or materials field could become 1 or 0. Individually safe labour and
+materials could also sum beyond the safe integer range; the calculator then threw instead of returning
+a refusal, causing an invalid trigger event to be retried. The trigger decision now requires actual
+numeric inputs and refuses an unsafe sum. Existing tests cover boolean/array inputs and overflow;
+normal quotes remain unchanged. Local build and **2460/2460** backend tests passed; pure-core coverage
+passed **2143/2143** (97.21% lines, 90.20% branches, 96.88% functions). No live event or payment was
+involved. A refused snapshot still leaves the existing legacy path; this correction does not establish
+that all such jobs can safely be paid or solve the integration issues below.
+
 ## Continuation — quote acceptance and collection writer trace
 
 **TASK 07 / 16: IN_PROGRESS; source-level integration gap, not a claim of live loss.** The earlier

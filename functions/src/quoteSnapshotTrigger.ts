@@ -63,18 +63,15 @@ export function decidePricingSnapshot(job: SnapshotCandidate): SnapshotDecision 
     return { kind: "SKIP", reason: "no-labour" };
   }
 
-  // TYPE-CHECKED BEFORE COERCION, the same rule `priceJobQuote` applies to its arguments.
-  //
-  // `Number("100000")` is 100000, so a snapshot built from a string would be accepted here and written
-  // as an authoritative payout. A Firestore document that holds a string where a number belongs is a
-  // document whose shape is wrong, and deriving money from it is how a coercion bug becomes a payment.
-  // Found by writing the refusal test: `"100000"` produced a WRITE until this check existed.
-  if (typeof job.laborTotal === "string" || typeof job.materialsSubtotal === "string") {
-    return { kind: "REFUSE", reason: "labour and materials must be stored as numbers, not strings." };
+  // Do not coerce booleans, strings, arrays or objects into authoritative money fields.
+  // Missing materials still means zero for the legacy labour-only shape.
+  if (typeof job.laborTotal !== "number" ||
+      (job.materialsSubtotal != null && typeof job.materialsSubtotal !== "number")) {
+    return { kind: "REFUSE", reason: "labour and materials must be stored as numbers." };
   }
 
-  const labor = Number(job.laborTotal);
-  const materials = Number(job.materialsSubtotal ?? 0);
+  const labor = job.laborTotal;
+  const materials = job.materialsSubtotal ?? 0;
   if (!Number.isSafeInteger(labor) || labor <= 0) {
     // Deliberately a REFUSAL to snapshot, not a guess: a fractional or zero labour base produces a fee
     // that cannot be reconciled, and `momoCollection` will refuse the same document.
@@ -82,6 +79,12 @@ export function decidePricingSnapshot(job: SnapshotCandidate): SnapshotDecision 
   }
   if (!Number.isSafeInteger(materials) || materials < 0) {
     return { kind: "REFUSE", reason: `materialsSubtotal is not a non-negative whole UGX amount (${String(job.materialsSubtotal)}).` };
+  }
+
+  // Individually safe components can still overflow when combined. Refuse the bad row instead of
+  // throwing from the calculator and causing a permanent trigger retry loop.
+  if (!Number.isSafeInteger(labor + materials)) {
+    return { kind: "REFUSE", reason: "labour and materials exceed the safe whole-UGX total." };
   }
 
   // ONE implementation of the policy, shared with `priceJobQuote`, `escrowRelease`, `pricingSnapshot` and

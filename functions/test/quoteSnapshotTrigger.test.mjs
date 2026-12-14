@@ -66,6 +66,10 @@ test("quoteSnapshotTrigger: unusable figures are refused, never guessed", () => 
     ["negative materials", accepted({ materialsSubtotal: -1 })],
     ["fractional materials", accepted({ materialsSubtotal: 0.5 })],
     ["non-numeric labour", accepted({ laborTotal: "100000" })],
+    ["boolean labour", accepted({ laborTotal: true })],
+    ["boolean materials", accepted({ materialsSubtotal: false })],
+    ["array materials", accepted({ materialsSubtotal: [1] })],
+    ["unsafe combined total", accepted({ laborTotal: Number.MAX_SAFE_INTEGER, materialsSubtotal: 1 })],
   ]) {
     const decision = decidePricingSnapshot(job);
     assert.equal(decision.kind, "REFUSE", label);
