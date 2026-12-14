@@ -53,6 +53,41 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — quote acceptance and collection writer trace
+
+**TASK 07 / 16: IN_PROGRESS; source-level integration gap, not a claim of live loss.** The earlier
+snapshot-only collection probe was synthetic. Tracing the actual Android writer narrows the finding:
+
+- `SkillsExchangeRepository.addJobPost` constructs a Room job with `status = "Requested"`, budget,
+  `grandTotal`, labour and materials, then invokes `FirebaseService.syncJobToFirestore`.
+- That mirror's map includes budget and `grandTotal` but omits labour, materials and `platformFee`.
+  It puts the mapped Firestore status in the payload yet calls `JobSyncPolicy.clientPayload` with the
+  original `job.status`. For the new job's `"Requested"`, that policy's case-sensitive editable set
+  (`REQUESTED`, `QUOTED`) does not match and therefore removes budget and `grandTotal`. A successful
+  create via this exact source path is thus amountless unless another writer later supplies amounts.
+  This conclusion is from source inspection; no device or production document was inspected.
+- `respondToQuoteInternal` obtains a server price but writes acceptance, the selected price and worker
+  assignment only inside a Room transaction. The UI expressly says the response was saved on this
+  device. Neither that function nor its shown ViewModel/UI caller commits the acceptance to Firestore.
+  Other workflows and historical documents may have different shapes; no universal claim is made.
+- `JobStatusVocabulary.firestoreValue` maps `WORKER_SELECTED`/`ACCEPTED` to `ACCEPTED_FUNDED`, but
+  `decidePricingSnapshot` accepts only `ACCEPTED` and `QUOTE_ACCEPTED`. An offline probe with valid
+  labour/materials returned `SKIP/not-committed-status` for `ACCEPTED_FUNDED` and `WRITE` for the
+  other two. A separate synthetic, otherwise collection-eligible amountless row returned
+  `invalid_argument: Job has no valid positive amount to collect`. No provider call was made.
+
+Simply allowing the client to mirror its numbers, adding the funded status to the trigger, or
+trusting all snapshot-only historic jobs would not prove authorization or immutability: the client
+write path, accepted quote, historical provenance and collection/payout reservations must be
+reconciled together. No such workaround has been enabled. Correcting the integration needs a
+server-authoritative acceptance and an explicit migration/reconciliation path for existing records.
+
+The agreement-transaction commit `e509484` passed all eight jobs in
+[CI 49357440962](https://github.com/oloyaisaac/skills-exchange/actions/runs/49357440962), including
+its concurrent acceptance/amendment and atomic-binding emulator regression. Both jobs in
+[Android 49357440957](https://github.com/oloyaisaac/skills-exchange/actions/runs/49357440957) passed.
+The financial races and policy questions recorded below remain open.
+
 ## Continuation — agreement transaction boundaries
 
 **TASK 07: IN_PROGRESS.** `proposeJobAgreement` and `acceptJobAgreement` previously read an agreement
