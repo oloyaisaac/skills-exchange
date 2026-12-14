@@ -1,3 +1,20 @@
+## 2026-11-24 (FEE POLICY) — PR #230 opened, all 11 checks pass
+
+**PR #230 — https://github.com/oloyaisaac/skills-exchange/pull/230 — OPEN, MERGEABLE, NOT MERGED.**
+Head `e3b98ea`, base `main`, one commit, 10 files. Branch `fee-policy-authority`, branched from
+`origin/main` (`83ae0d9`) so the fee-policy change can be reviewed without the unrelated documentation
+work already sitting on `arena/15535ed2-skills-exchange`.
+
+**All 11 checks pass**, including `Backend build and tests` — which is **red on `main`** at `83ae0d9` for
+a reason this PR fixes (the coverage-doc step's exact-match comparison that no runner and laptop can both
+satisfy). That is why the tolerance change is in this PR rather than separate: main cannot go green
+without it.
+
+The session branch `arena/15535ed2-skills-exchange` at `e8757d6` is also green (CI 8/8, Android 2/2) and
+carries the same fix plus the documentation round.
+
+---
+
 ## 2026-11-24 (FEE POLICY IMPLEMENTATION) — the policy was already right; the statement about it was not
 
 **Branch `arena/15535ed2-skills-exchange` at `da0a6e2`. Nothing merged, nothing deployed, no MoMo
