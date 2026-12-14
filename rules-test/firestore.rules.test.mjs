@@ -1605,11 +1605,34 @@ test("a dispute can only be filed in your own name, and only an admin may resolv
   );
   // Filing in your own name is allowed.
   await assertSucceeds(
-    setDoc(doc(asOwner, "disputes", "mine"), { jobId: JOB, reportedBy: OWNER, status: "OPEN" })
+    setDoc(doc(asOwner, "disputes", "mine"), { jobId: JOB, reportedBy: OWNER, reportedUserId: WORKER, status: "OPEN" })
   );
   // Nobody resolves their own dispute from a client.
   await assertFails(updateDoc(doc(asOwner, "disputes", "d1"), { status: "RESOLVED" }));
   await assertSucceeds(updateDoc(doc(as(ADMIN, adminAuth()), "disputes", "d1"), { status: "RESOLVED" }));
+});
+
+test("legacy direct dispute intake binds both job parties and refuses forged resolutions", async () => {
+  const owner = as(OWNER, freshAuth());
+  const worker = as(WORKER, freshAuth());
+  const base = { id: "legacy", jobId: JOB, reportedBy: OWNER, reportedUserId: WORKER,
+    disputeReason: "quality", description: "The work was not completed as agreed.", evidenceUrlsCsv: "",
+    status: "OPEN", adminNotes: "", resolutionType: "", resolutionAmount: 0,
+    createdAt: 1, updatedAt: 1, resolvedAt: 0, resolvedBy: "" };
+  await assertSucceeds(setDoc(doc(owner, "disputes", "legacy"), base));
+  await assertSucceeds(setDoc(doc(worker, "disputes", "worker-report"),
+    { ...base, id: "worker-report", reportedBy: WORKER, reportedUserId: OWNER }));
+  const denied = [
+    { status: "RESOLVED" }, { resolutionType: "RELEASE_TO_PROVIDER" }, { resolutionAmount: 1 },
+    { resolvedAt: 1 }, { resolvedBy: ADMIN }, { adminNotes: "forged" },
+    { decision: { outcome: "NO_ACTION" } }, { reportedUserId: STRANGER },
+    { jobId: "missing-job" }, { reportedBy: STRANGER }, { id: "different-id" },
+  ];
+  for (let i = 0; i < denied.length; i++) {
+    await assertFails(setDoc(doc(owner, "disputes", `bad-${i}`), { ...base, id: `bad-${i}`, ...denied[i] }));
+  }
+  await assertFails(setDoc(doc(as(STRANGER, freshAuth()), "disputes", "stranger"),
+    { ...base, id: "stranger", reportedBy: STRANGER, reportedUserId: OWNER }));
 });
 
 test("the refund ledger, the audit trail, the reconciliation markers and the sensitive-read ledger are admin-read and never client-written", async () => {

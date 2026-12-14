@@ -53,6 +53,28 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — constrain legacy direct dispute creation
+
+**TASK 14 / 20: IN_PROGRESS.** The legacy Android path still writes `disputes` directly, and the
+previous rule checked only `reportedBy`. That permitted a signed-in user to file against unrelated
+people or create a purportedly resolved dispute, including fabricated resolution fields. The rule
+now accepts the existing Android `OPEN` shape only when the reporter and respondent are the two
+current job parties; it rejects extra fields and nonempty resolution/admin fields. The test covers
+owner and worker positive controls, forged resolution/status, stranger, wrong subject and missing job.
+Existing documents are not rewritten, and legacy jobs without a canonical participant pair now fail
+closed. The callable remains available for server-validated intake.
+
+This does **not** provide the callable's description/category/deadline validation, deduplicate direct
+writes, or serialize direct dispute writes with payouts. Android's offline mirror and pending retry
+need a coordinated migration before direct creates can be removed. Local rules structure, function
+scope, authorization, field-parity, suite and snapshot guards passed; the new rules emulator test
+awaits CI (no local emulator). The rules suite pin is now **194 passed / 13 skipped**.
+
+`cbc2cdd` passed all eight jobs in [CI 49378057830](https://github.com/oloyaisaac/skills-exchange/actions/runs/49378057830),
+including **253 handler emulator tests** and the callable filing race. Its
+[Android 49378057874](https://github.com/oloyaisaac/skills-exchange/actions/runs/49378057874) was
+still running at this check.
+
 ## Continuation — callable dispute filing concurrency
 
 **TASK 14 / 15 / 20: IN_PROGRESS.** `fileDispute`'s duplicate query and document creation were

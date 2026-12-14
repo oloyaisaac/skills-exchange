@@ -1014,12 +1014,34 @@ service cloud.firestore {
       // investigator needs them; an auditor or a payment administrator does not.
       allow read: if isAuthenticated() &&
         (resource.data.reportedBy == request.auth.uid || resource.data.reportedUserId == request.auth.uid || canReadDisputes());
-      // AUDIT-A-ARBITRATE: dispute filing now writes this collection from the client
-      // (FirebaseService.syncDisputeToFirestore), so bind authorship server-side exactly
-      // like jobs bind postedByUid on create — a caller can only file a dispute reported
-      // BY themselves. Resolutions still only arrive via the admin-gated resolveDispute
-      // callable (Admin SDK bypasses these rules).
-      allow create: if isAuthenticated() && request.resource.data.reportedBy == request.auth.uid;
+      // The legacy Android mirror still creates an OPEN report directly. Do not accept a
+      // fabricated resolution or a report about unrelated people: bind both parties to the job.
+      // This is not equivalent to the validated fileDispute callable and does not serialize filing
+      // with payout; direct writes still require migration before dispute settlement is safe.
+      function disputeJobWorker(job) {
+        return job.get('assignedProviderUid', null) != null
+          ? job.get('assignedProviderUid', '') : job.get('workerId', '');
+      }
+      function validLegacyDisputeForJob(job) {
+        return request.resource.data.keys().hasOnly(['id', 'jobId', 'reportedBy', 'reportedUserId',
+            'disputeReason', 'description', 'evidenceUrlsCsv', 'status', 'adminNotes', 'resolutionType',
+            'resolutionAmount', 'createdAt', 'updatedAt', 'resolvedAt', 'resolvedBy'])
+          && request.resource.data.get('id', disputeId) == disputeId
+          && request.resource.data.reportedBy == request.auth.uid
+          && request.resource.data.status == 'OPEN'
+          && job.get('postedByUid', '') is string && job.get('postedByUid', '').size() > 0
+          && disputeJobWorker(job) is string && disputeJobWorker(job).size() > 0
+          && job.get('postedByUid', '') != disputeJobWorker(job)
+          && ((request.auth.uid == job.get('postedByUid', '') && request.resource.data.reportedUserId == disputeJobWorker(job))
+            || (request.auth.uid == disputeJobWorker(job) && request.resource.data.reportedUserId == job.get('postedByUid', '')))
+          && request.resource.data.get('adminNotes', '') == '' && request.resource.data.get('resolutionType', '') == ''
+          && request.resource.data.get('resolutionAmount', 0) == 0 && request.resource.data.get('resolvedAt', 0) == 0
+          && request.resource.data.get('resolvedBy', '') == '';
+      }
+      function validLegacyDisputeCreate() {
+        return validLegacyDisputeForJob(get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data);
+      }
+      allow create: if isAuthenticated() && validLegacyDisputeCreate();
       // SEC-010: resolutions arrive through `resolveDispute` (Admin SDK, rules bypassed). These rules
       // cover a direct client write, and only an investigator should be able to make one.
       allow update, delete: if canReadDisputes();
