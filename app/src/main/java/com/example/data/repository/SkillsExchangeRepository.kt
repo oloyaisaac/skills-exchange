@@ -1720,12 +1720,23 @@ class SkillsExchangeRepository(
         // perfectly well formed and the server simply unreachable. Collapsing the two would tell the
         // resident their quote is bad when the truth is that nothing was decided and they can retry.
         val priced: ServerPricing? = if (accept) {
-            when (
-                val result = priceSource.price(
-                    laborTotal = acceptedLaborUgx(quote),
-                    materialsSubtotal = acceptedMaterialsUgx(quote)
+            // Both operands are NULLABLE, and that is deliberate: `AcceptedQuoteAmounts` refuses a
+            // quote whose rate x hours will not produce a whole positive shilling figure, and one
+            // whose agreed total contradicts its own labour. This call site previously passed them
+            // straight to `PriceSource.price(Long, Long)` and did not compile -- the compiler, not a
+            // test, was what caught it. Null means "cannot be priced", so it is answered as a refusal
+            // with an actionable sentence. It is NOT floored to zero and NOT replaced with the local
+            // `JobMoney` calculation this change exists to remove: a zero would ask the server to
+            // price nothing, and a fallback would restore client authority exactly when the quote is
+            // malformed.
+            val labor = acceptedLaborUgx(quote)
+            val materials = acceptedMaterialsUgx(quote)
+            if (labor == null || materials == null) {
+                return QuoteResponseResult.PriceUnavailable(
+                    "This quote's amounts cannot be priced. Ask the worker to resubmit it."
                 )
-            ) {
+            }
+            when (val result = priceSource.price(laborTotal = labor, materialsSubtotal = materials)) {
                 is ServerPricingResult.Priced -> result.pricing
                 is ServerPricingResult.Refused -> return QuoteResponseResult.PriceUnavailable(result.reason)
             }
