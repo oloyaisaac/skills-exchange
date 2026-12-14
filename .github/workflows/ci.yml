@@ -162,12 +162,18 @@ jobs:
       # table as a workflow annotation before the doc check runs. Diagnostic only: it never fails the
       # job and never changes another step's verdict.
       - name: Publish per-module coverage (diagnostic)
-        continue-on-error: "true"
+        # No `continue-on-error` on purpose: it must not be able to fail the job, so it is written not
+        # to fail rather than permitted to. Every command tolerates a non-match and the step ends with
+        # a guaranteed-zero exit; `continue-on-error` here previously took a string value, which the
+        # workflow schema rejects -- the file then failed to parse, the run was named after its own
+        # path, and every job silently disappeared instead of running.
         run: |
+          set +e
           out=$(node --test --experimental-test-coverage --test-coverage-include='lib/**/*.js' test/*.test.mjs 2>&1 | sed -n '/^# /p' | grep -E '\.js\s+\|')
           echo "$out" | head -400
           msg=$(printf '%s' "$out" | tr '\n' ' ' | cut -c1-900)
           echo "::notice title=Per-module coverage::$msg"
+          exit 0
 
       - name: Callable regression suite (guarantor reuse, review queue, safety metrics)
         run: |
