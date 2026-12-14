@@ -67,7 +67,9 @@ export function refundsReserveBeforeProvider(indexSource) {
   const viaHelper =
     /await\s+claimRefund\s*\(/.test(before) &&
     /already_claimed/.test(before);
-  return inline || viaHelper;
+  const transactionalHelper = /await\s+reserveRefundAgainstCollection\s*\(/.test(before) &&
+    /if\s*\(\s*!claim\.ok\s*\)/.test(before);
+  return inline || viaHelper || transactionalHelper;
 }
 
 /** Is the fail-closed switch on? Absent means off; only an explicit `= true` enables it. */
@@ -218,6 +220,16 @@ const ${REFUND_FLAG} = true;
       `await axios.post(\`\${config.baseUrl}/collection/v1_0/requesttopay/x/refund\`, {});`
   );
   unreachable("refunds enabled alone + claim present", check(tmp), []);
+
+  fs.writeFileSync(index, `const ${FLAG} = false;\nconst ${REFUND_FLAG} = true;\n` +
+    `const claim = await reserveRefundAgainstCollection(db, jobId, paymentId, fields, now);\n` +
+    `if (!claim.ok) throw new Error("no");\n` +
+    `await axios.post(\`\${config.baseUrl}/collection/v1_0/requesttopay/x/refund\`, {});`);
+  unreachable("transactional refund reservation with refusal", check(tmp), []);
+  fs.writeFileSync(index, `const ${FLAG} = false;\nconst ${REFUND_FLAG} = true;\n` +
+    `const claim = await reserveRefundAgainstCollection(db, jobId, paymentId, fields, now);\n` +
+    `await axios.post(\`\${config.baseUrl}/collection/v1_0/requesttopay/x/refund\`, {});`);
+  unreachable("transactional reservation without refusal", check(tmp).length, 1);
 
   // restore a payout-off, refund-off index for the remaining payout cases
   fs.writeFileSync(index, `const ${FLAG} = true;\nconst ${REFUND_FLAG} = false;`);

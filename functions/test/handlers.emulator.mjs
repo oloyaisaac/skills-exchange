@@ -107,7 +107,7 @@ const {
 const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
 const { reservePayoutTransaction } = await import("../lib/payoutReservation.js");
 const { initiatePayout } = await import("../lib/momoDisbursement.js");
-const { claimRefund, releaseRefundClaim, refundClaimId, refundFailureId } = await import("../lib/refundReservation.js");
+const { claimRefund, releaseRefundClaim, refundClaimId, refundFailureId, reserveRefundAgainstCollection } = await import("../lib/refundReservation.js");
 const { confirmationRevision, updateConfirmationIfUnchanged } = await import("../lib/confirmationUpdate.js");
 const { commitSuccessfulConfirmation } = await import("../lib/confirmationSuccess.js");
 
@@ -300,6 +300,7 @@ const RESET_COLLECTIONS = [
   "wallets",
   "materialAdvances",
   "refunds",
+  "refund_reservation_locks",
   "reconciliation_cases",
   "disputes",
   "notifications",
@@ -725,6 +726,41 @@ test("concurrent refund claims on one job: exactly one wins", async () => {
   assert.equal(results.filter(r => r.result === "already_claimed").length, 7, "the rest must be refused");
   const rows = await db.collection("refunds").where("jobId", "==", "job_1").get();
   assert.equal(rows.size, 1, "one claim, one document");
+});
+
+test("unlike concurrent refund amounts serialize and never over-reserve a collection", async () => {
+  await reset();
+  await db.collection("jobs").doc("refund-job").set({ postedByUid: "owner" });
+  await db.collection("momo_transactions").doc("payment").set({ jobId: "refund-job", status: "SUCCESS",
+    amount: 100000, currency: "UGX", providerReferenceId: "collection-ref" });
+  const attempt = amount => reserveRefundAgainstCollection(db, "refund-job", "payment",
+    { amount, reason: "reviewed", actor: "admin" }, () => 1234);
+  const results = await Promise.all([attempt(60000), attempt(50000)]);
+  assert.equal(results.filter(r => r.ok).length, 1);
+  assert.equal(results.filter(r => !r.ok).length, 1);
+  const rows = await db.collection("refunds").where("jobId", "==", "refund-job").get();
+  assert.equal(rows.size, 1);
+  assert.ok(rows.docs[0].get("amount") <= 100000);
+  // An unresolved claim blocks a retry even for the same amount.
+  assert.equal((await attempt(rows.docs[0].get("amount"))).ok, false);
+});
+
+test("a terminal partial refund permits only the remaining balance, and malformed history fails closed", async () => {
+  await reset();
+  await db.collection("jobs").doc("refund-job").set({ postedByUid: "owner" });
+  await db.collection("momo_transactions").doc("payment").set({ jobId: "refund-job", status: "SUCCESS",
+    amount: 100000, currency: "UGX", providerReferenceId: "collection-ref" });
+  const attempt = amount => reserveRefundAgainstCollection(db, "refund-job", "payment",
+    { amount, reason: "reviewed", actor: "admin" }, () => 1234);
+  const first = await attempt(60000);
+  assert.equal(first.ok, true);
+  await db.collection("refunds").doc(first.refundRef).update({ status: "SUCCESS" });
+  assert.equal((await attempt(40001)).ok, false);
+  const second = await attempt(40000);
+  assert.equal(second.ok, true);
+  await db.collection("refunds").doc(second.refundRef).update({ status: "FAILED" });
+  await db.collection("refunds").doc("malformed").set({ jobId: "refund-job", status: "SUCCESS", amount: "bad" });
+  assert.equal((await attempt(1)).ok, false);
 });
 
 test("the same refund amount cannot be claimed twice, and different amounts are different claims", async () => {

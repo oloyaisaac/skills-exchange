@@ -890,6 +890,11 @@ test("payout, fee and reconciliation records are admin-readable and never client
     await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), path[0], path[1])));
     await assertFails(setDoc(doc(as(ADMIN, adminAuth()), path[0], "forged"), { forged: true }));
   }
+  // Reservation locks are internal serialization machinery; even an admin client cannot write them.
+  for (const actor of [as(OWNER, freshAuth()), as(ADMIN, adminAuth())]) {
+    await assertFails(setDoc(doc(actor, "refund_reservation_locks", JOB), { version: 0 }));
+    await assertFails(getDoc(doc(actor, "refund_reservation_locks", JOB)));
+  }
 });
 
 test("a material advance is visible to the resident and the worker, and writable by neither", async () => {

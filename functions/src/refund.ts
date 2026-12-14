@@ -149,3 +149,8 @@ export function buildRefundPayload(
     payeeNote: "Refund for a cancelled or disputed job",
   };
 }
+
+/** Non-acceptance is not evidence of non-payment; only verified provider outcomes can release risk. */
+export function refundRequestDisposition(status: number): "ACCEPTED" | "RECONCILE" {
+  return [200, 201, 202].includes(status) ? "ACCEPTED" : "RECONCILE";
+}

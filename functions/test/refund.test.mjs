@@ -154,3 +154,9 @@ test("refunds require positive safe whole-shilling settlement and request amount
   assert.equal(decideRefund(tx, 100_001).kind, "REJECT");
   assert.equal(decideRefund({ ...tx, amount: 100_000.5 }, 1).kind, "REJECT");
 });
+
+test("provider refund request only accepts confirmed acceptance codes; uncertainty requires reconciliation", async () => {
+  const { refundRequestDisposition } = await import("../lib/refund.js");
+  for (const code of [200, 201, 202]) assert.equal(refundRequestDisposition(code), "ACCEPTED");
+  for (const code of [0, 400, 404, 408, 429, 500, 503]) assert.equal(refundRequestDisposition(code), "RECONCILE");
+});

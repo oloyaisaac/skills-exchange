@@ -146,6 +146,40 @@ passed compile/unit tests and the release build. The new tests extend existing e
 not run the disabled provider-facing refund callable. Local Java/Firebase CLI remained unavailable.
 A later documentation-only commit records this evidence; its own CI status must be checked separately.
 
+## Continuation — serialized refund reservations
+
+**TASK 12 / 15: IN_PROGRESS, emulator verification pending.** The prior unlike-amount race and
+ambiguous-response issue are addressed in the current changes, not yet proven against Firestore:
+`reserveRefundAgainstCollection` rereads the job, successful payment and complete bounded refund
+history in a Firestore transaction and serializes all contenders on
+`refund_reservation_locks/{jobId}`. Any unresolved prior refund blocks further attempts, malformed
+amounts fail closed, and a terminal partial refund leaves only the unrefunded balance available. The
+legacy `claimRefund` helper remains for historical tests, but is not used by the production refund path.
+
+A failed token exchange is recorded FAILED only because no refund request was sent. Any non-accepting
+refund HTTP response or network failure instead preserves the claim as NEEDS_RECONCILIATION and tells
+operators not to retry. Accepted requests retain their original reservation and audit data. Status
+polling has a separate hard-disabled verification guard: the refund endpoint/reference is not verified,
+so it must not treat a successful collection status as proof of a successful refund. This guard does not
+resolve provider integration or make refunds production-ready.
+
+**Still open:** an operator retry after a terminal SUCCESS has no caller-supplied idempotency key and
+cannot be distinguished from a deliberate second refund. Refund and payout requests do not share one
+atomic reservation. The dormant success-effect sequence still marks SUCCESS before updating the job,
+so enabling provider verification requires an atomic/replayable design; status verification remains
+disabled. Provider references, full post-release accounting, funding source and fee treatment need
+verification/owner decisions. No worker clawback was added. A crash can leave RESERVED, which blocks
+new requests until reconciled.
+
+Tests written: two Firestore emulator tests exercise unlike-amount concurrency, duplicate unresolved
+requests, remaining-balance limits and malformed history; they were **not run locally** (no Java/CLI).
+A security-rule assertion denies client access to lock documents, also awaiting CI. `npm test` passed
+2458/2458; pure-core `npm run test:coverage` passed 2141/2141 (97.21% line / 90.19% branch); refund
+request classification is unit tested. Money-claim and payout-enablement guard self-tests passed.
+Earlier CI on `ace2243` passed both backend and Android workflows. The exact commit and subsequent CI
+for this continuation are visible in Git history and Actions; do not infer a green emulator result from
+a written test.
+
 ## Phase 4 — MTN MoMo & payment reliability (16–19)
 
 TASK 16 (inferred title, collection preparation): **IN_PROGRESS**, synthetic snapshot-only validator
@@ -172,8 +206,9 @@ Not started.
 
 ## Counts at this point
 
-Backend unit 2457 (2140 pure-core + 317 callable); 225 handler emulator tests (not run in this continuation); pure-core coverage
-97.21 % line / 90.19 % branch, whole-codebase 75.97 % (`lib/index.js` 15210 of 37718 compiled lines).
+Backend unit 2458 (2141 pure-core + 317 callable); 227 handler emulator tests (two new tests await CI);
+pure-core coverage 97.21 % line / 90.19 % branch, whole-codebase 75.95 %
+(`lib/index.js` 15153 of 37727 compiled lines).
 Every guard re-run green: single-source, orphaned exports, reachability, snapshot ownership,
 pure-suite isolation, contracts-are-called, client/server parity, documented commands, doc links,
 traceability, repo hygiene, readme claims, architecture guards, suite counts, coverage transparency,
