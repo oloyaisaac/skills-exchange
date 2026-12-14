@@ -811,6 +811,59 @@ class QuoteAuthorizationSecurityTest {
     }
 
     @Test
+    fun `a duplicate acceptance cannot overwrite the price the first one committed`() = runBlocking {
+        db.jobPostDao().insertJob(testJob(postedByUid = "uid_client"))
+        db.jobQuoteDao().insertQuote(testQuote())
+
+        // First acceptance prices at 50,000 labour.
+        val first = SkillsExchangeRepository(db, FirebaseService(), FakePriceSource.pricing())
+        assertEquals(QuoteResponseResult.Success, first.respondToQuoteInternal(
+            quoteId = "quote_1",
+            jobId = "job_1",
+            actorUid = "uid_client",
+            accept = true,
+            shownTerms = com.example.data.repository.QuoteApproval.from(testQuote())
+        ))
+        val committed = db.jobPostDao().getJobById("job_1")!!
+        assertEquals(50_000.0, committed.laborTotal, 0.001)
+        assertEquals(50_000.0, committed.grandTotal, 0.001)
+
+        // Second acceptance, from a server that would price it differently. This is the retry a user
+        // produces by double-tapping, or a second device racing the first. It must not re-price: the
+        // quote is no longer PENDING, so `updateQuoteStatus` matches no row and the transaction aborts
+        // -- which is what stops the second response reaching the job.
+        val other = com.example.data.remote.ServerPricing(
+            policyVersion = "worker-deducted-v1",
+            laborAmount = 900_000L,
+            materialsAmount = 0L,
+            customerTotal = 900_000L,
+            customerPlatformFee = 0L,
+            commissionAmount = 45_000L,
+            maintenanceAmount = 45_000L,
+            totalWorkerDeduction = 90_000L,
+            workerGrossEarnings = 900_000L,
+            workerNetEarnings = 810_000L,
+        )
+        val second = SkillsExchangeRepository(db, FirebaseService(), FakePriceSource.returning(other))
+        assertEquals(QuoteResponseResult.QuoteAlreadyTerminal, second.respondToQuoteInternal(
+            quoteId = "quote_1",
+            jobId = "job_1",
+            actorUid = "uid_client",
+            accept = true,
+            shownTerms = com.example.data.repository.QuoteApproval.from(testQuote())
+        ))
+
+        // The committed price is untouched: money that was already promised cannot be moved by a
+        // repeated request, which is the property that matters more than the refusal code.
+        val after = db.jobPostDao().getJobById("job_1")!!
+        assertEquals(50_000.0, after.laborTotal, 0.001)
+        assertEquals(50_000.0, after.grandTotal, 0.001)
+        assertEquals("ACCEPTED", db.jobQuoteDao().getQuoteById("quote_1")?.status)
+        // And exactly one notification: a duplicate must not tell the worker twice.
+        assertEquals(1, db.notificationDao().getNotificationsForUser("uid_worker").first().size)
+    }
+
+    @Test
     fun `test 18 legitimate job owner can reject quote`() = runBlocking {
         db.jobPostDao().insertJob(testJob(postedByUid = "uid_client"))
         db.jobQuoteDao().insertQuote(testQuote())
