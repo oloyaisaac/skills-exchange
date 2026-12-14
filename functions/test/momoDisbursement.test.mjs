@@ -236,9 +236,9 @@ test("validate: escrow already paid out (RELEASED) is rejected", () => {
     requestedAmountUgx: AMOUNT,
     workerMomoNumber: WORKER_MSISDN,
   });
-  // RELEASED is a funded escrow state, so the local-gate already short-circuits
-  // before validation; a direct call still passes here because RELEASED is in
-  // COLLECTION_FUNDED_ESCROW_STATUSES. The payout gate is enforced in initiatePayout.
+  assert.equal(r.ok, false);
+  assert.equal(r.error.code, "job_not_escrowed");
+  // The collection deduplication list is separate from payout eligibility.
   assert.ok(COLLECTION_FUNDED_ESCROW_STATUSES.includes("RELEASED_TO_WORKER"));
 });
 
@@ -564,4 +564,23 @@ test("vocabulary: a reservation is not terminal, so a crashed attempt can be ret
   // forever; if PAYOUT_UNKNOWN were terminal, a reconciliation could never resolve it.
   assert.ok(!TERMINAL_PAYOUT_STATUSES.includes("PAYOUT_RESERVED"));
   assert.ok(!TERMINAL_PAYOUT_STATUSES.includes("PAYOUT_UNKNOWN"));
+});
+
+
+test("payout core independently refuses another caller, terminal escrow and insufficient remaining funds", async () => {
+  for (const caller of [OTHER_UID, WORKER_ID, "admin"]) {
+    const { deps, calls } = makeDeps();
+    const result = await initiatePayout({ ...BASE_INPUT, clientUid: caller }, deps);
+    assert.equal(result.ok, false);
+    assert.equal(result.error.code, "not_job_owner");
+    assert.equal(calls.request, 0);
+  }
+  for (const job of [fundedJob({ escrowStatus: "RELEASED_TO_WORKER" }),
+    fundedJob({ escrowStatus: "REFUNDED" }), fundedJob({ releasePayoutRef: "PAYOUT-job" }),
+    fundedJob({ remainingEscrowUgx: AMOUNT - 1 })]) {
+    const { deps, calls } = makeDeps({ job });
+    const result = await initiatePayout(BASE_INPUT, deps);
+    assert.equal(result.ok, false);
+    assert.equal(calls.request, 0);
+  }
 });

@@ -77,7 +77,7 @@ export function unclaimedMoneyCalls(source) {
     // stay inline. Anything else is still reported.
     const claimed =
       /\.create\(|runTransaction/.test(body) ||
-      /\b(claimRefund|claimPayout|reservePayoutTransaction|reserveCollectionTransaction)\s*\(/.test(body);
+      /\b(claimRefund|reserveRefundAgainstCollection|claimPayout|reservePayoutTransaction|reserveCollectionTransaction)\s*\(/.test(body);
     const name = (lines[start].match(/function (\w+)/) || [])[1] ?? "?";
     if (!claimed) problems.push(`${name} (line ${i + 1})`);
   }
@@ -102,6 +102,15 @@ export function selftest() {
     "}",
   ].join("\n");
   if (unclaimedMoneyCalls(viaHelper).length !== 0) problems.push("missed a claim made through a helper");
+
+  const viaRefundReservation = [
+    "async function refunds() {",
+    "  const claim = await reserveRefundAgainstCollection(db, jobId, paymentId, fields, now);",
+    "  if (!claim.ok) throw new Error('no');",
+    "  await axios.post(`${base}/collection/v1_0/requesttopay/x/refund`, payload);",
+    "}",
+  ].join("\n");
+  if (unclaimedMoneyCalls(viaRefundReservation).length !== 0) problems.push("missed transactional refund reservation");
 
   const unclaimed = [
     "async function pays() {",
@@ -150,6 +159,15 @@ if (isMain) {
     console.error(`${SRC} not found — the guard has gone stale`);
     process.exit(1);
   }
+  const viaRefundReservation = [
+    "async function refunds() {",
+    "  const claim = await reserveRefundAgainstCollection(db, jobId, paymentId, fields, now);",
+    "  if (!claim.ok) throw new Error('no');",
+    "  await axios.post(`${base}/collection/v1_0/requesttopay/x/refund`, payload);",
+    "}",
+  ].join("\n");
+  if (unclaimedMoneyCalls(viaRefundReservation).length !== 0) problems.push("missed transactional refund reservation");
+
   const unclaimed = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith(".ts")) continue;

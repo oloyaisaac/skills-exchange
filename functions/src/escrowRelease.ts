@@ -23,6 +23,7 @@ export interface ReleaseJobView {
    */
   assignedProviderUid?: unknown;
   escrowAmount?: unknown;
+  remainingEscrowUgx?: unknown;
   budget?: unknown;
   /**
    * R08: escrow releases pay the *labour* component to the worker. The materials bucket funds the
@@ -205,6 +206,9 @@ export function decideEscrowRelease(
       payoutRef: String(job.releasePayoutRef || `PAYOUT-${workerId}`),
     };
   }
+  if (typeof job.releasePayoutRef === "string" && job.releasePayoutRef.trim() !== "") {
+    return { kind: "REJECT", code: "failed-precondition", message: "A prior release is recorded; payout reconciliation is required." };
+  }
   if (job.escrowStatus !== "FUNDS_LOCKED_IN_ESCROW") {
     return {
       kind: "REJECT",
@@ -313,6 +317,14 @@ export function decideEscrowRelease(
   }
   if (!Number.isSafeInteger(amount) || amount < 0) {
     return { kind: "REJECT", code: "failed-precondition", message: "Job has no valid whole-UGX payable amount." };
+  }
+  // Do not invent a revised entitlement after a partial refund. If the committed payout no
+  // longer fits the recorded remaining escrow, an operator must resolve the split first.
+  if (job.remainingEscrowUgx !== undefined) {
+    const remaining = job.remainingEscrowUgx;
+    if (typeof remaining !== "number" || !Number.isSafeInteger(remaining) || remaining < 0 || amount > remaining) {
+      return { kind: "REJECT", code: "failed-precondition", message: "Remaining escrow cannot fund this payout; settlement review is required." };
+    }
   }
   if (!MOMO_NUMBER.test(workerMomoNumber)) {
     return {

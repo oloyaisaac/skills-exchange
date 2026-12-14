@@ -480,6 +480,12 @@ test("server-owned release and PIN fields cannot be written by a client", async 
     { releasedBy: STRANGER },
     { payoutAmountUgx: 999999 },
     { platformFeeUgx: 0 },
+    { remainingEscrowUgx: 999999 },
+    { refundedUgx: 1 },
+    { lastRefundRef: "forged" },
+    { refundEscrowReconciliationRequired: false },
+    { releasePayoutRef: "forged" },
+    { releaseProviderReferenceId: "forged" },
     { doorstepPin: "1234" },
     { doorstepPinHash: "forged" },
     { doorstepPinAttempts: 0 },
@@ -522,6 +528,24 @@ test("canonical new request with validated price shape satisfies the create rule
     assignedProviderUid: null, budget: 27506, laborTotal: 25005, materialsSubtotal: 0,
     platformFee: 2501, grandTotal: 27506,
   })));
+  for (const field of ["remainingEscrowUgx", "refundedUgx", "lastRefundRef", "refundEscrowReconciliationRequired", "releasePayoutRef", "releaseProviderReferenceId"]) {
+    await assertFails(setDoc(doc(owner, "jobs", `forged_${field}`), baseJob({
+      status: "REQUESTED", escrowStatus: "QUOTE_PENDING", assignedProviderId: null,
+      assignedProviderUid: null, budget: 27506, laborTotal: 25005, materialsSubtotal: 0,
+      platformFee: 2501, grandTotal: 27506, [field]: 1,
+    })));
+  }
+  // The same otherwise-valid create must fail for each server-owned snapshot field. The trigger
+  // skips an already-present pricingSnapshotVersion, so update-only protection is insufficient.
+  for (const field of ["workerNetEarningsUgx", "customerTotalUgx", "commissionUgx", "maintenanceUgx",
+    "platformFeeUgx", "pricingSnapshotVersion", "pricingSnapshotSource", "pricingPolicyVersion",
+    "pricingCommissionBps", "pricingMaintenanceBps", "additionalChargesUgx"]) {
+    await assertFails(setDoc(doc(owner, "jobs", `snapshot_${field}`), baseJob({
+      status: "REQUESTED", escrowStatus: "QUOTE_PENDING", assignedProviderId: null,
+      assignedProviderUid: null, budget: 27506, laborTotal: 25005, materialsSubtotal: 0,
+      platformFee: 2501, grandTotal: 27506, [field]: 1,
+    })));
+  }
   // GAP-008 AC3: the refusal below must be about the forged price, so the age precondition is met
   // first -- otherwise this test would pass for the wrong reason.
   await confirmAge(STRANGER);
@@ -876,6 +900,11 @@ test("payout, fee and reconciliation records are admin-readable and never client
     await assertFails(getDoc(doc(as(OWNER, freshAuth()), path[0], path[1])));
     await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), path[0], path[1])));
     await assertFails(setDoc(doc(as(ADMIN, adminAuth()), path[0], "forged"), { forged: true }));
+  }
+  // Reservation locks are internal serialization machinery; even an admin client cannot write them.
+  for (const actor of [as(OWNER, freshAuth()), as(ADMIN, adminAuth())]) {
+    await assertFails(setDoc(doc(actor, "refund_reservation_locks", JOB), { version: 0 }));
+    await assertFails(getDoc(doc(actor, "refund_reservation_locks", JOB)));
   }
 });
 

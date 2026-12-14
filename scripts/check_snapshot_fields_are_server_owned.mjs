@@ -39,6 +39,20 @@ function fail(problems) {
   process.exitCode = 1;
 }
 
+/** Check the create branch separately: updates diff resource.data, creates have no prior document. */
+export function createProtectionProblems(source, written) {
+  const clean = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const helper = /function jobSnapshotFieldsAbsentOnCreate\(\)\s*\{\s*return\s*!request\.resource\.data\.keys\(\)\.hasAny\(\[([\s\S]*?)\]\);\s*\}/.exec(clean);
+  if (!helper) return ["cannot verify the fail-closed snapshot create helper"];
+  const protectedFields = new Set([...helper[1].matchAll(/'([A-Za-z0-9_]+)'/g)].map(m => m[1]));
+  const errors = written.filter(field => !protectedFields.has(field)).map(field => `snapshot field ${field} is not protected on create`);
+  const create = /match\s+\/jobs\/\{jobId\}\s*\{[\s\S]*?allow\s+create\s*:\s*if\s+([\s\S]*?);/.exec(clean);
+  if (!create || !/&&\s*jobSnapshotFieldsAbsentOnCreate\(\)\s*&&/.test(create[1])) {
+    errors.push("jobs create rule does not require the snapshot create guard");
+  }
+  return errors;
+}
+
 async function main() {
   if (!existsSync(RULES)) {
     console.error("check_snapshot_fields_are_server_owned: firestore.rules not found");
@@ -92,6 +106,21 @@ async function main() {
       );
     }
   }
+  problems.push(...createProtectionProblems(rules, written));
+  if (process.argv.includes("--selftest")) {
+    const helperStart = rules.indexOf("function jobSnapshotFieldsAbsentOnCreate()");
+    const helperEnd = rules.indexOf("\n    }", helperStart);
+    const helper = rules.slice(helperStart, helperEnd);
+    const withoutField = rules.slice(0, helperStart) + helper.replace("'workerNetEarningsUgx',", "") + rules.slice(helperEnd);
+    const withoutCall = rules.replace("        jobSnapshotFieldsAbsentOnCreate() &&", "");
+    const inverted = rules.replace("return !request.resource.data.keys().hasAny([\n        'workerNetEarningsUgx'", "return request.resource.data.keys().hasAny([\n        'workerNetEarningsUgx'");
+    if (!createProtectionProblems(withoutField, written).length ||
+        !createProtectionProblems(withoutCall, written).length ||
+        !createProtectionProblems(inverted, written).length) {
+      problems.push("snapshot create guard selftest failed to detect a removed field, call or negation");
+    } else console.log("snapshot create guard selftest: OK (removed field, call and negation refused)");
+  }
+
   // The reverse direction: a listed snapshot field the writer no longer produces is coverage that has
   // quietly become decoration.
   const SNAPSHOT_PREFIXES = ["pricing", "commissionUgx", "maintenanceUgx", "customerTotalUgx", "workerNetEarningsUgx", "platformFeeUgx", "additionalChargesUgx"];
@@ -107,7 +136,7 @@ async function main() {
   if (problems.length) return fail(problems);
   console.log(
     `check_snapshot_fields_are_server_owned: OK (${written.length} snapshot fields, all server-owned; ` +
-      `${serverOwned.size} fields in the server-owned list)`,
+      `${serverOwned.size} fields in the server-owned list; create guarded)`,
   );
 }
 

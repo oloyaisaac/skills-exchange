@@ -36,7 +36,7 @@ not assumed.
 
 | # | Task | Status | Evidence |
 |---|---|---|---|
-| 06 | Fee/policy fields are server-owned and immutable; release-time validation | **DONE** | `firestore.rules` lists all 11 snapshot fields + `platformFeePolicyVersion`/`platformFeeBps` as server-owned; `check_snapshot_fields_are_server_owned` passes (11 snapshot fields, 44 server-owned). Rules tests deny every field for owner and worker and assert a positive control. Executed `decideEscrowRelease`: snapshot net paid verbatim, corrupt net refused, net > collected refused, no-snapshot labour path computes, legacy path pays in full. |
+| 06 | Fee/policy fields are server-owned and immutable; release-time validation | **IN_PROGRESS — create-time gap found; historical provenance review outstanding** | `firestore.rules` lists all 11 snapshot fields + `platformFeePolicyVersion`/`platformFeeBps` as server-owned; `check_snapshot_fields_are_server_owned` passes (11 snapshot fields, 44 server-owned). Rules tests deny every field for owner and worker and assert a positive control. Executed `decideEscrowRelease`: snapshot net paid verbatim, corrupt net refused, net > collected refused, no-snapshot labour path computes, legacy path pays in full. |
 | 07 | Server pricing is authoritative; client cannot supply a fee; re-pricing prevented | **DONE** | `priceJobQuote` prices server-side (ignores caller-supplied fee, type-checks before coercion); `onJobPricedByQuote` writes a snapshot once and skips an already-snapshotted job; `decidePricingSnapshot` refuses unusable figures. Client `ServerPricing.isSelfConsistent` refuses an inconsistent response and `PriceUnavailable` has no local fallback. |
 | 08 | Pricing snapshot completeness — and it must be internally consistent | **DONE (defect fixed, commit `dfa1bdc`)** | The snapshot has 11 fields; it carries no `currency` and no timestamp (the job carries currency and Firestore its own update time) — noted, not a defect. **Real defect found and fixed:** `decideEscrowRelease` paid `workerNetEarningsUgx` verbatim and bounded it only by `customerTotalUgx`, so a snapshot whose fee was never applied released the full customer total. Reproduced: labour 100,000, fee 0, net 100,000 → **RELEASE 100,000**. Guard `reconcileSnapshotPayout` reconciles at the snapshot's OWN stamped rates (a job priced at an earlier rate still pays what it agreed; an unstamped snapshot is refused). 7 tests, 5 of them red with the guard disabled; honest lifecycle shapes all still pay. |
 | 09 | The fee ledger records what was committed; no revenue loss | **DONE (2 defects fixed, commit `9bd0f40`)** | **Defect 1:** `recordPlatformFee` recomputed the ledger from `labour + materials` and ignored the committed snapshot — on 100,000 labour + 7,500 agreed extras the release paid 97,500 while the ledger recorded payout 90,000 / customer total 100,000 and *validated ok*. A historic 800-bps job was re-priced at 1,000 the same way. Fixed: the ledger takes the snapshot, gains `additionalChargesUgx`, and `validateFeeLedger`'s identity includes it. **Defect 2:** any job with `additionalCharges` could not be collected at all (expected total was `labour + materials`, refused the committed `customerTotalUgx`, and the alternative was refused against the snapshot). Fixed: extras are part of the expected total. Verified all four stages agree (collect 107,500, release 97,500, ledger 97,500, grandTotal 107,500). 5 tests, 3 red with the fixes disabled. |
@@ -46,15 +46,219 @@ not assumed.
 
 | # | Task | Status | Evidence |
 |---|---|---|---|
-| 11 | Every reader of "what the customer paid" reads the field the policy writes | **DONE (5 readers fixed, commits `6fea75f` + `549ad20`)** | A job priced under `D-2026-11-24-48` carries `customerTotalUgx` and NEITHER `grandTotal` nor `escrowAmount`. Five readers each wrote their own chain and each omitted it. Measured on 100,000 labour + 50,000 materials (customer paid 150,000): (1) `cancelJob` → `collectedUgx` 0, so `refundOwedUgx` 0 for a paying resident; (2) the refund path → funded 100,000, so a 100,000 partial refund recorded `fullyRefunded: true` with 50,000 still owed; (3) `escrowAlerting` → undefined, a funded 240-hour job graded `UNREADABLE` and the sweep reported `atRiskUgx: 0`; (4) + (5) both invoice readers → invoice of 0. Fixed with one shared pure `customerPaidUgx(job, legacyOrder)` (`customerTotalUgx` first; each caller then keeps its OWN legacy order — `cancelJob` `escrowAmount` first because a legacy `escrowAmount: 0` means never funded, the refund path `grandTotal, laborTotal, budget`, the invoice readers `grandTotal, budget`; zero is an answer, `undefined` only when nothing is readable) and the monitor's own `escrowHeldUgx`. The sweep's Firestore projection now passes the field through. **`549ad20` is the correction of `6fea75f`**, which had flattened the three chains into one order and skipped a zero: that made the never-funded cancellation fixture (`escrowAmount: 0, grandTotal: 400_000`) report a 400,000 refund and turned the handler emulator job red. Sabotage-verified: flattened order → 3 red (13/16 → 16/16); dropping the projection field → 1 red. |
-| 12 | Refund flow: authorization, idempotency, partial refunds, provider failure | **IN_PROGRESS — 1 defect fixed, 1 open finding** | **Fixed (`2284f0e`):** `resolveDispute` validated the request with `decideResolution` (which trims and upper-cases `resolutionType`) and then compared the RAW request in three places. A lower-case `worker_suspended` request was permitted, the dispute document and audit trail recorded `WORKER_SUSPENDED`, and the suspension branch never ran — the record said the worker was suspended while the provider account stayed activated. Also fixed: the external-effect flag, the trail reason and the returned payload now read the decision. 2 tests + an emulator test (not run here — no firebase CLI or Java); sabotage: restoring the raw comparison → 1 red. **Verified good as-is:** `decideRefund` caps at remaining (settled minus committed), the claim is `create()` on a deterministic id with `attempt`, a provider failure releases the claim and records `FAILED`, history cap refuses at 500 (over-refund direction). **OPEN FINDING (not fixed):** `applyRefundEffect` sets `escrowStatus: "FUNDS_LOCKED_IN_ESCROW"` for any partial refund — including a job already `RELEASED_TO_WORKER`. A released job would be reset to a fundable state (`decideEscrowRelease` then returns RELEASE for the full snapshot net). A second payout is blocked in practice by the terminal `payouts/PAYOUT-<jobId>` record, and the path is latent behind `REFUNDS_ENABLED = false`, but the status write is wrong on its face. Needs a decision about what a refund-after-release does to `escrowStatus` (see `docs/payments/REFUND_FEE_TREATMENT.md`, which leaves refund-after-release to the owner). |
-| 13 | Cancellation flow: cases A–G, who may cancel, what is owed | NOT_STARTED | |
-| 14 | Disputes blocking money movement; appeal | NOT_STARTED | |
-| 15 | Edge cases: zero amounts, rounding, concurrency | NOT_STARTED |
+| 11 | Every reader of "what the customer paid" reads the field the policy writes | **IN_PROGRESS — prior reader fixes require collection-evidence review** | A job priced under `D-2026-11-24-48` carries `customerTotalUgx` and NEITHER `grandTotal` nor `escrowAmount`. Five readers each wrote their own chain and each omitted it. Measured on 100,000 labour + 50,000 materials (customer paid 150,000): (1) `cancelJob` → `collectedUgx` 0, so `refundOwedUgx` 0 for a paying resident; (2) the refund path → funded 100,000, so a 100,000 partial refund recorded `fullyRefunded: true` with 50,000 still owed; (3) `escrowAlerting` → undefined, a funded 240-hour job graded `UNREADABLE` and the sweep reported `atRiskUgx: 0`; (4) + (5) both invoice readers → invoice of 0. Fixed with one shared pure `customerPaidUgx(job, legacyOrder)` (`customerTotalUgx` first; each caller then keeps its OWN legacy order — `cancelJob` `escrowAmount` first because a legacy `escrowAmount: 0` means never funded, the refund path `grandTotal, laborTotal, budget`, the invoice readers `grandTotal, budget`; zero is an answer, `undefined` only when nothing is readable) and the monitor's own `escrowHeldUgx`. The sweep's Firestore projection now passes the field through. **`549ad20` is the correction of `6fea75f`**, which had flattened the three chains into one order and skipped a zero: that made the never-funded cancellation fixture (`escrowAmount: 0, grandTotal: 400_000`) report a 400,000 refund and turned the handler emulator job red. Sabotage-verified: flattened order → 3 red (13/16 → 16/16); dropping the projection field → 1 red. |
+| 12 | Refund flow: authorization, idempotency, partial refunds, provider failure | **IN_PROGRESS** | `2284f0e` fixed normalized dispute decisions. The terminal-state regression has a local correction and focused tests, but post-release accounting, concurrent claims, ambiguous failures and interrupted settlement remain unresolved. See continuation evidence below; no production-readiness claim. |
+| 13 | Cancellation flow: cases A–G, who may cancel, what is owed | **IN_PROGRESS** | Inspected existing policy, handler and emulator cases; snapshot price is not proof of collection and the handler can use a stale job snapshot. Provider payout/cancellation races require further investigation; no fix claimed. |
+| 14 | Disputes blocking money movement; appeal | **IN_PROGRESS** | Reviewed `settlementPermitted`, release guard, refund and dispute handler/tests. Open/appeal/refund outcomes are screened before release, but the query and payout reservation are not atomic. No end-to-end concurrency proof. |
+| 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
+
+
+## Continuation — refund and payout investigation (current branch)
+
+Task titles 11–15 above are the prior ledger's descriptions; the original 30-task prompt was not
+found in the checkout, so their original wording is **not verified**. Task 16 below is inferred.
+Starting state: clean `arena/15535ed2-skills-exchange` at `a86c22b`; PR #231 was already merged as
+`0df8f45` on `main`, with all 11 PR checks passing at `a86c22b`. No open PR. TASK 10 `4ee0373`
+records the advance double-pay gap, not an implementation of an offset. Both `REFUNDS_ENABLED` and
+`OUTBOUND_PAYOUTS_ENABLED` are `false` in source. No production configuration was inspected or changed.
+
+### Trace and verified limits
+
+- `refundEscrow` requires `payment.refund`; dispute refunds use the adjudication capability and the
+  same `performEscrowRefund`. It queries `momo_transactions` for one successful job payment, reads
+  `refunds` history, creates `refunds/REFUND-<jobId>-<amount>-<attempt>`, then calls the provider;
+  after acceptance it updates refund and job separately. `refreshRefundStatus` queries the **original
+  collection** reference stored in `providerReferenceId`, marks the refund SUCCESS, then separately
+  calls `applyRefundEffect`. This is not proof that the refund provider itself confirmed settlement.
+- Before this continuation, initiation overwrote `RELEASED_TO_WORKER` with `REFUND_PENDING`; a partial
+  settlement then wrote `FUNDS_LOCKED_IN_ESCROW`. This is a confirmed source-level state regression,
+  not a confirmed second transfer. A full refund also hid the released status. `releasePayoutRef`
+  and `payouts/PAYOUT-<jobId>` are separate records and were not deleted; provider acceptance alone
+  means pending, not worker payment confirmed. Fee rows `platform_fees/FEE-<jobId>` are not reversed.
+- The release and alias call `performEscrowRelease`, which requires the actual `postedByUid` owner;
+  an admin has no automatic owner override. `createMoMoMaterialAdvance` also requires the owner, uses
+  `materialAdvances/<jobId>` and `payouts/ADVANCE-<jobId>`. Before correction a regressed job could
+  pass the advance decision if no existing advance blocked it; this is a **decision-level bypass**,
+  not proof a real transfer occurred. Both payout paths are disabled.
+- `findPendingPayout` filters `payouts` by job, caller UID and kind, so a different UID can miss that
+  lookup. The wrappers independently check ownership. `reservePayoutTransaction` then uses deterministic
+  `payouts/PAYOUT-<jobId>` and refuses a non-failed existing record regardless of UID; failed attempts
+  may be reclaimed. Legacy/missing records and interrupted operations are not covered by a universal
+  guarantee. No second payout was proven. The payout core itself used to accept terminal states and
+  not verify owner; it now independently enforces both checks.
+- The correction preserves terminal release/refund status at initiation and settlement, re-reads the
+  job in transactions, retains payout references, sets remaining escrow to **unknown** (`null`) and
+  flags reconciliation after release instead of describing an unpaid balance. It does not claw back or
+  reverse a fee. Nonterminal payouts and advances are refused if the recorded remaining balance cannot
+  fund them; payout reservation pins that field and the release reference. Existing regressed jobs with a
+  release reference are refused for another release or advance without rewriting their history. Excess
+  actual refunds are recorded rather than clamped.
+  This does **not** establish correct funding source, fee treatment, or a complete post-release ledger.
+- New client-writable money fields would defeat the guard: `firestore.rules` now rejects creation or
+  updates of release/refund accounting markers. Emulator assertions were extended but **not run here**.
+
+### Remaining blockers and independent findings
+
+1. Different amounts produce different refund claim IDs after a nontransactional history read, so
+   simultaneous requests can both pass the cap; the same-amount `create()` does not serialize them.
+   Amounts 60,000 and 50,000 against 100,000 illustrate the source-level race, not a provider test.
+2. A provider request timeout/network error is treated as failure, the claim is deleted and retry is
+   allowed even though money may have moved. Token failure leaves RESERVED. `SUCCESS` is written before
+   the job effect; a crash in between makes later polls return terminal without repairing the job.
+   Concurrent SUCCESS updates and history queries can also race. These need atomic reservations and
+   replayable reconciliation before refunds are enabled.
+3. The status poll uses the original collection reference instead of a verified refund reference.
+   Provider support/identity, callback semantics and sandbox verification remain open. Refund status
+   amount/currency checks are not a substitute for confirming the correct provider endpoint.
+4. Fee treatment, funding source and representation after payout, and advance/release offset
+   (`D-2026-11-24-48`, `D-2026-11-24-51`) require owner decisions. The worker payout is not clawed back.
+5. TASK 13: `customerTotalUgx` is a quoted price, not evidence a collection settled; cancellation reads
+   it before checking escrow state. A priced but unfunded job can therefore be reported as owed a refund.
+   The transaction rechecks status but not all ownership/money inputs. Needs transaction-level tests.
+6. TASK 14: dispute query occurs before payout reservation and is not part of the reservation transaction;
+   a dispute can arise between them. Admin/customer/worker views and full reconciliation remain unverified.
+7. TASK 16 (inferred: collection preparation): executed `validateCollectionInput` offline with an
+   eligible synthetic job: labour 100,000, materials 50,000, `customerTotalUgx` 150,000 and a snapshot
+   version, with no `grandTotal` or `budget`, returns `amount_mismatch: Grand total mismatch: expected
+   150000`. Adding `grandTotal: 150000` to the same fixture returns `ok: true` for 150,000. Whether
+   real writers can produce the snapshot-only shape remains to be proved. No provider call was made.
+
+### Current evidence and files
+
+Inspected `prd.json`, `requirement_file.md`, `DECISIONS.md`, `docs/payments/REFUND_FEE_TREATMENT.md`,
+`index.ts`, `refundStatus.ts`, `refund.ts`, `refundReservation.ts`, `escrowRelease.ts`,
+`momoDisbursement.ts`, `payoutReservation.ts`, `materialAdvance.ts`, `cancellation.ts`, relevant unit,
+handler and rules tests, and Android refund status tests. Changed the refund, payout and reservation
+cores, handler wiring, Firestore rules and focused tests; exact files are in the commit diff.
+
+Local evidence: build passed; focused refund/cancellation/dispute/payout suites **154/154 passed**;
+`npm test` **2457/2457 passed** and `npm run test:coverage` **2140/2140 passed**, after the terminal-state, release-reference and over-refund accounting edits. Firestore emulator/rules tests
+were **not run**: neither Java nor Firebase CLI is installed. No claim of live verification. New CI
+and commit IDs are identified below.
+
+### Commit and CI evidence
+
+Implementation commit `050e5dc` was pushed to the active branch; it is not included in merged PR #231.
+Push CI [49341619991](https://github.com/oloyaisaac/skills-exchange/actions/runs/49341619991) passed
+all eight jobs, including the 225-handler Firestore emulator suite and Firestore rules emulator suite.
+Android CI [49341620125](https://github.com/oloyaisaac/skills-exchange/actions/runs/49341620125)
+passed compile/unit tests and the release build. The new tests extend existing emulator cases; they do
+not run the disabled provider-facing refund callable. Local Java/Firebase CLI remained unavailable.
+A later documentation-only commit records this evidence; its own CI status must be checked separately.
+
+## Continuation — serialized refund reservations
+
+**TASK 12 / 15: IN_PROGRESS.** The prior unlike-amount race and ambiguous-response issue are addressed
+in commit `ad579f5`; Firestore reservation and rule tests passed in CI [49346856648](https://github.com/oloyaisaac/skills-exchange/actions/runs/49346856648):
+`reserveRefundAgainstCollection` rereads the job, successful payment and complete bounded refund
+history in a Firestore transaction and serializes all contenders on
+`refund_reservation_locks/{jobId}`. Any unresolved prior refund blocks further attempts, malformed
+amounts fail closed, and a terminal partial refund leaves only the unrefunded balance available. The
+legacy `claimRefund` helper remains for historical tests, but is not used by the production refund path.
+
+A failed token exchange is recorded FAILED only because no refund request was sent. Any non-accepting
+refund HTTP response or network failure instead preserves the claim as NEEDS_RECONCILIATION and tells
+operators not to retry. Accepted requests retain their original reservation and audit data. Status
+polling has a separate hard-disabled verification guard: the refund endpoint/reference is not verified,
+so it must not treat a successful collection status as proof of a successful refund. This guard does not
+resolve provider integration or make refunds production-ready.
+
+**Still open:** an operator retry after a terminal SUCCESS has no caller-supplied idempotency key and
+cannot be distinguished from a deliberate second refund. Refund and payout requests do not share one
+atomic reservation. The dormant success-effect sequence still marks SUCCESS before updating the job,
+so enabling provider verification requires an atomic/replayable design; status verification remains
+disabled. Provider references, full post-release accounting, funding source and fee treatment need
+verification/owner decisions. No worker clawback was added. A crash can leave RESERVED, which blocks
+new requests until reconciled.
+
+Two Firestore emulator tests exercise unlike-amount concurrency, duplicate unresolved requests,
+remaining-balance limits and malformed history; they and the lock-document security-rule assertion
+passed in CI [49346856648](https://github.com/oloyaisaac/skills-exchange/actions/runs/49346856648).
+They were not run locally (no Java/CLI). At `ad579f5`, `npm test` passed 2458/2458 and pure-core
+coverage passed 2141/2141. Refund request classification and the money-claim and payout-enablement
+guard self-tests passed. This does not verify a real provider request.
+
+## Continuation — cancellation collection evidence
+
+**TASK 11 / 13: IN_PROGRESS.** `cancelJob` used the snapshot price as if it were a settled payment:
+a `QUOTE_PENDING` job with `customerTotalUgx: 420000` and `escrowAmount: 0` was reported as owing
+420,000. The cancellation reader now returns zero for a quote with no collection evidence, and refuses
+an in-flight or contradictory collection or released payout for review. Funded legacy orders keep
+existing precedence. The write transaction also checks that the authorization and financial fields
+used for its decision did not change since the initial read; a change is refused, not silently applied.
+This does not solve the separate already-reserved payout race or establish settlement evidence for all
+legacy escrow states.
+
+Inspected/changed `functions/src/index.ts`, `functions/src/refundStatus.ts`, and the pure and handler
+cancellation/refund-status tests. Focused tests passed 45/45; full `npm test` passed 2459/2459;
+`npm run test:coverage` passed 2142/2142. The handler-emulator assertion for an unpaid snapshot and an
+in-flight collection was extended but has not run locally; subsequent CI must verify it. No live
+refund, payout, deployment or fee-policy change was made.
+
+## Verified continuation CI
+
+At `8f87868`, [CI 49348920672](https://github.com/oloyaisaac/skills-exchange/actions/runs/49348920672)
+passed all eight jobs, including the corrected cancellation and partial-refund handler assertions and
+the snapshot-create Firestore rules assertions. [Android 49348920661](https://github.com/oloyaisaac/skills-exchange/actions/runs/49348920661)
+passed compile/unit tests and release build. These results supersede the cancelled intermediate runs;
+they do not resolve the financial races, accounting-policy questions, historical snapshot provenance,
+or prove safety of enabling real money movement. All affected tasks remain in progress.
+
+## Snapshot-create CI follow-up
+
+For `4ab7d84`, [CI 49348496215](https://github.com/oloyaisaac/skills-exchange/actions/runs/49348496215)
+was cancelled after the next push. Before cancellation, Firestore rules emulator **passed** the new
+create-time assertions; documentation checks **failed** because the self-test count rose from 113 to
+114 and `TEST_STRATEGY.md` was not updated. That count is now corrected. Handler and backend jobs were
+cancelled, so they do not verify the corrected cancellation fixture. Android runs 49347741702 and
+49348496128 were cancelled by newer pushes; neither is a pass.
+
+## Cancellation after a partial refund
+
+**TASK 12–15: IN_PROGRESS.** Refund settlement can leave `escrowStatus` funded while recording a
+positive `refundedUgx` and lower `remainingEscrowUgx`. The cancellation decision previously treated
+the gross collected price as the amount newly owed, potentially recording the original amount again.
+Cancellation now refuses refund-history or reconciliation evidence for operator review, and pins those
+fields when it commits. It does not invent a partial-settlement policy, establish the completeness of
+legacy refund evidence, or serialize with a refund/payout reservation. Build, 45 focused tests, all
+2459 backend unit tests and money-claim/contract/count guards passed locally. The new handler emulator
+assertion has not run locally; CI must execute it.
+
+## Cancellation emulator follow-up
+
+Commit `d1ffd7b`: [CI 49347741705](https://github.com/oloyaisaac/skills-exchange/actions/runs/49347741705)
+failed the handler emulator suite (226/227; other seven jobs passed). The unfunded fixture inherited
+`escrowLockedAt` from the funded base fixture, causing the new contradictory-evidence guard to refuse
+it. The fixture now removes that timestamp and separately asserts refusal when it is present. The pure
+regression suite passed 45/45 locally; the corrected emulator assertion still requires CI. Android
+[49347741702](https://github.com/oloyaisaac/skills-exchange/actions/runs/49347741702) was in progress
+when last checked. The earlier `ad579f5` Android run 49346856552 completed successfully.
+
+## Continuation — snapshot provenance on job creation
+
+**TASK 06 / 16: IN_PROGRESS.** The existing `serverOwnedJobFieldsTouched()` rule used a diff and
+protected updates only. The `jobs` create branch had no equivalent check for the eleven committed
+snapshot fields, despite later payout/collection code treating them as server-written. In source,
+`decidePricingSnapshot` skips a document already carrying `pricingSnapshotVersion`, so a pre-seeded
+snapshot could prevent the server's normal trigger from pricing it. This is a rules-level create gap;
+no claim is made that an actual client forged a document or received a payout.
+
+`firestore.rules` now refuses all eleven snapshot fields at job creation as well as update. The
+existing valid-create emulator test was extended to deny each field independently. The
+`check_snapshot_fields_are_server_owned.mjs` guard now checks both create and update and its self-test
+rejects removing a field, the create-rule call, or the negation. Guard and mutation self-test passed
+locally. Firestore emulator tests were **not run locally**; CI must execute them.
+
+No historical job was changed. Existing snapshots could predate the corrected rules, so their
+provenance must be reviewed before treating snapshot-only amounts as authoritative. The synthetic
+snapshot-only collection rejection remains unresolved; changing collection logic before establishing
+that provenance would broaden the trust placed in potentially client-seeded fields.
 
 ## Phase 4 — MTN MoMo & payment reliability (16–19)
 
-Not started. **No real MoMo call has ever run** (provider-UNVERIFIED).
+TASK 16 (inferred title, collection preparation): **IN_PROGRESS**, synthetic snapshot-only validator
+reproduction above; real job-writer shape and provider integration remain unverified. TASKS 17–19 not
+started. No real MoMo call was made in this continuation.
 
 ## Phase 5 — Security & Firebase (20–23)
 
@@ -76,8 +280,8 @@ Not started.
 
 ## Counts at this point
 
-Backend unit 2449 (2132 pure-core + 317 callable); 225 handler emulator tests; pure-core coverage
-97.18 % line / 90.05 % branch, whole-codebase 75.97 % (`lib/index.js` 15187 of 37645 compiled lines).
+Backend unit 2459 (2142 pure-core + 317 callable); 227 handler emulator tests; pure-core coverage
+97.21 % line / 90.18 % branch, whole-codebase 75.95 % (`lib/index.js` 15161 of 37753 compiled lines).
 Every guard re-run green: single-source, orphaned exports, reachability, snapshot ownership,
 pure-suite isolation, contracts-are-called, client/server parity, documented commands, doc links,
 traceability, repo hygiene, readme claims, architecture guards, suite counts, coverage transparency,
@@ -87,7 +291,6 @@ document map.
 
 - **`D-2026-11-24-48` partial refunds** — undecided; no clawback implemented or to be implemented.
 - **`D-2026-11-24-51` material advance vs release double-pay** — offset is an owner decision.
-- **Refund after release** — what a refund after the worker was paid does to `escrowStatus` and the
-  platform fee is undecided (`docs/payments/REFUND_FEE_TREATMENT.md`); see TASK 12's open finding.
+- **Refund after release** — terminal escrow must remain terminal; the funding source, fee treatment, and accounting of a refund after payout are undecided (`docs/payments/REFUND_FEE_TREATMENT.md`). No worker clawback is authorized.
 - **GAP-001** nothing is deployed; **no MTN sandbox call** has ever run.
 - **GAP-018 / GAP-019** no device build, no instrumented test.

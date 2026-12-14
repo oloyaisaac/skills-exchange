@@ -47,11 +47,11 @@ export function decideRefund(
   }
   const settled = Number(transaction.amount);
   const requested = Number(requestedAmount);
-  if (!Number.isFinite(settled) || settled <= 0) {
+  if (!Number.isSafeInteger(settled) || settled <= 0) {
     return { kind: "REJECT", message: "Settled amount is invalid." };
   }
-  if (!Number.isFinite(requested) || requested <= 0) {
-    return { kind: "REJECT", message: "Refund amount must be greater than zero." };
+  if (!Number.isSafeInteger(requested) || requested <= 0) {
+    return { kind: "REJECT", message: "Refund amount must be a positive whole number of shillings." };
   }
   // REM-027: the cap is the MONEY LEFT, not the settled amount. `requested <= settled` alone let a
   // 20,000 refund be followed by a 50,000 refund on the same 50,000 collection -- 70,000 returned for
@@ -148,4 +148,9 @@ export function buildRefundPayload(
     payerMessage: "Skills Exchange escrow refund",
     payeeNote: "Refund for a cancelled or disputed job",
   };
+}
+
+/** Non-acceptance is not evidence of non-payment; only verified provider outcomes can release risk. */
+export function refundRequestDisposition(status: number): "ACCEPTED" | "RECONCILE" {
+  return [200, 201, 202].includes(status) ? "ACCEPTED" : "RECONCILE";
 }

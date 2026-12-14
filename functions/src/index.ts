@@ -1,6 +1,6 @@
 import { reserveCollectionTransaction } from "./collectionReservation";
 import { reservePayoutTransaction } from "./payoutReservation";
-import { claimRefund, releaseRefundClaim, refundFailureId } from "./refundReservation";
+import { reserveRefundAgainstCollection } from "./refundReservation";
 import { whereaboutsDisclosure, type Coordinate, type ViewerContext } from "./locationPrivacy";
 import {
   createAgreement,
@@ -349,8 +349,8 @@ import {
 import type { ReportRecord, ReportStatus } from "./reports";
 import { applyRating, displayRating, ratingDocumentId, reviewRating } from "./ratingsCore";
 import { describeSosDispatch, dispatchChatMessage } from "./sosStatus";
-import { decideRefund, buildRefundPayload, summariseRefundHistory } from "./refund";
-import { decideRefundStatus, applyRefundToEscrow, customerPaidUgx } from "./refundStatus";
+import { buildRefundPayload, refundRequestDisposition } from "./refund";
+import { decideRefundStatus, applyRefundToEscrow, customerPaidUgx, refundPendingEscrowStatus, cancellationCollectedUgx } from "./refundStatus";
 import { APP_CHECK, CALLABLE_RUNTIME, PROVIDER_CALL, callable, providerCallable } from "./runtime";
 import { enforceRate, type RateRecord, type RateStore } from "./rateLimit";
 import { withAppCheck } from "./appCheck";
@@ -2906,13 +2906,12 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
     );
   }
 
-  // Collected money and labour come from the document.
-  //
-  // What the resident paid, from whichever field priced the job (`customerPaidUgx` -- see its own
-  // comment for the readers that each omitted `customerTotalUgx`). The default order here is this
-  // site's own: `escrowAmount` before `grandTotal`, because a legacy never-funded row carries
-  // `escrowAmount: 0` next to its quoted `grandTotal` -- and 0 means "nothing was collected".
-  const collectedUgx = Math.round(Number(customerPaidUgx(job) ?? 0));
+  // A quote is not proof of payment. An in-flight or contradictory collection needs review,
+  // rather than a made-up zero or a refund of an amount never collected.
+  const collectedUgx = cancellationCollectedUgx(job);
+  if (collectedUgx === undefined) {
+    throw new functions.https.HttpsError("failed-precondition", "The collection or payout state needs review before cancellation.");
+  }
   // What the worker is owed. `laborTotal` is written by every path that prices a job, snapshot or
   // surcharge, so it is read first and the legacy fields only stand in for rows without one.
   // `customerTotalUgx` is deliberately NOT a fallback here: it is labour + materials, so using it as
@@ -2984,6 +2983,16 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
     const fresh = await tx.get(jobRef);
     const current = fresh.data() ?? {};
     const currentStatus = String(current.status ?? "");
+    // The decision above used these exact authorization and financial facts. If any changed,
+    // recompute on a fresh invocation rather than writing a stale refund or actor.
+    const pinned = ["status", "escrowStatus", "postedByUid", "assignedProviderUid", "workerId",
+      "customerTotalUgx", "escrowAmount", "grandTotal", "budget", "laborTotal",
+      "activeCollectionId", "escrowLockedByTransactionId", "releasePayoutRef", "refundedUgx",
+      "remainingEscrowUgx", "lastRefundRef", "refundEscrowReconciliationRequired"];
+    if (pinned.some(field => !Object.is(current[field], job[field])) ||
+        Boolean(current.escrowLockedAt) !== Boolean(job.escrowLockedAt)) {
+      throw new functions.https.HttpsError("failed-precondition", "The job or payment changed during cancellation. Review it and retry.");
+    }
     if (currentStatus === "COMPLETED" || currentStatus === "CANCELLED") {
       throw new functions.https.HttpsError("failed-precondition", "This job is no longer cancellable.");
     }
@@ -3532,85 +3541,33 @@ async function performEscrowRefund(
     .where("status", "==", "SUCCESS")
     .limit(1)
     .get();
-  const transaction = txSnap.empty ? undefined : txSnap.docs[0].data();
-
-  // REM-027: read what has ALREADY been refunded on this job before deciding how much is left.
-  //
-  // `decideRefund` used to cap the request at the settled amount only, so a 20,000 refund could be
-  // followed by a 50,000 refund of the same 50,000 collection. Nothing else caught it: the per-job
-  // claim refused the second refund (stranding the resident's remaining money) and was released on
-  // a provider failure, which re-opened the job with no memory of the first refund.
-  //
-  // The cap is `MAX_REFUND_HISTORY` for the same reason `applyRefundEffect` uses one: an unbounded
-  // read is its own hazard, and a history too large to read is a case where guessing is worst, so it
-  // refuses rather than under-counts. At the cap, `summariseRefundHistory` would see fewer rows than
-  // exist and compute a remaining balance that is too HIGH -- the direction that over-refunds.
-  const MAX_REFUND_HISTORY = 500;
-  const refundHistorySnap = await db.collection("refunds")
-    .where("jobId", "==", jobId)
-    .limit(MAX_REFUND_HISTORY)
-    .get();
-  if (refundHistorySnap.size >= MAX_REFUND_HISTORY) {
-    throw new functions.https.HttpsError(
-      "failed-precondition",
-      "This job has too many refunds to check automatically. Flag it for manual reconciliation."
-    );
-  }
-  const refundHistory = summariseRefundHistory(
-    refundHistorySnap.docs.map((doc) => ({ amount: doc.get("amount"), status: doc.get("status") }))
-  );
-  // The attempt counter is the number of refund rows already on this job, so every new attempt is a
-  // claim id nothing has used. Counting only FAILED rows would make a SECOND failure recompute the
-  // same attempt (the released claim is deleted, but the `REFUND-FAILED-...` audit row is not) and
-  // collide with its own predecessor -- a retry blocked by a record of the attempt it is retrying.
-  const refundAttempt = refundHistorySnap.size;
-
-  const decision = decideRefund(transaction, amount, false, refundHistory);
-  if (decision.kind === "REJECT") {
-    throw new functions.https.HttpsError("failed-precondition", decision.message);
-  }
-
-  // AUDIT-R39c: CLAIM THE REFUND BEFORE ASKING FOR IT.
-  //
-  // This used to read `refunds` for a PENDING/SUCCESS row, ask the provider, and write afterwards --
-  // the identical shape to the payout defect. Two concurrent resolutions of one dispute both read
-  // "no refund", both asked MTN to refund the same payment, and both wrote a refund row: the resident
-  // is refunded twice and the books show two refunds that each look legitimate.
-  //
-  // `create()` on a deterministic id is the claim. The id is derived from the job, the amount and the
-  // attempt, so two concurrent attempts at the SAME refund cannot both take it, while a second
-  // PARTIAL refund of a different amount is a different claim -- which is correct, because the amount
-  // left to refund is what `decideRefund` enforces, not the claim's existence. `RESERVED` is not
-  // `PENDING`: it means "a refund has been asked for", not "a refund is in progress", and a request
-  // that provably failed can release it.
-  const claim = await claimRefund(db, jobId, {
-    amount: decision.amount,
-    currency: decision.currency,
-    providerReferenceId: decision.providerReferenceId,
-    reason,
-    actor,
-    attempt: refundAttempt,
+  if (txSnap.empty) throw new functions.https.HttpsError("failed-precondition", "No settled payment exists for this job.");
+  // Re-read payment and full refund history under the per-job transactional reservation.
+  const claim = await reserveRefundAgainstCollection(db, jobId, txSnap.docs[0].id, {
+    amount, reason, actor,
   }, () => admin.firestore.FieldValue.serverTimestamp());
-  if (claim.result === "already_claimed") {
-    throw new functions.https.HttpsError(
-      "failed-precondition",
-      "A refund for this job is already claimed or completed."
-    );
-  }
+  if (!claim.ok) throw new functions.https.HttpsError("failed-precondition", claim.message);
+  const decision = claim;
   const refundRef = claim.refundRef;
   const refundDocRef = db.collection("refunds").doc(refundRef);
 
   const basic = Buffer.from(`${config.apiUser}:${config.apiKey}`).toString("base64");
-  const tokenResp = await axios.post(`${config.baseUrl}/collection/token/`, {}, {
-    headers: {
-      "Authorization": `Basic ${basic}`,
-      "Ocp-Apim-Subscription-Key": config.subscriptionKey,
-    },
-    timeout: 15000,
-    validateStatus: () => true,
-  });
+  // A token failure is known to occur before the refund request. Keep an immutable FAILED row,
+  // so retries have a new attempt id and the audit trail is not erased.
+  let tokenResp: { status: number; data?: { access_token?: string } };
+  try {
+    tokenResp = await axios.post(`${config.baseUrl}/collection/token/`, {}, {
+      headers: { "Authorization": `Basic ${basic}`, "Ocp-Apim-Subscription-Key": config.subscriptionKey },
+      timeout: 15000,
+      validateStatus: () => true,
+    });
+  } catch {
+    await refundDocRef.update({ status: "FAILED", statusReason: "token_request_failed_before_refund" });
+    throw new functions.https.HttpsError("unavailable", "Could not authenticate with the refund provider; no refund was requested.");
+  }
   if (tokenResp.status !== 200 || !tokenResp.data?.access_token) {
-    throw new functions.https.HttpsError("unavailable", "Could not authenticate with the refund provider.");
+    await refundDocRef.update({ status: "FAILED", statusReason: "token_request_failed_before_refund" });
+    throw new functions.https.HttpsError("unavailable", "Could not authenticate with the refund provider; no refund was requested.");
   }
 
   // The provider reference for this refund is the claim's own id: `X-Reference-Id` must be unique
@@ -3638,50 +3595,30 @@ async function performEscrowRefund(
     providerStatus = 0;
   }
 
-  const accepted = [200, 201, 202].includes(providerStatus);
+  const accepted = refundRequestDisposition(providerStatus) === "ACCEPTED";
   if (!accepted) {
-    // The provider refused, so no money moved: drop the claim so an admin can retry, and keep the
-    // attempt in the audit trail. Order matters -- the claim is released first, because a claim left
-    // behind would block every future refund of this job.
-    await releaseRefundClaim(db, jobId, decision.amount, refundAttempt);
-    await db.collection("refunds").doc(refundFailureId(jobId, Date.now())).set({
-      refundRef,
-      jobId,
-      amount: decision.amount,
-      currency: decision.currency,
-      providerReferenceId: decision.providerReferenceId,
-      status: "FAILED",
-      providerStatus,
-      reason,
-      requestedBy: actor,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-    throw new functions.https.HttpsError(
-      "unavailable",
-      `Refund provider returned HTTP ${providerStatus || "network error"}.`
-    );
+    // A timeout, disconnect or non-accepting HTTP response does not establish whether the
+    // provider moved money. Retain the claim and require reconciliation; never invite a retry.
+    await refundDocRef.update({ status: "NEEDS_RECONCILIATION", providerStatus,
+      statusReason: "provider_outcome_unverified" });
+    throw new functions.https.HttpsError("unavailable",
+      "The refund outcome is unknown. Do not retry until an operator reconciles it.", { refundRef });
   }
 
-  // Accepted: PROMOTE the claim, keeping its createdAt. `set` without merge would overwrite the
-  // whole document, which is fine here because the claim holds only fields this write also sets --
-  // but the status must move off `RESERVED`, or every reader would treat an accepted refund as
-  // merely requested.
-  await refundDocRef.set({
-    refundRef,
-    jobId,
-    amount: decision.amount,
-    currency: decision.currency,
-    providerReferenceId: decision.providerReferenceId,
-    status: "PENDING",
-    reason,
-    requestedBy: actor,
-    providerStatus,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
-  });
+  // Preserve the original reservation and attribution while promoting it to pending.
+  await refundDocRef.update({ status: "PENDING", providerStatus,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp() });
 
-  await db.collection("jobs").doc(jobId).update({
-    escrowStatus: "REFUND_PENDING",
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  // Re-read the state transactionally: a release may have completed while the provider was called.
+  const refundJobRef = db.collection("jobs").doc(jobId);
+  await db.runTransaction(async (tx) => {
+    const current = await tx.get(refundJobRef);
+    if (!current.exists) throw new functions.https.HttpsError("not-found", "Refund requested but job no longer exists; reconcile manually.");
+    const job = current.data() || {};
+    tx.update(refundJobRef, {
+      escrowStatus: refundPendingEscrowStatus(job.escrowStatus, job.releasePayoutRef),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
   });
   return { refundRef, status: "PENDING" };
 }
@@ -3764,7 +3701,12 @@ async function refreshRefundStatus(refundRef: string): Promise<{ status: string;
   // Historical records store the original collection reference as providerReferenceId. Querying
   // it as a refund can mistake successful collection for successful refund. Do not mutate or
   // make a terminal claim until the refund's own reference is reconciled.
-  if (!REFUNDS_ENABLED) return { status: "NEEDS_RECONCILIATION", reason: "refund_verification_unavailable" };
+  // The stored reference is the original collection, and the refund status endpoint has not
+  // been verified. Do not mistake a successful collection for a successful refund, even if
+  // the separate request feature gate is changed in future.
+  if (!REFUNDS_ENABLED || !VERIFIED_REFUND_STATUS_SUPPORTED) {
+    return { status: "NEEDS_RECONCILIATION", reason: "refund_verification_unavailable" };
+  }
   const stored = String(refund.status || "").toUpperCase();
   if (stored === "SUCCESS" || stored === "FAILED") {
     return { status: stored, reason: "already_terminal" };
@@ -3887,27 +3829,40 @@ async function applyRefundEffect(refundRef: string, refund: Record<string, unkno
     // keep the job-derived amount
   }
 
-  const escrow = applyRefundToEscrow({
-    fundedUgx: funded,
-    previouslyRefundedUgx: previouslyRefunded,
-    refundAmountUgx: refundedThisTime,
-  });
-
-  await jobRef.update({
-    escrowStatus: escrow.escrowStatus,
-    refundedUgx: escrow.refundedTotalUgx,
-    remainingEscrowUgx: escrow.remainingEscrowUgx,
-    lastRefundRef: refundRef,
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  // Read the state in the transaction that writes it: a payout may have been recorded since
+  // the earlier read. Never turn a terminal release/refund back into funded escrow.
+  const escrow = await db.runTransaction(async (tx) => {
+    const fresh = await tx.get(jobRef);
+    if (!fresh.exists) throw new functions.https.HttpsError("not-found", "Refund settled but job no longer exists; reconcile manually.");
+    const current = fresh.data() || {};
+    const result = applyRefundToEscrow({
+      fundedUgx: funded,
+      previouslyRefundedUgx: previouslyRefunded,
+      refundAmountUgx: refundedThisTime,
+      currentEscrowStatus: current.escrowStatus,
+      releasePayoutRef: current.releasePayoutRef,
+    });
+    tx.update(jobRef, {
+      escrowStatus: result.escrowStatus,
+      refundedUgx: result.refundedTotalUgx,
+      remainingEscrowUgx: result.remainingEscrowUgx,
+      ...(result.remainingEscrowUgx === null || result.refundedTotalUgx > funded
+        ? { refundEscrowReconciliationRequired: true } : {}),
+      lastRefundRef: refundRef,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return result;
   });
 
   await db.collection("notifications").add({
     userId: job.postedByUid || "",
     type: escrow.fullyRefunded ? "REFUND_COMPLETED" : "REFUND_PARTIAL",
     jobId,
-    message: escrow.fullyRefunded
-      ? `Your escrow for this job was refunded (UGX ${escrow.refundedTotalUgx}).`
-      : `UGX ${refundedThisTime} of your escrow was refunded; UGX ${escrow.remainingEscrowUgx} is still held for the job.`,
+    message: escrow.remainingEscrowUgx === null
+      ? `UGX ${refundedThisTime} was refunded. The remaining escrow balance requires reconciliation.`
+      : escrow.fullyRefunded
+        ? `Your escrow for this job was refunded (UGX ${escrow.refundedTotalUgx}).`
+        : `UGX ${refundedThisTime} of your escrow was refunded; UGX ${escrow.remainingEscrowUgx} is still held for the job.`,
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
     read: false,
   }).catch(() => undefined);
@@ -11045,6 +11000,8 @@ function toPayoutRecord(data: Record<string, unknown>): PayoutRecord {
 const OUTBOUND_PAYOUTS_ENABLED = false;
 // Refund submission has the same unresolved pre-provider reservation and timeout problems.
 const REFUNDS_ENABLED = false;
+// A separate provider-verification gate: requests being enabled would not prove the status API.
+const VERIFIED_REFUND_STATUS_SUPPORTED = false;
 function requireRefundsEnabled(): void {
   if (!REFUNDS_ENABLED) {
     throw new functions.https.HttpsError("failed-precondition", "Refunds are temporarily unavailable pending payment safety review.");

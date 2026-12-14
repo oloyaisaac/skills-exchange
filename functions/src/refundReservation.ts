@@ -1,4 +1,7 @@
+// The legacy claim helpers below are retained for historical tests only. They serialize only the
+// same ID, NOT the refundable balance. Production uses reserveRefundAgainstCollection instead.
 import type { Firestore } from "firebase-admin/firestore";
+import { decideRefund, summariseRefundHistory } from "./refund";
 
 /**
  * AUDIT-R39c: the durable refund claim.
@@ -112,4 +115,69 @@ export async function releaseRefundClaim(
   attempt = 0
 ): Promise<void> {
   await db.collection("refunds").doc(refundClaimId(jobId, amount, attempt)).delete();
+}
+
+/**
+ * Reserve against the settled collection and the entire job history in one transaction. All
+ * contenders write the same per-job lock document, so unlike-amount requests cannot both validate
+ * against the same stale balance. The lock is not a refund and does not expire automatically.
+ */
+export async function reserveRefundAgainstCollection(
+  db: Firestore,
+  jobId: string,
+  paymentId: string,
+  fields: { amount: number; reason: string; actor: string },
+  serverTimestamp: () => unknown,
+): Promise<{ ok: true; refundRef: string; amount: number; currency: string; providerReferenceId: string } |
+  { ok: false; message: string }> {
+  const lock = db.collection("refund_reservation_locks").doc(jobId);
+  const jobRef = db.collection("jobs").doc(jobId);
+  const paymentRef = db.collection("momo_transactions").doc(paymentId);
+  const history = db.collection("refunds").where("jobId", "==", jobId).limit(500);
+  return db.runTransaction(async tx => {
+    const [lockSnap, jobSnap, paymentSnap, rows] = await Promise.all([
+      tx.get(lock), tx.get(jobRef), tx.get(paymentRef), tx.get(history),
+    ]);
+    if (!jobSnap.exists || jobSnap.get("moneyMovementFrozen") === true) {
+      return { ok: false as const, message: "Job is missing or money movement is frozen." };
+    }
+    const payment = paymentSnap.data();
+    if (!payment || payment.jobId !== jobId) {
+      return { ok: false as const, message: "No settled payment exists for this job." };
+    }
+    if (rows.size >= 500) return { ok: false as const, message: "Refund history requires manual reconciliation." };
+    const historyRows = rows.docs.map(doc => ({ amount: doc.get("amount"), status: doc.get("status") }));
+    // An unreadable historical row cannot safely be counted as zero.
+    if (historyRows.some(row => typeof row.amount !== "number" || !Number.isSafeInteger(row.amount) || row.amount <= 0)) {
+      return { ok: false as const, message: "Refund history contains an invalid amount; reconcile manually." };
+    }
+    // Without a caller-supplied idempotency key, an in-flight request is indistinguishable
+    // from a retry. Serialize ALL amounts until the earlier outcome is terminal.
+    if (historyRows.some(row => !["SUCCESS", "FAILED"].includes(String(row.status || "").trim().toUpperCase()))) {
+      return { ok: false as const, message: "An earlier refund is unresolved; reconcile it before another request." };
+    }
+    const summary = summariseRefundHistory(historyRows);
+    if (!Number.isSafeInteger(summary.settledOrInFlightUgx) || !Number.isSafeInteger(summary.failedUgx)) {
+      return { ok: false as const, message: "Refund history total is unsafe; reconcile manually." };
+    }
+    const decision = decideRefund(payment, fields.amount, false, summary);
+    if (decision.kind === "REJECT") return { ok: false as const, message: decision.message };
+    const attempt = rows.size;
+    const refundRef = refundClaimId(jobId, decision.amount, attempt);
+    const ref = db.collection("refunds").doc(refundRef);
+    // The lock write serializes even two different refund ids. The increment is informational;
+    // transaction conflict detection, not a timestamp or the numeric value, is the safety boundary.
+    const prior = lockSnap.exists ? lockSnap.get("version") : 0;
+    if (typeof prior !== "number" || !Number.isSafeInteger(prior) || prior < 0 || prior >= Number.MAX_SAFE_INTEGER) {
+      return { ok: false as const, message: "Refund reservation lock requires reconciliation." };
+    }
+    tx.set(lock, { version: prior + 1, updatedAt: serverTimestamp() });
+    tx.create(ref, {
+      refundRef, jobId, amount: decision.amount, attempt, currency: decision.currency,
+      providerReferenceId: decision.providerReferenceId, status: "RESERVED",
+      reason: fields.reason, actor: fields.actor, requestedBy: fields.actor, createdAt: serverTimestamp(),
+    });
+    return { ok: true as const, refundRef, amount: decision.amount,
+      currency: decision.currency, providerReferenceId: decision.providerReferenceId };
+  });
 }
