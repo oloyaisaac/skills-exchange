@@ -65,8 +65,9 @@ are still checked at their recorded rate, not repriced; malformed historical sna
 need reconciliation, and historical type distribution is unknown. Legacy no-snapshot paths are unchanged.
 Missing/null net currently selects the older fallback branch, so this is not a complete snapshot
 provenance or partial-record fix. Local build, focused tests **43/43**, backend **2463/2463**, coverage
-**2146/2146** (97.24% lines / 90.28% branches / 96.88% functions), and relevant guards passed;
-CI for this change is pending.
+**2146/2146** (97.24% lines / 90.28% branches / 96.88% functions), and relevant guards passed.
+The code at `26082d1` passed all jobs in [CI 49361947839](https://github.com/oloyaisaac/skills-exchange/actions/runs/49361947839)
+and [Android 49361948211](https://github.com/oloyaisaac/skills-exchange/actions/runs/49361948211).
 
 The ordered refund-lock change at `5d1fad6` passed all eight jobs in
 [CI 49361018042](https://github.com/oloyaisaac/skills-exchange/actions/runs/49361018042), including
