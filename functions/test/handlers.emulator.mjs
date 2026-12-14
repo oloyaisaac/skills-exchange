@@ -2164,7 +2164,12 @@ test("concurrent quote and agreement snapshot writers retain one consistent comm
   assert.ok(["WRITE", "STALE"].includes(trigger.kind));
   assert.equal(agreement.binding, true);
   const job = (await jobRef.get()).data();
-  assert.ok(["job-quote-accepted", "job-agreement-bound"].includes(job.pricingSnapshotSource));
+  // Exactly one writer/source pairing is possible: a stale quote event means the agreement won,
+  // while a committed quote event retains its own source when the matching agreement binds.
+  assert.equal([
+    trigger.kind === "WRITE" && job.pricingSnapshotSource === "job-quote-accepted",
+    trigger.kind === "STALE" && job.pricingSnapshotSource === "job-agreement-bound",
+  ].filter(Boolean).length, 1);
   assert.equal(job.customerTotalUgx, 125000);
   assert.equal(job.workerNetEarningsUgx, 117000);
   assert.equal(job.agreementBindingVersion, 1);

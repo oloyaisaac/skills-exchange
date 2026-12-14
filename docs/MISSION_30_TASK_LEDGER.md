@@ -53,6 +53,15 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — snapshot race CI guard
+
+[CI 49373182890](https://github.com/oloyaisaac/skills-exchange/actions/runs/49373182890) for
+`308c3ac` passed the **240 handler emulator tests**, including the snapshot writer race, and six other
+jobs. Its documentation job failed because the new race test did not use an aggregate assertion
+recognized by `check_concurrency_coverage`. The test now asserts exactly one valid pairing between
+the transaction outcome and the snapshot source; the guard passes locally. The amended assertion
+requires another CI run. The associated Android run was still in progress at this check.
+
 ## Continuation — preserve committed pricing snapshots on agreement binding
 
 **TASK 06 / 07: IN_PROGRESS.** A formal agreement's final acceptance wrote its freshly calculated
