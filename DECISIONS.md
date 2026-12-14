@@ -2760,3 +2760,42 @@ decided.
 
 **Not decided here.** What happens to the deduction when a job is partially refunded. That remains open
 under `D-2026-11-24-48`, and no code implements a clawback.
+
+### D-2026-11-24-51 - A material advance and the escrow release both pay the materials; the offset is an owner decision
+
+**Status:** Active — records a gap and the decision it needs. **Date:** 2026-11-24.
+
+**Context.** `D-2026-11-24-48` says, in its own words, that "materials advanced by the platform (PAY-004)
+reduce what the worker receives". No code implements the reduction. `releaseEscrowToWorker` never reads
+`materialAdvances`, and `decideEscrowRelease` pays the snapshot's `workerNetEarningsUgx` verbatim, which
+is labour + materials less the fee. Meanwhile `requestMaterialAdvance` pays half the materials budget.
+
+Measured from the real functions, on 100,000 labour + 50,000 materials:
+
+| Movement | Amount |
+|---|---|
+| Snapshot entitlement (`workerNetEarningsUgx`) | 140,000 |
+| Advance (`advanceAmountFor(50,000)`, 50%) | 25,000 |
+| Release (pays the snapshot net verbatim) | 140,000 |
+| **Total received if both run** | **165,000** |
+
+25,000 over the entitlement — the advance is paid again at release.
+
+**Why it has not happened.** Both paths sit behind `OUTBOUND_PAYOUTS_ENABLED = false` in `index.ts`, and
+nothing is deployed (`GAP-001`). No MTN call has ever run, so no money has moved. The gap is latent, not
+live — and becomes a live double-payment the moment outbound payouts are enabled.
+
+**Decision.** Not made here, and deliberately not invented. Whether the advance is repaid out of the
+release, deducted from the worker's net, recovered separately, or treated as an addition to the agreed
+price is a money rule with a worker-facing consequence — the same class of question `D-2026-11-24-48`
+left open for partial refunds. `advanceStillFunded` in `refundStatus.ts` shows the intended direction
+(an advance is bounded by the escrow still held) but has no production caller either.
+
+**What was done instead.** A pinned test in `functions/test/workerFeeLifecycle.test.mjs` asserts the
+arithmetic above and TRIPS when `OUTBOUND_PAYOUTS_ENABLED` becomes `true`, so enabling payouts fails a
+build before the gap can pay a worker twice. Verified: flipping the constant to `true` turns the test red
+(41/42), restoring it passes (42/42).
+
+**Consequences.** The ADVANCE and RELEASE paths each validate their own amount correctly; the defect is
+only in their interaction, which is why no single-path test saw it. This ADR must be superseded by a real
+decision before payouts are enabled.

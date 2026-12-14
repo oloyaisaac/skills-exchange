@@ -35,6 +35,8 @@ import { buildWorkerDeductedFeeLedger, validateFeeLedger } from "../lib/feeLedge
 import { decideEscrowRelease } from "../lib/escrowRelease.js";
 import { buildMonthlyStatement, statementJobFields } from "../lib/jobInvoicing.js";
 import { validateCollectionInput } from "../lib/momoCollection.js";
+import { advanceAmountFor } from "../lib/materialAdvance.js";
+import { readFileSync } from "node:fs";
 
 /** A job document as the snapshot would leave it, plus whatever the stage under test needs. */
 function jobFrom(snapshot, extra = {}) {
@@ -835,4 +837,60 @@ test("a job whose grandTotal excludes the agreed extras is still refused at coll
   // Refused against the labour + materials + extras figure, naming it, so an operator can see which
   // number was expected rather than a bare "mismatch".
   assert.match(result.error.message, /107500/);
+});
+
+// ---------------------------------------------------------------------------------------------
+// 12. KNOWN GAP (TASK 10): a material advance and the escrow release both pay the materials.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * `D-2026-11-24-48` states, in its own words, that "materials advanced by the platform reduce what the
+ * worker receives". Nothing implements that reduction: `releaseEscrowToWorker` never reads
+ * `materialAdvances`, and `decideEscrowRelease` pays the snapshot's `workerNetEarningsUgx` verbatim,
+ * which is labour + materials less the fee.
+ *
+ * So on a job with a materials budget a worker can be paid twice for the same materials: half the
+ * budget as an advance, then the whole budget again at release.
+ *
+ * Worked example measured from the real functions, 100,000 labour + 50,000 materials:
+ *   entitlement (snapshot workerNetEarningsUgx)  140,000
+ *   advance (50% of materials)                    25,000
+ *   release (pays the full snapshot net)         140,000
+ *   total received                               165,000  ->  25,000 over
+ *
+ * THIS IS NOT REACHABLE TODAY: both paths sit behind `OUTBOUND_PAYOUTS_ENABLED = false` and nothing
+ * is deployed (GAP-001), so no money has moved. It becomes a live double-payment the moment payouts
+ * are enabled, which is why it is pinned here rather than left to be rediscovered.
+ *
+ * It is NOT fixed here: the offset changes what a worker is paid, and whether the advance is repaid
+ * out of the release, out of the fee, or recovered separately is an owner decision. Recording the
+ * arithmetic and the default is the honest step; inventing a clawback is not.
+ */
+test("KNOWN GAP: an advanced job would pay the materials twice, and the gap is pinned here", () => {
+  const { snapshot, job } = lifecycle(100_000, 50_000);
+  const advance = advanceAmountFor(snapshot.materialsSubtotal);
+  assert.equal(advance, 25_000, "half the materials budget, as the advance path computes it");
+
+  const release = decideEscrowRelease(job, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
+  assert.equal(release.kind, "RELEASE");
+  assert.equal(release.amount, 140_000, "the release pays the full snapshot net, materials included");
+
+  // The defect, stated as an assertion so it cannot go unnoticed: the worker would receive more than
+  // the job's entitlement if both paid.
+  assert.equal(advance + release.amount, 165_000);
+  assert.ok(
+    advance + release.amount > snapshot.workerNetEarningsUgx,
+    "a job with a disbursed advance would be overpaid by the advance amount",
+  );
+
+  // TRIPWIRE. The gap is latent only while outbound payouts are off, and that switch is a literal
+  // in `index.ts`. This asserts it is still false. The day someone enables payouts, this test goes
+  // red and points at the double-pay above -- which is the moment the offset must exist. Flip it
+  // and this fails, rather than the gap quietly becoming live.
+  const indexSource = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  assert.match(
+    indexSource,
+    /const OUTBOUND_PAYOUTS_ENABLED = false;/,
+    "outbound payouts are enabled: the advance/release double-pay is now live and must be fixed first",
+  );
 });
