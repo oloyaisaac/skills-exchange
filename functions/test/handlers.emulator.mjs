@@ -109,6 +109,8 @@ const { reserveCollectionTransaction } = await import("../lib/collectionReservat
 const { reservePayoutTransaction } = await import("../lib/payoutReservation.js");
 const { reserveMaterialAdvanceSlot } = await import("../lib/advanceReservation.js");
 const { hashTerms } = await import("../lib/jobAgreement.js");
+const { buildPricingSnapshot, pricingSnapshotJobFields } = await import("../lib/pricingSnapshot.js");
+const { commitQuotePricingSnapshot } = await import("../lib/quoteSnapshotReservation.js");
 const { holdCashoutForReconciliation } = await import("../lib/cashoutReconciliation.js");
 const { initiatePayout } = await import("../lib/momoDisbursement.js");
 const { claimRefund, releaseRefundClaim, refundClaimId, refundFailureId, reserveRefundAgainstCollection } = await import("../lib/refundReservation.js");
@@ -2104,6 +2106,68 @@ test("unpriceable historical agreement cannot bind or silently fall back to lega
     e => e.code === "failed-precondition" && /pricing needs reconciliation/i.test(e.message));
   assert.deepEqual((await ref.get()).data(), beforeAgreement);
   assert.deepEqual((await jobRef.get()).data(), beforeJob);
+});
+
+test("binding an agreement preserves a matching quote snapshot and its source", async () => {
+  await reset();
+  await seedDisputableJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  const snapshot = pricingSnapshotJobFields(buildPricingSnapshot(AGREEMENT_TERMS));
+  snapshot.pricingSnapshotSource = "job-quote-accepted";
+  delete snapshot.additionalChargesUgx; // the quote writer omits this when absent
+  const jobRef = db.collection("jobs").doc("job_d1");
+  await jobRef.update(snapshot);
+  const result = await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "worker_1" } });
+  assert.equal(result.binding, true);
+  const job = (await jobRef.get()).data();
+  for (const [key, value] of Object.entries(snapshot)) assert.equal(job[key], value, key);
+  assert.equal(job.additionalChargesUgx, undefined, "the existing quote snapshot must not be rewritten");
+  assert.equal(job.agreementBindingVersion, 1);
+});
+
+test("a conflicting, partial or previously bound snapshot cannot be overwritten by agreement acceptance", async () => {
+  const matching = pricingSnapshotJobFields(buildPricingSnapshot(AGREEMENT_TERMS));
+  matching.pricingSnapshotSource = "job-quote-accepted";
+  for (const patch of [
+    { ...matching, workerNetEarningsUgx: matching.workerNetEarningsUgx + 1 },
+    { ...matching, pricingCommissionBps: 400 }, { commissionUgx: 0 },
+    { ...matching, agreementBindingVersion: 9, agreementContentHash: "historical-binding" },
+  ]) {
+    await reset();
+    await seedDisputableJob();
+    await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+    await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+    const jobRef = db.collection("jobs").doc("job_d1");
+    const agreementRef = db.collection("agreements").doc("AGREEMENT-job_d1");
+    await jobRef.update(patch);
+    const beforeJob = (await jobRef.get()).data();
+    const beforeAgreement = (await agreementRef.get()).data();
+    await assert.rejects(callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "worker_1" } }),
+      error => error.code === "failed-precondition" && /reconciliation/i.test(error.message));
+    assert.deepEqual((await jobRef.get()).data(), beforeJob);
+    assert.deepEqual((await agreementRef.get()).data(), beforeAgreement);
+  }
+});
+
+test("concurrent quote and agreement snapshot writers retain one consistent committed price", async () => {
+  await reset();
+  await seedDisputableJob({ status: "ACCEPTED", laborTotal: 80000, materialsSubtotal: 45000 });
+  const jobRef = db.collection("jobs").doc("job_d1");
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  const observed = (await jobRef.get()).data();
+  const [trigger, agreement] = await Promise.all([
+    commitQuotePricingSnapshot(db, jobRef, observed),
+    callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "worker_1" } }),
+  ]);
+  assert.ok(["WRITE", "STALE"].includes(trigger.kind));
+  assert.equal(agreement.binding, true);
+  const job = (await jobRef.get()).data();
+  assert.ok(["job-quote-accepted", "job-agreement-bound"].includes(job.pricingSnapshotSource));
+  assert.equal(job.customerTotalUgx, 125000);
+  assert.equal(job.workerNetEarningsUgx, 117000);
+  assert.equal(job.agreementBindingVersion, 1);
 });
 
 test("a second original is refused, and identical amendment terms are refused", async () => {

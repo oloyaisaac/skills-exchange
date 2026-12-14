@@ -16,7 +16,7 @@ import {
   type AgreementVersion,
   type Acceptance,
 } from "./jobAgreement";
-import { buildPricingSnapshot, pricingSnapshotJobFields } from "./pricingSnapshot";
+import { buildPricingSnapshot, pricingSnapshotJobFields, decideAgreementSnapshotWrite } from "./pricingSnapshot";
 import { commitQuotePricingSnapshot } from "./quoteSnapshotReservation";
 import { validateNewReconciliationCase, validateEvidenceFingerprint } from "./reconciliationCase";
 import { confirmationRevision, updateConfirmationIfUnchanged } from "./confirmationUpdate";
@@ -7655,11 +7655,25 @@ export const acceptJobAgreement = functions.runWith(callable()).https.onCall(asy
         }
       })();
 
+      const hadBinding = Object.prototype.hasOwnProperty.call(jobData, "agreementBindingVersion") ||
+        Object.prototype.hasOwnProperty.call(jobData, "agreementContentHash");
+      if (hadBinding && (jobData.agreementBindingVersion !== version.version ||
+          jobData.agreementContentHash !== version.contentHash)) {
+        throw new functions.https.HttpsError(
+          "failed-precondition", "A different or incomplete binding agreement is already recorded; reconciliation is required."
+        );
+      }
+      const snapshotAction = decideAgreementSnapshotWrite(jobData, snapshotFields);
+      if (snapshotAction === "CONFLICT") {
+        throw new functions.https.HttpsError(
+          "failed-precondition", "Existing pricing conflicts with this agreement or is incomplete; reconciliation is required."
+        );
+      }
       jobUpdate = {
         agreedTotalUgx: agreementTotal(version.terms),
         agreementBindingVersion: version.version,
         agreementContentHash: version.contentHash,
-        ...(snapshotFields ?? {}),
+        ...(snapshotAction === "WRITE" ? snapshotFields : {}),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       };
     }

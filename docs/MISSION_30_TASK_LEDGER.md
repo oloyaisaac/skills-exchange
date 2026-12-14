@@ -53,6 +53,29 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — preserve committed pricing snapshots on agreement binding
+
+**TASK 06 / 07: IN_PROGRESS.** A formal agreement's final acceptance wrote its freshly calculated
+snapshot over any existing quote snapshot, even if the existing price, rates or provenance differed.
+The delayed quote trigger already uses a transaction, but the agreement writer also needed a guard.
+No deployed repricing or payout is claimed.
+
+The binding transaction now leaves a complete matching quote/agreement snapshot unchanged, including
+its source and historical values; a partial, unknown-source or conflicting snapshot fails closed for
+reconciliation. It also refuses to replace a different or incomplete previously recorded binding.
+The quote writer and agreement writer both transact on the job. A pure regression covers exact and
+partial records; three new Firestore emulator tests cover matching preservation, conflicting records
+and concurrent quote/agreement commits. They await CI. Local build and focused tests **32/32**,
+backend **2464/2464**, coverage **2147/2147** (97.24% lines / 90.35% branches / 96.88% functions),
+fee/switch/claim/contracts/transparency and documentation guards passed. The comparison does not prove
+historical provenance, does not authorize a new amendment over an old binding, and does not serialize
+with payout or refund reservations; those remain unresolved. Pricing a job with no snapshot after a
+collection is another open boundary, not made safe by this matching check.
+
+The overflow and invalid-historical-terms change at `f66a8aa` passed all eight jobs in
+[CI 49372166245](https://github.com/oloyaisaac/skills-exchange/actions/runs/49372166245) and both jobs
+in [Android 49372166185](https://github.com/oloyaisaac/skills-exchange/actions/runs/49372166185).
+
 ## Continuation — agreement total overflow and invalid historical terms
 
 **TASK 07 / 15: IN_PROGRESS.** Agreement term validation checked each numeric component separately,

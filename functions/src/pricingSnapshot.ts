@@ -138,3 +138,32 @@ export function pricingSnapshotJobFields(snapshot: PricingSnapshot): Record<stri
     pricingSnapshotSource: "job-agreement-bound",
   };
 }
+
+/**
+ * A second pricing writer may coexist with a committed snapshot only when its monetary fields and
+ * stamped rates exactly agree. In that case the existing snapshot, including its provenance, stays
+ * untouched. Partial/unknown snapshots require review rather than being repaired by overwriting them.
+ */
+export function decideAgreementSnapshotWrite(
+  job: Record<string, unknown>,
+  desired: Record<string, number | string>,
+): "WRITE" | "KEEP" | "CONFLICT" {
+  const evidence = [
+    "pricingSnapshotVersion", "pricingSnapshotSource", "customerTotalUgx", "workerNetEarningsUgx",
+    "commissionUgx", "maintenanceUgx", "platformFeeUgx", "pricingPolicyVersion",
+    "pricingCommissionBps", "pricingMaintenanceBps", "agreementBindingVersion", "agreementContentHash",
+  ];
+  if (!evidence.some(key => Object.prototype.hasOwnProperty.call(job, key))) return "WRITE";
+  if (job.pricingSnapshotSource !== "job-quote-accepted" && job.pricingSnapshotSource !== "job-agreement-bound") {
+    return "CONFLICT";
+  }
+  const keys = [
+    "laborTotal", "materialsSubtotal", "customerTotalUgx", "workerNetEarningsUgx", "commissionUgx",
+    "maintenanceUgx", "platformFeeUgx", "pricingPolicyVersion", "pricingCommissionBps",
+    "pricingMaintenanceBps", "pricingSnapshotVersion",
+  ];
+  if (keys.some(key => !Object.is(job[key], desired[key]))) return "CONFLICT";
+  // Quote snapshots omit this field when no extra charge exists. Do not coerce null or other types.
+  const additional = job.additionalChargesUgx === undefined ? 0 : job.additionalChargesUgx;
+  return Object.is(additional, desired.additionalChargesUgx) ? "KEEP" : "CONFLICT";
+}
