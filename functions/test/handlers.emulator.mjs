@@ -107,6 +107,7 @@ const {
 
 const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
 const { reservePayoutTransaction } = await import("../lib/payoutReservation.js");
+const { reserveMaterialAdvanceSlot } = await import("../lib/advanceReservation.js");
 const { holdCashoutForReconciliation } = await import("../lib/cashoutReconciliation.js");
 const { initiatePayout } = await import("../lib/momoDisbursement.js");
 const { claimRefund, releaseRefundClaim, refundClaimId, refundFailureId, reserveRefundAgainstCollection } = await import("../lib/refundReservation.js");
@@ -753,6 +754,63 @@ test("advance and release reservations cannot both win, and blocked release neve
   assert.equal(result.ok, false);
   assert.equal(result.error.code, "already_pending");
   assert.equal(calls.request, 0, "an advance slot must stop release before the provider");
+});
+
+test("advance slot preserves historical claims and refuses stale job decisions", async () => {
+  await reset();
+  await seedPayoutJob();
+  const jobRef = db.collection("jobs").doc("job_1");
+  const slot = db.collection("materialAdvances").doc("job_1");
+  const release = db.collection("payouts").doc("PAYOUT-job_1");
+  const payout = db.collection("payouts").doc("ADVANCE-job_1");
+  const input = { jobId: "job_1", callerUid: "owner_1", provider: "MTN_MOMO", maskedWorkerNumber: "***0000",
+    expected: { kind: "ALLOW", amountUgx: 2500, materialsSubtotal: 5000, workerUid: "worker_1" } };
+  for (const patch of [{ postedByUid: "other" }, { assignedProviderUid: "other" },
+    { materialsSubtotal: 6000 }, { moneyMovementFrozen: true }, { escrowStatus: "REFUNDED" }]) {
+    await seedPayoutJob();
+    await jobRef.update(patch);
+    assert.equal(await reserveMaterialAdvanceSlot(db, input, () => 1234), "job_changed", JSON.stringify(patch));
+    assert.equal((await slot.get()).exists, false);
+  }
+  await seedPayoutJob();
+  for (const status of ["FAILED", "", "PENDING", "DISBURSED", "NEEDS_RECONCILIATION"]) {
+    const prior = { status, providerReferenceId: "historic-reference" };
+    await slot.set(prior);
+    assert.equal(await reserveMaterialAdvanceSlot(db, input, () => 1234), "already_exists");
+    assert.deepEqual((await slot.get()).data(), prior);
+  }
+  await slot.delete();
+  await payout.set({ status: "PAYOUT_UNKNOWN" });
+  assert.equal(await reserveMaterialAdvanceSlot(db, input, () => 1234), "already_exists");
+  await payout.delete();
+  await release.set({ status: "PAYOUT_RESERVED" });
+  assert.equal(await reserveMaterialAdvanceSlot(db, input, () => 1234), "already_exists");
+  await release.delete();
+  assert.equal(await reserveMaterialAdvanceSlot(db, input, () => 1234), "reserved");
+  assert.equal((await slot.get()).get("advanceAmount"), 2500);
+  assert.equal((await slot.get()).get("workerId"), "worker_1");
+});
+
+test("advance slot and release claim race without both winning", async () => {
+  await reset();
+  await seedPayoutJob();
+  const job = (await db.collection("jobs").doc("job_1").get()).data();
+  const input = { jobId: "job_1", callerUid: "owner_1", provider: "MTN_MOMO", maskedWorkerNumber: "***0000",
+    expected: { kind: "ALLOW", amountUgx: 2500, materialsSubtotal: 5000, workerUid: "worker_1" } };
+  const release = { jobId: "job_1", payoutId: "PAYOUT-job_1", payoutKind: "RELEASE", workerId: "worker_1",
+    workerMomoNumber: "+256700000000", amount: 45000, currency: "UGX", provider: "MTN_MOMO",
+    status: "PAYOUT_RESERVED", clientUid: "owner_1", releasedBy: "owner_1", transactionId: "PAYOUT-job_1",
+    providerReferenceId: "ref-1" };
+  for (let i = 0; i < 3; i++) {
+    await db.collection("payouts").doc(release.payoutId).delete();
+    await db.collection("materialAdvances").doc("job_1").delete();
+    const results = await Promise.all([
+      reservePayoutTransaction(db, release, job, () => 1234),
+      reserveMaterialAdvanceSlot(db, input, () => 1234),
+    ]);
+    assert.equal(results.filter(result => result === "reserved").length, 1);
+    assert.ok(["already_reserved", "already_exists"].includes(results.find(result => result !== "reserved")));
+  }
 });
 
 test("end-to-end: two concurrent payouts on one job reach MTN exactly once", async () => {

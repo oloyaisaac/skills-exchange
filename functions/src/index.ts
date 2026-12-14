@@ -1,3 +1,4 @@
+import { reserveMaterialAdvanceSlot } from "./advanceReservation";
 import { holdCashoutForReconciliation } from "./cashoutReconciliation";
 import { reserveCollectionTransaction } from "./collectionReservation";
 import { reservePayoutTransaction } from "./payoutReservation";
@@ -11181,34 +11182,20 @@ export const createMoMoMaterialAdvance = functions.runWith(providerCallable()).h
       );
     }
 
-    // Claim the slot atomically: a concurrent second request cannot pass the ownership check and
-    // then both write an advance.
-    await db.runTransaction(async (tx) => {
-      const snap = await tx.get(advanceRef);
-      const status = snap.exists ? String(snap.get("status") || "") : "";
-      if (status === "PENDING" || status === "DISBURSED" || status === "NEEDS_RECONCILIATION") {
-        throw new functions.https.HttpsError(
-          "already-exists",
-          status === "DISBURSED"
-            ? "This material advance was already disbursed and cannot be re-run."
-            : status === "NEEDS_RECONCILIATION"
-              ? "This material advance requires reconciliation before another attempt."
-              : "A material advance for this job is already pending. Await its status."
-        );
-      }
-      tx.set(advanceRef, {
-        jobId,
-        workerId: decision.workerUid,
-        workerMomoNumber: maskMsisdn(workerMomoNumber),
-        materialsSubtotal: decision.materialsSubtotal,
-        advanceAmount,
-        provider: provider || "MTN_MOMO",
-        status: "PENDING",
-        requestedBy: context.auth!.uid,
-        receiptCaptureExpiresAt: admin.firestore.FieldValue.serverTimestamp(),
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-    });
+    // Recheck the job and opposite payout in the same transaction as the slot. Existing slots,
+    // including historical FAILED ones, are preserved for reconciliation rather than overwritten.
+    const slot = await reserveMaterialAdvanceSlot(db, {
+      jobId, callerUid: context.auth.uid, expected: decision,
+      maskedWorkerNumber: maskMsisdn(workerMomoNumber), provider: provider || "MTN_MOMO",
+    }, () => admin.firestore.FieldValue.serverTimestamp());
+    if (slot !== "reserved") {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        slot === "already_exists"
+          ? "An advance or release record already exists and requires reconciliation."
+          : "The job changed while preparing the advance. Nothing was sent; review and retry."
+      );
+    }
 
     // Issue the partial payout through the PAY-003 trust boundary. The amount is validated against
     // the server-computed advance (not the job's labour total, which is a different bucket).

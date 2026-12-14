@@ -53,6 +53,30 @@ not assumed.
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
 
 
+## Continuation — transactional advance-slot authorization
+
+**TASK 10 / 15: IN_PROGRESS.** `createMoMoMaterialAdvance` previously decided ownership, freeze,
+worker and amount from an early job read, then claimed `materialAdvances/{jobId}` in a transaction
+that read only the advance row. It could overwrite a historical `FAILED` or malformed row, and a
+release could already have claimed its payout before the advance wrote a misleading PENDING slot.
+Its decision also coerced string/boolean materials values, despite the helper's strict-number contract.
+These are source-level findings behind the disabled outbound switch, not proof of a paid advance.
+
+A new transaction rereads the job and rederives the decision, checks that amount, subtotal and worker
+still match the earlier decision, and reads the canonical release, advance slot and advance payout in
+the same order as the payout reservation. It creates a slot only when all are absent. Existing slots,
+including `FAILED` and blank-status rows, are never overwritten. Materials must be a positive safe
+integer number rather than coerced data. Two new Firestore emulator tests cover stale authorization,
+historical row preservation, and a release-versus-slot race; they await CI. Local build, **49** focused
+tests, backend **2463/2463**, pure coverage **2146/2146** (97.24% lines / 90.32% branches / 96.88%
+functions), count/claim/switch/contract guards passed. This does not implement the advance offset,
+verify provider status, bind the worker-profile phone number, address noncanonical legacy records,
+or serialize advances against refunds and disputes.
+
+The cashout correction at `abdd456` passed all eight jobs in
+[CI 49369361679](https://github.com/oloyaisaac/skills-exchange/actions/runs/49369361679), including
+its new transaction emulator regression. [Android 49369361688](https://github.com/oloyaisaac/skills-exchange/actions/runs/49369361688) passed.
+
 ## Continuation — cashout failure compensation
 
 **TASK 12 / 15: IN_PROGRESS.** Source tracing found `requestWalletCashout` unconditionally called
