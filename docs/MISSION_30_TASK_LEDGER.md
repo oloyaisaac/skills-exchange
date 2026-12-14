@@ -195,6 +195,15 @@ cancellation/refund-status tests. Focused tests passed 45/45; full `npm test` pa
 in-flight collection was extended but has not run locally; subsequent CI must verify it. No live
 refund, payout, deployment or fee-policy change was made.
 
+## Verified continuation CI
+
+At `8f87868`, [CI 49348920672](https://github.com/oloyaisaac/skills-exchange/actions/runs/49348920672)
+passed all eight jobs, including the corrected cancellation and partial-refund handler assertions and
+the snapshot-create Firestore rules assertions. [Android 49348920661](https://github.com/oloyaisaac/skills-exchange/actions/runs/49348920661)
+passed compile/unit tests and release build. These results supersede the cancelled intermediate runs;
+they do not resolve the financial races, accounting-policy questions, historical snapshot provenance,
+or prove safety of enabling real money movement. All affected tasks remain in progress.
+
 ## Snapshot-create CI follow-up
 
 For `4ab7d84`, [CI 49348496215](https://github.com/oloyaisaac/skills-exchange/actions/runs/49348496215)
