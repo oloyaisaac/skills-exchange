@@ -32,8 +32,8 @@ export async function reserveCollectionTransaction(
     // and a release priced against another, with neither side noticing. `escrowRelease` reads
     // `customerTotalUgx` and pays `workerNetEarningsUgx`, so both are pinned here; the version field is
     // pinned because it is what marks a job as snapshot-bearing at all.
-    const pinnedFields: (keyof JobRecord)[] = ["postedByUid", "assignedProviderId", "assignedProviderUid", "assignedProvider", "assignedWorkerId", "escrowAmount", "status", "escrowStatus", "grandTotal",
-      "budget", "laborTotal", "materialsSubtotal", "platformFee", "momoPhoneNumber", "currency",
+    const pinnedFields: (keyof JobRecord)[] = ["postedByUid", "assignedProviderId", "assignedProviderUid", "assignedProvider", "assignedWorkerId", "escrowAmount", "status", "escrowStatus", "moneyMovementFrozen", "grandTotal",
+      "budget", "laborTotal", "materialsSubtotal", "additionalChargesUgx", "platformFee", "momoPhoneNumber", "currency",
       "customerTotalUgx", "workerNetEarningsUgx", "pricingSnapshotVersion"];
     if (pinnedFields.some(key => !Object.is(job?.[key], expectedJob[key]))) {
       return { ok: false, error: { code: "amount_mismatch", message: "Job pricing or state changed; review before retrying." } };

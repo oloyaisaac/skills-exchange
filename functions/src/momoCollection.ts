@@ -168,6 +168,7 @@ export interface JobRecord {
   escrowAmount?: number | null;
   status?: string | null;
   escrowStatus?: string | null;
+  moneyMovementFrozen?: boolean | null;
   grandTotal?: number | null;
   budget?: number | null;
   momoPhoneNumber?: string | null;
@@ -233,12 +234,23 @@ export function validateCollectionInput(input: ValidateCollectionInput): Validat
     return { ok: false, error: { code: "not_job_owner", message: "Only the job owner may fund this job." } };
   }
 
-  const escrow = (job.escrowStatus || "").trim();
+  const escrow = typeof job.escrowStatus === "string" ? job.escrowStatus.trim() : "";
   if (escrow && COLLECTION_FUNDED_ESCROW_STATUSES.includes(escrow)) {
     return {
       ok: false,
       error: { code: "already_funded", message: `Funds are already locked for this job (escrow '${escrow}').` },
     };
+  }
+
+  // Confirmation can lock only QUOTE_PENDING. Collecting against any other or malformed escrow
+  // state risks taking money that cannot be locked safely, including after refund or during review.
+  if (job.escrowStatus !== "QUOTE_PENDING") {
+    return { ok: false, error: { code: "invalid_job_state", message: "Escrow is not in a collectable state; review before collecting." } };
+  }
+  // An incapacity report freezes money movement. Refuse malformed freeze flags as well as true;
+  // a missing/null legacy flag is treated like false, consistently with existing job documents.
+  if (job.moneyMovementFrozen != null && job.moneyMovementFrozen !== false) {
+    return { ok: false, error: { code: "invalid_job_state", message: "Money movement is frozen or requires review." } };
   }
 
   const status = (job.status || "").trim();

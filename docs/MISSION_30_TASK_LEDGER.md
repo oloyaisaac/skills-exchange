@@ -56,6 +56,27 @@ supersede earlier risk descriptions and counts; a historical statement is not th
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; unlike-amount refund reservations serialize; successful-retry idempotency and interrupted success application remain unsafe. |
 
 
+## Continuation — collection and confirmation state alignment (verification pending)
+
+**TASK 10 / 13 / 15: IN_PROGRESS.** Collection validation previously blocked only funded or
+released escrow, while provider-success confirmation only locks `QUOTE_PENDING`. A job with an
+allowed job status but refunded, pending-refund, missing or unknown escrow state could therefore be
+accepted for a collection that confirmation would not lock. Collection validation also ignored
+`moneyMovementFrozen`, including during confirmation. This is a latent path in the current build:
+`createMoMoCollection` requires both outbound payout and refund switches, which remain false. No
+real provider transaction was attempted and no historical double collection is asserted.
+
+Validation now requires exactly `QUOTE_PENDING` and refuses a true or malformed freeze flag;
+transactional collection reservation revalidates the same fields and pins freeze and agreed
+additional charges. Confirmation preserves a reported provider success without locking a frozen
+job. Historic provider outcomes still require reconciliation; this is not an offset, recovery,
+refund, or dispute atomicity policy. A freeze occurring after reservation but before the provider
+request is not atomic with that external call. Local backend tests passed **2468/2468**, pure-core
+coverage **2151/2151** (97.05% lines, 90.29% branches, 96.31% functions), and static guards
+passed. Removing either the escrow-state or freeze check separately caused the focused unit test
+to fail in isolated copies. The emulator regressions are written but not yet run here; emulator
+and Android verification are pending CI.
+
 ## Continuation — refund status presentation (verification pending)
 
 **TASK 12 / 13 / 15: IN_PROGRESS.** The read-only refund callable previously treated a stored
@@ -77,8 +98,12 @@ Local TypeScript build, backend **2468/2468**, coverage **2151/2151** (97.05% li
 90.26% branches, 96.31% functions), focused callable tests and static guards passed. Isolated
 mutation checks made the callable tests fail when the direct read falsely returned success (five
 failures) or when the multi-record refusal was removed (one failure). Emulator and Android
-verification are pending CI. No provider call, live transaction, deployment or payment switch
-change was made.
+verification are pending CI. CI run [49487136921](https://github.com/oloyaisaac/skills-exchange/actions/runs/49487136921)
+on `7c77698` passed the 254-handler emulator and six other jobs, but failed the coverage-document
+check because the index coverage changed from the previously documented 44.59% to 44.42%; the
+reported figures are corrected and the transparency guard passes locally in this continuation.
+Android run 49487136875 is still in progress. No provider call, live transaction, deployment or
+payment switch change was made.
 
 ## Continuation — legacy release evidence CI
 

@@ -439,7 +439,7 @@ test("provider success and escrow lock commit together with one winner", async (
 test("invalid or legacy jobs retain provider success without locking escrow", async () => {
   for (const overrides of [
     { activeCollectionId: null }, { grandTotal: 1 }, { currency: "USD" },
-    { escrowStatus: "REFUND_PENDING" }, { postedByUid: "stranger" }, { status: "CANCELLED" },
+    { escrowStatus: "REFUND_PENDING" }, { moneyMovementFrozen: true }, { postedByUid: "stranger" }, { status: "CANCELLED" },
     // D-2026-11-24-48: a job still carrying a CUSTOMER SURCHARGE must not lock escrow. This case used
     // to read `platformFee: 0`, which was inconsistent under the old model (labour + materials + a 10%
     // fee had to equal the total) and is a perfectly valid job under the approved policy -- so it
@@ -534,6 +534,25 @@ test("concurrent collection reservations serialize on the job and preserve one r
   const job = await db.collection("jobs").doc("job_1").get();
   assert.equal(job.get("activeCollectionId"), records.docs[0].id);
   assert.equal(records.docs[0].get("status"), "PENDING");
+});
+
+test("collection reservation refuses stale freezes and terminal escrow without creating a claim", async () => {
+  for (const patch of [{ moneyMovementFrozen: true }, { escrowStatus: "REFUNDED" },
+    { escrowStatus: "REFUND_PENDING" }, { escrowStatus: "RELEASED_TO_WORKER" },
+    { additionalChargesUgx: 1 }]) {
+    await reset();
+    await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
+      momoPhoneNumber: "+256700000000" });
+    const jobRef = db.collection("jobs").doc("job_1");
+    const expected = (await jobRef.get()).data();
+    await jobRef.update(patch);
+    const result = await reserveCollectionTransaction(db, { jobId: "job_1", callerUid: "owner_1", env: {} },
+      "MOMO-stale", "provider", 1234, expected);
+    assert.equal(result.ok, false, JSON.stringify(patch));
+    assert.equal((await db.collection("momo_transactions").doc("MOMO-stale").get()).exists, false);
+    assert.equal((await jobRef.get()).get("activeCollectionId"), undefined);
+    for (const [key, value] of Object.entries(patch)) assert.deepEqual((await jobRef.get()).get(key), value);
+  }
 });
 
 test("concurrent payout reservations serialize on the job and exactly one wins", async () => {
