@@ -24,7 +24,7 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { addDoc, doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs } from "firebase/firestore";
+import { addDoc, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, collection, getDocs } from "firebase/firestore";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..");
@@ -486,6 +486,11 @@ test("server-owned release and PIN fields cannot be written by a client", async 
     { refundEscrowReconciliationRequired: false },
     { releasePayoutRef: "forged" },
     { releaseProviderReferenceId: "forged" },
+    { moneyMovementFrozen: false },
+    { timersSuspended: false },
+    { incapacityReportId: "forged" },
+    { incapacityRaisedAt: 1 },
+    { incapacityClearedAt: 1 },
     { doorstepPin: "1234" },
     { doorstepPinHash: "forged" },
     { doorstepPinAttempts: 0 },
@@ -493,6 +498,28 @@ test("server-owned release and PIN fields cannot be written by a client", async 
   ]) {
     await assertFails(updateDoc(doc(db, "jobs", JOB), { status: "DISPUTED", ...patch }));
   }
+
+  // Show that the same status transitions are otherwise legal, then try to clear the server freeze
+  // as either job party. This detects bypass during a valid transition, not just a generic denial.
+  const freeze = { moneyMovementFrozen: true, timersSuspended: true, incapacityReportId: "report-1",
+    incapacityRaisedAt: 123, incapacityClearedAt: 456 };
+  await env.withSecurityRulesDisabled(async ctx => {
+    for (const id of ["freeze_owner", "freeze_owner_control"]) {
+      await setDoc(doc(ctx.firestore(), "jobs", id), baseJob({ ...freeze, status: "REQUESTED", escrowStatus: "QUOTE_PENDING" }));
+    }
+    for (const id of ["freeze_worker", "freeze_worker_control"]) {
+      await setDoc(doc(ctx.firestore(), "jobs", id), baseJob({ ...freeze, status: "ACCEPTED_FUNDED", escrowStatus: "FUNDS_LOCKED_IN_ESCROW" }));
+    }
+  });
+  await assertSucceeds(updateDoc(doc(db, "jobs", "freeze_owner_control"), { status: "QUOTED" }));
+  const worker = as(WORKER, freshAuth());
+  await assertSucceeds(updateDoc(doc(worker, "jobs", "freeze_worker_control"), { status: "IN_PROGRESS", escrowStatus: "WORK_IN_PROGRESS" }));
+  for (const field of Object.keys(freeze)) {
+    await assertFails(updateDoc(doc(db, "jobs", "freeze_owner"), { status: "QUOTED", [field]: deleteField() }));
+    await assertFails(updateDoc(doc(worker, "jobs", "freeze_worker"), { status: "IN_PROGRESS", escrowStatus: "WORK_IN_PROGRESS", [field]: deleteField() }));
+  }
+  await assertFails(updateDoc(doc(db, "jobs", "freeze_owner"), { status: "QUOTED", moneyMovementFrozen: false }));
+  await assertFails(updateDoc(doc(worker, "jobs", "freeze_worker"), { status: "IN_PROGRESS", escrowStatus: "WORK_IN_PROGRESS", moneyMovementFrozen: false }));
 });
 
 test("priced amounts are frozen once money is attached, editable while only requested", async () => {
@@ -533,6 +560,13 @@ test("canonical new request with validated price shape satisfies the create rule
       status: "REQUESTED", escrowStatus: "QUOTE_PENDING", assignedProviderId: null,
       assignedProviderUid: null, budget: 27506, laborTotal: 25005, materialsSubtotal: 0,
       platformFee: 2501, grandTotal: 27506, [field]: 1,
+    })));
+  }
+  for (const field of ["moneyMovementFrozen", "timersSuspended", "incapacityReportId", "incapacityRaisedAt", "incapacityClearedAt"]) {
+    await assertFails(setDoc(doc(owner, "jobs", `freeze_${field}`), baseJob({
+      status: "REQUESTED", escrowStatus: "QUOTE_PENDING", assignedProviderId: null,
+      assignedProviderUid: null, budget: 27506, laborTotal: 25005, materialsSubtotal: 0,
+      platformFee: 2501, grandTotal: 27506, [field]: false,
     })));
   }
   // The same otherwise-valid create must fail for each server-owned snapshot field. The trigger

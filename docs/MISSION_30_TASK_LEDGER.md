@@ -56,6 +56,29 @@ supersede earlier risk descriptions and counts; a historical statement is not th
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; unlike-amount refund reservations serialize; successful-retry idempotency and interrupted success application remain unsafe. |
 
 
+## Continuation — protect incapacity freeze fields (verification pending)
+
+**TASK 13 / 15 / 20: IN_PROGRESS.** The rules source previously omitted `moneyMovementFrozen`,
+`timersSuspended` and the incapacity report metadata from both create protection and the server-owned
+update list. The owner could attempt to clear a freeze alongside an otherwise permitted job-status
+transition; the assigned worker has a separate progress-transition path. The source-level finding is
+not proof that a transfer occurred, and payout/refund switches remain disabled. Historic job records
+may already contain untrusted fields and are not repaired or verified by this prospective rule change.
+
+The rules now deny client create/update/delete of these five fields while server Admin SDK writes
+remain available. The existing rules emulator test now checks both parties against positive controls
+and create-time forgery; the static guard checks every field and both guard calls, with mutation
+selftests. Local static checks are run here; Firestore-emulator verification awaits CI because no
+local JDK/emulator is installed. No report, transfer, deploy or live change was performed.
+
+A separate callable-path gap remains: more than one party may file an incapacity report for a job,
+but `withdrawIncapacityReport` writes the report and then clears the job freeze in a separate write
+without checking other open reports. A worker withdrawing their own report can therefore clear a
+freeze while another report remains open, and a concurrent new report can race that clear. Source
+and callable tests confirm that different parties may file; no live occurrence or actual payout is
+proven. A safe fix needs serialized report/freeze transitions, bounded historical-report review,
+and honest client messaging; the prospective rules change above does not fix this callable path.
+
 ## Continuation — operational rollback and recovery claims
 
 **TASK 27 / 28 (inferred ops scope): IN_PROGRESS.** The rollback runbook incorrectly claimed that
@@ -80,8 +103,10 @@ refund occurred. `SUCCESS` rows are still counted, not erased or reclassified; h
 collection matching, post-release accounting and retry idempotency remain open. Refunds remain disabled.
 The TypeScript build, backend tests **2469/2469**, coverage **2152/2152** (97.05% lines,
 90.25% branches, 96.62% functions), transparency and static guards passed locally. Removing the
-FAILED-history refusal in an isolated mutation made the new focused test fail. The new emulator
-regression is written but awaits CI. No provider call or deployment is involved.
+FAILED-history refusal in an isolated mutation made the new focused test fail. CI
+[49489350290](https://github.com/oloyaisaac/skills-exchange/actions/runs/49489350290) on `0836d2c`
+passed all eight jobs, including **256 handler-emulator tests** and the new regression. Android run
+49489350009 was still in progress when recorded. No provider call or deployment is involved.
 
 ## Continuation — Android refund evidence under version skew (verification pending)
 
