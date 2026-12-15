@@ -66,6 +66,8 @@ export interface PendingSms {
   readonly recipientMasked: string;
   readonly body: string;
   readonly dueAt: number;
+  /** Original authoritative offer deadline, pinned at enqueue. Absent on legacy rows. */
+  readonly attemptDeadline?: number;
   readonly createdAt: number;
   readonly status: "pending" | "sent" | "dropped";
   readonly droppedReason?: DropReason;
@@ -98,6 +100,7 @@ export function buildPending(input: {
   readonly body: string;
   readonly now: number;
   readonly delayMs?: number;
+  readonly attemptDeadline?: number;
 }): PendingSms {
   const delayMs = input.delayMs ?? DEFAULT_FALLBACK_DELAY_MS;
   return {
@@ -110,6 +113,7 @@ export function buildPending(input: {
     recipientMasked: input.recipientMasked,
     body: input.body,
     dueAt: input.now + delayMs,
+    ...(input.attemptDeadline !== undefined ? { attemptDeadline: input.attemptDeadline } : {}),
     createdAt: input.now,
     status: "pending",
   };
@@ -236,6 +240,12 @@ export function decideDispatch(input: {
     if (status === "EXPIRED") return { action: "drop", reason: "job_expired" };
     return { action: "drop", reason: "job_closed" };
   }
+
+  // FULL-053: retry/dueAt/TTL may never carry a pinned offer beyond its original deadline.
+  // Legacy rows still pass the independent current-attempt transaction gate in production.
+  if (pending.attemptDeadline !== undefined &&
+      (!Number.isSafeInteger(pending.attemptDeadline) || input.now >= pending.attemptDeadline ||
+       pending.dueAt >= pending.attemptDeadline)) return { action: "expire" };
 
   if (input.now < pending.dueAt) return { action: "defer", dueAt: pending.dueAt };
 

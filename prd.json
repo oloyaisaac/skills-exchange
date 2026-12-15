@@ -13897,40 +13897,67 @@
       "phase": 25,
       "title": "SMS fallback must fit the authoritative dispatch window",
       "priority": "P1",
-      "status": "NOT_STARTED",
+      "status": "TESTING",
       "problem": "Default push-then-SMS fallback waits 90000 ms, while default dispatch attempt acceptance lasts 25000 ms and production sweep runs every minute. A current-contact gate must refuse the expired attempt, so nominal delayed fallback cannot notify in time.",
       "root_cause": "Notification delay, sequential dispatch windows and scheduled delivery cadence were configured independently, without a connected timing acceptance test.",
       "files_likely_affected": [
         "functions/src/messaging/notificationPolicy.ts",
         "functions/src/messaging/queue.ts",
         "functions/src/matching/dispatch.ts",
-        "functions/src/index.ts"
+        "functions/src/index.ts",
+        "functions/src/messaging/fallbackTiming.ts",
+        "functions/test/fallbackTiming.test.mjs",
+        "functions/test/callables/dispatchContactDelivery.test.mjs"
       ],
-      "implementation": [],
+      "implementation": [
+        "After push is attempted, compare fallback delay plus one nominal pending-sweep interval strictly against the original deadline. If the queue cannot fit, attempt the already-permitted SMS immediately; do not enqueue known-stale default offers.",
+        "Longer configured offers retain delayed fallback; new pending rows pin the original attemptDeadline. Late sweeps or retry dueAt at/beyond that deadline expire the row. Legacy pending rows remain protected by the existing current-attempt transaction gate.",
+        "Decline is the existing authoritative acknowledgment signal; read it again before push-then-SMS fallback. Existing consent/blocks/current eligibility, cost caps, provider idempotency key and final authorization remain in force.",
+        "No default offer duration, generic90-second delay, schedule, feature/payment flag or fee policy changed. Notification fallback timing is explicitly earlier only when the existing queue cannot fit."
+      ],
       "acceptance_criteria": [
         "Choose and document a coherent delivery/scheduling design so fallback is usable before its authoritative acceptance deadline. Do not silently extend expired offers or create overlapping acceptance windows.",
         "A virtual-clock connected test proves default enqueue, push acknowledgment, scheduled send and accept/expire transitions, including races and retries.",
         "Stale/expired/cancelled/blocked/declined offers remain suppressed; no duplicate SMS or acceptance is introduced."
       ],
-      "unit_tests": [],
+      "unit_tests": [
+        "fallbackTiming.test.mjs:5 executed cases for default timing, strict delay+sweep boundary, malformed timing, pinned retry/expiry/legacy queue behavior and production schedule/wiring agreement."
+      ],
       "integration_tests": [
-        "Investigation evidence only: dispatchContactDelivery.test.mjs proves an expired attempt cannot be revived by a due pending row. Positive queued fixtures use a deliberately still-live attempt."
+        "Investigation evidence only: dispatchContactDelivery.test.mjs proves an expired attempt cannot be revived by a due pending row. Positive queued fixtures use a deliberately still-live attempt.",
+        "dispatchContactDelivery.test.mjs:8 new virtual-clock production sweep/pending/acceptance cases; default uncertain-push immediate SMS and acceptance retain25000ms deadline,180000ms configured offer queues90s/sends at120s then accepts without extension. Expiry, decline, cancellation and opt-out suppress; repeated sweeps/uncertain SMS do not create new attempt/message keys."
       ],
       "security_tests": [
-        "Required: expired attempt never reopens; a longer fallback delay must not bypass fresh eligibility, mutual blocks or consent."
+        "Required: expired attempt never reopens; a longer fallback delay must not bypass fresh eligibility, mutual blocks or consent.",
+        "Default offer never reopens. Expiry during push suppresses fallback and acceptDispatch returns deadline-exceeded. Late queued sweep drops window_elapsed; current consent/blocks still required."
       ],
       "test_results": [
-        "2026-11-24 static trace confirms DEFAULT_FALLBACK_DELAY_MS=90000, default attempt window=25000 and every-1-minute schedules. No timing redesign implemented."
+        "2026-11-24 static trace confirms DEFAULT_FALLBACK_DELAY_MS=90000, default attempt window=25000 and every-1-minute schedules. No timing redesign implemented.",
+        "Iteration7: TypeScript build and full2562/2562 backend tests pass (2197 core +365 callable), no failures/skips.",
+        "Pure-core97.11/90.42/96.85, index50.25/63.46/53.39, whole78.50/85.79/85.80 lines/branches/functions. Coverage is not a production delivery claim.",
+        "Three compiled mutations rejected stale default queue, missing sweep budget and pinned-deadline bypass with4/1/2 failed cases respectively; exact bytes restored.",
+        "Iteration7 final restored suite2562/2562; separate callable365/365;248 current check_* guards plus live report_coverage_transparency --check-docs, secret scan, emulator-file syntax and temporary-index diff whitespace pass. Original342 historical story objects unchanged. No live scheduler/Android/provider verification or completion claim."
       ],
       "limitations": [
-        "No timing policy or scheduling architecture has been changed. Default delayed SMS remains unusable under the stated timings."
+        "Nominal one-minute sweep budget is not a scheduler SLA. A delayed sweep still fails closed; a transport can finish afterexpiry and no handset delivery guarantee is made.",
+        "Default short offers can now incur an earlier SMS after push, under unchanged opt-out/cost caps. Actual SMS latency/cost and product/device usability need authorized external verification.",
+        "No new immediate-path retry/outbox recovery was added; uncertain sends retain their existing message/idempotency key. Broader notification recovery and cross-job exclusivity remain open.",
+        "Virtual clocks/fake Firestore/transport cannot establish real transaction contention, actual deployment scheduling or Android/provider delivery. No new external verification performed."
       ],
       "depends_on": [
         "FULL-025",
         "FULL-028"
       ],
-      "verification_note": "NOT_STARTED: newly confirmed independent timing defect. Implement a coherent scheduling design and connected virtual-clock regression; do not remove the expired-attempt safety gate.",
-      "blocker": null
+      "verification_note": "TESTING: deadline-aware fallback is connected and virtual-clock regressions pass; no deadline extension or stale offer revival. Actual scheduler/handset/provider behavior and broader durable notification recovery remain unverified.",
+      "blocker": null,
+      "progress_log": [
+        {
+          "date": "2026-11-24",
+          "iteration": "7",
+          "backend_test_result": "2562/2562; no skipped tests",
+          "readiness": "NOT READY; no mission completion or external-verification promotion."
+        }
+      ]
     }
   ],
   "current_story": "MSG-001",

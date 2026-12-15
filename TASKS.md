@@ -1514,7 +1514,7 @@ PRD is authoritative; detail/results/blockers are per story.
 | FULL-050 | Final readiness verification | FULL-049, FULL-047, FULL-041 | NOT_STARTED |
 | FULL-051 | Settlement push must not invent escrow application | FULL-001 | TESTING |
 | FULL-052 | Canonical job statuses must reach SMS delivery | FULL-025 | TESTING |
-| FULL-053 | SMS fallback must fit the authoritative dispatch window | FULL-025, FULL-028 | NOT_STARTED |
+| FULL-053 | SMS fallback must fit the authoritative dispatch window | FULL-025, FULL-028 | TESTING |
 
 
 ### 2026-11-24 continuation — iterations 4–5
@@ -1546,3 +1546,16 @@ TEST_STRATEGY table/gap2 figures. Reproduced the exact four stale gap claims loc
 all scopes. Update current coverage/count/module figures only; preserve the guard, tolerance, test
 assertions and floors. Explicitly run report_coverage_transparency --check-docs in addition to248
 check_* commands. No story completion/readiness promotion; fresh CI required before authorized merge.
+
+### Continuation iteration 7 — FULL-053 timing implementation
+
+FULL-053 advances to TESTING, not complete. Push-first fallback attempts permitted SMS immediately
+when90s delay+minute sweep cannot fit the original offer; longer offers queue and pin their deadline.
+No default deadline or schedule extension. Legacy rows still use current-contact gate. Backend2562/
+2562;5 new core+8 virtual-clock production-handler cases pass. Counts43 NOT_STARTED/4 BLOCKED/
+1 IMPLEMENTING/5 TESTING/0 completed or externally verified. Real scheduler/provider/Android latency
+and broader recovery remain open. No provider call, financial policy/flag, deploy, commit or push.
+
+Iteration7 final:2562/2562 restored full tests and365/365 callable subset;248 check_* commands plus
+the separate live coverage-document report gate, secret scan/syntax/temporary-index whitespace pass.
+Original342 story objects unchanged. No commit/push/new external verification performed.

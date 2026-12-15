@@ -6,7 +6,7 @@ import { attemptDocumentId } from "../../lib/matching/persistence.js";
 import { blockIdFor } from "../../lib/blocking.js";
 import { buildPending } from "../../lib/messaging/queue.js";
 
-async function fixture({ delayed = false, prefs = {}, job = {}, blocks = {} } = {}) {
+async function fixture({ delayed = false, prefs = {}, job = {}, blocks = {}, user = {} } = {}) {
   const now = Date.now();
   const attemptId = attemptDocumentId("job", 1);
   const pending = buildPending({ messageId: "jobalert_job_worker_1", notificationId: "jobalert_job_worker_1",
@@ -18,7 +18,7 @@ async function fixture({ delayed = false, prefs = {}, job = {}, blocks = {} } = 
     providers: { worker: { isActivated: true, kycStatus: "APPROVED", isAvailable: true,
       category: "Plumbing", latitude: 0.3477, longitude: 32.5826, lastLocationAt: now - 1000,
       geohash: encode({ lat: 0.3477, lng: 32.5826 }, 4) } },
-    users: { worker: { phoneNumber: "256700000001", notificationPrefs: prefs } },
+    users: { worker: { phoneNumber: "256700000001", notificationPrefs: prefs, ...user } },
     blocked_users: blocks,
     dispatch_attempts: delayed ? { [attemptId]: { jobId: "job", attemptNumber: 1, status: "ACTIVE",
       radiusKm: 5, candidateUids: ["worker"], createdAt: now - 1000, deadline: now + 25000 } } : {},
@@ -28,12 +28,12 @@ async function fixture({ delayed = false, prefs = {}, job = {}, blocks = {} } = 
   return { lib, admin, store, pending, attemptId };
 }
 
-async function transports(t, admin, { sms = false } = {}) {
+async function transports(t, admin, { sms = false, afterPush } = {}) {
   const pushes = [], sends = [];
   const descriptor = Object.getOwnPropertyDescriptor(admin, "messaging");
   Object.defineProperty(admin, "messaging", { configurable: true, get: () => () => ({
-    send: async message => { pushes.push(message); return "fake-fcm-id"; },
-    sendEachForMulticast: async message => { pushes.push(message); return { successCount: 1, responses: [] }; },
+    send: async message => { pushes.push(message); if (afterPush) await afterPush(); return "fake-fcm-id"; },
+    sendEachForMulticast: async message => { pushes.push(message); if (afterPush) await afterPush(); return { successCount: 1, responses: [] }; },
   }) });
   t.after(() => { if (descriptor) Object.defineProperty(admin, "messaging", descriptor); else delete admin.messaging; });
   // In-memory transport only: no real FCM, UgaText, wallet or network operation.
@@ -47,6 +47,7 @@ async function transports(t, admin, { sms = false } = {}) {
     process.env[key] = value;
     t.after(() => { if (before === undefined) delete process.env[key]; else process.env[key] = before; });
   }
+  env("DISPATCH_ACCEPTANCE_WINDOW_MS", "");
   env("UGATEXT_CLIENT_ID", sms ? "test-client-only" : "");
   env("UGATEXT_CLIENT_SECRET", sms ? "test-only-not-a-real-secret" : "");
   env("UGATEXT_SENDER_ID", sms ? "Skills" : "");
@@ -178,4 +179,127 @@ test("FULL-025 production SMS: changed channel preferences suppress queued deliv
   await lib.sendPendingSms.run({});
   assert.equal(sends.length, 0);
   assert.equal(store.rows("sms_pending").get(pending.id).droppedReason, "not_eligible");
+});
+
+const VIRTUAL_NOW = Date.UTC(2026, 10, 24, 9);
+const uncertainUser = () => ({ hasPushToken: true, lastAppOpenAt: Date.now() - 4 * 60 * 60 * 1000 });
+const acceptWorker = lib => lib.acceptDispatch.run({ jobId: "job", attemptNumber: 1 }, { auth: { uid: "worker", token: {} } });
+
+test("FULL-053 connected clock: default uncertain push falls back now and acceptance retains original deadline", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: VIRTUAL_NOW });
+  const { lib, admin, store, attemptId } = await fixture({ user: uncertainUser() });
+  const { pushes, sends } = await transports(t, admin, { sms: true });
+  await lib.sweepDispatchWindows.run({});
+  assert.equal(pushes.length, 1);
+  assert.equal(sends.length, 1);
+  assert.equal(store.rows("sms_pending").size, 0);
+  assert.equal(store.rows("dispatch_attempts").get(attemptId).deadline.toMillis(), VIRTUAL_NOW + 25000);
+  await lib.sweepDispatchWindows.run({}); // a repeat tick cannot re-send the same active offer
+  assert.equal(sends.length, 1);
+  t.mock.timers.tick(1000);
+  await acceptWorker(lib);
+  assert.equal(store.rows("jobs").get("job").assignedProviderUid, "worker");
+  assert.equal(store.rows("dispatch_attempts").get(attemptId).deadline.toMillis(), VIRTUAL_NOW + 25000);
+});
+
+test("FULL-053 connected clock: a push taking the whole offer window suppresses SMS and acceptance", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: VIRTUAL_NOW });
+  const { lib, admin, store } = await fixture({ user: uncertainUser() });
+  const { sends } = await transports(t, admin, { sms: true, afterPush: async () => t.mock.timers.tick(25000) });
+  await lib.sweepDispatchWindows.run({});
+  assert.equal(sends.length, 0);
+  assert.equal(store.rows("sms_pending").size, 0);
+  await assert.rejects(acceptWorker(lib), e => e.code === "deadline-exceeded");
+  assert.equal(store.rows("jobs").get("job").assignedProviderUid, undefined);
+});
+
+test("FULL-053 connected clock: decline recorded during push suppresses fallback", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: VIRTUAL_NOW });
+  const { lib, admin, store, attemptId } = await fixture({ user: uncertainUser() });
+  const { sends } = await transports(t, admin, { sms: true, afterPush: async () => {
+    await store.collection("dispatch_attempts").doc(attemptId).update({ declinedUids: ["worker"] });
+  } });
+  await lib.sweepDispatchWindows.run({});
+  assert.equal(sends.length, 0);
+  assert.equal(store.rows("sms_pending").size, 0);
+});
+
+test("FULL-053 connected clock: consent revoked during push suppresses immediate fallback", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: VIRTUAL_NOW });
+  const { lib, admin, store } = await fixture({ user: uncertainUser() });
+  const { sends } = await transports(t, admin, { sms: true, afterPush: async () => {
+    await store.collection("users").doc("worker").update({ notificationPrefs: { smsEnabled: false } });
+  } });
+  await lib.sweepDispatchWindows.run({});
+  assert.equal(sends.length, 0);
+  assert.equal(store.rows("sms_pending").size, 0);
+});
+
+test("FULL-053 connected clock: a longer configured offer queues, sweeps once, then accepts without deadline extension", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: VIRTUAL_NOW });
+  const { lib, admin, store, attemptId } = await fixture({ user: uncertainUser() });
+  const { pushes, sends } = await transports(t, admin, { sms: true });
+  process.env.DISPATCH_ACCEPTANCE_WINDOW_MS = "180000";
+  await lib.sweepDispatchWindows.run({});
+  assert.equal(pushes.length, 1);
+  assert.equal(sends.length, 0);
+  assert.equal(store.rows("sms_pending").size, 1);
+  const row = [...store.rows("sms_pending").values()][0];
+  assert.equal(row.dueAt, VIRTUAL_NOW + 90000);
+  assert.equal(row.attemptDeadline, VIRTUAL_NOW + 180000);
+  t.mock.timers.tick(60000);
+  await lib.sendPendingSms.run({});
+  assert.equal(sends.length, 0);
+  t.mock.timers.tick(60000);
+  await store.collection("providers").doc("worker").update({ lastLocationAt: Date.now() });
+  await lib.sendPendingSms.run({});
+  assert.equal(sends.length, 1);
+  await lib.sendPendingSms.run({});
+  assert.equal(sends.length, 1);
+  await acceptWorker(lib);
+  assert.equal(store.rows("jobs").get("job").assignedProviderUid, "worker");
+  assert.equal(store.rows("dispatch_attempts").get(attemptId).deadline.toMillis(), row.attemptDeadline);
+});
+
+test("FULL-053 connected clock: late queued sweep expires the pinned offer rather than reviving it", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: VIRTUAL_NOW });
+  const { lib, admin, store } = await fixture({ user: uncertainUser() });
+  const { sends } = await transports(t, admin, { sms: true });
+  process.env.DISPATCH_ACCEPTANCE_WINDOW_MS = "180000";
+  await lib.sweepDispatchWindows.run({});
+  t.mock.timers.tick(180000);
+  await store.collection("providers").doc("worker").update({ lastLocationAt: Date.now() });
+  await lib.sendPendingSms.run({});
+  assert.equal(sends.length, 0);
+  assert.equal([...store.rows("sms_pending").values()][0].droppedReason, "window_elapsed");
+  await assert.rejects(acceptWorker(lib), e => e.code === "deadline-exceeded");
+});
+
+test("FULL-053 connected clock: cancellation between enqueue and due sweep drops the offer", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: VIRTUAL_NOW });
+  const { lib, admin, store } = await fixture({ user: uncertainUser() });
+  const { sends } = await transports(t, admin, { sms: true });
+  process.env.DISPATCH_ACCEPTANCE_WINDOW_MS = "180000";
+  await lib.sweepDispatchWindows.run({});
+  await store.collection("jobs").doc("job").update({ status: "CANCELLED" });
+  t.mock.timers.tick(120000);
+  await lib.sendPendingSms.run({});
+  assert.equal(sends.length, 0);
+  assert.equal([...store.rows("sms_pending").values()][0].droppedReason, "job_cancelled");
+});
+
+test("FULL-053 connected clock: uncertain SMS outcome never creates a new attempt or transfer key", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: VIRTUAL_NOW });
+  const { lib, admin, store } = await fixture({ user: uncertainUser() });
+  await transports(t, admin, { sms: true });
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => { calls++; throw Object.assign(Error("fake transport timeout"), { name: "TimeoutError" }); });
+  await lib.sweepDispatchWindows.run({});
+  await lib.sweepDispatchWindows.run({});
+  assert.equal(calls, 1);
+  assert.equal(store.rows("dispatch_attempts").size, 1);
+  assert.equal(store.rows("sms_messages").size, 1);
+  assert.notEqual(store.rows("sms_messages").get("jobalert_job_worker_1").status, "sent");
+  assert.equal(store.rows("sms_messages").get("jobalert_job_worker_1").idempotencyKey, "jobalert_job_worker_1");
+  assert.equal(store.rows("sms_pending").size, 0);
 });

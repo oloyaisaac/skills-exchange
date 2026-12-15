@@ -4,7 +4,7 @@ Date: **2026-11-24**. Branch: `arena/15535ed2-skills-exchange`.
 
 ## Readiness verdict: NOT READY
 
-**The mission is not finished.** Six small implementation iterations have landed in the working
+**The mission is not finished.** Seven small implementation iterations have landed in the working
 tree. None of the 53 new stories is claimed complete or externally verified. This report does not
 re-verify or erase the 342 historical stories; their objects are unchanged.
 
@@ -12,11 +12,11 @@ re-verify or erase the 342 historical stories; their objects are unchanged.
 
 | Lifecycle | Count |
 |---|---:|
-| NOT_STARTED | 44 |
+| NOT_STARTED | 43 |
 | INVESTIGATING | 0 |
 | BLOCKED | 4 |
 | IMPLEMENTING | 1 |
-| TESTING | 4 |
+| TESTING | 5 |
 | COMPLETED | 0 |
 | VERIFIED_EXTERNALLY | 0 |
 
@@ -65,10 +65,12 @@ change log, state and decisions are synchronized; legacy evidence rules are pres
    canonical REQUESTED/QUOTED jobs by the SMS policy. The policy now shares the matching status
    vocabulary, with legacy OPEN retained only for pure-policy consumers. Closed/assigned/later states
    remain refused by policy/contact gates. Immediate and live queued delivery pass fake-transport tests.
-7. **Independent timing defect (FULL-053, NOT_STARTED).** Default delayed fallback waits90s; default
-   acceptance window lasts25s; both sweeps run every minute. No timing redesign is implemented. Do not
-   revive an expired offer to make fallback send. Positive queued fixtures deliberately use a still-live
-   attempt and do not establish useful default-timing fallback.
+7. **Deadline-aware fallback (FULL-053, TESTING).** Push is attempted first. When90s fallback plus
+   the nominal minute sweep cannot fit before the original offer deadline, attempt the permitted SMS
+   now through unchanged contact/cost controls. Longer configured offers still queue, with a pinned
+   deadline. Expired/late/retried offers never reopen. Default offer duration and scheduler unchanged.
+   Eight virtual-clock production-handler cases connect default timing, long enqueue/sweep/acceptance
+   and safety stops. Earlier SMS is explicit; actual scheduler/transport/handset latency is unverified.
 
 ## Executed evidence
 
@@ -79,14 +81,15 @@ Dependencies installed from existing lockfiles using `npm ci --ignore-scripts --
 |---|---|
 | Fresh baseline `npm --prefix functions run build` + `npm --prefix functions test` | TypeScript passed; 2479/2479 tests passed |
 | Final `npm --prefix functions run build` | Passed after all production-code changes |
-| Final `npm --prefix functions test` | **2549 passed / 0 failed / 0 skipped** |
-| Separate `npm --prefix functions run test:callables` | **357 passed / 0 failed / 0 skipped**; subset of 2549, not additional tests |
-| `npm --prefix functions run test:coverage` | Pure-core gate passed: **97.10% lines / 90.38% branches / 96.85% functions**; excludes giant entry point/callable integration and is not system coverage |
+| Final `npm --prefix functions test` | **2562 passed / 0 failed / 0 skipped** |
+| Separate `npm --prefix functions run test:callables` | **365 passed / 0 failed / 0 skipped**; subset of 2562, not additional tests |
+| `npm --prefix functions run test:coverage` | Pure-core gate passed: **97.11% lines / 90.42% branches / 96.85% functions**; excludes giant entry point/callable integration and is not system coverage |
 | CI-declared `node scripts/check_*.mjs` commands, including selftests | **248 distinct current CI guard commands passed / 0 failed**, including required YAML differential;251 occurrences in workflow (duplicates run once) |
 | `node scripts/secret_scan.mjs` | Passed; no high-confidence credential patterns detected |
 | Original-story structural comparison against remote baseline | All 342 original story objects equal; no history/status deletion |
 
-**70 cumulative new executed Node cases:** iteration6 adds14 contact-policy/fake-transaction cases,
+**83 cumulative new executed Node cases:** iteration7 adds5 timing/queue cases and8 virtual-clock
+production-handler cases. Iterations1–6 added70: iteration6 adds14 contact-policy/fake-transaction cases,
 10 production scheduled-handler/fake-transport cases and1 SMS status-policy case. Prior45 cases: 10 dispatch-core, 17 dispatch callable, 5 tracker, 2 push,
 4 collection-evidence, 3 refund-reservation binding and 4 refund-status cases. The callable tests run real compiled
 handlers/transaction helpers against the existing fake Firestore, not a live/emulated backend.
@@ -185,7 +188,7 @@ All rows remain launch gates for the requested full-system completion scope.
 | FULL-050 — NOT_STARTED | Readiness must account for every acceptance criterion and external blocker. | FULL-049, FULL-047, FULL-041 | Implement/finish final readiness verification, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-051 — TESTING | Run Android compilation/JVM/device and actual webhook/callable-to-FCM integration, including old APK/server combinations; no unsafe-success push delivery may occur. | FULL-001 | Implement/finish settlement push must not invent escrow application, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-052 — TESTING | Canonical SMS status rejection repaired with pre-fix failing and post-fix passing production-handler/fake-transport tests; real emulator/Android/delivery unverified. | FULL-025 | Execute actual connected environment checks; default delayed timing is separately gated by FULL-053. Notification launch gated. |
-| FULL-053 — NOT_STARTED | 90s fallback exceeds25s offer with minute sweeps; no coherent timing redesign or default virtual-clock acceptance test yet. | FULL-025, FULL-028 | Design usable fallback/scheduling without reviving expired offers or opening overlapping acceptance windows; prove enqueue/ack/send/accept/expiry/retry paths. Delayed-fallback launch blocked. |
+| FULL-053 — TESTING | Deadline-aware immediate/queued fallback implemented and virtual-clock connected tests pass. Actual scheduler/handset latency, provider idempotency and recovery remain unverified. | FULL-025, FULL-028 | Verify real scheduled delivery, handset usefulness and durable recovery without reviving expired offers or widening cost limits. No production notification-delivery guarantee. |
 
 ## Preservation and next steps
 
@@ -243,3 +246,19 @@ Remote checks at4c15a0e also report successful Android compilation/unit tests/re
 Firestore handler/rules/SOS/auth emulator jobs; these are actual CI results for that commit, not
 handset/provider evidence, and do not complete any mission story. Fresh correction CI is required
 before the user-authorized merge. Full-system verdict remains NOT READY.
+
+## Continuation iteration 7 — results and remaining work
+
+FULL-053 TESTING; mission43 NOT_STARTED/4 BLOCKED/1 IMPLEMENTING/5 TESTING, none complete or
+externally verified. Backend2562/2562 and365 callable subset;2197 core cases. Current coverage
+core97.11/90.42/96.85,index50.25/63.46/53.39,whole78.50/85.79/85.80. Current strategy table/gap2
+and live pins updated. Three compiled mutations rejected default-stale-queue4,missing-sweep-budget1,
+pinned-deadline-bypass2; exact bytes restored. Original342 story objects preserved.
+
+Final restored rerun:2562/2562 backend and365/365 callable subset, no failures/skips; all248
+current check_* commands, separate live coverage-transparency --check-docs, secret scan, emulator-
+file syntax and temporary-index diff whitespace checks pass. This includes the separate report_*
+gate missed before PR234, without changing its tolerances. No Java/emulator/Android/provider/scheduler execution performed for the new code. Prior
+PR234 remote green checks do not verify these subsequent edits. No commit,push,deploy or policy/flag
+enablement. Point-in-time permission cannot make a transport finish before expiry. Whole-system
+verdict remains NOT READY.

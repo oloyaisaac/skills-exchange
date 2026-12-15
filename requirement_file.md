@@ -1108,7 +1108,20 @@ invented. Sandbox tests are never production verification. Current verdict remai
   OPEN compatibility must not expand authoritative dispatch eligibility.
 - FULL-053 is a separate confirmed defect: 90-second default SMS fallback cannot fit a default
   25-second attempt with minute sweeps. Implement a coherent scheduling design and virtual-clock
-  connected test; do not silently extend or revive acceptance windows. Remains NOT_STARTED.
+  connected test; do not silently extend or revive acceptance windows. At iteration6: NOT_STARTED;
+  see §20.3 for the continuation.
 - Mission now has 53 additive stories (FULL-001–053); 342 original story objects remain unchanged.
   Broader preferences, durable delivery/history, cross-job exclusivity and actual emulator/Android
   verification remain requirements. No provider success or production readiness is inferred from fakes.
+
+### 20.3 Completion iteration 7: deadline-aware push-first fallback
+
+FULL-053 is TESTING. After push attempt, a fallback delay plus one nominal sweep must fit strictly
+before the original authoritative deadline to enqueue. Otherwise the already-permitted SMS is
+attempted immediately, under unchanged contact/consent/block/cost controls. A recorded decline stops
+fallback. No25-second default offer,90-second generic delay or minute schedule is extended. New queue
+rows pin attemptDeadline; late/retried rows expire rather than revive it. Legacy rows still require
+current-attempt authorization. Earlier SMS for short windows is an explicit timing change, not a
+transport-delivery guarantee; no provider/handset latency or actual scheduler SLA is claimed.
+Virtual-clock tests cover default/long offers, enqueue/send/accept/expiry/decline/opt-out/cancellation/
+uncertainty. Real connected environment verification and durable recovery remain open.
