@@ -86,8 +86,26 @@ Local backend **2471/2471**, pure-core coverage **2152/2152** (97.05% lines, 90.
 96.62% functions), transparency and static guards passed; an isolated mutation that forced unfreeze
 made the new callable regression fail. CI run 49490801814 passed the emulator concurrency regression;
 [Android run 49490801823](https://github.com/oloyaisaac/skills-exchange/actions/runs/49490801823)
-passed both jobs on `d60c9eca`. Historic reports missing a job binding cannot be found by this query,
-and report filing's initial party and job-status checks remain outside its write transaction.
+passed both jobs on `d60c9eca`. Historic reports missing a job binding cannot be found by this query.
+
+
+## Continuation — revalidate incapacity filing facts (verification pending)
+
+**TASK 13 / 15 / 20: IN_PROGRESS.** Filing previously checked the job's parties and reportable status
+before risk lookups, but did not read the job inside the transaction that froze it. A removed worker or
+an otherwise-finished job could therefore pass stale checks. The transaction now rereads the job,
+rechecks actor and status, and rejects a changed ordered participant list or role so that report access
+and the audit target cannot be derived from stale parties. Transaction retries repeat these checks.
+Controlled fake tests cover participant changes, deletion, completion and a version-conflict retry;
+a Firestore emulator regression injects changes before the real transaction. TypeScript build,
+**2473/2473** backend tests, **2152/2152** pure-core coverage (97.05% lines, 90.25% branches,
+96.62% functions), documentation/static checks and an isolated guard-removal mutation all passed
+locally. Emulator verification is pending CI; no actual incident, payout or deployment is asserted.
+
+A separate double-tap race remains: the duplicate query occurs outside the write transaction. Against
+the in-process fake, two concurrent filings by the same resident both succeeded and wrote two reports.
+The existing bounded query may also miss history when more than ten records match. This does not prove a
+real emergency or payout; duplicate history and a safe retry/withdrawal policy need further work.
 
 
 ## Continuation — operational rollback and recovery claims

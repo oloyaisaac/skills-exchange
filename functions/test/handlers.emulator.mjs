@@ -560,6 +560,36 @@ test("collection reservation refuses stale freezes and terminal escrow without c
   }
 });
 
+test("incapacity filing rechecks changed job state in the Firestore transaction", async () => {
+  for (const [patch, actor, expected] of [
+    [{ status: "COMPLETED" }, { auth: { uid: "owner_1" } }, "failed-precondition"],
+    [{ assignedProviderId: "worker_2" }, WORKER, "permission-denied"],
+    [{ assignedProviderId: "worker_2" }, { auth: { uid: "owner_1" } }, "failed-precondition"],
+  ]) {
+    await reset();
+    await seedJob({ status: "IN_PROGRESS" });
+    const original = db.runTransaction;
+    let injected = false;
+    db.runTransaction = async function (fn, ...args) {
+      if (!injected) {
+        injected = true;
+        await db.collection("jobs").doc("job_1").update(patch);
+      }
+      return original.call(this, fn, ...args);
+    };
+    try {
+      await assert.rejects(callable.reportWorkerIncapacity({ jobId: "job_1", note: "The worker fell" }, actor),
+        error => error.code === expected);
+    } finally {
+      db.runTransaction = original;
+    }
+    assert.equal(injected, true, "the mutation ran after the preliminary check");
+    assert.equal((await db.collection("worker_incapacity_reports").get()).size, 0);
+    assert.equal((await db.collection("admin_audit").get()).size, 0);
+    assert.notEqual((await db.collection("jobs").doc("job_1").get()).get("moneyMovementFrozen"), true);
+  }
+});
+
 test("an incapacity report concurrent with withdrawal keeps the job frozen", async () => {
   await reset();
   await seedJob({ status: "IN_PROGRESS", escrowStatus: "FUNDS_LOCKED_IN_ESCROW", moneyMovementFrozen: true,

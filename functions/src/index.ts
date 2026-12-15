@@ -9422,6 +9422,24 @@ export const reportWorkerIncapacity = functions.runWith(callable()).https.onCall
     const jobRef = db.collection("jobs").doc(jobId);
     const otherPartyUid = participantUidsOf(jobData).find((participant) => participant !== uid) ?? "";
     await db.runTransaction(async (transaction) => {
+      // The preliminary checks precede risk lookups and may already be stale. Bind the eventual
+      // report and audit target to the same job version that the freeze writes. A retry rechecks it.
+      const currentJob = await transaction.get(jobRef);
+      const currentData = currentJob.exists ? ((currentJob.data() || {}) as Record<string, unknown>) : undefined;
+      const currentRole = reporterRoleFor(currentData, uid);
+      if (currentRole === null) {
+        throw new functions.https.HttpsError("permission-denied", "You are not a party to this job, so you cannot report on it.");
+      }
+      const currentReportable = reportabilityOf(currentData);
+      if (!currentReportable.reportable) {
+        throw new functions.https.HttpsError("failed-precondition", currentReportable.reason);
+      }
+      // Preserve order too: it determines which party is named as the audit target.
+      const originalParticipants = participantUidsOf(jobData);
+      const currentParticipants = participantUidsOf(currentData);
+      if (currentRole !== role || JSON.stringify(currentParticipants) !== JSON.stringify(originalParticipants)) {
+        throw new functions.https.HttpsError("failed-precondition", "The job's participants changed while filing. Please try again.");
+      }
       transaction.set(reportRef, {
         ...report,
         riskSignals,

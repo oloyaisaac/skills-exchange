@@ -147,6 +147,57 @@ test("a job that does not exist cannot be reported on, and the answer does not c
   assert.equal(refused.code, "permission-denied");
 });
 
+test("filing revalidates job status and every participant before writing a report", async () => {
+  const scenarios = [
+    { patch: { assignedProviderUid: "worker_2" }, actor: WORKER, code: "permission-denied" },
+    { patch: { assignedProviderUid: "worker_2" }, actor: RESIDENT, code: "failed-precondition" },
+    { patch: { postedByUid: "resident_2" }, actor: WORKER, code: "failed-precondition" },
+    { patch: { status: "COMPLETED" }, actor: RESIDENT, code: "failed-precondition" },
+    { remove: true, actor: RESIDENT, code: "permission-denied" },
+  ];
+  for (const scenario of scenarios) {
+    const { fake, load } = withBackend();
+    const { lib } = await load();
+    const original = fake.runTransaction.bind(fake);
+    fake.runTransaction = async fn => {
+      const ref = fake.collection("jobs").doc("job_1");
+      if (scenario.remove) await ref.delete(); else await ref.update(scenario.patch);
+      return original(fn);
+    };
+    const refused = await refusal(lib.reportWorkerIncapacity.run({ jobId: "job_1", note: "The worker fell" }, scenario.actor));
+    assert.equal(refused.code, scenario.code, JSON.stringify(scenario));
+    assert.equal((await fake.collection("worker_incapacity_reports").get()).size, 0);
+    assert.equal((await fake.collection("admin_audit").get()).size, 0);
+    const after = await fake.collection("jobs").doc("job_1").get();
+    if (!scenario.remove) assert.notEqual(after.get("moneyMovementFrozen"), true);
+  }
+});
+
+test("a filing transaction retries its job read and refuses a newly finished job", async () => {
+  const { fake, load } = withBackend();
+  const { lib } = await load();
+  const original = fake.runTransaction.bind(fake);
+  let injected = false;
+  let jobReads = 0;
+  fake.runTransaction = fn => original(tx => fn({ ...tx, get: async ref => {
+    const snapshot = await tx.get(ref);
+    if (ref.collectionPath === "jobs" && ref.id === "job_1") {
+      jobReads++;
+      if (!injected) {
+        injected = true;
+        await ref.update({ status: "COMPLETED" });
+      }
+    }
+    return snapshot;
+  } }));
+  const refused = await refusal(lib.reportWorkerIncapacity.run({ jobId: "job_1", note: "The worker fell" }, RESIDENT));
+  assert.equal(refused.code, "failed-precondition");
+  assert.ok(jobReads >= 2, "the version conflict must cause a fresh read");
+  assert.equal((await fake.collection("worker_incapacity_reports").get()).size, 0);
+  assert.equal((await fake.collection("admin_audit").get()).size, 0);
+  assert.notEqual((await fake.collection("jobs").doc("job_1").get()).get("moneyMovementFrozen"), true);
+});
+
 // ------------------------------------------------------------------------------------------------
 // Duplicates and abuse.
 // ------------------------------------------------------------------------------------------------
