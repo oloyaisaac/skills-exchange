@@ -181,6 +181,13 @@ export async function reserveRefundAgainstCollection(
         if (!payment || payment.jobId !== jobId) {
           return { ok: false as const, message: "No settled payment exists for this job." };
         }
+        // An escrow-effect timestamp on a collection is not sufficient if it belongs to a
+        // different job reservation. Bind the payment, payer and current job under this lock.
+        if (jobSnap.get("activeCollectionId") !== paymentId ||
+            jobSnap.get("escrowLockedByTransactionId") !== paymentId ||
+            !payment.clientUid || payment.clientUid !== jobSnap.get("postedByUid")) {
+          return { ok: false as const, message: "Collection settlement binding needs reconciliation before refunding." };
+        }
         if (rows.size >= 500) return { ok: false as const, message: "Refund history requires manual reconciliation." };
         const historyRows = rows.docs.map(doc => ({ amount: doc.get("amount"), status: doc.get("status") }));
         // An unreadable historical row cannot safely be counted as zero.

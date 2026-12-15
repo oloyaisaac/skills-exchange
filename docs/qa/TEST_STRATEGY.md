@@ -11,10 +11,10 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
-| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **2000** | local + CI; the `npm test` suite pins 2218 including the 285 callables | yes |
-| Backend coverage floor | same 84 pure-core files | `npm run test:coverage` | **2152** | CI, same job; thresholds 90/80/90 | yes |
-| Backend callables (guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **102** | local + CI; count pinned to 102 | yes |
-| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **262** | CI (`Backend handler tests`), count pinned to 262 in CI | yes |
+| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **2192** | local + CI; the `npm test` suite pins 2549 including the 357 callables | yes |
+| Backend coverage floor | same 129 pure-core files | `npm run test:coverage` | **2192** | CI, same job; thresholds 90/80/90 | yes |
+| Backend callables (guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **357** | local + CI; count pinned to 357 | yes |
+| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **266** | CI (`Backend handler tests`), count pinned to 266 in CI | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **207** (194 executed + 13 gated Storage) | **YES — CI run 48855966614 at `4fdcb70`** ran the whole suite green, and un-gating it (run 48860487842) produced `pass 174 / fail 13 / skipped 0`, which proves all 174 Firestore assertions execute. The 175th is the must-succeed regression test for the jobs-update evaluation error (run 48865474301). The 181st-182nd are GAP-009: a job the content moderator marked REFUSED, and one merely hidden, are both refused a quote while the SAME request against an ordinary open job is accepted in the same test — without that control, a rule that denied every quote would pass. The 176th-180th are SEC-003's denial-assertion self-test, which needs no emulator: it proves a "denied" assertion can distinguish a rule denial from `storage/unknown`, the error the gated Storage tests would otherwise report as a PASS. | **YES** |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
 | Storage rules — structure | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
@@ -51,11 +51,11 @@ three commands. Its `--selftest` proves the guard can fail.
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (2479 = 2152 pure-core + 327 callable), the same suite
+1. `functions`: install, `tsc` build, `npm test` (2524 = 2177 pure-core + 347 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
-   (2152 pure-core tests only), and `npm run test:callables` (327, pinned) as its own gate.
-2. `functions-handlers`: the 262 handler tests on the Firestore emulator; the step asserts
-   `# pass 262` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
+   (2177 pure-core tests only), and `npm run test:callables` (347, pinned) as its own gate.
+2. `functions-handlers`: the 266 handler tests on the Firestore emulator; the step asserts
+   `# pass 266` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
 3. `rules`: 207 emulator tests (194 executed, 13 gated) asserted `# tests 207`, `# pass 194` and
    `# fail 0`, plus the static Storage-rules check. The count is pinned twice because the suite
    prints it twice; both pins are checked, because a guard that reads one of two tripwires cannot be
@@ -248,3 +248,44 @@ been compiled by any toolchain. Stated as a fact about this milestone, not a cav
 | Exact remaining requirement | Push the branch and confirm `Android build` is green at the resulting SHA, then read `# pass` from the JVM run. Until then this row is **VERIFICATION_PENDING**, not DONE. |
 
 Nothing in this milestone's Android section should be described as tested, built, or linted.
+
+
+### 2026-11-24 completion mission: current execution versus historical coverage
+
+Current local build + complete Node suite: **2524 passed / 0 failed / 0 skipped**, including
+**338 real-handler/fake-Firestore callable tests** and **2169 pure-core/contract tests**.
+The emulator suite now declares **266** tests; its two new FULL-025 regressions have **not run
+locally** (Java/Firebase CLI unavailable). Historical percentages above are not measurements of
+these changes. Android now has two additional settlement-bus tests, also **not executed locally**.
+See the FULL story evidence in `prd.json`; neither fake Firestore nor JVM unit tests are device or
+real-provider verification.
+
+Iteration 3 adds canonical collection-evidence/refund binding tests: 2510 total = 2169 core + 341
+callable/fake-Firestore tests. Updated pure-core coverage: 97.05% lines, 90.29% branches, 96.63% functions.
+
+
+### Completion iterations 4–5 (2026-11-24)
+
+TypeScript build + full Node suite passed **2524/2524**, including **347** callable/fake-Firestore
+cases and **2177** core/contract cases. Six new callable cases validate current acceptance geography,
+mutual blocks, opt-in/ownership strict identifiers/attempts and fail-closed block-lookup errors; four pure cases validate shared
+acceptance eligibility; four refund-status cases require exact monetary and refund-specific provenance.
+Two additional real-emulator cases are written, **not run locally**, bringing the handler declarations
+to **266**. A prior unsafe assertion that missing refund amount/currency may settle is strengthened to
+require reconciliation; positive complete-evidence and currency-normalization assertions remain.
+
+### 2026-11-24 continuation iteration 6 — contact boundary and SMS vocabulary
+
+TypeScript build and full backend suite **2549/2549** (2192 core + 357 callable/adapter), no
+failures/skips. Added 25 executed cases: 14 contact-policy/fake-transaction cases, 10 production
+scheduled-handler cases using fake Firestore/FCM/fetch, and 1 SMS status-policy case. Core coverage
+**97.10/90.38/96.85** lines/branches/functions. Four compiled mutations rejected (2/14/4/6 failures)
+and exact bytes restored. No real emulator, Android, FCM, SMS or provider verification.
+
+FULL-025 still lacks cross-job exclusivity and real race/device evidence. FULL-052 fixes canonical
+SMS lifecycle spelling, TESTING. FULL-053 tracks the separate 90-second fallback versus 25-second
+attempt/one-minute cadence mismatch, NOT_STARTED; do not revive expired offers to make SMS send.
+
+Iteration6 final local guards:248 distinct current CI commands pass, including the required YAML
+differential (95 assertions,374 steps cross-checked,0 mismatches); the prior247-command inventory
+omitted that separate command. Original342 PRD objects unchanged; secret scan/syntax/diff checks pass.

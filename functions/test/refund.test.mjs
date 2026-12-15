@@ -6,7 +6,9 @@ import { decideRefund, buildRefundPayload, summariseRefundHistory } from "../lib
 const settled = {
   amount: 50000,
   currency: "UGX",
-  status: "SUCCESS",
+  status: "SUCCESSFUL",
+  successEvidenceVersion: 1,
+  escrowLockedAt: 1234,
   providerReferenceId: "ref-1",
 };
 
@@ -54,7 +56,9 @@ test("the provider payload carries a stable external id", () => {
 const settled50 = {
   amount: 50000,
   currency: "UGX",
-  status: "SUCCESS",
+  status: "SUCCESSFUL",
+  successEvidenceVersion: 1,
+  escrowLockedAt: 1234,
   providerReferenceId: "ref-1",
 };
 
@@ -145,7 +149,7 @@ test("a history row with an unreadable amount is treated as zero, not as a free 
 });
 
 test("refunds require positive safe whole-shilling settlement and request amounts", () => {
-  const tx = { status: "SUCCESS", amount: 100_000, providerReferenceId: "ref", currency: "UGX" };
+  const tx = { status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234, amount: 100_000, providerReferenceId: "ref", currency: "UGX" };
   for (const amount of [0, -1, 0.5, 1.5, Number.MAX_SAFE_INTEGER + 1, Infinity, NaN]) {
     assert.equal(decideRefund(tx, amount).kind, "REJECT");
   }

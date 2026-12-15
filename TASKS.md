@@ -1453,3 +1453,88 @@ completion record in `reviewer_completions/`; it does not mean the code was run 
 changed it. Nothing in this programme has been deployed or exercised on a device, so the SLOs, provider
 behaviour, the rollback drill and every live Firebase check stay unverified no matter what this table
 says.
+
+
+## Full-system completion mission — 2026-11-24
+
+53 additive tasks; 0 completed or externally verified. The existing 342 stories remain unchanged.
+PRD is authoritative; detail/results/blockers are per story.
+
+| ID | Task | Dependencies | Status |
+|---|---|---|---|
+| FULL-001 | Canonical payment contracts | Independent | IMPLEMENTING |
+| FULL-002 | Collection initiation | FULL-001, FULL-021 | NOT_STARTED |
+| FULL-003 | Collection reservation | FULL-001 | NOT_STARTED |
+| FULL-004 | Collection verification | FULL-001, FULL-003 | NOT_STARTED |
+| FULL-005 | Atomic collection escrow application | FULL-004 | NOT_STARTED |
+| FULL-006 | Collection failure recovery | FULL-003, FULL-005 | NOT_STARTED |
+| FULL-007 | Real MoMo verification | FULL-002, FULL-004, FULL-005, FULL-006 | BLOCKED |
+| FULL-008 | Automatic reconciliation | FULL-001, FULL-006 | NOT_STARTED |
+| FULL-009 | Manual reconciliation | FULL-008 | NOT_STARTED |
+| FULL-010 | Refund eligibility | FULL-001, FULL-005 | TESTING |
+| FULL-011 | Refund idempotency | FULL-010 | NOT_STARTED |
+| FULL-012 | Refund execution | FULL-011 | NOT_STARTED |
+| FULL-013 | Refund status verification | FULL-012 | BLOCKED |
+| FULL-014 | Refund recovery | FULL-013 | NOT_STARTED |
+| FULL-015 | Atomic refund effects | FULL-014 | NOT_STARTED |
+| FULL-016 | Payout execution | FULL-001, FULL-020 | NOT_STARTED |
+| FULL-017 | Payout recovery | FULL-016 | NOT_STARTED |
+| FULL-018 | Material advances | FULL-016, FULL-017 | BLOCKED |
+| FULL-019 | Atomic dispute settlement | FULL-010, FULL-016 | NOT_STARTED |
+| FULL-020 | Financial ledger | FULL-001, FULL-005, FULL-015 | NOT_STARTED |
+| FULL-021 | Authoritative quotes | FULL-001 | NOT_STARTED |
+| FULL-022 | Quote submission | FULL-021 | NOT_STARTED |
+| FULL-023 | Quote acceptance | FULL-022 | NOT_STARTED |
+| FULL-024 | Job synchronization | FULL-023 | NOT_STARTED |
+| FULL-025 | Dispatch eligibility and pauses | Independent | TESTING |
+| FULL-026 | Real provider directory | FULL-025 | NOT_STARTED |
+| FULL-027 | Accurate location | FULL-026 | NOT_STARTED |
+| FULL-028 | Durable notifications | FULL-024 | NOT_STARTED |
+| FULL-029 | Reliable chat and pagination | Independent | NOT_STARTED |
+| FULL-030 | Executed secure recovery | Independent | NOT_STARTED |
+| FULL-031 | Incapacity operator lifecycle | FULL-019 | NOT_STARTED |
+| FULL-032 | Incapacity reference recovery | FULL-031 | NOT_STARTED |
+| FULL-033 | Incapacity timer clocks | FULL-031 | NOT_STARTED |
+| FULL-034 | Operator backend | FULL-009, FULL-031 | NOT_STARTED |
+| FULL-035 | Operator Android workflow | FULL-034 | NOT_STARTED |
+| FULL-036 | KYC payload compatibility | Independent | NOT_STARTED |
+| FULL-037 | KYC changes-required resubmission | FULL-036 | NOT_STARTED |
+| FULL-038 | Authoritative training | FULL-037 | NOT_STARTED |
+| FULL-039 | Client-write security audit | FULL-036 | NOT_STARTED |
+| FULL-040 | Dispute callable boundary | FULL-019, FULL-039 | NOT_STARTED |
+| FULL-041 | Authentication audit | FULL-030, FULL-039 | NOT_STARTED |
+| FULL-042 | Complete data export | FULL-029 | NOT_STARTED |
+| FULL-043 | Recoverable export delivery | FULL-042 | NOT_STARTED |
+| FULL-044 | Deletion blockers | FULL-019, FULL-039 | NOT_STARTED |
+| FULL-045 | Server-discovered deletion | FULL-044 | NOT_STARTED |
+| FULL-046 | Retention starvation | Independent | NOT_STARTED |
+| FULL-047 | Single retention policy | FULL-045, FULL-046 | BLOCKED |
+| FULL-048 | Meaningful Android instrumentation | FULL-024, FULL-029, FULL-035, FULL-038 | NOT_STARTED |
+| FULL-049 | Cross-system lifecycle integration | FULL-007, FULL-018, FULL-028, FULL-040, FULL-043, FULL-045, FULL-048 | NOT_STARTED |
+| FULL-050 | Final readiness verification | FULL-049, FULL-047, FULL-041 | NOT_STARTED |
+| FULL-051 | Settlement push must not invent escrow application | FULL-001 | TESTING |
+| FULL-052 | Canonical job statuses must reach SMS delivery | FULL-025 | TESTING |
+| FULL-053 | SMS fallback must fit the authoritative dispatch window | FULL-025, FULL-028 | NOT_STARTED |
+
+
+### 2026-11-24 continuation — iterations 4–5
+
+FULL-025 current skill/geography/mutual-block and strict-input checks implemented; still TESTING for
+cross-job exclusivity and real Firestore/Android verification. FULL-013 status evidence hardening
+implemented but BLOCKED on the actual verified refund-specific adapter. Restored backend 2524/2524;
+14 new Node cases, 2 additional emulator cases not executed. No mission story complete or externally
+verified. See PRD/report for the explicit blockers and remaining work; no payment flags changed.
+
+### 2026-11-24 continuation — iteration 6
+
+FULL-025 discovery now loads both block directions; current push/immediate/queued SMS contact gates
+read job/provider/attempt/user/blocks transactionally and send only after the transaction returns.
+Refused queued contacts drop as not_eligible. FULL-052 separately fixes app-written REQUESTED/QUOTED
+SMS status rejection (TESTING); FULL-053 separately tracks default delayed-fallback timing
+incompatibility (NOT_STARTED). Counts: 44 NOT_STARTED, 4 BLOCKED, 1 IMPLEMENTING, 4 TESTING, zero
+completed/externally verified. Backend 2549/2549; 25 new executed cases; no external delivery.
+Cross-job exclusivity and emulator/Android verification remain open. See PRD and progress report.
+
+Iteration6 final checks:248 distinct current CI commands all pass (required YAML differential
+included; previous inventory had247), callable subset357/357, secret scan, emulator-file syntax and
+temporary-index diff whitespace pass. Original342 story objects remain equal to baseline.

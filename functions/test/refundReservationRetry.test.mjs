@@ -18,8 +18,8 @@ function fakeDb({ queryFailures = 0, otherFailure, commitFailure, historyRows = 
           return { size: historyRows.length, docs: historyRows.map(row => ({ get: field => row[field] })) };
         }
         if (otherFailure && ref.path === "jobs/job") throw otherFailure;
-        if (ref.path === "jobs/job") return { exists: true, get: () => undefined };
-        if (ref.path === "momo_transactions/payment") return { data: () => ({ jobId: "job", status: "SUCCESS", amount: 50000, currency: "UGX", providerReferenceId: "ref" }) };
+        if (ref.path === "jobs/job") return { exists: true, get: field => ({ postedByUid: "owner", activeCollectionId: "payment", escrowLockedByTransactionId: "payment" })[field] };
+        if (ref.path === "momo_transactions/payment") return { data: () => ({ jobId: "job", clientUid: "owner", status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234, amount: 50000, currency: "UGX", providerReferenceId: "ref" }) };
         return { exists: false, get: () => undefined };
       },
       set() { calls.writes++; },

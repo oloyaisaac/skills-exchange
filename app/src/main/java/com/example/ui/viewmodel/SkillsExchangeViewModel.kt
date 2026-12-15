@@ -3880,11 +3880,11 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         // No sheet is open: the push is still evidence, so leave it on the bus for the sheet that
         // opens next rather than discarding it.
         if (current == null) return
-        if (current.transactionRef != null && current.transactionRef != settlement.transactionRef) return
+        if (current.transactionRef == null || current.transactionRef != settlement.transactionRef) return
         _momoPaymentState.value = MoMoPaymentUiState(
-            phase = mapBackendStatusToPhase(settlement.status, settlement.status == "SUCCESSFUL"),
+            phase = mapBackendStatusToPhase(settlement.status, settlement.escrowLocked),
             transactionRef = settlement.transactionRef,
-            message = safeMoMoStatusMessage(settlement.status, settlement.status == "SUCCESSFUL", null)
+            message = safeMoMoStatusMessage(settlement.status, settlement.escrowLocked, null)
         )
     }
 

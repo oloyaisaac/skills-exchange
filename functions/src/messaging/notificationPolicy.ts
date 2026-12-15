@@ -28,6 +28,8 @@
  * triggers the SMS fallback rather than being optimistically read as present.
  */
 
+import { isOpenToWorkers } from "../matching/jobStatusVocabulary";
+
 /** How recently a device must have shown activity to count as reachable by push. */
 export interface FreshnessThresholds {
   /** Last app open: inside this, push is treated as reliable. */
@@ -153,8 +155,9 @@ export function jobStopReason(job: JobLifecycle, now: number): SuppressionReason
   if (status === "CLOSED" || status === "COMPLETED" || status === "FILLED") return "job_closed";
   if (job.closedAt !== undefined) return "job_closed";
   if (job.expiresAt !== undefined && job.expiresAt <= now) return "job_expired";
-  // Only POSTED is an open job awaiting workers. Anything else is not advertising an opportunity.
-  if (status !== "POSTED" && status !== "OPEN") return "job_not_open";
+  // FULL-052: app-written REQUESTED/QUOTED are open too. Retain legacy OPEN for
+  // existing pure-policy consumers; dispatch contact still requires the shared authoritative set.
+  if (!isOpenToWorkers(status) && status !== "OPEN") return "job_not_open";
   return undefined;
 }
 

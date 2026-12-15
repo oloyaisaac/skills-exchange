@@ -1,7 +1,9 @@
 # Per-dispatch read and write bounds
 
-MATCH-014. Every number below is enforced by a test in `functions/test/matchingCost.test.mjs` or
-`matchingDispatchRunner.test.mjs`; nothing here is a figure someone estimated and wrote down.
+MATCH-014. The original orchestration bounds are tested in `functions/test/matchingCost.test.mjs`
+and `matchingDispatchRunner.test.mjs`. Iteration-6 mutual-block/contact bounds are covered by
+`dispatchContactEligibility.test.mjs` and production-wiring fake tests in
+`callables/dispatchContactDelivery.test.mjs`. These are component bounds, NOT total billed reads.
 
 The point of the table is not accounting. It is that **an alert that costs a capped, known number of
 reads can be priced, rate-limited and promised; one that fans out over a collection cannot**, and a
@@ -80,6 +82,29 @@ Writes per attempt are therefore `2 + group size` at most, independent of how ma
 the city. The group size is the bound that matters: a *broadcast* to a district is one write per
 worker reached and grows with adoption, which is the other reason the district FCM broadcast was
 removed in MATCH-009 rather than kept alongside this.
+
+## Iteration 6: mutual blocks and final contact checks
+
+The table above predates contact authorization; it must not be quoted as a total dispatch bill.
+
+| Added operation | Bound per invocation (before SDK retries) | Fail-closed behavior |
+|---|---|---|
+| Discovery mutual blocks, per discovered radius | 2 equality queries, each limit500 on blocked_users | either result size500, malformed relationship or read error stops discovery |
+| Final push permission, per recipient | up to6 document reads: job/provider/attempt/user/two blocks | no opportunity push on refusal |
+| Pre-queue/pre-immediate SMS permission, per recipient | up to6 document reads | no queue/send on refusal |
+| Immediate SMS final permission | up to6 additional document reads | no transport call on refusal |
+| Pending-SMS final permission, per due row | up to6 document reads | drop as not_eligible on refusal |
+
+Absent deterministic block documents are read too. Early refusal can use fewer reads; transaction
+retries add reads, and other SMS preference/phone/cost/token/link operations are **additional**. The
+500-row cap is a technical completeness guard, not a product limit or a claim that query billing is
+free. These read-only permission transactions add no writes; a refused queued row adds one status
+write. Contact checks do not add a cross-job worker reservation. Delivery is outside transaction
+retries and cannot be atomic with a later block/consent change. No measured cloud bill/soak evidence
+is claimed. The actual production sweeps run every minute, not the historical five-second model above.
+
+Default delayed SMS currently waits90 seconds against a default25-second offer; FULL-053 tracks this
+connected timing defect. Refusing expired attempts is required safety, not proof of useful fallback.
 
 ## What is not covered
 

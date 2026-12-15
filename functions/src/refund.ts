@@ -1,9 +1,11 @@
+import { hasVerifiedCollectionSuccess, hasRecordedEscrowApplication, type CollectionEvidenceView } from "./collectionEvidence";
+
 // REM-027: refund policy. Pure functions only; the provider call lives in index.ts.
 //
 // A refund is allowed only against a settled, successful collection for the same job, for an amount
 // no larger than the settled amount, and never twice for the same transaction.
 
-export interface SettledTransactionView {
+export interface SettledTransactionView extends CollectionEvidenceView {
   amount?: unknown;
   currency?: unknown;
   status?: unknown;
@@ -42,11 +44,14 @@ export function decideRefund(
   if (alreadyRefunded) {
     return { kind: "REJECT", message: "This payment was already refunded." };
   }
-  if (transaction.status !== "SUCCESS") {
-    return { kind: "REJECT", message: `Payment is not settled (status: ${String(transaction.status)}).` };
+  if (!hasVerifiedCollectionSuccess(transaction) || !hasRecordedEscrowApplication(transaction)) {
+    return { kind: "REJECT", message: "Collection success or escrow application is unverified; reconcile before refunding." };
   }
-  const settled = Number(transaction.amount);
-  const requested = Number(requestedAmount);
+  if (transaction.currency !== "UGX") {
+    return { kind: "REJECT", message: "Collection currency requires reconciliation." };
+  }
+  const settled = transaction.amount as number;
+  const requested = requestedAmount as number;
   if (!Number.isSafeInteger(settled) || settled <= 0) {
     return { kind: "REJECT", message: "Settled amount is invalid." };
   }

@@ -33,6 +33,8 @@ export interface CollectionPush {
     jobId: string;
     transactionRef: string;
     status: TerminalCollectionState;
+    /** Explicit internal effect, never inferred from provider success. FCM data values are strings. */
+    escrowLocked: "true" | "false";
     deepLink: string;
   };
 }
@@ -47,13 +49,14 @@ export interface CollectionPush {
  *     or "payment failed" for it would be a guess dressed as a fact.
  *   - there is no payer to tell. A push with no recipient is not an error to log 622 times.
  *
- * The copy states the money movement, not the escrow: a payer cares that their wallet was debited,
- * and the escrow lock is the worker's concern.
+ * Provider confirmation and internal escrow application are separate facts. Never claim funds are
+ * held or let a client promote this hint to funded success without the explicit internal effect.
  */
 export function buildCollectionSettlementPush(input: {
   status: unknown;
   transactionRef: unknown;
   jobId: unknown;
+  escrowLocked?: unknown;
   amountUgx?: unknown;
   serviceLabel?: unknown;
 }): CollectionPush | null {
@@ -80,11 +83,16 @@ export function buildCollectionSettlementPush(input: {
     jobId,
     transactionRef,
     status: input.status,
+    escrowLocked: (input.status === "SUCCESSFUL" && input.escrowLocked === true ? "true" : "false") as "true" | "false",
     deepLink: `skillsexchange://job/${encodeURIComponent(jobId)}/payment/${encodeURIComponent(transactionRef)}`,
   };
 
   switch (input.status) {
     case "SUCCESSFUL":
+      // Older APKs infer an escrow lock from SUCCESSFUL and ignore added payload fields.
+      // Suppress this push when the lock is absent, so neither generation can be told funded
+      // success. The bounded authoritative status query reports the reconciliation condition.
+      if (input.escrowLocked !== true) return null;
       return {
         title: "Payment confirmed",
         body:

@@ -113,7 +113,8 @@ class SkillsExchangeMessagingService : FirebaseMessagingService() {
             val accepted = CollectionSettlementBus.record(
                 transactionRef = PushPayloadSanitiser.sanitiseTransactionRef(notificationData["transactionRef"]),
                 jobId = jobId,
-                status = PushPayloadSanitiser.sanitiseCollectionStatus(notificationData["status"])
+                status = PushPayloadSanitiser.sanitiseCollectionStatus(notificationData["status"]),
+                escrowLocked = notificationData["escrowLocked"]
             )
             if (!accepted) {
                 // A refused settlement payload is worth a log line, not a crash: the poll still

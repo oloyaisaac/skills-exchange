@@ -277,14 +277,16 @@ test("concurrent cancellation and payout reservation have exactly one winner", a
 
 test("refund may be reserved after cancellation but a pre-existing reservation blocks cancellation", async () => {
   const db = admin.firestore();
-  const payment = { jobId: "job1", status: "SUCCESS", amount: 400000, currency: "UGX", providerReferenceId: "collection-ref" };
+  const payment = { jobId: "job1", clientUid: OWNER, status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234, amount: 400000, currency: "UGX", providerReferenceId: "collection-ref" };
   const reserve = () => reserveRefundAgainstCollection(db, "job1", "payment", { amount: 10000, reason: "reviewed", actor: "admin" }, () => 1234);
   await reset(db, { job1: fundedJob() });
+  await db.collection("jobs").doc("job1").update({ activeCollectionId: "payment", escrowLockedByTransactionId: "payment" });
   await db.collection("momo_transactions").doc("payment").set(payment);
   assert.equal((await reserve()).ok, true);
   await assert.rejects(() => cancel(OWNER, { jobId: "job1" }), error => error.code === "failed-precondition");
   assert.equal((await db.collection("jobs").doc("job1").get()).get("status"), "IN_PROGRESS");
   await reset(db, { job1: fundedJob() });
+  await db.collection("jobs").doc("job1").update({ activeCollectionId: "payment", escrowLockedByTransactionId: "payment" });
   await db.collection("momo_transactions").doc("payment").set(payment);
   await cancel(OWNER, { jobId: "job1" });
   assert.equal((await reserve()).ok, true);

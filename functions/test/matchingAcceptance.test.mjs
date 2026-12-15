@@ -255,3 +255,23 @@ test("REM-109: a hired or closed job is still refused, in either vocabulary", ()
   assert.equal(hiredLocally.kind, "REFUSED");
   assert.equal(hiredLocally.reason, "JOB_ALREADY_ASSIGNED");
 });
+
+
+  test(`FULL-025: moneyMovementFrozen refuses a new assignment`, () => {
+    const result = decideAcceptance(input({ job: { ...postableJob, moneyMovementFrozen: true } }));
+    assert.equal(result.kind, "REFUSED");
+    assert.equal(result.reason, "JOB_PAUSED");
+  });
+  test(`FULL-025: moneyMovementFrozen does not turn a winner retry into failure`, () => {
+    const result = decideAcceptance(input({ job: { ...postableJob, moneyMovementFrozen: true, assignedProviderUid: WORKER } }));
+    assert.equal(result.kind, "ALREADY_WON");
+  });
+  test(`FULL-025: timersSuspended refuses a new assignment`, () => {
+    const result = decideAcceptance(input({ job: { ...postableJob, timersSuspended: true } }));
+    assert.equal(result.kind, "REFUSED");
+    assert.equal(result.reason, "JOB_PAUSED");
+  });
+  test(`FULL-025: timersSuspended does not turn a winner retry into failure`, () => {
+    const result = decideAcceptance(input({ job: { ...postableJob, timersSuspended: true, assignedProviderUid: WORKER } }));
+    assert.equal(result.kind, "ALREADY_WON");
+  });
