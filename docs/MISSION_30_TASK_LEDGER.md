@@ -94,8 +94,9 @@ success, failure and other statuses. Local Kotlin execution is unavailable becau
 installed; Android CI is required. CI run 49488196442 at `19c1d3b` failed the onboarding-doc guard
 because the newly added test file changed the Android test-file count from 116 to 117; this count is
 corrected in this continuation; the other seven CI jobs passed, including the 255 handler-emulator
-tests and backend build/tests. Android is still running on that commit. Successful cancellation
-display also uses a neutral message
+tests and backend build/tests. Android run [49488196329](https://github.com/oloyaisaac/skills-exchange/actions/runs/49488196329)
+passed both jobs on `19c1d3b`, including JVM tests and release build. Successful cancellation display
+also uses a neutral message
 instead of relaying an older server's refund promise; failed attempts keep their reason or use a
 neutral fallback. The tradeoff is that the client does not display the server's assessed amount or
 split until a versioned, verified messaging contract exists. A prior cancellation message is cleared
@@ -120,8 +121,9 @@ refund, or dispute atomicity policy. A freeze occurring after reservation but be
 request is not atomic with that external call. Local backend tests passed **2468/2468**, pure-core
 coverage **2151/2151** (97.05% lines, 90.29% branches, 96.31% functions), and static guards
 passed. Removing either the escrow-state or freeze check separately caused the focused unit test
-to fail in isolated copies. The emulator regressions are written but not yet run here; emulator
-and Android verification are pending CI.
+to fail in isolated copies. CI run 49488196442 passed the 255 handler-emulator tests including the
+new reservation and confirmation checks; its only failure was the now-corrected Android test-file
+documentation count. Android run 49488196329 passed both jobs on the same commit.
 
 ## Continuation — refund status presentation (verification pending)
 
