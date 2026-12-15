@@ -1,3 +1,20 @@
+## PR #234 — coverage-document CI correction
+
+User authorized fixing checks and merging PR234 after green CI. Head4c15a0e failed only the live
+coverage-document step in both CI events; build,2549 tests, three flake repeats and pure-core floor
+passed. Logs' external download host was inaccessible; check-run annotations provided the exact
+failures, which were independently reproduced locally. Remeasured index49.94%, whole78.37%,
+core97.10/90.38/96.85, counts2192 core/357 callable/266 handlers. Corrected TEST_STRATEGY table/gap2
+and module counts without changing guards/tolerances/floors. report_coverage_transparency is a
+separate report_* gate not included in the248 check_* inventory; run it explicitly.
+
+PR commit4c15a0e also has successful remote Android compile/unit/release and emulator handler/rules/
+SOS/auth checks, but this is not handset/provider/production verification and no mission status is
+promoted. Await fresh complete checks for the correction before merge; no payment flags changed.
+Preserve the stale ordinary index; use a temporary index for the focused commit as before.
+
+---
+
 ## 2026-11-24 — Full-system completion, continuation iteration 6 (NOT READY)
 
 53 mission stories: **44 NOT_STARTED, 4 BLOCKED, 1 IMPLEMENTING, 4 TESTING, 0 COMPLETED or

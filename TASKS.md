@@ -1538,3 +1538,11 @@ Cross-job exclusivity and emulator/Android verification remain open. See PRD and
 Iteration6 final checks:248 distinct current CI commands all pass (required YAML differential
 included; previous inventory had247), callable subset357/357, secret scan, emulator-file syntax and
 temporary-index diff whitespace pass. Original342 story objects remain equal to baseline.
+
+### PR #234 coverage-document CI correction
+
+Both backend runs passed compilation,2549 tests, repeat runs and coverage floor, then rejected stale
+TEST_STRATEGY table/gap2 figures. Reproduced the exact four stale gap claims locally and remeasured
+all scopes. Update current coverage/count/module figures only; preserve the guard, tolerance, test
+assertions and floors. Explicitly run report_coverage_transparency --check-docs in addition to248
+check_* commands. No story completion/readiness promotion; fresh CI required before authorized merge.

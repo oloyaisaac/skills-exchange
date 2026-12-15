@@ -94,20 +94,20 @@ with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-11-24 (No
 
 | | Measurement | Tests | Line | Branch | Function | Enforced? |
 |---|---|---|---|---|---|---|
-| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2152 | **97.05 %** | 90.25 % | 96.62 % | **yes, 90/80/90** |
-| **B** | **Callable suite** — `test/callables/*.test.mjs` | 327 | `index.js` alone: 45.42 % | 64.53 % | 47.62 % | count-pinned, not coverage-gated |
-| **C** | **Emulator integration** — handler + SOS tests | 262 + 6 | **not collected** | — | — | count-pinned |
-| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 2479 | **76.38 %** | 86.23 % | 84.14 % | **no floor; reported only** |
+| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2192 | **97.10 %** | 90.38 % | 96.85 % | **yes, 90/80/90** |
+| **B** | **Callable suite** — `test/callables/*.test.mjs` | 357 | `index.js` alone: 49.94 % | 62.31 % | 53.11 % | count-pinned, not coverage-gated |
+| **C** | **Emulator integration** — handler + SOS tests | 266 + 6 | **not collected** | — | — | count-pinned |
+| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 2549 | **78.37 %** | 85.59 % | 85.71 % | **no floor; reported only** |
 
-**A is the gate**, and it describes the pure cores, not the backend. At measurement it covers 114 of
-120 compiled modules. `lib/index.js` is **not** among them: it is {INDEX} of {TOTAL} compiled lines
+**A is the gate**, and it describes the pure cores, not the backend. At measurement it covers 117 of
+123 compiled modules. `lib/index.js` is **not** among them: it is {INDEX} of {TOTAL} compiled lines
 (**{PERCENT} %** of the artifact), loaded by the callable and emulator suites; its callable-suite
 measurement is above. A line is a run of characters ended by `\n` plus any final unterminated run —
 `tsc` writes every compiled file without a trailing newline, so `wc -l` undercounts each module by
 one. See `scripts/lib/compiled_lines.mjs`; `report_coverage_transparency.mjs --check-docs` enforces the
 split and the figures in gap 2 below. Read A as pure-core coverage, never as backend-wide coverage.
 
-The four modules outside A are `index.ts` (entry point), `collectionReservation.ts`,
+Among the modules outside A are `index.ts` (entry point), `collectionReservation.ts`,
 `confirmationSuccess.ts` and `confirmationUpdate.ts`; the last three are exercised by the emulator
 suite (`reserveCollectionTransaction` 5 call sites, `commitSuccessfulConfirmation` 4,
 `confirmationRevision` 4, `updateConfirmationIfUnchanged` 6), which collects **no** coverage and makes
@@ -184,10 +184,11 @@ follow-up, and it should be raised only against a measured number.
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
-   ({PERCENT} %) and sits at 45.42 % lines, which is why the whole-codebase figure is 76.38 % against a
-   97.05 % pure-core gate. The 262 handler tests and 327 callable tests exercise the safety and money
+   ({PERCENT} %) and sits at 49.94 % lines, which is why the whole-codebase figure is 78.37 % against a
+   97.10 % pure-core gate. The 266 handler tests and 357 callable tests exercise the safety and money
    callables; of the 120 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
-   test. (Figures measured 2026-11-24 by running both suites with --experimental-test-coverage. The
+   test. (Figures remeasured for PR #234 by running all three coverage scopes with
+   --experimental-test-coverage; local figures agree with the failing CI annotation. The
    previous text quoted 33.19 / 74.03 / 97.66 / 98 / 85 / 55 and every one of them had gone stale;
    `report_coverage_transparency --check-docs` now reads this paragraph and refuses it when a figure
    disagrees with the tree, so the next drift is a red build rather than a wrong document.) The pure
@@ -289,3 +290,13 @@ attempt/one-minute cadence mismatch, NOT_STARTED; do not revive expired offers t
 Iteration6 final local guards:248 distinct current CI commands pass, including the required YAML
 differential (95 assertions,374 steps cross-checked,0 mismatches); the prior247-command inventory
 omitted that separate command. Original342 PRD objects unchanged; secret scan/syntax/diff checks pass.
+
+### PR #234 — coverage-document CI repair
+
+The backend test/build/flake/coverage-floor steps passed, but the live coverage-document check failed:
+the layer table and §7 gap2 retained the earlier2479-test measurements. Reproduced locally at
+commit4c15a0e, with index49.94% and whole-codebase78.37% matching CI's annotation. Remeasured all
+three scopes, then updated the current table, gap2, module counts and exact handler/callable counts.
+No guard, tolerance, floor, assertion or suite discovery changed. This is documentation drift, not a
+new code-coverage claim or production-readiness upgrade. The test transparency command must be run
+alongside the248 check_* commands: it is a separate report_* gate and was missed in that inventory.

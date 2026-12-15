@@ -227,3 +227,19 @@ No new mission story completed or externally verified. No money movement, financ
 change, provider request, deployment, commit, push or merge. Point-in-time permission and fake
 transaction/transport tests must not be described as atomic external contact, real race evidence or
 actual handset delivery. Full-scope verdict remains **NOT READY**.
+
+## PR #234 CI follow-up — coverage-document drift
+
+The248 check_* commands previously reported did not include
+`node scripts/report_coverage_transparency.mjs --check-docs`, a separate live report_* gate. Both
+backend CI jobs on4c15a0e passed build,2549 tests, flake repeats and coverage floor, then failed that
+gate because TEST_STRATEGY's current coverage table and gap2 still quoted older measurements. The
+check-run API annotation exposed the exact mismatch when the external log host was inaccessible.
+
+Local reruns reproduced the failure and measured the same index49.94%/whole78.37% as CI. Current
+table/gap/counts were corrected from actual scope measurements (2192 core,357 callable,266 handlers;
+core97.10/90.38/96.85;117 of123 compiled modules in core coverage). No guard or tolerance weakened.
+Remote checks at4c15a0e also report successful Android compilation/unit tests/release shrinking and
+Firestore handler/rules/SOS/auth emulator jobs; these are actual CI results for that commit, not
+handset/provider evidence, and do not complete any mission story. Fresh correction CI is required
+before the user-authorized merge. Full-system verdict remains NOT READY.

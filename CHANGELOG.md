@@ -1,3 +1,10 @@
+## PR #234 — repair stale coverage-document measurements
+
+- Corrected the live coverage table and gap2 figures to measured2192 core/357 callable/266 handler
+  tests, index49.94% line coverage and whole-codebase78.37%; updated the measured module counts.
+- Reproduced the CI failure locally; no test, guard, tolerance, coverage floor or production code was
+  changed. The248 check_* commands alone do not include the separate coverage-transparency gate.
+
 ## 2026-11-24 — Full-system completion iteration 6
 
 - FULL-025 discovery loads mutual block relationships with bounded fail-closed queries. Current
