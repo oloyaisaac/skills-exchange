@@ -3510,6 +3510,7 @@ class SkillsExchangeRepository(
      *  CANCELLED was written. Fail-closed: no authoritative uid, no owner, or a
      *  non-cancellable status aborts with nothing persisted. */
     suspend fun cancelJob(jobId: String, reason: String = ""): Boolean {
+        lastCancellationMessage = null // Do not reuse a previous attempt when local checks refuse.
         // REM-027: the shape of this function is deliberate, and it is the opposite of what it used to
         // be. `transitionJobStatus` wrote the DEVICE's Room row and nothing else -- correct-looking
         // authorization, correct-looking audit, no server. A resident could cancel a funded job, be told

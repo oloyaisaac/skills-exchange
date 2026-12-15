@@ -21,6 +21,7 @@ import com.example.data.db.ServiceProviderEntity
 import com.example.data.db.SkillEndorsementEntity
 import com.example.data.db.UserProfileEntity
 import com.example.data.remote.ServerRefundStatus
+import com.example.data.remote.cancellationDisplayMessage
 import com.example.data.remote.ReportHistoryItem
 import com.example.data.remote.TradeLicensing
 import com.example.data.remote.LicenceQueueRow
@@ -1452,7 +1453,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         viewModelScope.launch {
             val canceled = repository.cancelJob(jobId, reason)
             // The server's cancellation assessment is not a confirmed transfer. On refusal, show why.
-            cancellationMessage.value = repository.lastCancellationMessage
+            cancellationMessage.value = cancellationDisplayMessage(canceled, repository.lastCancellationMessage)
             if (!canceled) return@launch
             val updatedJob = repository.jobs.first().find { it.id == jobId }
             selectedJob.value = updatedJob

@@ -56,6 +56,21 @@ supersede earlier risk descriptions and counts; a historical statement is not th
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; unlike-amount refund reservations serialize; successful-retry idempotency and interrupted success application remain unsafe. |
 
 
+## Continuation — Android refund evidence under version skew (verification pending)
+
+**TASK 12 / 15: IN_PROGRESS.** An updated Android client can still reach an older server whose
+read-only response described a historical stored success as provider-confirmed. The client parser
+now treats every read-only response as requiring reconciliation, refuses an absent, invalid or
+unsafe amount and rejects a non-UGX currency, without trusting the server's outcome sentence. This
+is intentionally conservative until an evidence contract exists. A regression covers legacy server
+success, failure and other statuses. Local Kotlin execution is unavailable because no JDK is
+installed; Android CI is required. Successful cancellation display also uses a neutral message
+instead of relaying an older server's refund promise; failed attempts keep their reason or use a
+neutral fallback. The tradeoff is that the client does not display the server's assessed amount or
+split until a versioned, verified messaging contract exists. A prior cancellation message is cleared
+before each local check to avoid displaying it on a later refused attempt. This does not update
+installed clients or deployed backend code.
+
 ## Continuation — collection and confirmation state alignment (verification pending)
 
 **TASK 10 / 13 / 15: IN_PROGRESS.** Collection validation previously blocked only funded or
@@ -102,8 +117,9 @@ verification are pending CI. CI run [49487136921](https://github.com/oloyaisaac/
 on `7c77698` passed the 254-handler emulator and six other jobs, but failed the coverage-document
 check because the index coverage changed from the previously documented 44.59% to 44.42%; the
 reported figures are corrected and the transparency guard passes locally in this continuation.
-Android run 49487136875 is still in progress. No provider call, live transaction, deployment or
-payment switch change was made.
+Android run [49487136875](https://github.com/oloyaisaac/skills-exchange/actions/runs/49487136875)
+passed both jobs on `7c77698`. No provider call, live transaction, deployment or payment switch
+change was made.
 
 ## Continuation — legacy release evidence CI
 
