@@ -119,6 +119,10 @@ export function validateTerms(terms: AgreementTerms): AgreementTerms {
   requireWholeUgx(terms.materialsCost, "materialsCost");
   requireWholeUgx(terms.additionalCharges, "additionalCharges");
   if (terms.servicePrice === 0) throw new Error("servicePrice must be greater than zero");
+  if (terms.materialsCost > Number.MAX_SAFE_INTEGER - terms.servicePrice ||
+      terms.additionalCharges > Number.MAX_SAFE_INTEGER - terms.servicePrice - terms.materialsCost) {
+    throw new Error("agreement total exceeds the safe whole UGX range");
+  }
   for (const field of ["expectedStartDate", "expectedCompletionDate"] as const) {
     if (!ISO_DAY.test(terms[field])) throw new Error(`${field} must be an ISO date`);
   }

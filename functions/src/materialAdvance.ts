@@ -21,6 +21,7 @@ export interface AdvanceJobView {
   remainingEscrowUgx?: unknown;
   materialAdvanceStatus?: unknown;
   materialAdvanceAmount?: unknown;
+  moneyMovementFrozen?: unknown;
 }
 
 export const ADVANCE_FRACTION = 0.5;
@@ -43,8 +44,7 @@ export function advanceAmountFor(materialsSubtotal: unknown): number | null {
   // A string that merely looks numeric ("40000") is not a materials budget: only a stored number is.
   if (typeof materialsSubtotal !== "number") return null;
   const subtotal = materialsSubtotal;
-  if (!Number.isFinite(subtotal) || subtotal <= 0) return null;
-  if (!Number.isInteger(subtotal)) return null;
+  if (!Number.isSafeInteger(subtotal) || subtotal <= 0) return null;
   return Math.max(1, Math.round(subtotal * ADVANCE_FRACTION));
 }
 
@@ -65,6 +65,9 @@ export function decideMaterialAdvance(
   if (!callerUid || job.postedByUid !== callerUid) {
     return { kind: "REJECT", code: "permission-denied", message: "Only the resident who posted the job can request a material advance." };
   }
+  if (job.moneyMovementFrozen === true) {
+    return { kind: "REJECT", code: "failed-precondition", message: "Payment is paused on this job pending review." };
+  }
   if (typeof job.releasePayoutRef === "string" && job.releasePayoutRef.trim() !== "") {
     return { kind: "REJECT", code: "failed-precondition", message: "A release is already recorded; an advance requires reconciliation." };
   }
@@ -80,19 +83,28 @@ export function decideMaterialAdvance(
   if (!workerUid) {
     return { kind: "REJECT", code: "failed-precondition", message: "No worker is assigned to this job yet." };
   }
-  const status = String(existingAdvanceStatus || job.materialAdvanceStatus || "").trim().toUpperCase();
-  if (status === "PENDING" || status === "DISBURSED") {
-    return {
-      kind: "REJECT",
-      code: "already-exists",
-      message: status === "DISBURSED"
-        ? "This material advance was already disbursed and cannot be re-run."
-        : "A material advance for this job is already pending.",
-    };
+  // The caller passes a status only when a server advance row exists. Old FAILED or malformed rows
+  // can hide an ambiguous payout, so never treat them as a free slot or overwrite their history.
+  if (existingAdvanceStatus !== undefined && existingAdvanceStatus !== null) {
+    const existing = String(existingAdvanceStatus).trim().toUpperCase();
+    return { kind: "REJECT", code: "already-exists", message: existing === "DISBURSED"
+      ? "This material advance was already disbursed and cannot be re-run."
+      : existing === "PENDING" ? "A material advance for this job is already pending."
+        : "This material advance requires reconciliation before another attempt." };
   }
-  const subtotal = Number(job.materialsSubtotal);
+  const status = job.materialAdvanceStatus;
+  const amountMarker = job.materialAdvanceAmount;
+  // Job-level evidence is not enough to prove an advance, but ambiguous evidence must not be
+  // silently discarded either. REQUESTED alone is the client's pre-approval state, not a payout.
+  const cleanStatus = status === undefined || status === "NONE" || status === "REQUESTED";
+  const cleanAmount = amountMarker === undefined || amountMarker === 0;
+  if (!cleanStatus || !cleanAmount) {
+    return { kind: "REJECT", code: "already-exists",
+      message: "This job's material advance evidence requires reconciliation before another attempt." };
+  }
+  const subtotal = job.materialsSubtotal;
   const amount = advanceAmountFor(subtotal);
-  if (amount === null) {
+  if (amount === null || typeof subtotal !== "number") {
     return {
       kind: "REJECT",
       code: "invalid-argument",

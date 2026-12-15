@@ -1,5 +1,7 @@
 package com.example.data.remote
 
+import com.example.util.JobStatusVocabulary
+
 /**
  * R07-P2-03: what a client may still send when it mirrors a job into Firestore.
  *
@@ -40,7 +42,11 @@ object JobSyncPolicy {
     fun withheldFields(status: String, escrowStatus: String): Set<String> {
         val withheld = mutableSetOf<String>()
         if (escrowStatus in SERVER_ONLY_ESCROW_STATUSES) withheld += "escrowStatus"
-        if (status !in PRICE_EDITABLE_STATUSES || escrowStatus != "QUOTE_PENDING") withheld += MONEY_FIELDS
+        // The mirror writes a translated Firestore status, but receives the raw Room label here.
+        // Use the same translation before deciding whether the quote fields may be sent. Unknown
+        // statuses still fail closed; the Firestore rules remain the authority on every update.
+        val firestoreStatus = JobStatusVocabulary.firestoreValue(status)
+        if (firestoreStatus !in PRICE_EDITABLE_STATUSES || escrowStatus != "QUOTE_PENDING") withheld += MONEY_FIELDS
         return withheld
     }
 

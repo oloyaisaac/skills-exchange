@@ -36,6 +36,7 @@ test("advance: half the materials budget, in whole shillings, never more than th
   assert.equal(advanceAmountFor(-5), null);
   assert.equal(advanceAmountFor("40000"), null);
   assert.equal(advanceAmountFor(40000.5), null);
+  assert.equal(advanceAmountFor(Number.MAX_SAFE_INTEGER + 1), null);
   assert.equal(advanceAmountFor(undefined), null);
   const amount = advanceAmountFor(40000);
   assert.ok(amount <= 40000);
@@ -50,6 +51,7 @@ test("advance: the resident who posted the job is the only one allowed to ask", 
 });
 
 test("advance: escrow must be funded and a worker must be assigned", () => {
+  assert.equal(decideMaterialAdvance(job({ moneyMovementFrozen: true }), OWNER).code, "failed-precondition");
   assert.equal(decideMaterialAdvance(job({ escrowStatus: "AWAITING_PAYMENT" }), OWNER).code, "failed-precondition");
   assert.equal(decideMaterialAdvance(job({ escrowStatus: "RELEASED_TO_WORKER" }), OWNER).code, "failed-precondition");
   assert.equal(
@@ -68,13 +70,26 @@ test("advance: a job's single advance cannot be requested twice", () => {
   assert.equal(disbursed.code, "already-exists");
   assert.match(disbursed.message, /already disbursed/);
 
+  const unknown = decideMaterialAdvance(job(), OWNER, "NEEDS_RECONCILIATION");
+  assert.equal(unknown.code, "already-exists");
+  assert.match(unknown.message, /reconciliation/);
+
   const failedBefore = decideMaterialAdvance(job(), OWNER, "FAILED");
-  assert.equal(failedBefore.kind, "ALLOW", "a failed attempt may be retried");
+  assert.equal(failedBefore.code, "already-exists", "historical failures require reconciliation");
+  assert.equal(decideMaterialAdvance(job(), OWNER, "").code, "already-exists");
+  for (const patch of [{ materialAdvanceStatus: "FAILED" }, { materialAdvanceStatus: null },
+    { materialAdvanceAmount: 1 }, { materialAdvanceAmount: "0" }, { materialAdvanceAmount: null }]) {
+    assert.equal(decideMaterialAdvance(job(patch), OWNER).code, "already-exists");
+  }
+  assert.equal(decideMaterialAdvance(job({ materialAdvanceStatus: "REQUESTED", materialAdvanceAmount: 0 }), OWNER).kind, "ALLOW");
 });
 
 test("advance: a job with no materials budget cannot be advanced against", () => {
   assert.equal(decideMaterialAdvance(job({ materialsSubtotal: 0 }), OWNER).code, "invalid-argument");
   assert.equal(decideMaterialAdvance(job({ materialsSubtotal: undefined }), OWNER).code, "invalid-argument");
+  for (const materialsSubtotal of ["40000", true, null, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(decideMaterialAdvance(job({ materialsSubtotal }), OWNER).code, "invalid-argument");
+  }
 });
 
 test("advance: the allowed amount and payee come from the job document", () => {

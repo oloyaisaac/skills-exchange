@@ -1566,8 +1566,8 @@ class SkillsExchangeRepository(
         val job = db.jobPostDao().getJobById(jobId)
             ?: return QuoteSubmissionResult.JobNotFound
 
-        // 5. Validate job state: must be in QUOTABLE_JOB_STATES (POSTED or QUOTING).
-        val jobStatus = JobStatus.fromValue(job.status)
+        // 5. Validate job state: Room also stores display labels such as "Requested".
+        val jobStatus = JobStatusVocabulary.canonical(job.status)
         if (jobStatus == null || jobStatus !in QUOTABLE_JOB_STATES) {
             return QuoteSubmissionResult.InvalidJobState
         }
@@ -1673,13 +1673,15 @@ class SkillsExchangeRepository(
         }
 
         // 7. Job state check: job cannot be in a terminal state.
-        val jobStatus = JobStatus.fromValue(job.status)
-        if (jobStatus != null && jobStatus in setOf(
+        // Room may contain display labels such as "Review" or "Completed". A null parse must
+        // not let a terminal or unknown status bypass the quote-response gate.
+        val jobStatus = JobStatusVocabulary.canonical(job.status) ?: return QuoteResponseResult.InvalidJobState
+        if (jobStatus in setOf(
                 JobStatus.CANCELLED,
                 JobStatus.COMPLETED,
                 JobStatus.EXPIRED,
                 JobStatus.PAYMENT_RELEASED
-            )
+            ) || (accept && job.escrowStatus != "QUOTE_PENDING")
         ) {
             return QuoteResponseResult.InvalidJobState
         }
@@ -1745,6 +1747,18 @@ class SkillsExchangeRepository(
         }
 
         val accepted = db.withTransaction {
+            // Pricing suspends on a server call. Re-read the job in the same Room transaction as
+            // the quote update so a cancellation, reassignment or competing price is not overwritten.
+            // This protects only the local database; the separate Firestore acceptance gap remains.
+            val current = db.jobPostDao().getJobById(jobId) ?: return@withTransaction false
+            if (current.postedByUid != job.postedByUid || current.status != job.status ||
+                current.escrowStatus != job.escrowStatus || current.assignedProviderUid != job.assignedProviderUid ||
+                current.assignedProviderId != job.assignedProviderId || current.grandTotal != job.grandTotal ||
+                current.budget != job.budget || current.laborTotal != job.laborTotal ||
+                current.materialsSubtotal != job.materialsSubtotal || current.platformFee != job.platformFee ||
+                current.laborRate != job.laborRate || current.laborHours != job.laborHours) {
+                return@withTransaction false
+            }
             val updated = db.jobQuoteDao().updateQuoteStatus(quoteId, newStatus,
                 expectedTotalMinor = shownTerms?.totalMinor, expectedRate = shownTerms?.rate,
                 expectedHours = shownTerms?.hours, expectedJobId = shownTerms?.jobId,
@@ -1999,7 +2013,7 @@ class SkillsExchangeRepository(
          */
         fun isQuoteSubmissionAuthorized(workerUid: String?, job: JobPostEntity): Boolean {
             val uid = resolveAuthoritativeUid(workerUid) ?: return false
-            val status = JobStatus.fromValue(job.status) ?: return false
+            val status = JobStatusVocabulary.canonical(job.status) ?: return false
             if (status !in QUOTABLE_JOB_STATES) return false
             if (job.postedByUid == null || job.postedByUid == uid) return false
             return true
@@ -2025,7 +2039,7 @@ class SkillsExchangeRepository(
             if (job.postedByUid == null || job.postedByUid != uid) return false
             if (quote.jobId != job.id) return false
             if (quote.status != "PENDING") return false
-            val jobStatus = JobStatus.fromValue(job.status) ?: return false
+            val jobStatus = JobStatusVocabulary.canonical(job.status) ?: return false
             if (jobStatus in setOf(JobStatus.CANCELLED, JobStatus.COMPLETED, JobStatus.EXPIRED, JobStatus.PAYMENT_RELEASED)) return false
             return true
         }

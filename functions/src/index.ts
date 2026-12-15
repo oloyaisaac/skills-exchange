@@ -1,3 +1,6 @@
+import { hasNoJobLevelMoneyMovementEvidence } from "./pricingSafety";
+import { reserveMaterialAdvanceSlot } from "./advanceReservation";
+import { holdCashoutForReconciliation } from "./cashoutReconciliation";
 import { reserveCollectionTransaction } from "./collectionReservation";
 import { reservePayoutTransaction } from "./payoutReservation";
 import { reserveRefundAgainstCollection } from "./refundReservation";
@@ -7,14 +10,15 @@ import {
   amendAgreement,
   acceptAgreement,
   agreementTotal,
+  validateTerms,
   isBinding,
   outstandingAcceptances,
   type AgreementParty,
   type AgreementVersion,
   type Acceptance,
 } from "./jobAgreement";
-import { buildPricingSnapshot, pricingSnapshotJobFields } from "./pricingSnapshot";
-import { decidePricingSnapshot } from "./quoteSnapshotTrigger";
+import { buildPricingSnapshot, pricingSnapshotJobFields, decideAgreementSnapshotWrite } from "./pricingSnapshot";
+import { commitQuotePricingSnapshot } from "./quoteSnapshotReservation";
 import { validateNewReconciliationCase, validateEvidenceFingerprint } from "./reconciliationCase";
 import { confirmationRevision, updateConfirmationIfUnchanged } from "./confirmationUpdate";
 import { commitSuccessfulConfirmation } from "./confirmationSuccess";
@@ -291,7 +295,6 @@ import { gradeEscrowSweep, escrowSweepLine, type EscrowJobView } from "./escrowA
 import {
   earningEntry,
   cashoutEntry,
-  reversalEntry,
   cashoutKey,
   decideCashout,
   decideCashoutDestination,
@@ -2774,6 +2777,7 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
       payeeResolvedServerSide: true,
       payeeWorkerId: workerId,
       expectedAmountUgx: amountUgx,
+      decisionJob: jobData as JobRecordPayout,
       payoutId: payoutRef,
       provider: provider || "MTN_MOMO",
       env: process.env as Record<string, string | undefined>,
@@ -2981,6 +2985,17 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
 
   await db.runTransaction(async (tx) => {
     const fresh = await tx.get(jobRef);
+    // Cancellation must not record the full balance as owed after a refund or payout reservation
+    // has already committed. Read in the same order as the money reservation transactions. If this
+    // cancellation wins first, the job update forces a payout decision to be revalidated.
+    const refundLock = await tx.get(db.collection("refund_reservation_locks").doc(jobId));
+    const release = await tx.get(db.collection("payouts").doc(`PAYOUT-${jobId}`));
+    const advanceSlot = await tx.get(db.collection("materialAdvances").doc(jobId));
+    const advance = await tx.get(db.collection("payouts").doc(`ADVANCE-${jobId}`));
+    const legacyRelease = await tx.get(db.collection("momo_payouts").doc(`PAYOUT-${jobId}`));
+    if (refundLock.exists || release.exists || advanceSlot.exists || advance.exists || legacyRelease.exists) {
+      throw new functions.https.HttpsError("failed-precondition", "A payment reservation needs review before cancellation.");
+    }
     const current = fresh.data() ?? {};
     const currentStatus = String(current.status ?? "");
     // The decision above used these exact authorization and financial facts. If any changed,
@@ -3086,80 +3101,6 @@ function sandboxPayoutAllowList(): string[] {
   const raw = (env.MOMO_ALLOWED_NUMBERS || "").trim();
   if (!raw) return [];
   return raw.split(",").map((entry) => entry.trim()).filter((entry) => entry.length > 0);
-}
-
-/**
- * Release the reservation a failed cashout made.
- *
- * The reservation debit is compensated by a REVERSAL credit (keyed by the request id, so a retried
- * reversal cannot credit twice) and the daily counter is restored, because a payout that never left
- * the platform must not consume the worker's daily allowance.
- */
-async function releaseWithdrawalReservation(payout: PayoutRecord): Promise<void> {
-  const withdrawalId = payout.withdrawalId || payout.payoutId;
-  if (!withdrawalId) return;
-  const withdrawalRef = db.collection(WITHDRAWALS).doc(withdrawalId);
-  const now = Date.now();
-  await db.runTransaction(async (tx) => {
-    const snap = await tx.get(withdrawalRef);
-    if (!snap.exists) return;
-    const data = snap.data() as Record<string, unknown>;
-    const status = String(data.status || "");
-    // This legacy helper is reachable only after the early cashout gate, which currently blocks all
-    // new requests. PROCESSING/PAYOUT_PENDING alone are NOT proof a transfer did not occur.
-    if (status !== "PROCESSING" && status !== "PAYOUT_PENDING") return;
-    const uid = String(data.uid || "");
-    const amountUgx = Number(data.amountUgx || 0);
-    if (!uid || !Number.isInteger(amountUgx) || amountUgx <= 0) return;
-    const requestId = String(data.requestId || withdrawalId);
-    const walletRef = db.collection(WALLETS).doc(uid);
-    const walletSnap = await tx.get(walletRef);
-    const wallet = (walletSnap.data() || {}) as WalletDoc;
-    const reversal = reversalEntry({
-      uid,
-      withdrawalId,
-      amountUgx,
-      requestId,
-      now,
-      reason: "provider payout failed",
-    });
-    const entryRef = db.collection(WALLET_ENTRIES).doc(reversal.id);
-    const entrySnap = await tx.get(entryRef);
-    if (entrySnap.exists) return;
-    tx.set(entryRef, {
-      uid: reversal.uid,
-      jobId: null,
-      kind: reversal.kind,
-      amountUgx: reversal.amountUgx,
-      direction: reversal.direction,
-      payoutId: null,
-      withdrawalId,
-      description: reversal.description ?? null,
-      createdAt: reversal.createdAt,
-      withdrawable: true,
-    });
-    const sameDay = wallet.dayKey === walletDayKey(now);
-    const dayCount = Math.max(0, Number(wallet.dayCount || 0) - (sameDay ? 1 : 0));
-    const dayTotalUgx = Math.max(0, Number(wallet.dayTotalUgx || 0) - (sameDay ? amountUgx : 0));
-    tx.set(
-      walletRef,
-      {
-        uid,
-        balanceUgx: Number(wallet.balanceUgx || 0) + amountUgx,
-        lifetimeWithdrawnUgx: Math.max(0, Number(wallet.lifetimeWithdrawnUgx || 0) - amountUgx),
-        dayKey: sameDay ? wallet.dayKey : walletDayKey(now),
-        dayCount,
-        dayTotalUgx,
-        updatedAt: now,
-      },
-      { merge: true }
-    );
-    tx.set(withdrawalRef, {
-      status: "FAILED",
-      failureReason: payout.reason || "provider payout failed",
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true });
-  });
 }
 
 /** The worker's wallet: server balance, limits and the most recent statement lines. */
@@ -3364,24 +3305,16 @@ export const requestWalletCashout = functions.runWith(providerCallable()).https.
   );
 
   if (!payoutResult.ok) {
-    await releaseWithdrawalReservation({
-      payoutId: withdrawalId,
-      withdrawalId,
-      jobId: withdrawalId,
-      workerId: uid,
-      workerMomoNumber: destination.msisdn,
-      amount: Number(amountUgx),
-      currency: "UGX",
-      provider: "MTN_MOMO",
-      status: "PAYOUT_FAILED",
-      clientUid: uid,
-      releasedBy: uid,
-      transactionId: withdrawalId,
-      providerReferenceId: "",
-      reason: payoutResult.error.message,
-      payoutKind: "CASHOUT",
-    });
-    throw payoutFailureToHttpsError(payoutResult.error);
+    // Never credit the wallet merely because submission returned an error. The provider may have
+    // accepted the request, or an old payout may exist. Preserve the debit and flag this withdrawal.
+    await holdCashoutForReconciliation(
+      db, withdrawalId, uid, payoutResult.error.code, () => admin.firestore.FieldValue.serverTimestamp()
+    );
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "This cashout requires reconciliation. Do not retry; contact support about the reserved balance.",
+      { withdrawalId }
+    );
   }
 
   await withdrawalRef.set(
@@ -3437,7 +3370,7 @@ export const cancelWalletCashout = functions.runWith(callable()).https.onCall(as
       "failed-precondition",
       status === "CANCELLED"
         ? "This withdrawal is already cancelled."
-        : "This withdrawal can no longer be cancelled; it is already with the payment provider."
+        : "This withdrawal cannot be cancelled automatically; contact support for reconciliation."
     );
   }
   // A missing payoutRef is not evidence that the provider was never contacted: older
@@ -5430,20 +5363,18 @@ export const onJobPricedByQuote = functions.firestore
     const after = change.after.data() as Record<string, unknown> | undefined;
     if (!after) return;
 
-    const decision = decidePricingSnapshot(after as never);
-    if (decision.kind === "SKIP") return; // nothing to do; the common case on most updates
-    if (decision.kind === "REFUSE") {
-      // Not silent: the job keeps working on the legacy path, but the reason it was not snapshotted is
-      // recorded where an operator can find it, rather than being inferred from a missing field later.
-      console.error(
-        `onJobPricedByQuote: job ${context.params.jobId} was not snapshotted -- ${decision.reason}. ` +
-          `The payout will use the legacy path; correct the stored amount and re-accept to commit a price.`
-      );
-      return;
-    }
-
     try {
-      await change.after.ref.update(decision.fields);
+      // Event snapshots may arrive late or concurrently with an agreement acceptance. Check and
+      // write atomically against the current job, never overwrite an already committed snapshot.
+      const decision = await commitQuotePricingSnapshot(db, change.after.ref, after);
+      if (decision.kind === "REFUSE") {
+        console.error(
+          `onJobPricedByQuote: job ${context.params.jobId} was not snapshotted -- ${decision.reason}. ` +
+            `The job requires review; do not assume its payout path or collection state is safe.`
+        );
+      } else if (decision.kind === "STALE") {
+        console.warn(`onJobPricedByQuote: skipped stale pricing event for job ${context.params.jobId}.`);
+      }
     } catch (error) {
       // Retried by Firestore. Logged with the id so a permanently-unwritable job is findable rather
       // than looking like one that silently never got a price.
@@ -7521,113 +7452,117 @@ export const proposeJobAgreement = functions.runWith(callable()).https.onCall(as
     throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: jobId.");
   }
 
-  const jobDoc = await db.collection("jobs").doc(jobId).get();
-  if (!jobDoc.exists) {
-    throw new functions.https.HttpsError("not-found", "Job not found.");
-  }
-  const job = jobDoc.data() as Record<string, unknown>;
-  const ownerUid = String(job.postedByUid ?? "").trim();
-  const workerUid = String(job.assignedProviderUid ?? job.workerId ?? "").trim();
-  const callerRole: "client" | "provider" | null =
-    callerUid === ownerUid ? "client" : workerUid && callerUid === workerUid ? "provider" : null;
-  if (!callerRole) {
-    throw new functions.https.HttpsError(
-      "permission-denied",
-      "Only the resident who posted this job or the worker assigned to it can set its terms."
-    );
-  }
-  if (!workerUid) {
-    throw new functions.https.HttpsError(
-      "failed-precondition",
-      "A job needs an assigned worker before its terms can be agreed."
-    );
-  }
-
-  // Terms come from the caller's form. The CORE validates them; this only ensures the shape is an
-  // object so a missing field produces the core's sentence rather than a TypeError.
-  const rawTerms = data?.terms;
-  if (!rawTerms || typeof rawTerms !== "object") {
-    throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: terms.");
-  }
-  const terms = { ...(rawTerms as Record<string, unknown>), jobRef: jobId } as never;
-
-  const agreementRef = `AGREEMENT-${jobId}`;
-  const ref = db.collection("agreements").doc(agreementRef);
-  let parts: { versions: AgreementVersion[]; acceptances: Acceptance[] };
-  let stored: { parties?: unknown[] } | undefined;
-  try {
-    const snap = await ref.get();
-    const doc = snap.exists ? (snap.data() as Record<string, unknown>) : undefined;
-    parts = {
-      versions: (doc?.versions as AgreementVersion[]) ?? [],
-      acceptances: (doc?.acceptances as Acceptance[]) ?? [],
-    };
-    stored = doc as { parties?: unknown[] } | undefined;
-  } catch (e: any) {
-    throw new functions.https.HttpsError("internal", String(e?.message || e));
-  }
-  const parties: AgreementParty[] = parts.versions.length === 0
-    ? [{ uid: ownerUid, role: "client" }, { uid: workerUid, role: "provider" }]
-    : ((stored?.parties as AgreementParty[]) ?? []);
-
-  const now = Date.now();
-  let next: AgreementVersion;
-  let amended = false;
-  try {
-    if (typeof data?.priorVersion === "number") {
-      const prior = parts.versions.find((v) => v.version === data.priorVersion);
-      if (!prior) {
-        throw new Error(`version ${data.priorVersion} does not exist on this agreement`);
-      }
-      const latest = parts.versions[parts.versions.length - 1];
-      next = amendAgreement({
-        prior,
-        latest,
-        terms,
-        reason: typeof data?.reason === "string" ? data.reason : "",
-        createdBy: callerUid,
-        createdAt: now,
-      });
-      amended = true;
-    } else {
-      if (parts.versions.length > 0) {
-        throw new Error(
-          `this agreement already has version ${parts.versions[parts.versions.length - 1].version}; ` +
-            `amend it rather than creating a second original`
-        );
-      }
-      next = createAgreement({ agreementRef, terms, createdBy: callerUid, createdAt: now });
+  const jobRef = db.collection("jobs").doc(jobId);
+  const ref = db.collection("agreements").doc(`AGREEMENT-${jobId}`);
+  return db.runTransaction(async (tx) => {
+    const jobDoc = await tx.get(jobRef);
+    if (!jobDoc.exists) {
+      throw new functions.https.HttpsError("not-found", "Job not found.");
     }
-  } catch (e: any) {
-    // The core writes its refusals for a person ("the amended terms are identical to the current
-    // version; nothing to amend"), so they are surfaced rather than replaced.
-    throw new functions.https.HttpsError("invalid-argument", String(e?.message || e));
-  }
+    const job = jobDoc.data() as Record<string, unknown>;
+    const ownerUid = String(job.postedByUid ?? "").trim();
+    const workerUid = String(job.assignedProviderUid ?? job.workerId ?? "").trim();
+    const callerRole: "client" | "provider" | null =
+      callerUid === ownerUid ? "client" : workerUid && callerUid === workerUid ? "provider" : null;
+    if (!callerRole) {
+      throw new functions.https.HttpsError(
+        "permission-denied",
+        "Only the resident who posted this job or the worker assigned to it can set its terms."
+      );
+    }
+    if (!workerUid) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "A job needs an assigned worker before its terms can be agreed."
+      );
+    }
 
-  // An amendment supersedes the previous version, so every acceptance of that version STOPS counting
-  // -- the parties agreed to different words. They are retained for the record, not removed: "who
-  // signed which text when" is the whole point of an immutable version.
-  await ref.set(
-    {
+    // Terms come from the caller's form. The CORE validates them; this only ensures the shape is an
+    // object so a missing field produces the core's sentence rather than a TypeError.
+    const rawTerms = data?.terms;
+    if (!rawTerms || typeof rawTerms !== "object") {
+      throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: terms.");
+    }
+    const terms = { ...(rawTerms as Record<string, unknown>), jobRef: jobId } as never;
+
+    const agreementRef = `AGREEMENT-${jobId}`;
+    let parts: { versions: AgreementVersion[]; acceptances: Acceptance[] };
+    let stored: { parties?: unknown[] } | undefined;
+    try {
+      const snap = await tx.get(ref);
+      const doc = snap.exists ? (snap.data() as Record<string, unknown>) : undefined;
+      parts = {
+        versions: (doc?.versions as AgreementVersion[]) ?? [],
+        acceptances: (doc?.acceptances as Acceptance[]) ?? [],
+      };
+      stored = doc as { parties?: unknown[] } | undefined;
+    } catch (e: any) {
+      throw new functions.https.HttpsError("internal", String(e?.message || e));
+    }
+    const parties: AgreementParty[] = parts.versions.length === 0
+      ? [{ uid: ownerUid, role: "client" }, { uid: workerUid, role: "provider" }]
+      : ((stored?.parties as AgreementParty[]) ?? []);
+
+    const now = Date.now();
+    let next: AgreementVersion;
+    let amended = false;
+    try {
+      if (typeof data?.priorVersion === "number") {
+        const prior = parts.versions.find((v) => v.version === data.priorVersion);
+        if (!prior) {
+          throw new Error(`version ${data.priorVersion} does not exist on this agreement`);
+        }
+        const latest = parts.versions[parts.versions.length - 1];
+        next = amendAgreement({
+          prior,
+          latest,
+          terms,
+          reason: typeof data?.reason === "string" ? data.reason : "",
+          createdBy: callerUid,
+          createdAt: now,
+        });
+        amended = true;
+      } else {
+        if (parts.versions.length > 0) {
+          throw new Error(
+            `this agreement already has version ${parts.versions[parts.versions.length - 1].version}; ` +
+              `amend it rather than creating a second original`
+          );
+        }
+        next = createAgreement({ agreementRef, terms, createdBy: callerUid, createdAt: now });
+      }
+    } catch (e: any) {
+      // The core writes its refusals for a person ("the amended terms are identical to the current
+      // version; nothing to amend"), so they are surfaced rather than replaced.
+      throw new functions.https.HttpsError("invalid-argument", String(e?.message || e));
+    }
+
+    // An amendment supersedes the previous version, so every acceptance of that version STOPS counting
+    // -- the parties agreed to different words. They are retained for the record, not removed: "who
+    // signed which text when" is the whole point of an immutable version.
+    tx.set(
+      ref,
+      {
+        agreementRef,
+        jobId,
+        parties,
+        versions: [...parts.versions, next],
+        acceptances: parts.acceptances,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    return {
       agreementRef,
-      jobId,
-      parties,
-      versions: [...parts.versions, next],
-      acceptances: parts.acceptances,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    },
-    { merge: true }
-  );
-
-  return {
-    agreementRef,
-    version: next.version,
-    contentHash: next.contentHash,
-    amended,
-    totalUgx: agreementTotal(next.terms),
-    // Who still has to accept THIS version before it binds.
-    outstanding: outstandingAcceptances(next, parts.acceptances, parties).map((p) => p.role),
-  };
+      version: next.version,
+      contentHash: next.contentHash,
+      amended,
+      totalUgx: agreementTotal(next.terms),
+      // Who still has to accept THIS version before it binds.
+      outstanding: outstandingAcceptances(next, parts.acceptances, parties).map((p) => p.role),
+    };
+  });
 });
 
 /**
@@ -7649,77 +7584,121 @@ export const acceptJobAgreement = functions.runWith(callable()).https.onCall(asy
   }
 
   const ref = db.collection("agreements").doc(`AGREEMENT-${jobId}`);
-  const snap = await ref.get();
-  if (!snap.exists) {
-    throw new functions.https.HttpsError("not-found", "No agreement exists for this job.");
-  }
-  const doc = snap.data() as Record<string, unknown>;
-  const versions = (doc.versions as AgreementVersion[]) ?? [];
-  const acceptances = (doc.acceptances as Acceptance[]) ?? [];
-  const parties = (doc.parties as AgreementParty[]) ?? [];
-  const version = versions.find((v) => v.version === versionNumber);
-  if (!version) {
-    throw new functions.https.HttpsError("not-found", `Version ${versionNumber} does not exist.`);
-  }
-
-  let acceptance: Acceptance;
-  try {
-    // Already accepted? Treated as success rather than an error: a retried tap should not look like a
-    // failure to a person who has already accepted.
-    const existing = acceptances.find(
-      (a) => a.uid === callerUid && a.version === version.version && a.contentHash === version.contentHash
-    );
-    if (existing) {
-      return { agreementRef: version.agreementRef, version: version.version, binding: isBinding(version, acceptances, parties), alreadyAccepted: true };
+  const jobRef = db.collection("jobs").doc(jobId);
+  return db.runTransaction(async (tx) => {
+    // Proposal transactions read job then agreement. Use the same order here, and re-check the
+    // participants against the current job before recording either partial or binding acceptance.
+    const job = await tx.get(jobRef);
+    if (!job.exists) throw new functions.https.HttpsError("not-found", "Job not found.");
+    const snap = await tx.get(ref);
+    if (!snap.exists) {
+      throw new functions.https.HttpsError("not-found", "No agreement exists for this job.");
     }
-    acceptance = acceptAgreement({ version, parties, actorUid: callerUid, acceptedAt: Date.now() });
-  } catch (e: any) {
-    throw new functions.https.HttpsError("permission-denied", String(e?.message || e));
-  }
+    const doc = snap.data() as Record<string, unknown>;
+    const versions = (doc.versions as AgreementVersion[]) ?? [];
+    const acceptances = (doc.acceptances as Acceptance[]) ?? [];
+    const parties = (doc.parties as AgreementParty[]) ?? [];
+    if (!parties.some(p => p && p.uid === callerUid)) {
+      throw new functions.https.HttpsError("permission-denied", "Only agreement parties can accept its terms.");
+    }
+    const version = versions.find((v) => v.version === versionNumber);
+    if (!version) {
+      throw new functions.https.HttpsError("not-found", `Version ${versionNumber} does not exist.`);
+    }
+    const latest = versions[versions.length - 1];
+    if (!latest || version.version !== latest.version || version.contentHash !== latest.contentHash) {
+      throw new functions.https.HttpsError("failed-precondition", "This agreement version has been superseded; review the latest terms.");
+    }
+    const jobData = job.data() || {};
+    const ownerUid = String(jobData.postedByUid ?? "").trim();
+    const workerUid = String(jobData.assignedProviderUid ?? jobData.workerId ?? "").trim();
+    const client = parties.filter(p => p.role === "client");
+    const provider = parties.filter(p => p.role === "provider");
+    if (!ownerUid || !workerUid || ownerUid === workerUid || parties.length !== 2 ||
+        client.length !== 1 || provider.length !== 1 || client[0].uid !== ownerUid || provider[0].uid !== workerUid) {
+      throw new functions.https.HttpsError("failed-precondition", "Agreement parties no longer match this job; review is required.");
+    }
 
-  const nextAcceptances = [...acceptances, acceptance];
-  await ref.set({ acceptances: nextAcceptances, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
-
-  const binding = isBinding(version, nextAcceptances, parties);
-  // A binding agreement is the price the job is actually for. Writing it here means the number a
-  // dispute is argued against is the number both parties accepted, not the last value somebody typed
-  // into the job document.
-  if (binding) {
-    // D-2026-11-24-48: COMMIT THE PRICE HERE.
-    //
-    // A binding agreement is the moment the price stops being a proposal, so it is the moment the
-    // pricing snapshot is written. `escrowRelease` has always had a branch that pays a committed
-    // `workerNetEarningsUgx` verbatim, with a comment explaining that a job must be paid under the
-    // policy it was priced under -- and nothing ever wrote the field, so that branch was unreachable
-    // and every payout recomputed at release time. This is the writer.
-    //
-    // The fee base is `terms.servicePrice` (LABOUR). `agreementTotal` adds `materialsCost` and
-    // `additionalCharges` and is what the CUSTOMER pays; it is never the base, because the approved
-    // policy charges 5% + 5% on labour only and a percentage of the total would take commission on
-    // parts and reimbursables.
-    const snapshotFields = (() => {
-      try {
-        return pricingSnapshotJobFields(buildPricingSnapshot(version.terms));
-      } catch {
-        // An agreement whose labour is not a positive whole UGX amount predates the pricing policy (or
-        // was written before terms were validated). It gets NO snapshot rather than a guessed one:
-        // `escrowRelease` then takes its legacy path and pays the agreed amount in full, which is what
-        // those jobs agreed. Refusing the acceptance here would strand a job whose agreement the
-        // parties have already signed, so the acceptance stands and only the snapshot is skipped.
-        return null;
+    let acceptance: Acceptance;
+    try {
+      // Already accepted? Treated as success rather than an error: a retried tap should not look like a
+      // failure to a person who has already accepted.
+      const existing = acceptances.find(
+        (a) => a.uid === callerUid && a.version === version.version && a.contentHash === version.contentHash
+      );
+      if (existing) {
+        return { agreementRef: version.agreementRef, version: version.version, binding: isBinding(version, acceptances, parties), alreadyAccepted: true };
       }
-    })();
+      acceptance = acceptAgreement({ version, parties, actorUid: callerUid, acceptedAt: Date.now() });
+    } catch (e: any) {
+      throw new functions.https.HttpsError("permission-denied", String(e?.message || e));
+    }
 
-    await db.collection("jobs").doc(jobId).update({
-      agreedTotalUgx: agreementTotal(version.terms),
-      agreementBindingVersion: version.version,
-      agreementContentHash: version.contentHash,
-      ...(snapshotFields ?? {}),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-  }
+    const nextAcceptances = [...acceptances, acceptance];
+    const binding = isBinding(version, nextAcceptances, parties);
+    // A binding agreement is the price the job is actually for. Writing it here means the number a
+    // dispute is argued against is the number both parties accepted, not the last value somebody typed
+    // into the job document.
+    let jobUpdate: FirebaseFirestore.UpdateData<FirebaseFirestore.DocumentData> | undefined;
+    if (binding) {
+      // D-2026-11-24-48: COMMIT THE PRICE HERE.
+      //
+      // A binding agreement is the moment the price stops being a proposal, so it is the moment the
+      // pricing snapshot is written. `escrowRelease` has always had a branch that pays a committed
+      // `workerNetEarningsUgx` verbatim, with a comment explaining that a job must be paid under the
+      // policy it was priced under -- and nothing ever wrote the field, so that branch was unreachable
+      // and every payout recomputed at release time. This is the writer.
+      //
+      // The fee base is `terms.servicePrice` (LABOUR). `agreementTotal` adds `materialsCost` and
+      // `additionalCharges` and is what the CUSTOMER pays; it is never the base, because the approved
+      // policy charges 5% + 5% on labour only and a percentage of the total would take commission on
+      // parts and reimbursables.
+      const snapshotFields = (() => {
+        try {
+          // Recheck older stored terms before using agreementTotal, which requires all components.
+          validateTerms(version.terms);
+          return pricingSnapshotJobFields(buildPricingSnapshot(version.terms));
+        } catch {
+          // Invalid historical terms are not proof that a legacy gross payout was agreed. Do not
+          // commit the final acceptance or silently route it to an unpriced payout path.
+          throw new functions.https.HttpsError(
+            "failed-precondition", "This agreement's pricing needs reconciliation before it can bind."
+          );
+        }
+      })();
 
-  return { agreementRef: version.agreementRef, version: version.version, binding, alreadyAccepted: false };
+      const hadBinding = Object.prototype.hasOwnProperty.call(jobData, "agreementBindingVersion") ||
+        Object.prototype.hasOwnProperty.call(jobData, "agreementContentHash");
+      if (hadBinding && (jobData.agreementBindingVersion !== version.version ||
+          jobData.agreementContentHash !== version.contentHash)) {
+        throw new functions.https.HttpsError(
+          "failed-precondition", "A different or incomplete binding agreement is already recorded; reconciliation is required."
+        );
+      }
+      const snapshotAction = decideAgreementSnapshotWrite(jobData, snapshotFields);
+      if (snapshotAction === "CONFLICT") {
+        throw new functions.https.HttpsError(
+          "failed-precondition", "Existing pricing conflicts with this agreement or is incomplete; reconciliation is required."
+        );
+      }
+      if (snapshotAction === "WRITE" && !hasNoJobLevelMoneyMovementEvidence(jobData)) {
+        throw new functions.https.HttpsError(
+          "failed-precondition", "This job's money movement needs reconciliation before a new price can be committed."
+        );
+      }
+      jobUpdate = {
+        agreedTotalUgx: agreementTotal(version.terms),
+        agreementBindingVersion: version.version,
+        agreementContentHash: version.contentHash,
+        ...(snapshotAction === "WRITE" ? snapshotFields : {}),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      };
+    }
+
+    tx.set(ref, { acceptances: nextAcceptances, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    if (jobUpdate) tx.update(jobRef, jobUpdate);
+    return { agreementRef: version.agreementRef, version: version.version, binding, alreadyAccepted: false };
+  });
 });
 
 /**
@@ -7790,7 +7769,7 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
     .collection("disputes")
     .where("jobId", "==", jobId)
     .where("reportedBy", "==", callerUid)
-    .where("status", "in", ["OPEN", "AWAITING_RESPONSE", "UNDER_REVIEW", "EVIDENCE"])
+    .where("status", "in", ["OPEN", "SUBMITTED", "AWAITING_RESPONSE", "UNDER_REVIEW", "UNDER_INVESTIGATION", "EVIDENCE", "DECIDED", "APPEALED"])
     .limit(1)
     .get();
   if (!live.empty) {
@@ -7830,18 +7809,45 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
   // and the rules both key on `jobId`/`reportedBy`/`reportedUserId`/`status` -- plus the fields the
   // lifecycle added (category, description, the pre-recorded deadline). Writing the workflow record
   // verbatim would produce a document the settlement gate could not read.
-  await disputeRef.create({
-    jobId,
-    reportedBy: callerUid,
-    reportedUserId: respondentUid,
-    status: "AWAITING_RESPONSE",
-    category: record.category,
-    description: record.description,
-    responseDeadline: record.responseDeadline,
-    submittedAt: record.submittedAt,
-    evidence: [],
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  const lockId = crypto.createHash("sha256").update(JSON.stringify([jobId, callerUid])).digest("hex");
+  const filingLock = db.collection("dispute_filing_locks").doc(lockId);
+  await db.runTransaction(async tx => {
+    const currentJob = await tx.get(db.collection("jobs").doc(jobId));
+    const lock = await tx.get(filingLock);
+    const current = currentJob.data() ?? {};
+    if (!currentJob.exists || String(current.postedByUid ?? "").trim() !== ownerUid ||
+        String(current.assignedProviderUid ?? current.workerId ?? "").trim() !== workerUid) {
+      throw new functions.https.HttpsError("failed-precondition", "Job parties changed; review and file again.");
+    }
+    if (lock.exists) {
+      const previousId = lock.get("lastDisputeId");
+      if (lock.get("jobId") !== jobId || lock.get("reportedBy") !== callerUid ||
+          typeof previousId !== "string" || !previousId || previousId.includes("/")) {
+        throw new functions.https.HttpsError("failed-precondition", "Dispute filing history needs review.");
+      }
+      const previous = await tx.get(db.collection("disputes").doc(previousId));
+      if (!previous.exists || previous.get("jobId") !== jobId || previous.get("reportedBy") !== callerUid) {
+        throw new functions.https.HttpsError("failed-precondition", "Dispute filing history needs review.");
+      }
+      // Unknown states cannot establish that an earlier dispute has ended.
+      if (!["RESOLVED", "WITHDRAWN"].includes(previous.get("status"))) {
+        throw new functions.https.HttpsError("already-exists", "You already have an open dispute on this job. Add evidence to it instead.");
+      }
+    }
+    tx.create(disputeRef, {
+      jobId,
+      reportedBy: callerUid,
+      reportedUserId: respondentUid,
+      status: "AWAITING_RESPONSE",
+      category: record.category,
+      description: record.description,
+      responseDeadline: record.responseDeadline,
+      submittedAt: record.submittedAt,
+      evidence: [],
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    tx.set(filingLock, { jobId, reportedBy: callerUid, lastDisputeId: disputeRef.id });
   });
 
   // Tell the respondent. Best-effort and after the write: a notification failure must not lose a
@@ -10981,24 +10987,11 @@ function toPayoutRecord(data: Record<string, unknown>): PayoutRecord {
 // Fail-closed. This is deliberately not an environment switch: enabling it requires a reviewed code
 // change.
 //
-// AUDIT-R39 IS FIXED (the code reason this flag was off). `submitDisbursement` used to call the
-// provider before writing any payout record, so two concurrent callers both found the duplicate
-// gate empty, both paid, and the deterministic `PAYOUT-<jobId>` id meant the second write
-// overwrote the first -- one record, two payments, invisible in the ledger. It now claims the
-// payout with `create`-semantics (`reservePayout`) BEFORE the provider is contacted, so a losing
-// concurrent claimant is refused and never pays; claims are released on any path where no money
-// moved, and a timeout keeps its claim as `PAYOUT_UNKNOWN` because it may have. That ordering is
-// pinned by tests and by `scripts/check_payout_enablement.mjs`, which now refuses to see the flag
-// enabled unless a `reservePayout` claim with a handled refusal precedes the provider call.
-//
-// WHAT STILL KEEPS THIS FALSE, and it is not code: GAP-021. No MTN sandbox credential exists in
-// this environment, no payout has ever been executed against any provider, and no Android build
-// has ever run. The code precondition is satisfied; the operational one is not. Flipping this is
-// now a legitimate act for whoever holds the sandbox credentials and can watch the first live
-// payout -- and it remains a reviewed code change precisely because that is the moment someone
-// should be reading this comment.
+// Outbound payouts remain disabled. Reservation and reconciliation guardrails have improved, but
+// cross-operation races, advance offsets, provider semantics and interrupted settlement remain open.
+// Enabling this switch is not an operational toggle and requires separate review and authorization.
 const OUTBOUND_PAYOUTS_ENABLED = false;
-// Refund submission has the same unresolved pre-provider reservation and timeout problems.
+// Refunds also remain disabled pending provider verification and cross-operation reconciliation.
 const REFUNDS_ENABLED = false;
 // A separate provider-verification gate: requests being enabled would not prove the status API.
 const VERIFIED_REFUND_STATUS_SUPPORTED = false;
@@ -11137,18 +11130,7 @@ function buildPayoutDeps(): PayoutDeps {
         return { kind: timeout ? "providerTimeout" : "networkError", error: e?.message || "Provider status unavailable." };
       }
     },
-    /**
-     * AUDIT-R39: the durable outbound reservation. `create` is the primitive that matters.
-     *
-     * `persistPayout` uses `set()` and therefore cannot be the gate: two concurrent callers would
-     * both overwrite the same document and both proceed. `create()` fails when the document already
-     * exists, and Firestore serialises that decision, so exactly one caller gets `PAYOUT_RESERVED`
-     * written and every other one closes here without the provider ever being contacted.
-     *
-     * A pre-existing document is not always a live claim: a failed attempt is left behind as
-     * `PAYOUT_FAILED`, and that must not block the owner forever. Those are reclaimed with a
-     * compare-and-set on the status field so two reclaimers cannot both win.
-     */
+    /** Reserve once; existing payout records require reconciliation and are not overwritten. */
     async reservePayout(record: PayoutRecord, expectedJob: JobRecordPayout) {
       // AUDIT-R39: the body lives in `payoutReservation.ts` so the emulator suite can call it.
       return reservePayoutTransaction(
@@ -11156,10 +11138,6 @@ function buildPayoutDeps(): PayoutDeps {
       );
     },
 
-    async releasePayout(payoutId: string) {
-      // Only ever called on a path where the provider was not contacted or refused outright.
-      await db.collection("payouts").doc(payoutId).delete();
-    },
     async persistPayout(record: PayoutRecord) {
       // Firestore rejects `undefined` field values, so optional fields are dropped rather than
       // written as undefined.
@@ -11280,32 +11258,20 @@ export const createMoMoMaterialAdvance = functions.runWith(providerCallable()).h
       );
     }
 
-    // Claim the slot atomically: a concurrent second request cannot pass the ownership check and
-    // then both write an advance.
-    await db.runTransaction(async (tx) => {
-      const snap = await tx.get(advanceRef);
-      const status = snap.exists ? String(snap.get("status") || "") : "";
-      if (status === "PENDING" || status === "DISBURSED") {
-        throw new functions.https.HttpsError(
-          "already-exists",
-          status === "DISBURSED"
-            ? "This material advance was already disbursed and cannot be re-run."
-            : "A material advance for this job is already pending. Await its status."
-        );
-      }
-      tx.set(advanceRef, {
-        jobId,
-        workerId: decision.workerUid,
-        workerMomoNumber: maskMsisdn(workerMomoNumber),
-        materialsSubtotal: decision.materialsSubtotal,
-        advanceAmount,
-        provider: provider || "MTN_MOMO",
-        status: "PENDING",
-        requestedBy: context.auth!.uid,
-        receiptCaptureExpiresAt: admin.firestore.FieldValue.serverTimestamp(),
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-    });
+    // Recheck the job and opposite payout in the same transaction as the slot. Existing slots,
+    // including historical FAILED ones, are preserved for reconciliation rather than overwritten.
+    const slot = await reserveMaterialAdvanceSlot(db, {
+      jobId, callerUid: context.auth.uid, expected: decision,
+      maskedWorkerNumber: maskMsisdn(workerMomoNumber), provider: provider || "MTN_MOMO",
+    }, () => admin.firestore.FieldValue.serverTimestamp());
+    if (slot !== "reserved") {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        slot === "already_exists"
+          ? "An advance or release record already exists and requires reconciliation."
+          : "The job changed while preparing the advance. Nothing was sent; review and retry."
+      );
+    }
 
     // Issue the partial payout through the PAY-003 trust boundary. The amount is validated against
     // the server-computed advance (not the job's labour total, which is a different bucket).
@@ -11318,6 +11284,7 @@ export const createMoMoMaterialAdvance = functions.runWith(providerCallable()).h
         payeeResolvedServerSide: true,
         payeeWorkerId: decision.workerUid,
         expectedAmountUgx: advanceAmount,
+        decisionJob: jobData as JobRecordPayout,
         payoutId: `ADVANCE-${jobId}`,
         payoutKind: "ADVANCE",
         provider: provider || "MTN_MOMO",
@@ -11328,7 +11295,8 @@ export const createMoMoMaterialAdvance = functions.runWith(providerCallable()).h
 
     if (!payoutResult.ok) {
       await advanceRef.update({
-        status: "FAILED",
+        status: ["provider_error", "provider_timeout"].includes(payoutResult.error.code)
+          ? "NEEDS_RECONCILIATION" : "FAILED",
         failureCode: payoutResult.error.code,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });

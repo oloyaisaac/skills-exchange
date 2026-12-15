@@ -231,9 +231,8 @@ test("core: 202 becomes PAYOUT_PENDING with a real reference, never success", as
   assert.equal(calls.persists[0].payoutKind, "CASHOUT");
 });
 
-test("historical fake: a definite refusal records FAILED and releases the claim", async () => {
-  // A 4xx/5xx or a refused connection means the provider did NOT pay. Only that case is FAILED,
-  // because FAILED is terminal and blocks a retry -- correct here, wrong for a timeout.
+test("core: ambiguous HTTP and network errors keep the claim", async () => {
+  // Neither a non-timeout network exception nor an arbitrary HTTP error proves non-acceptance.
   for (const providerStatus of [500, 400, "network"]) {
     const { deps, calls } = makeDeps({ providerStatus });
     const result = await submitDisbursement(
@@ -242,8 +241,8 @@ test("historical fake: a definite refusal records FAILED and releases the claim"
     );
     assert.equal(result.ok, false);
     assert.equal(calls.persists.length, 1);
-    assert.equal(calls.persists[0].status, "PAYOUT_FAILED");
-    assert.deepEqual(calls.releases, ["P-1"], "no money moved, so the claim is dropped");
+    assert.equal(calls.persists[0].status, "PAYOUT_UNKNOWN");
+    assert.deepEqual(calls.releases, [], "ambiguous outcomes retain the claim");
   }
 });
 

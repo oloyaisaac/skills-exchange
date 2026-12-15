@@ -116,8 +116,8 @@ export function reconcileSnapshotPayout(job: ReleaseJobView, net: number): strin
   ) {
     return "This job's pricing snapshot records fee rates that are not whole non-negative basis points; refusing to pay against it.";
   }
-  const labor = Number(job.laborTotal);
-  if (!Number.isSafeInteger(labor) || labor <= 0) {
+  const labor = job.laborTotal;
+  if (typeof labor !== "number" || !Number.isSafeInteger(labor) || labor <= 0) {
     return "This job's pricing snapshot records a labour base that is not a positive whole UGX amount; refusing to pay against it.";
   }
   // Re-derive at the SNAPSHOT's own rates. `workerDeductedQuote` fixes the rate as a constant; this
@@ -134,13 +134,13 @@ export function reconcileSnapshotPayout(job: ReleaseJobView, net: number): strin
   const expectedCommission = expected.commissionUgx;
   const expectedMaintenance = expected.maintenanceUgx;
   const recorded = [job.commissionUgx, job.maintenanceUgx, job.platformFeeUgx];
-  if (recorded.some((value) => !Number.isSafeInteger(Number(value)))) {
+  if (recorded.some((value) => typeof value !== "number" || !Number.isSafeInteger(value) || value < 0)) {
     return "This job's pricing snapshot is missing a fee component it was priced with; refusing to pay against it.";
   }
   if (
-    Number(job.commissionUgx) !== expectedCommission ||
-    Number(job.maintenanceUgx) !== expectedMaintenance ||
-    Number(job.platformFeeUgx) !== expectedFee
+    job.commissionUgx !== expectedCommission ||
+    job.maintenanceUgx !== expectedMaintenance ||
+    job.platformFeeUgx !== expectedFee
   ) {
     return (
       `This job's pricing snapshot does not reconcile: at the recorded ${commissionBps}/${maintenanceBps} bps ` +
@@ -152,8 +152,8 @@ export function reconcileSnapshotPayout(job: ReleaseJobView, net: number): strin
   // The snapshot's own total must be the record's components: "gross less deductions" is what a net IS.
   // `customerTotalUgx` carries any additional non-labour charges, which are paid in full and are not in
   // the fee base, so the reconciling identity is net + fee == customerTotal.
-  const customerTotal = Number(job.customerTotalUgx);
-  if (!Number.isSafeInteger(customerTotal)) {
+  const customerTotal = job.customerTotalUgx;
+  if (typeof customerTotal !== "number" || !Number.isSafeInteger(customerTotal) || customerTotal < 0) {
     return "This job's pricing snapshot records no usable customer total; refusing to pay against it.";
   }
   if (expectedFee + net !== customerTotal) {
@@ -253,8 +253,8 @@ export function decideEscrowRelease(
   const snapshotNet = job.workerNetEarningsUgx;
   let amount: number;
   if (snapshotNet != null) {
-    const net = Number(snapshotNet);
-    if (!Number.isSafeInteger(net) || net < 0) {
+    const net = snapshotNet;
+    if (typeof net !== "number" || !Number.isSafeInteger(net) || net < 0) {
       return {
         kind: "REJECT",
         code: "failed-precondition",

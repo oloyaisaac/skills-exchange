@@ -39,6 +39,7 @@ import { CONSENT_VERSION as CURRENT_CONSENT_VERSION } from "../lib/compliance.js
 // test must not initialise it first: doing so would raise app/duplicate-app.
 const {
   releaseEscrowToWorker,
+  onJobPricedByQuote,
   createMoMoPayout,
   requestWalletCashout,
   getWallet,
@@ -106,6 +107,11 @@ const {
 
 const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
 const { reservePayoutTransaction } = await import("../lib/payoutReservation.js");
+const { reserveMaterialAdvanceSlot } = await import("../lib/advanceReservation.js");
+const { hashTerms } = await import("../lib/jobAgreement.js");
+const { buildPricingSnapshot, pricingSnapshotJobFields } = await import("../lib/pricingSnapshot.js");
+const { commitQuotePricingSnapshot } = await import("../lib/quoteSnapshotReservation.js");
+const { holdCashoutForReconciliation } = await import("../lib/cashoutReconciliation.js");
 const { initiatePayout } = await import("../lib/momoDisbursement.js");
 const { claimRefund, releaseRefundClaim, refundClaimId, refundFailureId, reserveRefundAgainstCollection } = await import("../lib/refundReservation.js");
 const { confirmationRevision, updateConfirmationIfUnchanged } = await import("../lib/confirmationUpdate.js");
@@ -303,6 +309,7 @@ const RESET_COLLECTIONS = [
   "refund_reservation_locks",
   "reconciliation_cases",
   "disputes",
+  "dispute_filing_locks",
   "notifications",
   "reports",
   "ratings",
@@ -578,6 +585,23 @@ test("a payout claim is refused when the job changed after validation", async ()
   }, beforeRefund, () => 1234);
   assert.equal(reduced, "job_changed");
   assert.equal((await db.collection("payouts").doc("PAYOUT-refund-race").get()).exists, false);
+  // These fields affect the wrapper's payee, freeze or snapshot decision; none may drift before claim.
+  for (const [field, value] of Object.entries({ assignedProviderUid: "another-worker", moneyMovementFrozen: true,
+    workerNetEarningsUgx: 10000, customerTotalUgx: 50001, pricingSnapshotVersion: "new-snapshot",
+    commissionUgx: 1, maintenanceUgx: 1, platformFeeUgx: 2, pricingCommissionBps: 500,
+    pricingMaintenanceBps: 500, additionalChargesUgx: 1, escrowAmount: 1, materialAdvanceStatus: "PENDING",
+    currency: "USD", momoPhoneNumber: "+256700000001" })) {
+    await seedPayoutJob();
+    const before = (await db.collection("jobs").doc("job_1").get()).data();
+    await db.collection("jobs").doc("job_1").update({ [field]: value });
+    const payoutId = `PAYOUT-stale-${field}`;
+    const actual = await reservePayoutTransaction(db, { payoutId, jobId: "job_1", payoutKind: "RELEASE",
+      workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000,
+      currency: "UGX", provider: "MTN_MOMO", status: "PAYOUT_RESERVED", clientUid: "owner_1",
+      releasedBy: "owner_1", transactionId: payoutId, providerReferenceId: "ref-1" }, before, () => 1234);
+    assert.equal(actual, "job_changed", field);
+    assert.equal((await db.collection("payouts").doc(payoutId).get()).exists, false);
+  }
 });
 
 /**
@@ -671,6 +695,142 @@ async function seedPayoutJob() {
   });
 }
 
+test("release reservation fails closed on advance evidence without overwriting it", async () => {
+  await reset();
+  await seedPayoutJob();
+  const jobRef = db.collection("jobs").doc("job_1");
+  const job = (await jobRef.get()).data();
+  const slot = db.collection("materialAdvances").doc("job_1");
+  const advancePayout = db.collection("payouts").doc("ADVANCE-job_1");
+  const record = { payoutId: "PAYOUT-job_1", jobId: "job_1", payoutKind: "RELEASE",
+    workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000, currency: "UGX",
+    provider: "MTN_MOMO", status: "PAYOUT_RESERVED", clientUid: "owner_1", releasedBy: "owner_1",
+    transactionId: "PAYOUT-job_1", providerReferenceId: "ref-release" };
+  for (const status of ["PENDING", "DISBURSED", "FAILED", "NEEDS_RECONCILIATION", ""]) {
+    await slot.set({ status, advanceAmount: 2500 });
+    assert.equal(await reservePayoutTransaction(db, record, job, () => 1234), "already_reserved", status);
+    assert.equal((await slot.get()).get("advanceAmount"), 2500);
+  }
+  await slot.delete();
+  await advancePayout.set({ status: "PAYOUT_UNKNOWN", providerReferenceId: "original" });
+  assert.equal(await reservePayoutTransaction(db, record, job, () => 1234), "already_reserved");
+  assert.equal((await advancePayout.get()).get("providerReferenceId"), "original");
+  await advancePayout.delete();
+  const legacyRelease = db.collection("momo_payouts").doc("PAYOUT-job_1");
+  for (const status of ["QUEUED", "PENDING", "PAYOUT_FAILED", "PAYOUT_SUCCESSFUL"]) {
+    const evidence = { status, providerReferenceId: "old-reference" };
+    await legacyRelease.set(evidence);
+    assert.equal(await reservePayoutTransaction(db, record, job, () => 1234), "already_reserved", status);
+    assert.deepEqual((await legacyRelease.get()).data(), evidence);
+  }
+  await legacyRelease.delete();
+  for (const patch of [{ materialAdvanceStatus: "DISBURSED" }, { materialAdvanceStatus: "REQUESTED" },
+    { materialAdvanceStatus: null }, { materialAdvanceStatus: "" }, { materialAdvanceAmount: 1 },
+    { materialAdvanceAmount: "0" }, { materialAdvanceAmount: null }]) {
+    await seedPayoutJob();
+    await jobRef.update(patch);
+    assert.equal(await reservePayoutTransaction(db, record, (await jobRef.get()).data(), () => 1234),
+      "already_reserved", JSON.stringify(patch));
+  }
+  assert.equal((await db.collection("payouts").doc(record.payoutId).get()).exists, false);
+});
+
+test("advance and release reservations cannot both win, and blocked release never calls the provider", async () => {
+  await reset();
+  await seedPayoutJob();
+  const job = (await db.collection("jobs").doc("job_1").get()).data();
+  const base = { jobId: "job_1", workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000,
+    currency: "UGX", provider: "MTN_MOMO", status: "PAYOUT_RESERVED", clientUid: "owner_1",
+    releasedBy: "owner_1", providerReferenceId: "ref-1" };
+  const release = { ...base, payoutId: "PAYOUT-job_1", transactionId: "PAYOUT-job_1", payoutKind: "RELEASE" };
+  const advance = { ...base, payoutId: "ADVANCE-job_1", transactionId: "ADVANCE-job_1", payoutKind: "ADVANCE" };
+  for (let i = 0; i < 3; i++) {
+    await db.collection("payouts").doc(release.payoutId).delete();
+    await db.collection("payouts").doc(advance.payoutId).delete();
+    const results = await Promise.all([
+      reservePayoutTransaction(db, release, job, () => 1234),
+      reservePayoutTransaction(db, advance, job, () => 1234),
+    ]);
+    assert.equal(results.filter(result => result === "reserved").length, 1);
+    assert.equal(results.filter(result => result === "already_reserved").length, 1);
+  }
+  await db.collection("payouts").doc(release.payoutId).delete();
+  await db.collection("payouts").doc(advance.payoutId).delete();
+  await db.collection("payouts").doc(release.payoutId).set({ status: "PAYOUT_UNKNOWN" });
+  assert.equal(await reservePayoutTransaction(db, { ...release, payoutId: "alternate-release" }, job, () => 1234), "already_reserved");
+  assert.equal(await reservePayoutTransaction(db, { ...advance, payoutId: "alternate-advance" }, job, () => 1234), "already_reserved");
+  await db.collection("payouts").doc(release.payoutId).delete();
+  await db.collection("materialAdvances").doc("job_1").set({ status: "PENDING", advanceAmount: 2500 });
+  const { deps, calls } = payoutDeps();
+  const result = await initiatePayout({ ...PAYOUT_INPUT, payoutId: release.payoutId }, deps);
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "already_pending");
+  assert.equal(calls.request, 0, "an advance slot must stop release before the provider");
+});
+
+test("advance slot preserves historical claims and refuses stale job decisions", async () => {
+  await reset();
+  await seedPayoutJob();
+  const jobRef = db.collection("jobs").doc("job_1");
+  const slot = db.collection("materialAdvances").doc("job_1");
+  const release = db.collection("payouts").doc("PAYOUT-job_1");
+  const payout = db.collection("payouts").doc("ADVANCE-job_1");
+  const input = { jobId: "job_1", callerUid: "owner_1", provider: "MTN_MOMO", maskedWorkerNumber: "***0000",
+    expected: { kind: "ALLOW", amountUgx: 2500, materialsSubtotal: 5000, workerUid: "worker_1" } };
+  for (const patch of [{ postedByUid: "other" }, { assignedProviderUid: "other" },
+    { materialsSubtotal: 6000 }, { moneyMovementFrozen: true }, { escrowStatus: "REFUNDED" }]) {
+    await seedPayoutJob();
+    await jobRef.update(patch);
+    assert.equal(await reserveMaterialAdvanceSlot(db, input, () => 1234), "job_changed", JSON.stringify(patch));
+    assert.equal((await slot.get()).exists, false);
+  }
+  await seedPayoutJob();
+  for (const status of ["FAILED", "", "PENDING", "DISBURSED", "NEEDS_RECONCILIATION"]) {
+    const prior = { status, providerReferenceId: "historic-reference" };
+    await slot.set(prior);
+    assert.equal(await reserveMaterialAdvanceSlot(db, input, () => 1234), "already_exists");
+    assert.deepEqual((await slot.get()).data(), prior);
+  }
+  await slot.delete();
+  await payout.set({ status: "PAYOUT_UNKNOWN" });
+  assert.equal(await reserveMaterialAdvanceSlot(db, input, () => 1234), "already_exists");
+  await payout.delete();
+  await release.set({ status: "PAYOUT_RESERVED" });
+  assert.equal(await reserveMaterialAdvanceSlot(db, input, () => 1234), "already_exists");
+  await release.delete();
+  const legacyRelease = db.collection("momo_payouts").doc("PAYOUT-job_1");
+  const legacyEvidence = { status: "PAYOUT_FAILED", providerReferenceId: "old-reference" };
+  await legacyRelease.set(legacyEvidence);
+  assert.equal(await reserveMaterialAdvanceSlot(db, input, () => 1234), "already_exists");
+  assert.deepEqual((await legacyRelease.get()).data(), legacyEvidence);
+  await legacyRelease.delete();
+  assert.equal(await reserveMaterialAdvanceSlot(db, input, () => 1234), "reserved");
+  assert.equal((await slot.get()).get("advanceAmount"), 2500);
+  assert.equal((await slot.get()).get("workerId"), "worker_1");
+});
+
+test("advance slot and release claim race without both winning", async () => {
+  await reset();
+  await seedPayoutJob();
+  const job = (await db.collection("jobs").doc("job_1").get()).data();
+  const input = { jobId: "job_1", callerUid: "owner_1", provider: "MTN_MOMO", maskedWorkerNumber: "***0000",
+    expected: { kind: "ALLOW", amountUgx: 2500, materialsSubtotal: 5000, workerUid: "worker_1" } };
+  const release = { jobId: "job_1", payoutId: "PAYOUT-job_1", payoutKind: "RELEASE", workerId: "worker_1",
+    workerMomoNumber: "+256700000000", amount: 45000, currency: "UGX", provider: "MTN_MOMO",
+    status: "PAYOUT_RESERVED", clientUid: "owner_1", releasedBy: "owner_1", transactionId: "PAYOUT-job_1",
+    providerReferenceId: "ref-1" };
+  for (let i = 0; i < 3; i++) {
+    await db.collection("payouts").doc(release.payoutId).delete();
+    await db.collection("materialAdvances").doc("job_1").delete();
+    const results = await Promise.all([
+      reservePayoutTransaction(db, release, job, () => 1234),
+      reserveMaterialAdvanceSlot(db, input, () => 1234),
+    ]);
+    assert.equal(results.filter(result => result === "reserved").length, 1);
+    assert.ok(["already_reserved", "already_exists"].includes(results.find(result => result !== "reserved")));
+  }
+});
+
 test("end-to-end: two concurrent payouts on one job reach MTN exactly once", async () => {
   await reset();
   await seedPayoutJob();
@@ -761,6 +921,84 @@ test("a terminal partial refund permits only the remaining balance, and malforme
   await db.collection("refunds").doc(second.refundRef).update({ status: "FAILED" });
   await db.collection("refunds").doc("malformed").set({ jobId: "refund-job", status: "SUCCESS", amount: "bad" });
   assert.equal((await attempt(1)).ok, false);
+});
+
+test("concurrent refund and canonical release reservations cannot both win", async () => {
+  await reset();
+  await seedPayoutJob();
+  await db.collection("momo_transactions").doc("refund-payment").set({ jobId: "job_1", status: "SUCCESS",
+    amount: 50000, currency: "UGX", providerReferenceId: "collection-ref" });
+  const job = (await db.collection("jobs").doc("job_1").get()).data();
+  const payout = { payoutId: "PAYOUT-job_1", jobId: "job_1", payoutKind: "RELEASE",
+    workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000, currency: "UGX",
+    provider: "MTN_MOMO", status: "PAYOUT_RESERVED", clientUid: "owner_1", releasedBy: "owner_1",
+    transactionId: "payout-tx", providerReferenceId: "payout-ref" };
+  const [refund, release] = await Promise.all([
+    reserveRefundAgainstCollection(db, "job_1", "refund-payment", { amount: 10000, reason: "reviewed", actor: "admin" }, () => 1234),
+    reservePayoutTransaction(db, payout, job, () => 1234),
+  ]);
+  assert.equal([refund.ok, release === "reserved"].filter(Boolean).length, 1);
+  assert.equal((await db.collection("refund_reservation_locks").doc("job_1").get()).exists, refund.ok);
+  assert.equal((await db.collection("payouts").doc(payout.payoutId).get()).exists, release === "reserved");
+});
+
+test("concurrent refund and material advance slot cannot both win", async () => {
+  await reset();
+  await seedPayoutJob();
+  await db.collection("momo_transactions").doc("refund-payment").set({ jobId: "job_1", status: "SUCCESS",
+    amount: 50000, currency: "UGX", providerReferenceId: "collection-ref" });
+  const input = { jobId: "job_1", callerUid: "owner_1", provider: "MTN_MOMO", maskedWorkerNumber: "***0000",
+    expected: { kind: "ALLOW", amountUgx: 2500, materialsSubtotal: 5000, workerUid: "worker_1" } };
+  const [refund, advance] = await Promise.all([
+    reserveRefundAgainstCollection(db, "job_1", "refund-payment", { amount: 10000, reason: "reviewed", actor: "admin" }, () => 1234),
+    reserveMaterialAdvanceSlot(db, input, () => 1234),
+  ]);
+  assert.equal([refund.ok, advance === "reserved"].filter(Boolean).length, 1);
+  assert.equal((await db.collection("refund_reservation_locks").doc("job_1").get()).exists, refund.ok);
+  assert.equal((await db.collection("materialAdvances").doc("job_1").get()).exists, advance === "reserved");
+});
+
+test("refund and payout reservations hold conflicting history without changing it", async () => {
+  await reset();
+  await seedPayoutJob();
+  await db.collection("momo_transactions").doc("refund-payment").set({ jobId: "job_1", status: "SUCCESS",
+    amount: 50000, currency: "UGX", providerReferenceId: "collection-ref" });
+  const refund = () => reserveRefundAgainstCollection(db, "job_1", "refund-payment", { amount: 10000, reason: "reviewed", actor: "admin" }, () => 1234);
+  for (const [collection, id] of [["payouts", "PAYOUT-job_1"], ["momo_payouts", "PAYOUT-job_1"],
+    ["materialAdvances", "job_1"], ["payouts", "ADVANCE-job_1"]]) {
+    const ref = db.collection(collection).doc(id);
+    const evidence = { status: "FAILED", providerReferenceId: "original" };
+    await ref.set(evidence);
+    assert.equal((await refund()).ok, false, `${collection}/${id}`);
+    assert.deepEqual((await ref.get()).data(), evidence);
+    await ref.delete();
+  }
+  const lock = db.collection("refund_reservation_locks").doc("job_1");
+  await lock.set({ version: 1 });
+  const job = (await db.collection("jobs").doc("job_1").get()).data();
+  const payout = { payoutId: "PAYOUT-job_1", jobId: "job_1", payoutKind: "RELEASE",
+    workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000, currency: "UGX",
+    provider: "MTN_MOMO", status: "PAYOUT_RESERVED", clientUid: "owner_1", releasedBy: "owner_1",
+    transactionId: "payout-tx", providerReferenceId: "payout-ref" };
+  assert.equal(await reservePayoutTransaction(db, payout, job, () => 1234), "already_reserved");
+  assert.equal(await reserveMaterialAdvanceSlot(db, { jobId: "job_1", callerUid: "owner_1", provider: "MTN_MOMO", maskedWorkerNumber: "***0000",
+    expected: { kind: "ALLOW", amountUgx: 2500, materialsSubtotal: 5000, workerUid: "worker_1" } }, () => 1234), "already_exists");
+  assert.deepEqual((await lock.get()).data(), { version: 1 });
+});
+
+test("a post-release refund claim never modifies the worker payout", async () => {
+  await reset();
+  await seedPayoutJob();
+  await db.collection("jobs").doc("job_1").update({ escrowStatus: "RELEASED_TO_WORKER", releasePayoutRef: "PAYOUT-job_1" });
+  await db.collection("momo_transactions").doc("refund-payment").set({ jobId: "job_1", status: "SUCCESS",
+    amount: 50000, currency: "UGX", providerReferenceId: "collection-ref" });
+  const payoutRef = db.collection("payouts").doc("PAYOUT-job_1");
+  const payout = { status: "PAYOUT_PENDING", amount: 45000, providerReferenceId: "worker-ref" };
+  await payoutRef.set(payout);
+  const result = await reserveRefundAgainstCollection(db, "job_1", "refund-payment", { amount: 10000, reason: "reviewed", actor: "admin" }, () => 1234);
+  assert.equal(result.ok, true);
+  assert.deepEqual((await payoutRef.get()).data(), payout);
+  assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "RELEASED_TO_WORKER");
 });
 
 test("the same refund amount cannot be claimed twice, and different amounts are different claims", async () => {
@@ -861,10 +1099,8 @@ test("end-to-end: a job cancelled between validation and claim never reaches MTN
   assert.equal(calls.request, 0, "MTN must never be contacted");
 });
 
-test("a payout is reclaimed only from a provably unpaid attempt", async () => {
-  // The reclaim rule: PAYOUT_FAILED is provably unpaid and must not block the owner forever.
-  // Everything else -- a live claim, an ambiguous timeout, a completed payout -- refuses, because
-  // "we do not know" is not permission to pay again.
+test("no historical payout is automatically reclaimed from an unverified status", async () => {
+  // Older PAYOUT_FAILED rows may represent ambiguous provider responses. None may be overwritten.
   await reset();
   await seedPayoutJob();
   const job = (await db.collection("jobs").doc("job_1").get()).data();
@@ -876,7 +1112,7 @@ test("a payout is reclaimed only from a provably unpaid attempt", async () => {
     providerReferenceId: "ref-1",
   };
   for (const [status, expected] of [
-    ["PAYOUT_FAILED", "reserved"],
+    ["PAYOUT_FAILED", "already_reserved"],
     ["PAYOUT_RESERVED", "already_reserved"],
     ["PAYOUT_UNKNOWN", "already_reserved"],
     ["PAYOUT_PENDING", "already_reserved"],
@@ -885,11 +1121,13 @@ test("a payout is reclaimed only from a provably unpaid attempt", async () => {
     [null, "already_reserved"],
   ]) {
     await db.collection("payouts").doc("PAYOUT-reclaim").delete();
-    const seed = { jobId: "job_1" };
+    const seed = { jobId: "job_1", providerReferenceId: "historic-reference", amount: 12345 };
     if (status !== null) seed.status = status;
     await db.collection("payouts").doc("PAYOUT-reclaim").set(seed);
     const result = await reservePayoutTransaction(db, record, job, () => 1234);
     assert.equal(result, expected, `status ${status} must be ${expected}`);
+    assert.deepEqual((await db.collection("payouts").doc("PAYOUT-reclaim").get()).data(), seed,
+      `status ${status} must preserve the original record`);
   }
 });
 
@@ -1321,6 +1559,29 @@ test("disabled cashout leaves the wallet and ledger untouched", async () => {
   assert.equal((await db.collection("payouts").get()).size, 0);
 });
 
+test("cashout errors flag only the processing withdrawal and never refund a wallet", async () => {
+  await reset();
+  const wallet = db.collection("wallets").doc("worker_1");
+  const withdrawal = db.collection("wallet_withdrawals").doc("wd-ambiguous");
+  const entry = db.collection("wallet_entries").doc("reserve-original");
+  const payout = db.collection("payouts").doc("wd-ambiguous");
+  await wallet.set({ uid: "worker_1", balanceUgx: 40000, lifetimeWithdrawnUgx: 10000 });
+  await withdrawal.set({ uid: "worker_1", status: "PROCESSING", amountUgx: 10000 });
+  await entry.set({ uid: "worker_1", kind: "RESERVE", direction: "DEBIT", amountUgx: 10000 });
+  await payout.set({ status: "PAYOUT_UNKNOWN", providerReferenceId: "provider-reference" });
+  const before = [(await wallet.get()).data(), (await entry.get()).data(), (await payout.get()).data()];
+  assert.equal(await holdCashoutForReconciliation(db, withdrawal.id, "wrong-owner", "provider_error", () => 1234), false);
+  assert.equal(await holdCashoutForReconciliation(db, withdrawal.id, "worker_1", "provider_error", () => 1234), true);
+  assert.deepEqual((await withdrawal.get()).data(), { uid: "worker_1", status: "NEEDS_RECONCILIATION",
+    amountUgx: 10000, failureCode: "provider_error", updatedAt: 1234 });
+  assert.deepEqual([(await wallet.get()).data(), (await entry.get()).data(), (await payout.get()).data()], before);
+  assert.equal((await db.collection("wallet_entries").get()).size, 1, "no reversal entry may be created");
+  await withdrawal.update({ status: "PAYOUT_SUCCESSFUL" });
+  assert.equal(await holdCashoutForReconciliation(db, withdrawal.id, "worker_1", "provider_timeout", () => 1235), false);
+  assert.equal((await withdrawal.get()).get("status"), "PAYOUT_SUCCESSFUL");
+  assert.equal(await holdCashoutForReconciliation(db, "missing-withdrawal", "worker_1", "provider_timeout", () => 1235), false);
+});
+
 test("cancelling an old processing withdrawal cannot compensate an in-flight payout", async () => {
   await reset();
   await db.collection("wallets").doc("worker_1").set({ uid: "worker_1", balanceUgx: 40000 });
@@ -1668,6 +1929,11 @@ test("the worker can see their own position, and a job with no worker assigned s
 // original figure was gone, and a dispute over "what did we agree" had no answer to appeal to.
 // ============================================================================
 
+// Agreement binding now creates a new snapshot only before collection evidence exists.
+async function seedAgreementJob(overrides = {}) {
+  return seedDisputableJob({ status: "QUOTED", escrowStatus: "QUOTE_PENDING", ...overrides });
+}
+
 const AGREEMENT_TERMS = {
   description: "Replace the broken gate latch and rehang the gate.",
   scopeOfWork: "Remove the old latch, fit a new one, rehang the gate so it closes squarely.",
@@ -1688,7 +1954,7 @@ const AGREEMENT_TERMS = {
 
 test("a party can propose terms, and the server computes the total", async () => {
   await reset();
-  await seedDisputableJob();
+  await seedAgreementJob();
   const result = await callable.proposeJobAgreement(
     { jobId: "job_d1", terms: AGREEMENT_TERMS },
     { auth: { uid: "resident_1" } }
@@ -1707,7 +1973,7 @@ test("a party can propose terms, and the server computes the total", async () =>
 
 test("a stranger cannot set the terms of somebody else's job", async () => {
   await reset();
-  await seedDisputableJob();
+  await seedAgreementJob();
   await assert.rejects(
     callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "stranger_1" } }),
     (e) => { assert.equal(e.code, "permission-denied"); return true; }
@@ -1717,7 +1983,7 @@ test("a stranger cannot set the terms of somebody else's job", async () => {
 
 test("terms the §11 core refuses are refused here, with the core's own sentence", async () => {
   await reset();
-  await seedDisputableJob();
+  await seedAgreementJob();
   // §11 lists seventeen items. A missing one is not an agreement, and the core says which.
   const { safetyConditions, ...missingOne } = AGREEMENT_TERMS;
   await assert.rejects(
@@ -1733,11 +1999,16 @@ test("terms the §11 core refuses are refused here, with the core's own sentence
     callable.proposeJobAgreement({ jobId: "job_d1", terms: { ...AGREEMENT_TERMS, materialsCost: 1000.5 } }, { auth: { uid: "resident_1" } }),
     (e) => { assert.equal(e.code, "invalid-argument"); return true; }
   );
+  await assert.rejects(
+    callable.proposeJobAgreement({ jobId: "job_d1", terms: { ...AGREEMENT_TERMS, servicePrice: Number.MAX_SAFE_INTEGER - 1,
+      materialsCost: 1, additionalCharges: 1 } }, { auth: { uid: "resident_1" } }),
+    e => e.code === "invalid-argument" && /safe whole UGX/i.test(e.message)
+  );
 });
 
 test("the agreement binds only when BOTH parties accept the same version", async () => {
   await reset();
-  await seedDisputableJob();
+  await seedAgreementJob();
   await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
 
   const first = await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
@@ -1773,7 +2044,7 @@ test("a party cannot accept on the other party's behalf", async () => {
   // agreement". A stranger is refused outright; accepting twice as the same person is idempotent
   // rather than a second acceptance.
   await reset();
-  await seedDisputableJob();
+  await seedAgreementJob();
   await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
   await assert.rejects(
     callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "stranger_1" } }),
@@ -1789,7 +2060,7 @@ test("a party cannot accept on the other party's behalf", async () => {
 
 test("an amendment supersedes, and a stale amendment is refused rather than silently losing", async () => {
   await reset();
-  await seedDisputableJob();
+  await seedAgreementJob();
   await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
   await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
 
@@ -1819,9 +2090,278 @@ test("an amendment supersedes, and a stale amendment is refused rather than sile
   );
 });
 
+test("agreement writes serialize concurrent parties and amendments, and bind atomically", async () => {
+  await reset();
+  await seedAgreementJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  const accepted = await Promise.all([
+    callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } }),
+    callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "worker_1" } }),
+  ]);
+  assert.deepEqual(accepted.map(result => result.binding).sort(), [false, true]);
+  let agreement = (await db.collection("agreements").doc("AGREEMENT-job_d1").get()).data();
+  assert.deepEqual(agreement.acceptances.map(a => a.uid).sort(), ["resident_1", "worker_1"]);
+  assert.equal((await db.collection("jobs").doc("job_d1").get()).get("agreementBindingVersion"), 1);
+
+  const amendments = await Promise.allSettled([
+    callable.proposeJobAgreement({ jobId: "job_d1", priorVersion: 1, reason: "larger latch", terms: { ...AGREEMENT_TERMS, materialsCost: 60000 } }, { auth: { uid: "resident_1" } }),
+    callable.proposeJobAgreement({ jobId: "job_d1", priorVersion: 1, reason: "different latch", terms: { ...AGREEMENT_TERMS, materialsCost: 70000 } }, { auth: { uid: "worker_1" } }),
+  ]);
+  assert.deepEqual(amendments.map(result => result.status).sort(), ["fulfilled", "rejected"]);
+  agreement = (await db.collection("agreements").doc("AGREEMENT-job_d1").get()).data();
+  assert.equal(agreement.versions.length, 2);
+  assert.equal(agreement.acceptances.length, 2, "the amendment must not lose earlier acceptances");
+
+  // An amendment and an acceptance can also start from the same original document.
+  await reset();
+  await seedAgreementJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  const [acceptance, amendment] = await Promise.allSettled([
+    callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } }),
+    callable.proposeJobAgreement({ jobId: "job_d1", priorVersion: 1, reason: "new latch", terms: { ...AGREEMENT_TERMS, materialsCost: 60000 } }, { auth: { uid: "worker_1" } }),
+  ]);
+  assert.equal(amendment.status, "fulfilled");
+  agreement = (await db.collection("agreements").doc("AGREEMENT-job_d1").get()).data();
+  assert.equal(agreement.versions.length, 2);
+  if (acceptance.status === "fulfilled") {
+    assert.deepEqual(agreement.acceptances.map(a => a.uid), ["resident_1"]);
+  } else {
+    assert.equal(acceptance.reason.code, "failed-precondition");
+    assert.equal(agreement.acceptances.length, 0);
+  }
+
+  // If the job vanished, the second acceptance and the binding price must BOTH remain uncommitted.
+  await reset();
+  await seedAgreementJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  await db.collection("jobs").doc("job_d1").delete();
+  await assert.rejects(() => callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "worker_1" } }), /Job not found/);
+  agreement = (await db.collection("agreements").doc("AGREEMENT-job_d1").get()).data();
+  assert.deepEqual(agreement.acceptances.map(a => a.uid), ["resident_1"]);
+});
+
+test("superseded agreement versions cannot receive new acceptances or become binding", async () => {
+  await reset();
+  await seedAgreementJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  await callable.proposeJobAgreement({ jobId: "job_d1", priorVersion: 1, reason: "revised latch",
+    terms: { ...AGREEMENT_TERMS, materialsCost: 60000 } }, { auth: { uid: "worker_1" } });
+  const jobRef = db.collection("jobs").doc("job_d1");
+  const agreementRef = db.collection("agreements").doc("AGREEMENT-job_d1");
+  const beforeJob = (await jobRef.get()).data();
+  const beforeAgreement = (await agreementRef.get()).data();
+  for (const uid of ["worker_1", "resident_1"]) {
+    await assert.rejects(callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid } }),
+      error => error.code === "failed-precondition" && /superseded/i.test(error.message));
+  }
+  assert.deepEqual((await jobRef.get()).data(), beforeJob);
+  assert.deepEqual((await agreementRef.get()).data(), beforeAgreement);
+  await callable.acceptJobAgreement({ jobId: "job_d1", version: 2 }, { auth: { uid: "resident_1" } });
+  const latest = await callable.acceptJobAgreement({ jobId: "job_d1", version: 2 }, { auth: { uid: "worker_1" } });
+  assert.equal(latest.binding, true);
+  assert.equal((await jobRef.get()).get("agreementBindingVersion"), 2);
+});
+
+test("agreement acceptance rejects parties that no longer match the current job", async () => {
+  await reset();
+  await seedAgreementJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  const jobRef = db.collection("jobs").doc("job_d1");
+  const agreementRef = db.collection("agreements").doc("AGREEMENT-job_d1");
+  await jobRef.update({ assignedProviderUid: "replacement_worker" });
+  const before = (await agreementRef.get()).data();
+  for (const uid of ["worker_1", "resident_1"]) {
+    await assert.rejects(callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid } }),
+      error => error.code === "failed-precondition" && /parties/i.test(error.message));
+  }
+  await assert.rejects(callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "replacement_worker" } }),
+    error => error.code === "permission-denied");
+  assert.deepEqual((await agreementRef.get()).data(), before);
+  assert.equal((await jobRef.get()).get("agreementBindingVersion"), undefined);
+  assert.equal((await jobRef.get()).get("pricingSnapshotVersion"), undefined);
+});
+
+test("unpriceable historical agreement cannot bind or silently fall back to legacy payout", async () => {
+  await reset();
+  await seedAgreementJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  const ref = db.collection("agreements").doc("AGREEMENT-job_d1");
+  const historic = (await ref.get()).data();
+  // Simulate an older record with individually valid amounts but an unsafe combined total.
+  historic.versions[0].terms = { ...historic.versions[0].terms, servicePrice: Number.MAX_SAFE_INTEGER - 1,
+    materialsCost: 1, additionalCharges: 1 };
+  historic.versions[0].contentHash = hashTerms(historic.versions[0].terms);
+  historic.acceptances[0].contentHash = historic.versions[0].contentHash;
+  await ref.set(historic);
+  const jobRef = db.collection("jobs").doc("job_d1");
+  const beforeJob = (await jobRef.get()).data();
+  const beforeAgreement = (await ref.get()).data();
+  await assert.rejects(callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "worker_1" } }),
+    e => e.code === "failed-precondition" && /pricing needs reconciliation/i.test(e.message));
+  assert.deepEqual((await ref.get()).data(), beforeAgreement);
+  assert.deepEqual((await jobRef.get()).data(), beforeJob);
+});
+
+test("binding an agreement preserves a matching quote snapshot and its source", async () => {
+  await reset();
+  await seedAgreementJob();
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  const snapshot = pricingSnapshotJobFields(buildPricingSnapshot(AGREEMENT_TERMS));
+  snapshot.pricingSnapshotSource = "job-quote-accepted";
+  delete snapshot.additionalChargesUgx; // the quote writer omits this when absent
+  const jobRef = db.collection("jobs").doc("job_d1");
+  await jobRef.update(snapshot);
+  const result = await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "worker_1" } });
+  assert.equal(result.binding, true);
+  const job = (await jobRef.get()).data();
+  for (const [key, value] of Object.entries(snapshot)) assert.equal(job[key], value, key);
+  assert.equal(job.additionalChargesUgx, undefined, "the existing quote snapshot must not be rewritten");
+  assert.equal(job.agreementBindingVersion, 1);
+});
+
+test("a conflicting, partial or previously bound snapshot cannot be overwritten by agreement acceptance", async () => {
+  const matching = pricingSnapshotJobFields(buildPricingSnapshot(AGREEMENT_TERMS));
+  matching.pricingSnapshotSource = "job-quote-accepted";
+  for (const patch of [
+    { ...matching, workerNetEarningsUgx: matching.workerNetEarningsUgx + 1 },
+    { ...matching, pricingCommissionBps: 400 }, { commissionUgx: 0 },
+    { ...matching, agreementBindingVersion: 9, agreementContentHash: "historical-binding" },
+  ]) {
+    await reset();
+    await seedAgreementJob();
+    await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+    await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+    const jobRef = db.collection("jobs").doc("job_d1");
+    const agreementRef = db.collection("agreements").doc("AGREEMENT-job_d1");
+    await jobRef.update(patch);
+    const beforeJob = (await jobRef.get()).data();
+    const beforeAgreement = (await agreementRef.get()).data();
+    await assert.rejects(callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "worker_1" } }),
+      error => error.code === "failed-precondition" && /reconciliation/i.test(error.message));
+    assert.deepEqual((await jobRef.get()).data(), beforeJob);
+    assert.deepEqual((await agreementRef.get()).data(), beforeAgreement);
+  }
+});
+
+test("concurrent quote and agreement snapshot writers retain one consistent committed price", async () => {
+  await reset();
+  await seedAgreementJob({ status: "ACCEPTED", laborTotal: 80000, materialsSubtotal: 45000 });
+  const jobRef = db.collection("jobs").doc("job_d1");
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  const observed = (await jobRef.get()).data();
+  const [trigger, agreement] = await Promise.all([
+    commitQuotePricingSnapshot(db, jobRef, observed),
+    callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "worker_1" } }),
+  ]);
+  assert.ok(["WRITE", "STALE"].includes(trigger.kind));
+  assert.equal(agreement.binding, true);
+  const job = (await jobRef.get()).data();
+  // Exactly one writer/source pairing is possible: a stale quote event means the agreement won,
+  // while a committed quote event retains its own source when the matching agreement binds.
+  assert.equal([
+    trigger.kind === "WRITE" && job.pricingSnapshotSource === "job-quote-accepted",
+    trigger.kind === "STALE" && job.pricingSnapshotSource === "job-agreement-bound",
+  ].filter(Boolean).length, 1);
+  assert.equal(job.customerTotalUgx, 125000);
+  assert.equal(job.workerNetEarningsUgx, 117000);
+  assert.equal(job.agreementBindingVersion, 1);
+});
+
+test("an agreement cannot create its first snapshot on a job with money-movement evidence", async () => {
+  for (const patch of [{ escrowStatus: "FUNDS_LOCKED_IN_ESCROW" }, { activeCollectionId: "pending" },
+    { escrowLockedAt: 1000 }, { releasePayoutRef: "payout" }, { refundedUgx: 1 }, { remainingEscrowUgx: 0 }]) {
+    await reset();
+    await seedAgreementJob();
+    await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+    await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+    const jobRef = db.collection("jobs").doc("job_d1");
+    const agreementRef = db.collection("agreements").doc("AGREEMENT-job_d1");
+    await jobRef.update(patch);
+    const beforeJob = (await jobRef.get()).data();
+    const beforeAgreement = (await agreementRef.get()).data();
+    await assert.rejects(callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "worker_1" } }),
+      error => error.code === "failed-precondition" && /money movement/i.test(error.message));
+    assert.deepEqual((await jobRef.get()).data(), beforeJob);
+    assert.deepEqual((await agreementRef.get()).data(), beforeAgreement);
+  }
+});
+
+test("quote snapshot creation refuses existing movement or partial price evidence", async () => {
+  await reset();
+  const ref = db.collection("jobs").doc("quote-financial-evidence");
+  const base = { status: "ACCEPTED", escrowStatus: "QUOTE_PENDING", laborTotal: 80000, materialsSubtotal: 45000 };
+  for (const patch of [{ escrowStatus: "FUNDS_LOCKED_IN_ESCROW" }, { escrowStatus: null },
+    { activeCollectionId: "pending" }, { escrowLockedAt: 1 }, { releasePayoutRef: "payout" },
+    { commissionUgx: 1 }, { refundedUgx: 1 }]) {
+    await ref.set({ ...base, ...patch });
+    const observed = (await ref.get()).data();
+    const result = await commitQuotePricingSnapshot(db, ref, observed);
+    assert.equal(result.kind, "REFUSE", JSON.stringify(patch));
+    assert.deepEqual((await ref.get()).data(), observed);
+  }
+});
+
+test("concurrent quote snapshot and collection reservation cannot both commit", async () => {
+  await reset();
+  const ref = db.collection("jobs").doc("quote-collection-race");
+  await ref.set({ postedByUid: "owner_1", status: "ACCEPTED", escrowStatus: "QUOTE_PENDING",
+    laborTotal: 80000, materialsSubtotal: 45000, grandTotal: 125000, momoPhoneNumber: "+256700000000", currency: "UGX" });
+  const observed = (await ref.get()).data();
+  const [snapshot, collection] = await Promise.all([
+    commitQuotePricingSnapshot(db, ref, observed),
+    reserveCollectionTransaction(db, { jobId: ref.id, callerUid: "owner_1", env: {} }, "quote-race-payment", "provider-ref", 1234, observed),
+  ]);
+  assert.equal([snapshot.kind === "WRITE", collection.ok].filter(Boolean).length, 1);
+  const job = (await ref.get()).data();
+  if (collection.ok) {
+    assert.equal(snapshot.kind, "REFUSE");
+    assert.equal(job.activeCollectionId, "quote-race-payment");
+    assert.equal(job.pricingSnapshotVersion, undefined);
+  } else {
+    assert.equal(snapshot.kind, "WRITE");
+    assert.equal(collection.error.code, "amount_mismatch");
+    assert.equal(job.activeCollectionId, undefined);
+    assert.equal(job.pricingSnapshotVersion, "worker-deducted-v1");
+  }
+});
+
+test("concurrent agreement binding and collection reservation cannot both commit", async () => {
+  await reset();
+  await seedAgreementJob({ status: "ACCEPTED", laborTotal: 80000, materialsSubtotal: 45000,
+    grandTotal: 125000, momoPhoneNumber: "+256700000000", currency: "UGX" });
+  await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
+  await callable.acceptJobAgreement({ jobId: "job_d1", version: 1 }, { auth: { uid: "resident_1" } });
+  const ref = db.collection("jobs").doc("job_d1");
+  const observed = (await ref.get()).data();
+  const [agreement, collection] = await Promise.allSettled([
+    callable.acceptJobAgreement({ jobId: ref.id, version: 1 }, { auth: { uid: "worker_1" } }),
+    reserveCollectionTransaction(db, { jobId: ref.id, callerUid: "resident_1", env: {} }, "agreement-race-payment", "provider-ref", 1234, observed),
+  ]);
+  assert.equal(collection.status, "fulfilled");
+  assert.equal([agreement.status === "fulfilled", collection.value.ok].filter(Boolean).length, 1);
+  const job = (await ref.get()).data();
+  if (collection.value.ok) {
+    assert.equal(agreement.status, "rejected");
+    assert.equal(agreement.reason.code, "failed-precondition");
+    assert.equal(job.activeCollectionId, "agreement-race-payment");
+    assert.equal(job.pricingSnapshotVersion, undefined);
+  } else {
+    assert.equal(agreement.value.binding, true);
+    assert.equal(collection.value.error.code, "amount_mismatch");
+    assert.equal(job.agreementBindingVersion, 1);
+    assert.equal(job.activeCollectionId, undefined);
+  }
+});
+
 test("a second original is refused, and identical amendment terms are refused", async () => {
   await reset();
-  await seedDisputableJob();
+  await seedAgreementJob();
   await callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } });
   await assert.rejects(
     callable.proposeJobAgreement({ jobId: "job_d1", terms: AGREEMENT_TERMS }, { auth: { uid: "resident_1" } }),
@@ -1930,6 +2470,42 @@ test("one live dispute per job per raiser, so a filing cannot freeze payment ind
     (e) => { assert.equal(e.code, "already-exists"); return true; }
   );
   assert.equal((await db.collection("disputes").get()).size, 1, "only the first filing exists");
+});
+
+test("concurrent callable filings for the same party produce one live dispute", async () => {
+  await reset();
+  await seedDisputableJob();
+  const body = { jobId: "job_d1", category: "non_completion", description: "The worker did not finish the agreed work." };
+  const results = await Promise.allSettled(Array.from({ length: 5 }, () => callable.fileDispute(body, RESIDENT)));
+  assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+  assert.equal(results.filter(result => result.status === "rejected" && result.reason.code === "already-exists").length, 4);
+  const disputes = await db.collection("disputes").where("jobId", "==", "job_d1").get();
+  assert.equal(disputes.size, 1);
+  const notices = await db.collection("notifications").where("type", "==", "DISPUTE_FILED").get();
+  assert.equal(notices.size, 1);
+});
+
+test("filing recognizes investigated and appealed disputes and allows a resolved prior one", async () => {
+  await reset();
+  await seedDisputableJob();
+  const body = { jobId: "job_d1", category: "non_completion", description: "The worker did not finish the agreed work." };
+  const first = await callable.fileDispute(body, RESIDENT);
+  const ref = db.collection("disputes").doc(first.disputeId);
+  for (const status of ["UNDER_INVESTIGATION", "DECIDED", "APPEALED"]) {
+    await ref.update({ status });
+    await assert.rejects(callable.fileDispute(body, RESIDENT), error => error.code === "already-exists", status);
+  }
+  await ref.update({ status: "RESOLVED" });
+  const second = await callable.fileDispute(body, RESIDENT);
+  assert.notEqual(first.disputeId, second.disputeId);
+  assert.equal((await ref.get()).get("status"), "RESOLVED");
+
+  // A legacy SUBMITTED document has no callable filing lock; the history query must still see it.
+  await reset();
+  await seedDisputableJob();
+  await db.collection("disputes").doc("legacy-submitted").set({ jobId: "job_d1", reportedBy: "resident_1", status: "SUBMITTED" });
+  await assert.rejects(callable.fileDispute(body, RESIDENT), error => error.code === "already-exists");
+  assert.equal((await db.collection("disputes").get()).size, 1);
 });
 
 test("an unauthenticated caller cannot file a dispute", async () => {
@@ -4383,4 +4959,33 @@ test("a correction request refuses what cannot be corrected, and a rejection mus
   const doc1 = await admin.firestore().collection("data_correction_requests").doc(filed.requestId).get();
   assert.equal(doc1.exists, true);
   assert.equal(doc1.data().status, "WITHDRAWN");
+});
+
+test("quote snapshot transaction preserves newer prices and serializes duplicate events", async () => {
+  const { commitQuotePricingSnapshot } = await import("../lib/quoteSnapshotReservation.js");
+  const db = admin.firestore();
+  const ref = db.collection("jobs").doc("quote-snapshot-transaction-test");
+  const observed = { status: "ACCEPTED", escrowStatus: "QUOTE_PENDING", laborTotal: 100_000, materialsSubtotal: 40_000, grandTotal: 140_000 };
+  await ref.set(observed);
+  const eventSnapshot = await ref.get();
+
+  const concurrent = await Promise.all([
+    commitQuotePricingSnapshot(db, ref, observed),
+    commitQuotePricingSnapshot(db, ref, observed),
+  ]);
+  assert.deepEqual(concurrent.map(result => result.kind).sort(), ["STALE", "WRITE"]);
+  assert.equal((await ref.get()).get("workerNetEarningsUgx"), 130_000);
+
+  // An agreement or a later quote may have been committed after this event was emitted.
+  const binding = { ...observed, pricingSnapshotVersion: "binding-version", pricingSnapshotSource: "job-agreement-bound", workerNetEarningsUgx: 98_765 };
+  await ref.set(binding);
+  assert.equal((await commitQuotePricingSnapshot(db, ref, observed)).kind, "STALE");
+  // Exercise the exported trigger too, not only the transaction helper it delegates to.
+  await onJobPricedByQuote.run(ft.makeChange(eventSnapshot, eventSnapshot), { params: { jobId: ref.id } });
+  assert.deepEqual((await ref.get()).data(), binding);
+  await ref.set({ ...observed, laborTotal: 150_000 });
+  assert.equal((await commitQuotePricingSnapshot(db, ref, observed)).kind, "STALE");
+  assert.equal((await ref.get()).get("laborTotal"), 150_000);
+  await ref.delete();
+  assert.equal((await commitQuotePricingSnapshot(db, ref, observed)).kind, "STALE");
 });

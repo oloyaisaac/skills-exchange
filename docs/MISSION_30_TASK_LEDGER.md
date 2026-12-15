@@ -24,6 +24,9 @@ not assumed.
 
 ## Phase 1 — Repository & PR #230 verification (01–05)
 
+The phase tables preserve the initial investigation's evidence. Later continuation sections below
+supersede earlier risk descriptions and counts; a historical statement is not the current CI status.
+
 | # | Task | Status | Evidence |
 |---|---|---|---|
 | 01 | Repository truth: branch, main, open PRs, recent CI, working-tree state | **DONE** | Branch was at stale `3a40682` with a heavily dirty tree; the tree content was byte-identical to the pushed `077d7a3` except for 75 coverage artefacts (verified with a throwaway `GIT_INDEX_FILE` read-tree, and no content existed anywhere only in the tree). Realigned to `077d7a3`, restored the artefacts, tree clean. `origin/main` = `019e193` (**PR #230 merged** by the owner). Open PRs: none. CI at `019e193`: CI 8/8, Android 2/2 (run 49302095811 / 49302095822); `Deploy` fails as always (no credentials). |
@@ -36,22 +39,605 @@ not assumed.
 
 | # | Task | Status | Evidence |
 |---|---|---|---|
-| 06 | Fee/policy fields are server-owned and immutable; release-time validation | **IN_PROGRESS — create-time gap found; historical provenance review outstanding** | `firestore.rules` lists all 11 snapshot fields + `platformFeePolicyVersion`/`platformFeeBps` as server-owned; `check_snapshot_fields_are_server_owned` passes (11 snapshot fields, 44 server-owned). Rules tests deny every field for owner and worker and assert a positive control. Executed `decideEscrowRelease`: snapshot net paid verbatim, corrupt net refused, net > collected refused, no-snapshot labour path computes, legacy path pays in full. |
-| 07 | Server pricing is authoritative; client cannot supply a fee; re-pricing prevented | **DONE** | `priceJobQuote` prices server-side (ignores caller-supplied fee, type-checks before coercion); `onJobPricedByQuote` writes a snapshot once and skips an already-snapshotted job; `decidePricingSnapshot` refuses unusable figures. Client `ServerPricing.isSelfConsistent` refuses an inconsistent response and `PriceUnavailable` has no local fallback. |
+| 06 | Fee/policy fields are server-owned and immutable; release-time validation | **IN_PROGRESS — create-time gap corrected; historical provenance review outstanding** | `firestore.rules` lists all 11 snapshot fields + `platformFeePolicyVersion`/`platformFeeBps` as server-owned; `check_snapshot_fields_are_server_owned` passes (11 snapshot fields, 44 server-owned). Rules tests deny every field for owner and worker and assert a positive control. Executed `decideEscrowRelease`: snapshot net paid verbatim, corrupt net refused, net > collected refused, no-snapshot labour path computes, legacy path pays in full. |
+| 07 | Server pricing is authoritative; client cannot supply a fee; re-pricing prevented | **IN_PROGRESS — snapshot writers guarded; quote/collection integration outstanding** | `priceJobQuote` prices server-side (ignores caller-supplied fee, type-checks before coercion); `onJobPricedByQuote` writes a snapshot once and skips an already-snapshotted job; `decidePricingSnapshot` refuses unusable figures. Client `ServerPricing.isSelfConsistent` refuses an inconsistent response and `PriceUnavailable` has no local fallback. |
 | 08 | Pricing snapshot completeness — and it must be internally consistent | **DONE (defect fixed, commit `dfa1bdc`)** | The snapshot has 11 fields; it carries no `currency` and no timestamp (the job carries currency and Firestore its own update time) — noted, not a defect. **Real defect found and fixed:** `decideEscrowRelease` paid `workerNetEarningsUgx` verbatim and bounded it only by `customerTotalUgx`, so a snapshot whose fee was never applied released the full customer total. Reproduced: labour 100,000, fee 0, net 100,000 → **RELEASE 100,000**. Guard `reconcileSnapshotPayout` reconciles at the snapshot's OWN stamped rates (a job priced at an earlier rate still pays what it agreed; an unstamped snapshot is refused). 7 tests, 5 of them red with the guard disabled; honest lifecycle shapes all still pay. |
-| 09 | The fee ledger records what was committed; no revenue loss | **DONE (2 defects fixed, commit `9bd0f40`)** | **Defect 1:** `recordPlatformFee` recomputed the ledger from `labour + materials` and ignored the committed snapshot — on 100,000 labour + 7,500 agreed extras the release paid 97,500 while the ledger recorded payout 90,000 / customer total 100,000 and *validated ok*. A historic 800-bps job was re-priced at 1,000 the same way. Fixed: the ledger takes the snapshot, gains `additionalChargesUgx`, and `validateFeeLedger`'s identity includes it. **Defect 2:** any job with `additionalCharges` could not be collected at all (expected total was `labour + materials`, refused the committed `customerTotalUgx`, and the alternative was refused against the snapshot). Fixed: extras are part of the expected total. Verified all four stages agree (collect 107,500, release 97,500, ledger 97,500, grandTotal 107,500). 5 tests, 3 red with the fixes disabled. |
-| 10 | Reconciliation and drift — advance, release, refunds interact correctly | **IN_PROGRESS — gap found, decision required** | **Real gap found (not fixed):** a material advance pays 50% of materials, then the release pays the full snapshot net which includes all materials — 100,000 labour + 50,000 materials pays an advance 25,000 and a release 140,000 = **165,000 against an entitlement of 140,000**. Latent today: both paths sit behind `OUTBOUND_PAYOUTS_ENABLED = false` and nothing is deployed. `DECISIONS.md` `D-2026-11-24-48` says advances reduce the worker's receipt — no code does it. Recorded as **`D-2026-11-24-51`**; pinned by a test that trips when the switch becomes `true` (verified: flipping it turns 42/42 to 41/42). Offset mechanics = owner decision. |
+| 09 | The fee ledger records what was committed; no revenue loss | **IN_PROGRESS — arithmetic corrected; collection identity and fee settlement remain open** | **Defect 1:** `recordPlatformFee` recomputed the ledger from `labour + materials` and ignored the committed snapshot — on 100,000 labour + 7,500 agreed extras the release paid 97,500 while the ledger recorded payout 90,000 / customer total 100,000 and *validated ok*. A historic 800-bps job was re-priced at 1,000 the same way. Fixed: the ledger takes the snapshot, gains `additionalChargesUgx`, and `validateFeeLedger`'s identity includes it. **Defect 2:** any job with `additionalCharges` could not be collected at all (expected total was `labour + materials`, refused the committed `customerTotalUgx`, and the alternative was refused against the snapshot). Fixed: extras are part of the expected total. Verified all four stages agree (collect 107,500, release 97,500, ledger 97,500, grandTotal 107,500). 5 tests, 3 red with the fixes disabled. |
+| 10 | Reconciliation and drift — advance, release, refunds interact correctly | **IN_PROGRESS — gap found, decision required** | **Offset gap found (not implemented; fail-closed reservation mitigation below):** a material advance pays 50% of materials, then the release pays the full snapshot net which includes all materials — 100,000 labour + 50,000 materials pays an advance 25,000 and a release 140,000 = **165,000 against an entitlement of 140,000**. Latent today: both paths sit behind `OUTBOUND_PAYOUTS_ENABLED = false` and nothing is deployed. `DECISIONS.md` `D-2026-11-24-48` says advances reduce the worker's receipt — no code does it. Recorded as **`D-2026-11-24-51`**; pinned by a test that trips when the switch becomes `true` (verified: flipping it turns 42/42 to 41/42). Offset mechanics = owner decision. |
 
 ## Phase 3 — Refunds, cancellations, edge cases (11–15)
 
 | # | Task | Status | Evidence |
 |---|---|---|---|
 | 11 | Every reader of "what the customer paid" reads the field the policy writes | **IN_PROGRESS — prior reader fixes require collection-evidence review** | A job priced under `D-2026-11-24-48` carries `customerTotalUgx` and NEITHER `grandTotal` nor `escrowAmount`. Five readers each wrote their own chain and each omitted it. Measured on 100,000 labour + 50,000 materials (customer paid 150,000): (1) `cancelJob` → `collectedUgx` 0, so `refundOwedUgx` 0 for a paying resident; (2) the refund path → funded 100,000, so a 100,000 partial refund recorded `fullyRefunded: true` with 50,000 still owed; (3) `escrowAlerting` → undefined, a funded 240-hour job graded `UNREADABLE` and the sweep reported `atRiskUgx: 0`; (4) + (5) both invoice readers → invoice of 0. Fixed with one shared pure `customerPaidUgx(job, legacyOrder)` (`customerTotalUgx` first; each caller then keeps its OWN legacy order — `cancelJob` `escrowAmount` first because a legacy `escrowAmount: 0` means never funded, the refund path `grandTotal, laborTotal, budget`, the invoice readers `grandTotal, budget`; zero is an answer, `undefined` only when nothing is readable) and the monitor's own `escrowHeldUgx`. The sweep's Firestore projection now passes the field through. **`549ad20` is the correction of `6fea75f`**, which had flattened the three chains into one order and skipped a zero: that made the never-funded cancellation fixture (`escrowAmount: 0, grandTotal: 400_000`) report a 400,000 refund and turned the handler emulator job red. Sabotage-verified: flattened order → 3 red (13/16 → 16/16); dropping the projection field → 1 red. |
-| 12 | Refund flow: authorization, idempotency, partial refunds, provider failure | **IN_PROGRESS** | `2284f0e` fixed normalized dispute decisions. The terminal-state regression has a local correction and focused tests, but post-release accounting, concurrent claims, ambiguous failures and interrupted settlement remain unresolved. See continuation evidence below; no production-readiness claim. |
-| 13 | Cancellation flow: cases A–G, who may cancel, what is owed | **IN_PROGRESS** | Inspected existing policy, handler and emulator cases; snapshot price is not proof of collection and the handler can use a stale job snapshot. Provider payout/cancellation races require further investigation; no fix claimed. |
+| 12 | Refund flow: authorization, idempotency, partial refunds, provider failure | **IN_PROGRESS** | `2284f0e` fixed normalized dispute decisions. Terminal-state and canonical reservation/ambiguity guards have CI evidence; post-release accounting, caller idempotency, unverified provider semantics and interrupted settlement remain unresolved. See continuation evidence below; no production-readiness claim. |
+| 13 | Cancellation flow: cases A–G, who may cancel, what is owed | **IN_PROGRESS** | Inspected existing policy, handler and emulator cases; snapshot price is not proof of collection. Transactional fact pinning and canonical payment-claim checks mitigate stale decisions and payout/cancellation races; historical noncanonical claims and settlement policy remain open. |
 | 14 | Disputes blocking money movement; appeal | **IN_PROGRESS** | Reviewed `settlementPermitted`, release guard, refund and dispute handler/tests. Open/appeal/refund outcomes are screened before release, but the query and payout reservation are not atomic. No end-to-end concurrency proof. |
-| 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; concurrent unlike-amount refund claims and interrupted success application remain unsafe. |
+| 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; unlike-amount refund reservations serialize; successful-retry idempotency and interrupted success application remain unsafe. |
 
+
+## Continuation — legacy release evidence CI
+
+`a4f4672` passed all eight jobs in [CI 49384760409](https://github.com/oloyaisaac/skills-exchange/actions/runs/49384760409),
+including the extended **253 handler emulator tests**, and both jobs in
+[Android 49384761117](https://github.com/oloyaisaac/skills-exchange/actions/runs/49384761117).
+The modern reservation checks preserve the canonical legacy row; they do not establish that every
+historical payout uses that identifier or that its provider outcome is known.
+
+## Continuation — preserve legacy release evidence before new payouts
+
+**TASK 10 / 15 / 16: IN_PROGRESS.** An older release may exist only at
+`momo_payouts/PAYOUT-{jobId}`, while the modern payout and advance reservation transactions checked
+only `payouts` and `materialAdvances`. If a historical job also lacks a release marker, the disabled
+outbound path could miss the legacy evidence. This is source-level risk, not proof of an actual
+second transfer. Both reservation transactions now read that canonical legacy document and refuse
+any status without changing it. Existing emulator cases were extended for queued, pending, failed and
+successful-looking records; they await CI. Noncanonical legacy identifiers and external provider
+outcomes remain unresolved, and the payout switch is still false.
+
+Local build, backend **2468/2468**, pure coverage **2151/2151** (97.05% lines / 90.26% branches /
+96.31% functions), claim, switch, fee, contract, count and transparency checks passed. No emulator or
+provider was run locally.
+
+## Continuation — quote-label and escrow-guard CI
+
+`e3e62cd` passed all eight jobs in [CI 49382504835](https://github.com/oloyaisaac/skills-exchange/actions/runs/49382504835)
+and both jobs in [Android 49382505085](https://github.com/oloyaisaac/skills-exchange/actions/runs/49382505085),
+including the new quote-submission and pre-funding acceptance tests. The phase summaries below were
+also updated to distinguish mitigated historical risks from outstanding policy, provider, historical
+record and server-integration gaps. This is not a production-readiness, deployment or payment claim.
+
+## Continuation — quote submission labels and pre-funding acceptance
+
+**TASK 07 / 15 / 24: IN_PROGRESS.** The quote submission boundary and its pure authorization helper
+still used the raw enum parser, so the `Requested` label actually stored by job creation could not
+receive a local quote. Both now use the existing shared vocabulary; unknown and terminal states still
+fail closed. Quote acceptance now refuses an escrow state other than `QUOTE_PENDING`, instead of
+locally repricing a job with a prompt, funding or unknown state. The pure response helper uses the same
+status vocabulary. New Robolectric tests exercise local quote submission for display labels and
+refusal of non-pre-funding acceptance. The Kotlin tests await Android CI; no JVM is installed locally.
+This does not make quote acceptance server-authoritative, sync labour/material fields, or enable money.
+
+`3082fc5` passed all eight jobs in [CI 49380980855](https://github.com/oloyaisaac/skills-exchange/actions/runs/49380980855)
+and both jobs in [Android 49380980835](https://github.com/oloyaisaac/skills-exchange/actions/runs/49380980835),
+including the local stale-job and terminal-label regressions.
+
+## Continuation — local quote response revalidation and collection status mismatch
+
+**TASK 07 / 15 / 24: IN_PROGRESS.** Android's quote response parsed only enum spellings; a terminal
+Room display label such as `Review` or `Completed` parsed as null and bypassed the terminal-state
+guard. Unknown states also fell through. The response path now uses the shared vocabulary and refuses
+unknown states. It also rereads authorization, status, escrow, assignment and pricing facts inside the
+Room transaction after the server-pricing suspension, refusing to overwrite a locally changed job.
+New Robolectric tests cover terminal/unknown labels and changes during pricing. This is only a local
+Room boundary: it does not implement a server-side quote acceptance, prove Firestore consistency, or
+prevent changes by another device. Java is unavailable locally, so these tests await Android CI.
+
+**TASK 11 / 12 / 16: IN_PROGRESS — concrete status mismatch.** The confirmed collection path writes
+`momo_transactions.status = SUCCESSFUL`; `performEscrowRefund` selects `status == SUCCESS`, and
+`decideRefund` also requires `SUCCESS`. Consequently the current verified collection shape cannot
+satisfy that refund path even if the switches were changed. `recordPlatformFee` and the refund-effect
+funding lookup similarly query only `SUCCESS`. A `SUCCESSFUL` record may also explicitly have failed
+to lock escrow, so simply accepting the spelling would be unsafe. Verified provider evidence,
+transaction/job lock identity, historical `SUCCESS` provenance, duplicates and funding selection must
+be reconciled together. Refunds and payouts remain disabled; no live payment outcome is asserted.
+
+`33aa2a2` passed all eight jobs in [CI 49379370662](https://github.com/oloyaisaac/skills-exchange/actions/runs/49379370662),
+including **253 handler** and **194 Firestore rules** tests, and both jobs in
+[Android 49379371296](https://github.com/oloyaisaac/skills-exchange/actions/runs/49379371296),
+including the status-normalization Kotlin regression. Superseded runs for `68f4d3d` were cancelled.
+
+## Continuation — Android job-mirror status normalization
+
+**TASK 07 / 16 / 24: IN_PROGRESS.** Source tracing showed `syncJobToFirestore` sends a normalized
+Firestore status, but passes the raw Room status to `JobSyncPolicy`: a newly created `Requested` job
+was therefore classified as non-editable and its `budget`/`grandTotal` were omitted from the create
+payload. `JobSyncPolicy` now uses the same `JobStatusVocabulary.firestoreValue` translation before
+filtering. Unknown statuses and non-`QUOTE_PENDING` escrow still withhold price fields; Firestore
+rules continue to decide whether an update is permitted. A Kotlin unit regression covers display and
+cloud spellings, unknown/accepted states and funded escrow.
+
+This is a targeted client payload correction, not an end-to-end quote acceptance or payment fix.
+The mirror still does not include labour/material components, quote acceptance remains Room-only,
+and the `ACCEPTED_FUNDED` integration discrepancy remains. Onboarding, count, documentation and diff
+checks passed; Java is unavailable locally, so the Kotlin test and Android build await CI. No device
+or live payment was exercised.
+
+## Continuation — direct dispute rules CI and legacy SUBMITTED status
+
+`ae3bfb3` passed the Firestore rules emulator (**194 tests**, 13 Storage tests still skipped) and six
+other jobs in [CI 49378600066](https://github.com/oloyaisaac/skills-exchange/actions/runs/49378600066).
+The documentation job **failed** `check_audit_numbers`: `REMAINING_TASKS.md` still quoted 193 rules
+tests. That sentence now says 194 and the guard passes locally. Both jobs in
+[Android 49378600074](https://github.com/oloyaisaac/skills-exchange/actions/runs/49378600074) passed.
+
+A further review found the callable dispute history query omitted the canonical `SUBMITTED` state.
+It now includes that state, with an emulator regression for a legacy row that has no filing lock.
+The new assertion awaits CI; direct client writes, caller idempotency and payout/dispute concurrency
+remain unresolved. Build, count, documentation-number and concurrency guards passed locally.
+
+## Continuation — constrain legacy direct dispute creation
+
+**TASK 14 / 20: IN_PROGRESS.** The legacy Android path still writes `disputes` directly, and the
+previous rule checked only `reportedBy`. That permitted a signed-in user to file against unrelated
+people or create a purportedly resolved dispute, including fabricated resolution fields. The rule
+now accepts the existing Android `OPEN` shape only when the reporter and respondent are the two
+current job parties; it rejects extra fields and nonempty resolution/admin fields. The test covers
+owner and worker positive controls, forged resolution/status, stranger, wrong subject and missing job.
+Existing documents are not rewritten, and legacy jobs without a canonical participant pair now fail
+closed. The callable remains available for server-validated intake.
+
+This does **not** provide the callable's description/category/deadline validation, deduplicate direct
+writes, or serialize direct dispute writes with payouts. Android's offline mirror and pending retry
+need a coordinated migration before direct creates can be removed. Local rules structure, function
+scope, authorization, field-parity, suite and snapshot guards passed; the new rules emulator test
+awaits CI (no local emulator). The rules suite pin is now **194 passed / 13 skipped**.
+
+`cbc2cdd` passed all eight jobs in [CI 49378057830](https://github.com/oloyaisaac/skills-exchange/actions/runs/49378057830),
+including **253 handler emulator tests** and the callable filing race. Its
+[Android 49378057874](https://github.com/oloyaisaac/skills-exchange/actions/runs/49378057874) was
+still running at this check.
+
+## Continuation — callable dispute filing concurrency
+
+**TASK 14 / 15 / 20: IN_PROGRESS.** `fileDispute`'s duplicate query and document creation were
+separate, allowing simultaneous callable requests by one party to both create live disputes. Its
+status filter also omitted `UNDER_INVESTIGATION`, `DECIDED` and `APPEALED`. The callable now uses a
+server-only per-job/party filing lock, rereads current job parties inside the transaction, checks the
+prior locked dispute and creates the new dispute and lock atomically. Unknown or damaged lock history
+requires review, and an already-resolved/withdrawn locked dispute is preserved. The existing query
+also includes the missing live lifecycle states. A new race test and lifecycle test await emulator CI.
+
+This is **not** a complete dispute boundary: Firestore rules still permit direct client creates, and
+Android still contains a direct mirror path. Those writes do not take this lock and can bypass the
+callable's validation. Migrating that path, rules, and all update/appeal flows needs coordinated work;
+this change does not claim to serialize disputes with payout reservations or prevent all duplicate
+filings. No user report was removed or automatically refused after a payout.
+
+Local build and backend **2468/2468**, pure coverage **2151/2151** (97.05% lines / 90.26% branches /
+96.31% functions), count, race, claim, fee, switch, contract, reachability and transparency checks
+passed. The two new emulator tests have not run locally.
+
+`e36be41` passed all eight jobs in [CI 49377263229](https://github.com/oloyaisaac/skills-exchange/actions/runs/49377263229),
+including all **251 handler emulator tests**, and both jobs in
+[Android 49377262480](https://github.com/oloyaisaac/skills-exchange/actions/runs/49377262480).
+That passing contention test is evidence for this run, not proof of the earlier error's root cause.
+
+## Continuation — cancellation boundary and refund query retry
+
+**TASK 12 / 13 / 15: IN_PROGRESS.** `cancelJob` pinned job facts but did not read payout, advance or
+refund claims. If a claim committed first without changing the job, cancellation could still record a
+full refund owed. Its transaction now reads the shared refund lock and canonical payout/advance
+records before changing the job; if cancellation wins first, the changed job invalidates a payout
+reservation. A refund may still be initiated *after* a valid cancellation, as the existing flow intends.
+This fails closed on even failed-looking claims and does not settle or claw back any worker payout.
+Three emulator tests cover existing evidence, concurrent cancellation/release and refund ordering.
+They await CI; historical noncanonical documents and dispute races remain open.
+
+[CI 49375758617](https://github.com/oloyaisaac/skills-exchange/actions/runs/49375758617) for
+`ff75e66` passed both new refund/advance and refund/release concurrency tests and 245 other handler
+tests, but **failed** the pre-existing unlike-amount refund race with `3 INVALID_ARGUMENT: Transaction
+is invalid or closed` while reading history (247/248). Seven other CI jobs passed. The same symptom
+occurred in earlier runs; the cause is not established. The refund transaction now retries at most
+three times **only** if that exact error arises during the history read before any transaction write;
+other reads and any commit error propagate without retry. Three local unit tests cover the bound,
+pre-write behavior and non-retry of potentially ambiguous commit errors. This does not claim a root
+cause or fix caller-level refund idempotency. A new CI run is required to verify the emulator result.
+
+Build, backend **2468/2468**, pure coverage **2151/2151** (97.05% lines / 90.26% branches / 96.31%
+functions), count, claim, fee, switch, contracts, reachability, concurrency and transparency guards
+passed locally. The coverage documentation was updated to the newly measured aggregate and a historical
+supply-chain count corrupted by a broad test-count replacement was restored to its original value.
+[Android 49375758817](https://github.com/oloyaisaac/skills-exchange/actions/runs/49375758817) passed
+both jobs for `ff75e66`; the earlier Android runs 49374527709 and 49375090552 were cancelled.
+
+## Continuation — serialize canonical refund, payout and advance reservations
+
+**TASK 10 / 12 / 15: IN_PROGRESS.** The refund reservation lock and canonical payout/advance
+reservations previously occupied different Firestore documents, so each could validate without seeing
+the other's in-flight claim. This is a disabled-path race; no real duplicate payment or refund is
+claimed. All three transactions now read the job and refund lock in the same order. Refund reservation
+writes that lock and checks the canonical release and advance claims/slot, including the legacy release
+mirror. Release and advance reservation refuse any existing refund lock. Existing evidence is retained.
+A release already recorded on the job may still be followed by a refund under the existing path; the
+worker payout is never reversed or modified. An advance record blocks automatic refund until review.
+
+This is deliberately conservative: even a refund attempt that failed before the provider was called
+leaves the job unable to auto-release, pending a reviewed reconciliation process. It does not prove
+historical noncanonical payout/refund records absent, settle the financial consequences of a
+post-release refund or advance, or fix the separate settlement and dispute/cancellation races.
+Firestore transactions use server-side document contention, not a process-local mutex. Four emulator
+regressions exercise both concurrent reservation orders, conflicting history, and preservation of the
+worker payout after release. They await CI. Local build, backend **2465/2465**, pure coverage
+**2148/2148** (97.25% lines / 90.39% branches / 96.89% functions), concurrency, count, claim, fee,
+switch, contract, reachability and transparency checks passed. No emulator was run locally.
+
+The `7605183` Android run was cancelled by a newer run; it did not pass. The later CI and Android
+runs for `367fa20` were still in progress at this check.
+
+## Continuation — pricing-boundary CI and payout status gap
+
+`7605183` passed all eight jobs in [CI 49374527464](https://github.com/oloyaisaac/skills-exchange/actions/runs/49374527464),
+including the **244 handler emulator tests** and both new collection/snapshot race tests. Its
+[Android 49374527709](https://github.com/oloyaisaac/skills-exchange/actions/runs/49374527709) was
+in progress at this check; do not infer its outcome.
+
+**TASK 10 / 16: IN_PROGRESS.** A further source review found that `getMoMoPayoutStatus`, if
+`OUTBOUND_PAYOUTS_ENABLED` were ever enabled, queries using a previously read ledger, updates payout
+status outside a transaction, and subsequently credits the wallet. Concurrent provider observations
+can race or leave a success/credit crash window; its terminal fast path also does not itself repair a
+missing credit. The current false switch returns reconciliation before provider access and mutation, so
+this is a disabled-path finding, not a demonstrated live duplicate or missing credit. Historical payout
+and wallet evidence, verified provider identifiers and idempotent atomic transition/recovery require
+further investigation before enablement. Existing provider switches remain false.
+
+## Continuation — block new snapshots after job-level money evidence
+
+**TASK 06 / 07 / 16: IN_PROGRESS.** Even after snapshot overwrite protection, both pricing writers
+could introduce a *first* snapshot after a collection had been reserved or funds were locked. The quote
+snapshot transaction also did not notice a partial existing snapshot without a version marker. Those
+are source-level paths, not evidence of a real charge or payout.
+
+Creating a new snapshot now requires `escrowStatus == QUOTE_PENDING` and no job-level collection,
+lock, release, refund or advance evidence. Both writers check this while holding the job transaction;
+the quote writer also refuses partial snapshot evidence. A matching existing snapshot can still be
+preserved without re-pricing. The agreement emulator fixtures were changed to pre-funding state for
+new snapshot creation; new tests separately cover funded/ambiguous jobs and races against the actual
+collection reservation transaction. Local build and focused **21/21**, backend **2465/2465**, coverage
+**2148/2148** (97.25% lines / 90.39% branches / 96.89% functions), count, concurrency, claim, fee,
+switch and coverage-transparency guards passed. Four new Firestore emulator tests await CI.
+
+This is a conservative availability change: legacy jobs with missing/uncertain escrow state need review
+rather than a new snapshot. A clear job document does **not** prove no older unmarked collection exists;
+refund/payout/dispute reservations in other documents and races after a money claim remain unresolved.
+The snapshot trigger can only refuse and log; it cannot undo an acceptance or prove collection safe.
+
+The amended snapshot-writer race at `7d6e7cf` passed all eight jobs in
+[CI 49373791662](https://github.com/oloyaisaac/skills-exchange/actions/runs/49373791662), including
+all 240 handler emulator tests, and both jobs in
+[Android 49373791469](https://github.com/oloyaisaac/skills-exchange/actions/runs/49373791469).
+The superseded Android run 49373182942 was cancelled, not passed.
+
+## Continuation — snapshot race CI guard
+
+[CI 49373182890](https://github.com/oloyaisaac/skills-exchange/actions/runs/49373182890) for
+`308c3ac` passed the **240 handler emulator tests**, including the snapshot writer race, and six other
+jobs. Its documentation job failed because the new race test did not use an aggregate assertion
+recognized by `check_concurrency_coverage`. The test now asserts exactly one valid pairing between
+the transaction outcome and the snapshot source; the guard passes locally. The amended assertion
+requires another CI run. The associated Android run was still in progress at this check.
+
+## Continuation — preserve committed pricing snapshots on agreement binding
+
+**TASK 06 / 07: IN_PROGRESS.** A formal agreement's final acceptance wrote its freshly calculated
+snapshot over any existing quote snapshot, even if the existing price, rates or provenance differed.
+The delayed quote trigger already uses a transaction, but the agreement writer also needed a guard.
+No deployed repricing or payout is claimed.
+
+The binding transaction now leaves a complete matching quote/agreement snapshot unchanged, including
+its source and historical values; a partial, unknown-source or conflicting snapshot fails closed for
+reconciliation. It also refuses to replace a different or incomplete previously recorded binding.
+The quote writer and agreement writer both transact on the job. A pure regression covers exact and
+partial records; three new Firestore emulator tests cover matching preservation, conflicting records
+and concurrent quote/agreement commits. They await CI. Local build and focused tests **32/32**,
+backend **2464/2464**, coverage **2147/2147** (97.24% lines / 90.35% branches / 96.88% functions),
+fee/switch/claim/contracts/transparency and documentation guards passed. The comparison does not prove
+historical provenance, does not authorize a new amendment over an old binding, and does not serialize
+with payout or refund reservations; those remain unresolved. Pricing a job with no snapshot after a
+collection is another open boundary, not made safe by this matching check.
+
+The overflow and invalid-historical-terms change at `f66a8aa` passed all eight jobs in
+[CI 49372166245](https://github.com/oloyaisaac/skills-exchange/actions/runs/49372166245) and both jobs
+in [Android 49372166185](https://github.com/oloyaisaac/skills-exchange/actions/runs/49372166185).
+
+## Continuation — agreement total overflow and invalid historical terms
+
+**TASK 07 / 15: IN_PROGRESS.** Agreement term validation checked each numeric component separately,
+but their sum could exceed JavaScript's safe-integer range. `buildPricingSnapshot` likewise checked
+labour and materials together but added extra charges without checking the final total. The binding
+handler previously swallowed *any* snapshot error and committed the final acceptance without a
+snapshot, assuming the job should then use the legacy gross payout path. No real charge or payout was
+made in this investigation.
+
+New proposals/amendments now reject an unsafe combined total. The snapshot builder rejects unsafe
+additional-charge totals and explicit null extras while still allowing missing optional extras as zero.
+Before a binding write, historical terms are revalidated; if they cannot be priced safely, the final
+acceptance and job update are both refused for reconciliation, leaving existing records intact. This
+does not rewrite historic agreements or decide their payout. Focused tests **31/31**, full backend
+**2463/2463**, pure coverage **2146/2146** (97.24% lines / 90.33% branches / 96.88% functions),
+platform-fee, switch, suite and transparency guards passed locally. The added historical-record
+Firestore emulator regression awaits CI.
+
+The superseded-acceptance and party check at `b528972` passed all eight jobs in
+[CI 49371483385](https://github.com/oloyaisaac/skills-exchange/actions/runs/49371483385) and both jobs
+in [Android 49371483372](https://github.com/oloyaisaac/skills-exchange/actions/runs/49371483372).
+
+## Continuation — agreement acceptance and current parties
+
+**TASK 07: IN_PROGRESS.** A party could finish accepting an older version after it was superseded by
+an amendment, allowing obsolete terms to bind. Also, acceptance relied on the agreement's stored
+parties without checking whether the job had since been reassigned. Both are source-level findings;
+no live money movement is asserted.
+
+Acceptance transactions now read the job before the agreement (the same order as proposals), require
+the latest version, and verify the stored client/provider match the current job's distinct owner and
+assigned worker before recording any acceptance. Prior versions and acceptances remain stored; stale
+retries and reassigned-party cases require review instead of changing historical records. Tests add
+superseded-version and reassignment cases and make the concurrent amendment/acceptance test accept
+either correct transaction ordering. Local build, **21** focused tests, backend **2463/2463**, pure
+coverage **2146/2146**, suite/contracts/transparency checks passed. The **236** handler emulator
+suite including the new cases awaits CI. This does not prevent a binding agreement from overwriting an
+existing quote snapshot, repair historical partial agreements, or serialize with money reservations.
+
+The advance-slot change at `2f36e57` passed all eight jobs in
+[CI 49370611752](https://github.com/oloyaisaac/skills-exchange/actions/runs/49370611752), including
+both new reservation emulator tests, and both jobs in
+[Android 49370611651](https://github.com/oloyaisaac/skills-exchange/actions/runs/49370611651).
+
+## Continuation — transactional advance-slot authorization
+
+**TASK 10 / 15: IN_PROGRESS.** `createMoMoMaterialAdvance` previously decided ownership, freeze,
+worker and amount from an early job read, then claimed `materialAdvances/{jobId}` in a transaction
+that read only the advance row. It could overwrite a historical `FAILED` or malformed row, and a
+release could already have claimed its payout before the advance wrote a misleading PENDING slot.
+Its decision also coerced string/boolean materials values, despite the helper's strict-number contract.
+These are source-level findings behind the disabled outbound switch, not proof of a paid advance.
+
+A new transaction rereads the job and rederives the decision, checks that amount, subtotal and worker
+still match the earlier decision, and reads the canonical release, advance slot and advance payout in
+the same order as the payout reservation. It creates a slot only when all are absent. Existing slots,
+including `FAILED` and blank-status rows, are never overwritten. Materials must be a positive safe
+integer number rather than coerced data. Two new Firestore emulator tests cover stale authorization,
+historical row preservation, and a release-versus-slot race; they await CI. Local build, **49** focused
+tests, backend **2463/2463**, pure coverage **2146/2146** (97.24% lines / 90.32% branches / 96.88%
+functions), count/claim/switch/contract guards passed. This does not implement the advance offset,
+verify provider status, bind the worker-profile phone number, address noncanonical legacy records,
+or serialize advances against refunds and disputes.
+
+The cashout correction at `abdd456` passed all eight jobs in
+[CI 49369361679](https://github.com/oloyaisaac/skills-exchange/actions/runs/49369361679), including
+its new transaction emulator regression. [Android 49369361688](https://github.com/oloyaisaac/skills-exchange/actions/runs/49369361688) passed.
+
+## Continuation — cashout failure compensation
+
+**TASK 12 / 15: IN_PROGRESS.** Source tracing found `requestWalletCashout` unconditionally called
+`releaseWithdrawalReservation` on *every* payout error. That credited the wallet and wrote a reversal
+for a `PROCESSING` withdrawal even when an error followed a provider request and its outcome was
+unknown. The handler is currently blocked by the false outbound switch; this is a latent path, not an
+observed provider transfer or duplicate withdrawal. The payout core also currently asks for a `jobs`
+document whose id is the withdrawal id, so an ordinary cashout may fail before provider submission;
+this does not prove all possible histories or id collisions are safe.
+
+The unsafe automatic compensation helper was removed. On an error, a transaction flags only the
+same owner's still-`PROCESSING` withdrawal `NEEDS_RECONCILIATION` without changing the wallet,
+ledger or payout. It does not overwrite a concurrent terminal state and does not assert whether a
+transfer happened. This conservatively holds even a provably pre-provider failure for review; a safe,
+provider-verified recovery protocol remains to be designed. A Firestore emulator regression exercises
+the transaction, historical reference preservation, no reversal and terminal-state protection;
+that new test awaits CI. Build, backend **2463/2463**, pure coverage **2146/2146**, suite, claim,
+switch and documentation checks passed locally. No real MTN request was made.
+
+For `48c8417`, [CI 49368001858](https://github.com/oloyaisaac/skills-exchange/actions/runs/49368001858)
+passed the **231 handler emulator tests**, including both cross-kind regressions, and six other jobs;
+the backend job failed its documentation coverage guard because CI measured whole-codebase coverage
+75.87% versus the documented 75.95% (±0.05 tolerance). [Android 49368002055](https://github.com/oloyaisaac/skills-exchange/actions/runs/49368002055)
+passed. This continuation updates the coverage figure for the changed tree; the new CI result is pending.
+The earlier Android run 49367343028 was cancelled when superseded, not passed.
+
+## Continuation — fail-closed advance/release reservation boundary
+
+**TASK 10 / 15: IN_PROGRESS — offset policy still unresolved.** `decideEscrowRelease` pays the
+whole committed worker net, including materials, even if a material advance has been made. The
+payout claim used to separate advance and release by kind, so neither deterministic claim protected
+against the other. Both paths are disabled; no actual double payment was observed.
+
+As an interim safety block, the payout reservation transaction now reads the canonical release
+payout, `materialAdvances/{jobId}` and canonical advance payout in the same order for either kind.
+It refuses a release when an advance slot or payout exists (including failed or malformed historical
+rows), or when job-level advance markers are not clearly absent/zero; it refuses an advance when a
+release payout exists. An existing canonical payout also blocks an alternate caller-provided payout
+id. The current advance callable creates its slot before submitting to the payout core, so the release
+transaction sees or conflicts with that slot; if release wins before slot creation, the advance payout
+transaction sees the release claim. This deliberately sends uncertain records to reconciliation rather
+than computing an offset, reopening a failed record, or changing worker entitlements.
+
+Two Firestore emulator tests were added for legacy slot/status evidence, concurrent cross-kind claims,
+and the real payout core with a stub provider; they await CI. Local build, 57 focused tests, backend
+2463/2463, coverage 2146/2146 and claim/switch/contracts guards passed. This does not prove all
+historical noncanonical payout records are found, repair the separate advance-slot state machine,
+serialize with refunds/disputes, verify provider settlement or implement an offset. The pure
+`decideEscrowRelease` arithmetic still shows the overpayment if a caller bypasses the transaction;
+the disabled-switch tripwire remains. Historical and ambiguous cases need review.
+
+The preceding payout-outcome change at `6f17be6` passed all eight jobs in
+[CI 49367342995](https://github.com/oloyaisaac/skills-exchange/actions/runs/49367342995), including
+its historical-record emulator assertion. Its Android run was still in progress at this check.
+
+## Continuation — payout ambiguous outcomes and historical retries
+
+**TASK 10 / 12 / 15: IN_PROGRESS.** In the disabled outbound path, `submitDisbursement` treated any
+non-timeout Axios exception as proof that the provider had not accepted a request and treated every
+non-202 response (including HTTP 500) as a definite failure. It deleted the claim and subsequently
+wrote `PAYOUT_FAILED`. Apart from unverified outcome semantics, that delete/write interval allowed a
+new claimant to reserve the same deterministic id before the old failure write. No provider call or
+actual repeat payout was observed. Existing historical `PAYOUT_FAILED` records are not proof of no
+payment, because the older code produced them for these responses.
+
+Submission now retains the claim and records `PAYOUT_UNKNOWN` for all network errors and non-202
+responses. It avoids promising no transfer. The reservation transaction refuses to overwrite **any**
+existing payout record, including historical failed rows; this is conservative and may require manual
+reconciliation before a safe retry. `PAYOUT_RESERVED` no longer claims a request was never sent: a
+crash can occur after send and before the update. An ambiguous material-advance result is marked
+`NEEDS_RECONCILIATION` instead of `FAILED` and rejected on a repeat attempt. This does not verify the
+provider or solve cross-kind payout races; records from the former implementation still require review.
+
+Local build and focused tests **63/63**, full backend **2463/2463**, pure coverage **2146/2146**
+(97.24% lines / 90.32% branches / 96.88% functions), money-claim, switch, suite-count, contracts and
+reachability guards passed. The updated Firestore emulator assertion checks historical records are not
+overwritten; it awaits CI. The earlier documentation-only `7987083` passed
+[CI 49362698179](https://github.com/oloyaisaac/skills-exchange/actions/runs/49362698179) and
+[Android 49362698290](https://github.com/oloyaisaac/skills-exchange/actions/runs/49362698290).
+
+## Continuation — strict snapshot component validation
+
+**TASK 06 / 10: IN_PROGRESS.** An offline pure decision probe showed a synthetically constructed
+zero-rate snapshot could treat `commissionUgx: null`, `maintenanceUgx: false`, or `platformFeeUgx: ""`
+as numeric zero; numeric strings were also accepted for labour and net. This was not a live payout,
+and the synthetic zero-rate fixture does not establish that zero-rate pricing was ever authorized.
+Snapshot reconciliation now requires actual safe-integer numbers for labour, net, total and fee
+components, and rejects malformed fields rather than coercing them. Legitimate numeric historical rates
+are still checked at their recorded rate, not repriced; malformed historical snapshots will instead
+need reconciliation, and historical type distribution is unknown. Legacy no-snapshot paths are unchanged.
+Missing/null net currently selects the older fallback branch, so this is not a complete snapshot
+provenance or partial-record fix. Local build, focused tests **43/43**, backend **2463/2463**, coverage
+**2146/2146** (97.24% lines / 90.28% branches / 96.88% functions), and relevant guards passed.
+The code at `26082d1` passed all jobs in [CI 49361947839](https://github.com/oloyaisaac/skills-exchange/actions/runs/49361947839)
+and [Android 49361948211](https://github.com/oloyaisaac/skills-exchange/actions/runs/49361948211).
+
+The ordered refund-lock change at `5d1fad6` passed all eight jobs in
+[CI 49361018042](https://github.com/oloyaisaac/skills-exchange/actions/runs/49361018042), including
+its previously failing concurrent refund emulator test, and both jobs in
+[Android 49361018267](https://github.com/oloyaisaac/skills-exchange/actions/runs/49361018267). One
+passing run does not prove the root cause of the earlier failures or guarantee contention cannot recur.
+
+## Continuation — concurrent refund reservation CI failure
+
+**TASK 08 / 09: IN_PROGRESS.** The backend handler emulator job failed in both
+[CI 49358566651](https://github.com/oloyaisaac/skills-exchange/actions/runs/49358566651) and
+[CI 49360108026](https://github.com/oloyaisaac/skills-exchange/actions/runs/49360108026), in the
+unlike-amount concurrent refund test with `3 INVALID_ARGUMENT: Transaction is invalid or closed`
+while reading refund history. The latter run passed the payout reservation emulator assertion and
+all seven other CI jobs; its [Android run 49360107970](https://github.com/oloyaisaac/skills-exchange/actions/runs/49360107970) passed.
+This is a reproducible CI failure across two runs, not evidence of an actual over-refund; its root cause
+is not proven. The transaction started its lock-document and history-query reads concurrently, which
+could cause lock ordering contention. It now awaits the lock-document read before reading the history,
+while retaining all reads and the claim within one transaction. The concurrency assertion is unchanged.
+Build and focused refund tests passed locally (13/13); emulator verification of the proposed ordering
+change is still pending. Refund movement remains disabled.
+
+## Continuation — payout decision snapshot and freeze
+
+**TASK 10 / 12 / 13 / 15: IN_PROGRESS.** Source review found that the release wrapper computed its
+amount and worker from an initial job read, but `initiatePayout` later reread the job and passed that
+later document to the reservation. The reservation did not pin canonical `assignedProviderUid`,
+freeze state, committed snapshot fields, or several other amount inputs. A change between the first
+read and the reservation could therefore escape the stale-job check. Separately, the payout core
+matched only legacy worker fields, and material advance did not check `moneyMovementFrozen`.
+These are source-level races/gaps behind the disabled payout switch, not evidence of an actual transfer.
+
+The release and advance wrappers now pass their **decision-time** job to the payout reservation.
+The transaction compares canonical assignment, freeze state, escrow and snapshot/fee inputs, and
+legacy phone/currency with that original record. The payout core gives the canonical worker UID
+precedence and refuses frozen jobs; the advance decision also refuses a frozen job. A pure regression
+checks that the original decision-time document reaches the claim and the provider stub is not called
+on drift; the existing Firestore emulator test now tries changed assignment, freeze and financial
+fields. Local build and focused tests passed **49/49**; backend tests **2462/2462**, pure-core coverage
+**2145/2145** (97.21% lines / 90.21% branches / 96.88% functions), and payout/claim guards passed.
+The expanded emulator assertion has not run locally and needs CI.
+
+This is not a unified money lock. A refund, dispute, cancellation, hold, worker-profile update, or
+other writer can still race with or follow a payout reservation, and advance offset remains unresolved.
+No change enables live money movement or proves a second transfer occurred.
+
+The preceding malformed snapshot input fix at `76b2240` passed all eight jobs in
+[CI 49359049106](https://github.com/oloyaisaac/skills-exchange/actions/runs/49359049106) and both
+jobs in [Android 49359049149](https://github.com/oloyaisaac/skills-exchange/actions/runs/49359049149).
+
+## Continuation — invalid quote snapshot inputs
+
+**TASK 07 / 15: IN_PROGRESS.** `decidePricingSnapshot` coerced values other than strings through
+`Number`, so a boolean labour or materials field could become 1 or 0. Individually safe labour and
+materials could also sum beyond the safe integer range; the calculator then threw instead of returning
+a refusal, causing an invalid trigger event to be retried. The trigger decision now requires actual
+numeric inputs and refuses an unsafe sum. Existing tests cover boolean/array inputs and overflow;
+normal quotes remain unchanged. Local build and **2460/2460** backend tests passed; pure-core coverage
+passed **2143/2143** (97.21% lines, 90.20% branches, 96.88% functions). No live event or payment was
+involved. A refused snapshot still leaves the existing legacy path; this correction does not establish
+that all such jobs can safely be paid or solve the integration issues below.
+
+## Continuation — quote acceptance and collection writer trace
+
+**TASK 07 / 16: IN_PROGRESS; source-level integration gap, not a claim of live loss.** The earlier
+snapshot-only collection probe was synthetic. Tracing the actual Android writer narrows the finding:
+
+- `SkillsExchangeRepository.addJobPost` constructs a Room job with `status = "Requested"`, budget,
+  `grandTotal`, labour and materials, then invokes `FirebaseService.syncJobToFirestore`.
+- That mirror's map includes budget and `grandTotal` but omits labour, materials and `platformFee`.
+  It puts the mapped Firestore status in the payload yet calls `JobSyncPolicy.clientPayload` with the
+  original `job.status`. For the new job's `"Requested"`, that policy's case-sensitive editable set
+  (`REQUESTED`, `QUOTED`) does not match and therefore removes budget and `grandTotal`. A successful
+  create via this exact source path is thus amountless unless another writer later supplies amounts.
+  This conclusion is from source inspection; no device or production document was inspected.
+- `respondToQuoteInternal` obtains a server price but writes acceptance, the selected price and worker
+  assignment only inside a Room transaction. The UI expressly says the response was saved on this
+  device. Neither that function nor its shown ViewModel/UI caller commits the acceptance to Firestore.
+  Other workflows and historical documents may have different shapes; no universal claim is made.
+- `JobStatusVocabulary.firestoreValue` maps `WORKER_SELECTED`/`ACCEPTED` to `ACCEPTED_FUNDED`, but
+  `decidePricingSnapshot` accepts only `ACCEPTED` and `QUOTE_ACCEPTED`. An offline probe with valid
+  labour/materials returned `SKIP/not-committed-status` for `ACCEPTED_FUNDED` and `WRITE` for the
+  other two. A separate synthetic, otherwise collection-eligible amountless row returned
+  `invalid_argument: Job has no valid positive amount to collect`. No provider call was made.
+
+Simply allowing the client to mirror its numbers, adding the funded status to the trigger, or
+trusting all snapshot-only historic jobs would not prove authorization or immutability: the client
+write path, accepted quote, historical provenance and collection/payout reservations must be
+reconciled together. No such workaround has been enabled. Correcting the integration needs a
+server-authoritative acceptance and an explicit migration/reconciliation path for existing records.
+
+The agreement-transaction commit `e509484` passed all eight jobs in
+[CI 49357440962](https://github.com/oloyaisaac/skills-exchange/actions/runs/49357440962), including
+its concurrent acceptance/amendment and atomic-binding emulator regression. Both jobs in
+[Android 49357440957](https://github.com/oloyaisaac/skills-exchange/actions/runs/49357440957) passed.
+The financial races and policy questions recorded below remain open.
+
+## Continuation — agreement transaction boundaries
+
+**TASK 07: IN_PROGRESS.** `proposeJobAgreement` and `acceptJobAgreement` previously read an agreement
+and later replaced its arrays outside a transaction. Simultaneous party acceptances could lose one;
+a simultaneous amendment could lose an acceptance or another amendment. Binding acceptance wrote
+the agreement first and the job price separately, leaving a crash/failure window after the acceptance
+was recorded. Both callables now use Firestore transactions over the agreement; proposals also read the
+job in their transaction, and a new binding acceptance updates the agreement and job atomically.
+The existing pricing/acceptance policy is unchanged. A new emulator test covers simultaneous
+acceptances, concurrent amendments, and a missing job during binding. The build, backend suite
+**2460/2460**, and pure-core coverage **2143/2143** passed locally. The new emulator test is not yet
+verified locally; it requires CI.
+
+This does not repair historical partially applied agreements. It does not prevent the agreement
+writer from overwriting a pre-existing quote snapshot, settle which version may bind after amendments,
+serialize with money reservations, or resolve historical snapshot provenance. These require further
+work; no financial movement was enabled or performed.
+
+The preceding delayed-event fix at `e9d917d` passed all eight jobs in
+[CI 49356168010](https://github.com/oloyaisaac/skills-exchange/actions/runs/49356168010), including
+its new Firestore handler regression, and both jobs in
+[Android 49356168088](https://github.com/oloyaisaac/skills-exchange/actions/runs/49356168088).
+
+## Continuation — delayed quote snapshot events
+
+**TASK 06 / 07 / 16: IN_PROGRESS.** After PR #232 merged as `f5ecfd7`, source review found that
+`onJobPricedByQuote` computed a price from an old Firestore event and unconditionally updated the
+job. A delayed delivery could overwrite a newer agreement snapshot or newer quote inputs; two
+concurrent deliveries could both write. This is a source-level race, not evidence that a live job was
+repriced or paid incorrectly.
+
+The trigger now delegates the write to `commitQuotePricingSnapshot`, which transactionally rereads
+the job and compares the event's status, price-relevant inputs, and every field it would overwrite.
+A missing or changed job is skipped, and transaction retries see the winner. A local fake-transaction
+regression covers fresh, duplicate/stale, changed inputs and fields, deletion and errors. An added
+Firestore emulator regression exercises concurrent deliveries and the exported trigger's stale-event
+path. Build passed; backend unit tests passed **2460/2460**; pure-core coverage passed **2143/2143**
+(97.21% lines, 90.19% branches, 96.88% functions). The emulator assertion has **not run locally**
+because Java and Firebase CLI are absent; it needs CI.
+
+This is not a complete immutable-pricing guarantee. `acceptJobAgreement` separately writes the
+acceptance and then unconditionally writes the job snapshot, so it can overwrite an earlier quote
+snapshot and a failure between those writes can leave a binding acceptance without the job update;
+its existing-acceptance early return may prevent repair on retry. The trigger may also skip a stale
+event after the job advances out of the acceptance states. `decidePricingSnapshot` ignores recorded
+additional charges; whether the quote writer can encounter such a valid row needs investigation.
+Historical snapshot provenance and the snapshot-only collection rejection remain unresolved. No
+historical record was rewritten; money movement switches remain off in source.
 
 ## Continuation — refund and payout investigation (current branch)
 
@@ -97,7 +683,11 @@ records the advance double-pay gap, not an implementation of an offset. Both `RE
 - New client-writable money fields would defeat the guard: `firestore.rules` now rejects creation or
   updates of release/refund accounting markers. Emulator assertions were extended but **not run here**.
 
-### Remaining blockers and independent findings
+### Remaining blockers and independent findings (historical at this investigation point)
+
+Items 1, 2 and 5 include risks subsequently mitigated by the continuation sections; they are retained
+as the original observations, not a statement that no fix was made. The provider, accounting and
+noncanonical-history limitations remain open.
 
 1. Different amounts produce different refund claim IDs after a nontransactional history read, so
    simultaneous requests can both pass the cap; the same-amount `create()` does not serialize them.
@@ -256,17 +846,22 @@ that provenance would broaden the trust placed in potentially client-seeded fiel
 
 ## Phase 4 — MTN MoMo & payment reliability (16–19)
 
-TASK 16 (inferred title, collection preparation): **IN_PROGRESS**, synthetic snapshot-only validator
-reproduction above; real job-writer shape and provider integration remain unverified. TASKS 17–19 not
-started. No real MoMo call was made in this continuation.
+TASK 16 (inferred title, collection preparation): **IN_PROGRESS**; quote/collection writer tracing,
+reservation guards and the collection-status mismatch are recorded in continuations above. Real
+provider integration and historical evidence remain unverified. TASKS 17–19: original task wording is
+not recovered; no completion claimed. No real MoMo call was made in this continuation.
 
 ## Phase 5 — Security & Firebase (20–23)
 
-Not started.
+TASK 20 (inferred security/Firebase scope): **IN_PROGRESS**; dispute-create rules and callable filing
+were hardened and exercised in CI, with direct-write and payout-race gaps above. No completion is
+claimed for TASKS 21–23, whose original wording was not recovered.
 
 ## Phase 6 — Android quality (24–26)
 
-Not started. No instrumented test exists (`app/src/androidTest` is the generated template).
+TASK 24 (inferred Android quality scope): **IN_PROGRESS**; local quote/mirror guards and their Android
+CI evidence are above. No completion is claimed for TASKS 25–26. No instrumented test exists
+(`app/src/androidTest` is the generated template).
 
 ## Phase 7 — Ops, observability, recovery (27–28)
 
@@ -274,11 +869,12 @@ Not started.
 
 ## Phase 8 — Final regression & consolidated report (29–30)
 
-Not started.
+**IN_PROGRESS:** targeted and full CI regressions have run, but the final consolidated verification
+and report are not complete while the open boundaries and decisions above remain.
 
 ---
 
-## Counts at this point
+## Counts at the earlier investigation point (historical)
 
 Backend unit 2459 (2142 pure-core + 317 callable); 227 handler emulator tests; pure-core coverage
 97.21 % line / 90.18 % branch, whole-codebase 75.95 % (`lib/index.js` 15161 of 37753 compiled lines).

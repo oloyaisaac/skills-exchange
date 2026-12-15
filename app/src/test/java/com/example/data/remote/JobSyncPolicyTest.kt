@@ -66,6 +66,19 @@ class JobSyncPolicyTest {
     }
 
     @Test
+    fun `local request labels use the same cloud status when filtering the payload`() {
+        val price = mapOf("budget" to 50000, "grandTotal" to 55000, "laborTotal" to 50000, "materialsSubtotal" to 5000)
+        for (status in listOf("Requested", "REQUESTED", "Quoted", "QUOTED", "QUOTING")) {
+            val payload = JobSyncPolicy.clientPayload(price, status, "QUOTE_PENDING")
+            assertEquals("all quote fields survive for $status", price, payload)
+        }
+        for (status in listOf("Accepted", "ACCEPTED_FUNDED", "IN_PROGRESS", "unknown")) {
+            assertTrue("price withheld for $status", JobSyncPolicy.clientPayload(price, status, "QUOTE_PENDING").isEmpty())
+        }
+        assertTrue(JobSyncPolicy.clientPayload(price, "Requested", "FUNDS_LOCKED_IN_ESCROW").isEmpty())
+    }
+
+    @Test
     fun `price fields are withheld after a prompt or funding even with stale request status`() {
         for (escrow in listOf("DEPOSIT_PROMPTED", "FUNDS_LOCKED_IN_ESCROW", "RELEASED_TO_WORKER")) {
             assertTrue("grandTotal withheld for $escrow", "grandTotal" in JobSyncPolicy.withheldFields("REQUESTED", escrow))

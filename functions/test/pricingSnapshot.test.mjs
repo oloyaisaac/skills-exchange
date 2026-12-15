@@ -8,7 +8,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildPricingSnapshot, pricingSnapshotJobFields } from "../lib/pricingSnapshot.js";
+import { buildPricingSnapshot, pricingSnapshotJobFields, decideAgreementSnapshotWrite } from "../lib/pricingSnapshot.js";
 
 test("pricingSnapshot: 100,000 labour is 5,000 + 5,000 and nets the worker 90,000", () => {
   const snapshot = buildPricingSnapshot({ servicePrice: 100_000, materialsCost: 0 });
@@ -80,6 +80,9 @@ test("pricingSnapshot: non-whole and negative amounts are refused", () => {
   assert.throws(() => buildPricingSnapshot({ servicePrice: 100_000, materialsCost: -1 }), /whole UGX/);
   assert.throws(() => buildPricingSnapshot({ servicePrice: 100_000, materialsCost: 0, additionalCharges: 1.5 }), /whole UGX/);
   assert.throws(() => buildPricingSnapshot({ servicePrice: Number.NaN, materialsCost: 0 }), /whole UGX/);
+  assert.throws(() => buildPricingSnapshot({ servicePrice: 100_000, materialsCost: 0, additionalCharges: null }), /whole UGX/);
+  assert.throws(() => buildPricingSnapshot({ servicePrice: Number.MAX_SAFE_INTEGER - 1, materialsCost: 1, additionalCharges: 1 }), /safe whole UGX/);
+  assert.equal(buildPricingSnapshot({ servicePrice: Number.MAX_SAFE_INTEGER - 1, materialsCost: 1, additionalCharges: 0 }).customerTotalUgx, Number.MAX_SAFE_INTEGER);
 });
 
 test("pricingSnapshot: the written job fields are the ones the release path reads", () => {
@@ -93,6 +96,24 @@ test("pricingSnapshot: the written job fields are the ones the release path read
   // A reader must be able to name the rate the money was taken at, not infer it.
   assert.equal(fields.pricingCommissionBps, 500);
   assert.equal(fields.pricingMaintenanceBps, 500);
+});
+
+test("agreement snapshot writer preserves exact existing prices and rejects partial or conflicting records", () => {
+  const desired = pricingSnapshotJobFields(buildPricingSnapshot({ servicePrice: 80000, materialsCost: 45000 }));
+  assert.equal(decideAgreementSnapshotWrite({ laborTotal: 80000, materialsSubtotal: 45000 }, desired), "WRITE");
+  const quote = { ...desired, pricingSnapshotSource: "job-quote-accepted" };
+  delete quote.additionalChargesUgx;
+  assert.equal(decideAgreementSnapshotWrite(quote, desired), "KEEP");
+  assert.equal(decideAgreementSnapshotWrite({ ...desired }, desired), "KEEP");
+  for (const patch of [{ commissionUgx: 0 }, { pricingCommissionBps: 400 },
+    { workerNetEarningsUgx: 1 }, { additionalChargesUgx: null }, { pricingSnapshotSource: "unknown" },
+    { pricingSnapshotVersion: "older" }]) {
+    assert.equal(decideAgreementSnapshotWrite({ ...quote, ...patch }, desired), "CONFLICT", JSON.stringify(patch));
+  }
+  for (const partial of [{ commissionUgx: 0 }, { pricingSnapshotVersion: null },
+    { agreementBindingVersion: 1 }, { pricingSnapshotSource: "job-quote-accepted" }]) {
+    assert.equal(decideAgreementSnapshotWrite(partial, desired), "CONFLICT", JSON.stringify(partial));
+  }
 });
 
 test("pricingSnapshot: a committed snapshot pays the worker what the release path would", async () => {

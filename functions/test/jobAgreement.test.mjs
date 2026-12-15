@@ -72,6 +72,9 @@ test("a missing required string is refused", () => {
 test("money must be whole non-negative UGX", () => {
   assert.throws(() => validateTerms(terms({ servicePrice: 400_000.5 })), /whole number of UGX/);
   assert.throws(() => validateTerms(terms({ materialsCost: -1 })), /whole number of UGX/);
+  assert.throws(() => validateTerms(terms({ servicePrice: Number.MAX_SAFE_INTEGER, materialsCost: 1, additionalCharges: 0 })), /safe whole UGX/);
+  assert.throws(() => validateTerms(terms({ servicePrice: Number.MAX_SAFE_INTEGER - 1, materialsCost: 1, additionalCharges: 1 })), /safe whole UGX/);
+  assert.doesNotThrow(() => validateTerms(terms({ servicePrice: Number.MAX_SAFE_INTEGER - 1, materialsCost: 1, additionalCharges: 0 })));
 });
 
 test("a zero service price is refused", () => {

@@ -36,6 +36,8 @@ import admin from "firebase-admin";
 import functionsTest from "firebase-functions-test";
 
 const lib = await import("../../lib/index.js");
+const { reservePayoutTransaction } = await import("../../lib/payoutReservation.js");
+const { reserveRefundAgainstCollection } = await import("../../lib/refundReservation.js");
 
 const OWNER = "owner-uid-1";
 const WORKER = "worker-uid-1";
@@ -47,7 +49,7 @@ const cancel = (callerUid, data) =>
   });
 
 async function reset(db, jobs) {
-  for (const name of ["jobs", "sms_admin_alerts"]) {
+  for (const name of ["jobs", "sms_admin_alerts", "payouts", "momo_payouts", "materialAdvances", "refund_reservation_locks", "refunds", "momo_transactions"]) {
     const snap = await db.collection(name).get();
     await Promise.all(snap.docs.map((doc) => doc.ref.delete()));
   }
@@ -231,4 +233,60 @@ test("a job that was never funded cancels cleanly with nothing owed", async () =
   await reset(db, { partiallyRefunded: fundedJob({ refundedUgx: 10_000, remainingEscrowUgx: 390_000, lastRefundRef: "REFUND-1" }) });
   await assert.rejects(() => cancel(OWNER, { jobId: "partiallyRefunded" }), /review/i);
   assert.equal((await db.collection("jobs").doc("partiallyRefunded").get()).get("status"), "IN_PROGRESS");
+});
+
+
+test("cancellation refuses existing financial reservations without changing evidence", async () => {
+  const db = admin.firestore();
+  for (const [collection, id] of [["refund_reservation_locks", "job1"], ["payouts", "PAYOUT-job1"],
+    ["momo_payouts", "PAYOUT-job1"], ["payouts", "ADVANCE-job1"], ["materialAdvances", "job1"]]) {
+    await reset(db, { job1: fundedJob() });
+    const ref = db.collection(collection).doc(id);
+    const evidence = { status: "FAILED", reference: "original" };
+    await ref.set(evidence);
+    const before = (await db.collection("jobs").doc("job1").get()).data();
+    await assert.rejects(() => cancel(OWNER, { jobId: "job1" }), error => error.code === "failed-precondition" && /review/i.test(error.message));
+    assert.deepEqual((await db.collection("jobs").doc("job1").get()).data(), before);
+    assert.deepEqual((await ref.get()).data(), evidence);
+  }
+});
+
+test("concurrent cancellation and payout reservation have exactly one winner", async () => {
+  const db = admin.firestore();
+  await reset(db, { job1: fundedJob() });
+  const job = (await db.collection("jobs").doc("job1").get()).data();
+  const record = { payoutId: "PAYOUT-job1", jobId: "job1", payoutKind: "RELEASE",
+    workerId: WORKER, workerMomoNumber: "+256700000000", amount: 360000, currency: "UGX",
+    provider: "MTN_MOMO", status: "PAYOUT_RESERVED", clientUid: OWNER, releasedBy: OWNER,
+    transactionId: "payout-tx", providerReferenceId: "payout-ref" };
+  const [cancellation, payout] = await Promise.allSettled([
+    cancel(OWNER, { jobId: "job1" }), reservePayoutTransaction(db, record, job, () => 1234),
+  ]);
+  assert.equal(payout.status, "fulfilled");
+  assert.equal([cancellation.status === "fulfilled", payout.value === "reserved"].filter(Boolean).length, 1);
+  const after = await db.collection("jobs").doc("job1").get();
+  if (cancellation.status === "fulfilled") {
+    assert.equal(after.get("status"), "CANCELLED");
+    assert.equal(payout.value, "job_changed");
+  } else {
+    assert.equal(cancellation.reason.code, "failed-precondition");
+    assert.equal(after.get("status"), "IN_PROGRESS");
+    assert.equal(payout.value, "reserved");
+  }
+});
+
+test("refund may be reserved after cancellation but a pre-existing reservation blocks cancellation", async () => {
+  const db = admin.firestore();
+  const payment = { jobId: "job1", status: "SUCCESS", amount: 400000, currency: "UGX", providerReferenceId: "collection-ref" };
+  const reserve = () => reserveRefundAgainstCollection(db, "job1", "payment", { amount: 10000, reason: "reviewed", actor: "admin" }, () => 1234);
+  await reset(db, { job1: fundedJob() });
+  await db.collection("momo_transactions").doc("payment").set(payment);
+  assert.equal((await reserve()).ok, true);
+  await assert.rejects(() => cancel(OWNER, { jobId: "job1" }), error => error.code === "failed-precondition");
+  assert.equal((await db.collection("jobs").doc("job1").get()).get("status"), "IN_PROGRESS");
+  await reset(db, { job1: fundedJob() });
+  await db.collection("momo_transactions").doc("payment").set(payment);
+  await cancel(OWNER, { jobId: "job1" });
+  assert.equal((await reserve()).ok, true);
+  assert.equal((await db.collection("jobs").doc("job1").get()).get("status"), "CANCELLED");
 });
