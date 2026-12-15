@@ -56,7 +56,7 @@ supersede earlier risk descriptions and counts; a historical statement is not th
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; unlike-amount refund reservations serialize; successful-retry idempotency and interrupted success application remain unsafe. |
 
 
-## Continuation — protect incapacity freeze fields (verification pending)
+## Continuation — protect incapacity freeze fields and serialize withdrawal
 
 **TASK 13 / 15 / 20: IN_PROGRESS.** The rules source previously omitted `moneyMovementFrozen`,
 `timersSuspended` and the incapacity report metadata from both create protection and the server-owned
@@ -68,8 +68,9 @@ may already contain untrusted fields and are not repaired or verified by this pr
 The rules now deny client create/update/delete of these five fields while server Admin SDK writes
 remain available. The existing rules emulator test now checks both parties against positive controls
 and create-time forgery; the static guard checks every field and both guard calls, with mutation
-selftests. Local static checks are run here; Firestore-emulator verification awaits CI because no
-local JDK/emulator is installed. No report, transfer, deploy or live change was performed.
+selftests. CI [49490801814](https://github.com/oloyaisaac/skills-exchange/actions/runs/49490801814)
+on `d60c9eca` passed all eight jobs, including **194 Firestore-rules emulator tests** and **257
+handler-emulator tests**. No report, transfer, deploy or live change was performed.
 
 A separate callable-path defect was reproduced against the in-process Firestore fake: after the
 worker and resident both filed reports, withdrawing the worker's report left the resident report
@@ -83,9 +84,10 @@ longer promises the job will resume. Focused fake and emulator concurrency regre
 An injected transaction failure regression also verifies that neither report nor job is changed.
 Local backend **2471/2471**, pure-core coverage **2152/2152** (97.05% lines, 90.25% branches,
 96.62% functions), transparency and static guards passed; an isolated mutation that forced unfreeze
-made the new callable regression fail. Emulator and Android verification are pending CI. Historic
-reports missing a job binding cannot be found by this query, and report filing's initial party check
-remains outside its write transaction.
+made the new callable regression fail. CI run 49490801814 passed the emulator concurrency regression;
+[Android run 49490801823](https://github.com/oloyaisaac/skills-exchange/actions/runs/49490801823)
+passed both jobs on `d60c9eca`. Historic reports missing a job binding cannot be found by this query,
+and report filing's initial party and job-status checks remain outside its write transaction.
 
 
 ## Continuation — operational rollback and recovery claims
