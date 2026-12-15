@@ -168,4 +168,72 @@ class CallableContractTest {
         }.map { it.name }
         assertEquals("raw map payloads must go through CallableContracts: $offenders", emptyList<String>(), offenders)
     }
+    @Test
+    fun `KYC initial submission carries typed evidence only`() {
+        val payload = CallableContracts.payload(
+            "submitWorkerKyc",
+            "photos" to listOf("users/test/guarantors/id.jpg"),
+            "dateOfBirth" to "1990-01-01",
+            "adultConfirmed" to true
+        )
+        assertEquals(setOf("photos", "dateOfBirth", "adultConfirmed"), payload.keys)
+    }
+
+    @Test
+    fun `KYC contract refuses caller owned review status`() {
+        try {
+            CallableContracts.payload(
+                "submitWorkerKyc",
+                "photos" to listOf("users/test/guarantors/id.jpg"),
+                "dateOfBirth" to "1990-01-01",
+                "adultConfirmed" to true,
+                "status" to "APPROVED"
+            )
+            fail("review status is server-owned")
+        } catch (expected: CallableContractException) {
+            assertTrue(expected.message.orEmpty().contains("status"))
+        }
+    }
+
+    @Test
+    fun `KYC correction requires exact server revision`() {
+        val evidence = arrayOf(
+            "photos" to listOf("users/test/guarantors/corrected.jpg"),
+            "dateOfBirth" to "1990-01-01",
+            "adultConfirmed" to true
+        )
+        try {
+            CallableContracts.payload("resubmitWorkerKyc", *evidence)
+            fail("correction without revision must not be sent")
+        } catch (expected: CallableContractException) {
+            assertTrue(expected.message.orEmpty().contains("expectedRevision"))
+        }
+        val payload = CallableContracts.payload("resubmitWorkerKyc", *evidence, "expectedRevision" to "1:123456789")
+        assertEquals("1:123456789", payload["expectedRevision"])
+    }
+
+    @Test
+    fun `KYC owner state cannot select another account`() {
+        assertTrue(CallableContracts.payload("getMyKycSubmissionState").isEmpty())
+        try {
+            CallableContracts.payload("getMyKycSubmissionState", "uid" to "other")
+            fail("account comes only from authentication")
+        } catch (expected: CallableContractException) {
+            assertTrue(expected.message.orEmpty().contains("uid"))
+        }
+    }
+
+    @Test
+    fun `training state is read only and owner only`() {
+        assertTrue(CallableContracts.payload("getMyWorkerTrainingState").isEmpty())
+        for (field in listOf("uid", "status", "completedModules")) {
+            try {
+                CallableContracts.payload("getMyWorkerTrainingState", field to "forged")
+                fail("training state cannot accept $field")
+            } catch (expected: CallableContractException) {
+                assertTrue(expected.message.orEmpty().contains(field))
+            }
+        }
+    }
+
 }

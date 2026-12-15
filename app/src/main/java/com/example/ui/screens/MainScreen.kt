@@ -756,8 +756,12 @@ fun MainScreen(
                         val isTrainingDone = currentUserProfile?.trainingCompleted ?: false
 
                         if (kycStatus == "APPROVED" && !isTrainingDone) {
+                            val authority by viewModel.trainingAuthorityState.collectAsStateWithLifecycle()
+                            androidx.compose.runtime.LaunchedEffect(viewerUid) { viewModel.completeTraining() }
                             WorkerTrainingScreen(
-                                training = training,
+                                training = training?.takeIf { it.userId == viewerUid },
+                                serverStatus = if (authority.ownerUid == viewerUid) authority.status
+                                    else com.example.data.remote.WorkerTrainingStatus.UNCONFIRMED,
                                 onStartTraining = { viewModel.startTraining() },
                                 onCompleteModule = { modules, index -> viewModel.completeTrainingModule(modules, index) },
                                 onCompleteTraining = { viewModel.completeTraining() },
@@ -1153,7 +1157,6 @@ fun MainScreen(
                 } else {
                     viewModel.submitDispute(
                         jobId = liveJob.id,
-                        reportedUserId = workerId,
                         reason = reason,
                         description = description
                     )

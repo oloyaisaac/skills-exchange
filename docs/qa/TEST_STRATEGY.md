@@ -11,15 +11,15 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
-| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **2197** | local + CI; the `npm test` suite pins 2562 including the 365 callables | yes |
-| Backend coverage floor | same 130 pure-core files | `npm run test:coverage` | **2197** | CI, same job; thresholds 90/80/90 | yes |
-| Backend callables (guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **365** | local + CI; count pinned to 365 | yes |
-| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **266** | CI (`Backend handler tests`), count pinned to 266 in CI | yes |
-| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **207** (194 executed + 13 gated Storage) | **YES — CI run 48855966614 at `4fdcb70`** ran the whole suite green, and un-gating it (run 48860487842) produced `pass 174 / fail 13 / skipped 0`, which proves all 174 Firestore assertions execute. The 175th is the must-succeed regression test for the jobs-update evaluation error (run 48865474301). The 181st-182nd are GAP-009: a job the content moderator marked REFUSED, and one merely hidden, are both refused a quote while the SAME request against an ordinary open job is accepted in the same test — without that control, a rule that denied every quote would pass. The 176th-180th are SEC-003's denial-assertion self-test, which needs no emulator: it proves a "denied" assertion can distinguish a rule denial from `storage/unknown`, the error the gated Storage tests would otherwise report as a PASS. | **YES** |
+| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **2208** | local + CI; the `npm test` suite pins 2640 including the 432 callables | yes |
+| Backend coverage floor | same 131 pure-core files | `npm run test:coverage` | **2208** | CI, same job; thresholds 90/80/90 | yes |
+| Backend callables (guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **432** | local + CI; count pinned to 432 | yes |
+| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **274** | CI (`Backend handler tests`), count pinned to 274 in CI; latest eight FULL-037/038/040/055 cases written/unrun locally | yes |
+| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **216** (203 executable + 13 gated Storage; latest9 FULL-037/039/040 cases unrun locally) | **YES — CI run 48855966614 at `4fdcb70`** ran the whole suite green, and un-gating it (run 48860487842) produced `pass 174 / fail 13 / skipped 0`, which proves all 174 Firestore assertions execute. The 175th is the must-succeed regression test for the jobs-update evaluation error (run 48865474301). The 181st-182nd are GAP-009: a job the content moderator marked REFUSED, and one merely hidden, are both refused a quote while the SAME request against an ordinary open job is accepted in the same test — without that control, a rule that denied every quote would pass. The 176th-180th are SEC-003's denial-assertion self-test, which needs no emulator: it proves a "denied" assertion can distinguish a rule denial from `storage/unknown`, the error the gated Storage tests would otherwise report as a PASS. | **YES** |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
 | Storage rules — structure | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
 | Storage rules — **execution** | `rules-test/storage.rules.test.mjs` | gated behind `SKIP_STORAGE_RULES_TESTS=0` | **13** | **NO — 13/13 fail with `storage/unknown`.** Re-measured this milestone (run 48860487842): uploads are refused by the emulator before any rule is consulted, so REM-014's two acceptance criteria remain unverified. | **NO** |
-| Android JVM + Robolectric + Compose | `app/src/test` (117 files) | `./gradlew :app:testDebugUnitTest` | measured per run (no pinned count) | CI (`Compile and unit tests`) | yes — **but not for the GAP-006 Kotlin**, see below |
+| Android JVM + Robolectric + Compose | `app/src/test` (121 files) | `./gradlew :app:testDebugUnitTest` | measured per run (no pinned count) | CI (`Compile and unit tests`) | yes — **but not for the GAP-006 Kotlin**, see below |
 | Android coverage | `:app:jacocoTestReport` / `:app:jacocoTestCoverageVerification` | `./gradlew :app:jacocoTestReport :app:jacocoTestCoverageVerification` | measured per run | CI, uploaded as `android-coverage` | yes (floor) |
 | Accessibility semantics | `app/src/test/java/com/example/ui/AccessibilitySemanticsTest.kt` | part of the Android unit suite | **8** | CI (`Compile and unit tests`) | yes |
 | Colour contrast (WCAG maths, no rendering) | `app/src/test/java/com/example/ui/theme/ContrastTest.kt` | part of the Android unit suite | **4** | CI, same job | yes |
@@ -51,12 +51,12 @@ three commands. Its `--selftest` proves the guard can fail.
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (2524 = 2177 pure-core + 347 callable), the same suite
+1. `functions`: install, `tsc` build, `npm test` (2640 = 2208 pure-core + 432 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
-   (2177 pure-core tests only), and `npm run test:callables` (347, pinned) as its own gate.
-2. `functions-handlers`: the 266 handler tests on the Firestore emulator; the step asserts
-   `# pass 266` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
-3. `rules`: 207 emulator tests (194 executed, 13 gated) asserted `# tests 207`, `# pass 194` and
+   (2208 pure-core tests only), and `npm run test:callables` (432, pinned) as its own gate.
+2. `functions-handlers`: the 274 handler tests on the Firestore emulator; the step asserts
+   `# pass 274` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
+3. `rules`: configured target is 216 emulator tests (203 executed when this gate runs, 13 gated; latest9 FULL-037/039/040 cases unrun locally) asserted `# tests 216`, `# pass 203` and
    `# fail 0`, plus the static Storage-rules check. The count is pinned twice because the suite
    prints it twice; both pins are checked, because a guard that reads one of two tripwires cannot be
    right about the pair.
@@ -94,13 +94,13 @@ with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-11-24 (No
 
 | | Measurement | Tests | Line | Branch | Function | Enforced? |
 |---|---|---|---|---|---|---|
-| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2197 | **97.11 %** | 90.42 % | 96.85 % | **yes, 90/80/90** |
-| **B** | **Callable suite** — `test/callables/*.test.mjs` | 365 | `index.js` alone: 50.25 % | 63.46 % | 53.39 % | count-pinned, not coverage-gated |
-| **C** | **Emulator integration** — handler + SOS tests | 266 + 6 | **not collected** | — | — | count-pinned |
-| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 2562 | **78.50 %** | 85.79 % | 85.80 % | **no floor; reported only** |
+| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2208 | **96.68 %** | 90.46 % | 96.48 % | **yes, 90/80/90** |
+| **B** | **Callable suite** — `test/callables/*.test.mjs` | 432 | `index.js` alone: 51.48 % | 65.85 % | 55.34 % | count-pinned, not coverage-gated |
+| **C** | **Emulator integration** — handler + SOS tests | 274 + 6 | **not collected** | — | — | count-pinned |
+| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 2640 | **78.98 %** | 85.97 % | 86.18 % | **no floor; reported only** |
 
-**A is the gate**, and it describes the pure cores, not the backend. At measurement it covers 118 of
-124 compiled modules. `lib/index.js` is **not** among them: it is {INDEX} of {TOTAL} compiled lines
+**A is the gate**, and it describes the pure cores, not the backend. At measurement it covers 119 of
+125 compiled modules. `lib/index.js` is **not** among them: it is {INDEX} of {TOTAL} compiled lines
 (**{PERCENT} %** of the artifact), loaded by the callable and emulator suites; its callable-suite
 measurement is above. A line is a run of characters ended by `\n` plus any final unterminated run —
 `tsc` writes every compiled file without a trailing newline, so `wc -l` undercounts each module by
@@ -184,10 +184,10 @@ follow-up, and it should be raised only against a measured number.
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
-   ({PERCENT} %) and sits at 50.25 % lines, which is why the whole-codebase figure is 78.50 % against a
-   97.11 % pure-core gate. The 266 handler tests and 365 callable tests exercise the safety and money
-   callables; of the 120 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
-   test. (Figures remeasured in continuation iteration7 after PR #234 by running all three coverage scopes with
+   ({PERCENT} %) and sits at 51.48 % lines, which is why the whole-codebase figure is 78.98 % against a
+   96.68 % pure-core gate. The 274 handler tests and 432 callable tests exercise the safety and money
+   callables; of the 124 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
+   test. (Figures remeasured in continuation iteration14 after PR #234 by running all three coverage scopes with
    --experimental-test-coverage; prior PR #234 figures agreed with its CI annotation; the iteration7 code is locally verified only. The
    previous text quoted 33.19 / 74.03 / 97.66 / 98 / 85 / 55 and every one of them had gone stale;
    `report_coverage_transparency --check-docs` now reads this paragraph and refuses it when a figure
@@ -255,7 +255,7 @@ Nothing in this milestone's Android section should be described as tested, built
 
 Current local build + complete Node suite: **2524 passed / 0 failed / 0 skipped**, including
 **338 real-handler/fake-Firestore callable tests** and **2169 pure-core/contract tests**.
-The emulator suite now declares **266** tests; its two new FULL-025 regressions have **not run
+The emulator suite now declares **274** tests; its two new FULL-025 regressions have **not run
 locally** (Java/Firebase CLI unavailable). Historical percentages above are not measurements of
 these changes. Android now has two additional settlement-bus tests, also **not executed locally**.
 See the FULL story evidence in `prd.json`; neither fake Firestore nor JVM unit tests are device or
@@ -272,7 +272,7 @@ cases and **2177** core/contract cases. Six new callable cases validate current 
 mutual blocks, opt-in/ownership strict identifiers/attempts and fail-closed block-lookup errors; four pure cases validate shared
 acceptance eligibility; four refund-status cases require exact monetary and refund-specific provenance.
 Two additional real-emulator cases are written, **not run locally**, bringing the handler declarations
-to **266**. A prior unsafe assertion that missing refund amount/currency may settle is strengthened to
+to **274**. A prior unsafe assertion that missing refund amount/currency may settle is strengthened to
 require reconciliation; positive complete-evidence and currency-normalization assertions remain.
 
 ### 2026-11-24 continuation iteration 6 — contact boundary and SMS vocabulary
@@ -310,3 +310,94 @@ provider calls. Core97.11/90.42/96.85; index50.25/63.46/53.39; whole78.50/85.79/
 The live table and gap2 are refreshed from the separate transparency report, not only core coverage.
 Three compiled mutations rejected4/1/2 cases and exact bytes restored. These are fake-clock/database/
 transport results, not real scheduler cadence, handset latency, transaction contention or delivery.
+
+### Continuation iteration 8 — initial KYC payload and queue contract
+
+Build/backend2577/2577 (2201 core+376 callable), no failures/skips. Added4 validation/wiring cases
+and11 real compiled callable/fake-Firestore cases: auth/schema/age/private paths, canonical queue
+discovery, exact retry, conflicting/duplicate concurrency, missing account, interrupted commit and
+review-wins race. Three compiled mutations rejected3/2/6 cases; bytes restored. Coverage core97.01/
+90.46/96.76,index50.32/63.76/53.65,whole78.55/85.88/85.88. Core scope does not execute the new
+persistence helper; callable tests do, so do not quote core coverage as total module coverage.
+Two new Android contract tests are WRITTEN,NOT EXECUTED locally (no JDK/SDK). No changed rules or
+new local rules/emulator/provider/device run. FULL-036/FULL-054 TESTING; resubmission/training open.
+
+### Continuation iteration9 — FULL-037 bounded correction
+
+Executed13 new Node cases (12 correction callables/fake transactions +1 Android source-wiring
+regression); full2590/2590 and388 callable subset. Two new Kotlin contracts, two real-Firestore
+handler races and one rules test are WRITTEN NOT RUN locally (no JDK/SDK/emulator). Suite totals
+then declared268 handler tests and208 rules tests (195 Firestore/assertion cases +13 gated Storage);
+these counts are discovery pins, not claims of local emulator execution. Core coverage excludes
+execution of KYC persistence; callable tests cover correction history, stale/closed/foreign states,
+retry, malformed/bounded history, missing rows and interrupted writes. No device/deployed proof.
+
+### Continuation iteration10 — FULL-038 authority readback, not certification
+
+Nine new executed Node cases (8 compiled owner-state callables +1 source-wiring regression) bring
+the backend to2599/2599 and397 callable subset; no failures/skips. Pure core remains2202 cases.
+Eight new Kotlin tests (3 response parsing,1 contract,2 privilege merge,2 Compose) are WRITTEN NOT
+RUN locally. Existing unsafe tests allowing offline self-written training completion are strengthened
+to require explicit server training completion; writer-count/placement checks remain and gain
+server-read/owner/latest-response assertions. Existing33 Compose tests plus2 new ones declare35
+in9 files; this is not evidence that the new two ran. One additional real-Firestore training readback
+test is WRITTEN NOT RUN locally; handler declarations now269, with three FULL-037/038 cases unrun
+here. Existing training-owner-write denial rules tests unchanged/unrun in this environment.
+
+The server read endpoint projects only exact protected status, never module counts/profile flags;
+it cannot create completion or activation. Android local module ticks are explicitly study notes.
+Server completion readback is a point-in-time observation, not proof of course duration/evidence
+or connected operator certification. No curriculum, training-duration enforcement, completion writer
+or activation-policy change is delivered in this slice; FULL-038 stays IMPLEMENTING.
+
+
+### Continuation iteration11 — FULL-055 atomic activation boundary
+
+Build and expanded14 Node cases pass:13 actual compiled callable/fake-Firestore cases +1 source
+wiring check. Latest measurement2613/2613=2202 core+411 callable, no failures/skips. Original red
+baseline2pass7fail. Core96.68/90.46/96.48,index50.66/65.35/54.70,whole78.66/85.99/86.08. Three
+compiled mutations (training read/version guard/detached audit) rejected1/2/8 tests, exact restore.
+Suspension compensation/version matrix preserved rather than claiming it tests atomic activation.
+Two real-Firestore tests and2 Compose tests are WRITTEN NOT RUN locally; handler declarations271,
+Android120 source files/37 Compose tests across10 files. Source guards/fakes are not Kotlin build,
+rendered behavior or real Firestore isolation. Actual lint, rules, App Check, Storage, device and
+provider execution remain unverified. FULL-055 TESTING, FULL-038 IMPLEMENTING; NOT READY.
+
+
+### Continuation iteration12 — FULL-055 durable in-app activation notice
+
+New8 compiled-callable/fake-Firestore cases: initial4pass4fail, now8/8 pass; full2621/2621
+(2202 core+419 callable), no failures/skips. Grant/audit/notification stage together; persistence
+failure denies the new grant, callback retry keeps1 reference, lost response retains1 note, active
+retry writes nothing/preserves read state, later reactivation gets a fresh note, legacy active rows
+are not backfilled. Existing14 activation regressions retained with obsolete postcommit assertions
+replaced by stricter atomic notification/allocation-failure checks. Mutations rejected detached
+write3/unstable identity1/read-only bypass3; exact compiled bytes restored.
+
+Core96.68/90.46/96.48,index50.66/65.28/54.70,whole78.66/85.99/86.08 line/branch/function. Real
+Firestore same-updateTime test strengthened for notification and read receipt;1 new real-commit/
+simulated-response-loss case WRITTEN NOT RUN. Handler declarations272, latest6 FULL-037/038/055
+cases unrun locally. No new Android tests this slice; existing2 activation Compose cases remain
+unrun. In-app persistence is not push delivery, handset receipt or real isolation proof. Actual
+lint/emulator/Android/Storage/operator/deployed checks remain open. FULL-055 TESTING; NOT READY.
+
+
+### Continuation iterations13–14 — client-write provider and dispute boundaries
+
+Iteration13:6 new provider source-contract checks,0pass6fail→6pass. Iteration14:9 new actual compiled
+filing/fake-Firestore cases +4 source-contract checks. Initial12 cases:5pass7fail; added party case:0pass1fail; expanded13/13pass. Source checks do not execute
+Kotlin or rules. Latest backend2640/2640=2208 core (includes6 source checks)+432 callable, no failures/
+skips. Core96.68/90.46/96.48,index51.48/65.85/55.34,whole78.98/85.97/86.18 line/branch/function.
+Provider source mutation probes rejected override1/badge1/delete1; filing compiled probes rejected
+request injection1/unbound receipt2/stored-party bypass1; exact bytes restored. Deterministic competing-commit fake test
+is not a real serializable parallel scheduler; existing emulator duplicate-lock matrix is retained.
+
+8 new rules cases (6 provider +2 dispute) and2 new handler cases WRITTEN NOT RUN; handler declarations
+274 and rules216=203 executable+13 gated Storage. Current latest8 FULL-037/038/040/055 handler and9
+FULL-037/039/040 rules cases unrun locally. Existing unsafe direct-write success assertions become
+denials with ordinary owner create/edit/party-read controls retained.3 new receipt Kotlin cases and
+strengthened pending-mirror test WRITTEN NOT RUN; Android121 source files, Compose37 across10 files
+unchanged. No Java/SDK/emulator, actual lint artifact, device or deployed proof. FULL-039/FULL-040
+IMPLEMENTING; FULL-019 financial serialization, historical trust/case reconciliation, evidence,
+remaining direct sinks and receipt recovery remain open. Restrictive rules require staged rollout
+and actual execution before deployment. NOT READY.

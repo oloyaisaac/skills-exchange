@@ -1,3 +1,43 @@
+## 2026-11-24 continuation iterations13–14 addendum — NOT READY
+
+FULL-039 provider admin overrides/self-issued trust badge and client deletion narrowed to owner
+catalogue; FULL-040 live dispute filing moves to strict server receipt, no direct client mutation or
+legacy replay/local decisions. This is not complete client-write audit or FULL-019 financial freeze/
+payout serialization. Historical trust/case recovery and evidence/readback remain open. Backend
+2640/2640;19 new Node cases (9 runtime/fake +10 source checks). Provider source probes1/1/1, filing
+compiled probes1/2/1 rejected/restored.8 new rules,2 handler,3 Kotlin and strengthened queue case unrun;
+no Java/SDK/emulator/device/deployed evidence. Current inline-copy count186, not old188.55 mission
+stories, none complete/external; no fees/flags/provider/deploy/commit/push change. Older report below
+is historical, not a current production certification.
+
+---
+
+## 2026-11-24 continuation iteration12 addendum — NOT READY
+
+FULL-055 in-app activation notification now persists in grant/audit transaction; stable invocation
+reference, read-only retry and honest past-tense copy. Failure to persist notice denies new grant;
+lost committed response retains all3 records, without claiming delivery. No historical backfill,
+push/handset proof, suspension notification recovery or privileged direct provider-write repair.
+Backend2621/2621;8 new Node cases, mutation probes rejected3/1/3 then restored. Strengthened1 real
+Firestore case and added1 response-loss case; all3 FULL-055 emulator and2 Compose cases remain
+WRITTEN NOT RUN locally. No Java/SDK/device/deployed verification.55 mission counts unchanged;
+FULL-038 completion unfinished. No deploy/provider/commit/push; older reports below are historical.
+
+---
+
+## 2026-11-24 continuation iteration11 addendum — NOT READY
+
+FULL-055 TESTING: callable activation prerequisites/grant/audit share one commit; active retry
+revalidates read-only, competing provider revision aborts, unknown commit is reconciled without
+claiming rollback. Existing suspension compensation and two capabilities preserved. Android bound
+receipt and honest unconfirmed UI are source-tested only. Backend2613/2613,14 new Node cases;
+mutations rejected1/2/8 with restore. Two real-Firestore and two Compose tests remain WRITTEN NOT RUN.
+No Java/SDK/device/deployed proof, durable notification recovery or privileged direct-write fix.
+FULL-038 course/duration/operator completion unfinished.55 mission stories, none complete/external.
+No new deploy/provider/commit/push; historical report below is not current production certification.
+
+---
+
 # REVIEWER 30 — Complete End-to-End Production Readiness
 
 **Status:** REPORT VERIFIED
@@ -37,7 +77,7 @@ smaller reason**, and that distinction is the whole value of this review.
 | 9 | Backend & integrations | FAIL — build red, no FCM send, unthrottled webhook | **PASS** (build verified by CI, not locally — see §3) | 49 https handlers; FCM sends at `index.ts:1968, 2076, 4151`; refund/payout paths provider-gated |
 | 10 | QA & testing | FAIL — 355 tests could not execute | **PASS** | CI executes the Android unit suite, 37 backend `.test.mjs`, and the rules emulator suite on every PR |
 | 11 | Performance & reliability | FAIL — **no telemetry**; offline queue never replays | **STILL FAIL** | no Crashlytics/Analytics/Perf dependency anywhere in `app/build.gradle.kts`; offline replay fixed in **area 23** |
-| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED; the size defect is now FIXED** | 968 string resources used at 962 `stringResource` sites across 2 locales; 188 inline sentences across eight spellings, frozen by `check_ui_copy.mjs` at a 612 baseline (no slack — the counter fails on the 613th); the privacy policy's five sections are now resources in both locales; no `fontSize` below 10sp (was 42). Two of the original numbers (`5.sp`, null descriptions) are withdrawn as metrics — §5, §5a |
+| 12 | UI/UX & accessibility | FAIL — 178 inline strings, 59 null content descriptions, 99 × `5.sp` | **IMPROVED; the size defect is now FIXED** | 973 string resources used at 964 `stringResource` sites across 2 locales; 186 inline sentences across eight spellings, frozen by `check_ui_copy.mjs` at a 612 baseline (no slack — the counter fails on the 613th); the privacy policy's five sections are now resources in both locales; no `fontSize` below 10sp (was 42). Two of the original numbers (`5.sp`, null descriptions) are withdrawn as metrics — §5, §5a |
 | 13 | Documentation & traceability | FAIL — 81 "BUILD SUCCESSFUL" claims, `file:///d:/` links | **PASS** | `check_doc_links` — 114 links resolve, no host-absolute; `check_onboarding_docs` names CI as the compiler |
 
 **Result: 11 of 13 domains now PASS or are verified fixed elsewhere; 2 do not.** I have to be

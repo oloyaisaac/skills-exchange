@@ -2,6 +2,7 @@
 
 package com.example.data.repository
 
+import com.example.data.remote.WorkerTrainingStatus
 import android.util.Log
 import android.net.Uri
 import androidx.room.withTransaction
@@ -1896,6 +1897,9 @@ class SkillsExchangeRepository(
     }
 
     suspend fun startTraining(userId: String) {
+        if (firebaseService.getCurrentUser()?.uid != userId) return
+        // Local study notes only. Keep existing notes on repeated starts.
+        if (db.workerTrainingDao().getTrainingForUser(userId).first() != null) return
         val training = WorkerTrainingEntity(
             userId = userId,
             status = "IN_PROGRESS",
@@ -1906,6 +1910,7 @@ class SkillsExchangeRepository(
     }
 
     suspend fun updateTrainingModule(userId: String, modulesCsv: String, moduleIndex: Int) {
+        if (firebaseService.getCurrentUser()?.uid != userId) return
         db.workerTrainingDao().updateCompletedModules(
             userId = userId,
             modules = modulesCsv,
@@ -1930,20 +1935,14 @@ class SkillsExchangeRepository(
         return db.pendingActionDao().getPendingActionsList()
     }
 
-    suspend fun completeTraining(userId: String) {
-        db.workerTrainingDao().completeTraining(userId)
-        db.userProfileDao().updateTrainingStatus(userId, true)
-        createNotification(
-            NotificationEntity(
-                id = LocalIds.of("notif_training"),
-                userId = userId,
-                type = "TRAINING_REQUIREMENT",
-                title = "Training Completed",
-                body = "You have completed the worker training. You can now be activated.",
-                jobId = "",
-                createdAt = System.currentTimeMillis()
-            )
-        )
+    /** Legacy finish action is readback only: module taps do not certify the required programme. */
+    suspend fun completeTraining(userId: String, isCurrent: () -> Boolean): WorkerTrainingStatus {
+        if (firebaseService.getCurrentUser()?.uid != userId) return WorkerTrainingStatus.UNCONFIRMED
+        val status = firebaseService.fetchMyWorkerTrainingStatus()
+        if (firebaseService.getCurrentUser()?.uid != userId) return WorkerTrainingStatus.UNCONFIRMED
+        if (!isCurrent()) return WorkerTrainingStatus.UNCONFIRMED
+        db.userProfileDao().updateTrainingStatus(userId, status == WorkerTrainingStatus.COMPLETED)
+        return status
     }
 
     companion object {
@@ -2913,34 +2912,10 @@ class SkillsExchangeRepository(
 
     suspend fun getDisputeForJob(jobId: String): DisputeEntity? = db.disputeDao().getDisputeForJob(jobId)
 
-    /**
-     * Files a dispute locally and mirrors it to Firestore.
-     *
-     * AUDIT-A-ARBITRATE: the mirror is what feeds the admin `getDisputesQueue` callable; without it
-     * the arbitration console shows an empty queue forever.
-     *
-     * AUDIT-R20: returns whether the mirror was ACCEPTED. This used to be fire-and-forget, so a
-     * rejected write looked identical to a delivered dispute and the filer had no way to know their
-     * case had not reached the desk. Room stays the local record either way.
-     */
-    suspend fun createDispute(dispute: DisputeEntity): Boolean {
-        db.disputeDao().insertDispute(dispute)
-        return firebaseService.syncDisputeToFirestore(dispute)
-    }
+    /** FULL-040: legacy local-first filing is retired; no local case may imply server acceptance. */
+    @Deprecated("Use fileDispute and its authoritative receipt")
+    suspend fun createDispute(dispute: DisputeEntity): Boolean = false
 
-    /**
-     * REM-027: file a dispute through the server, then record it locally.
-     *
-     * The order matters and is the opposite of [createDispute]'s. That method writes Room first and
-     * mirrors afterwards, which is right for a local record that must survive a network failure --
-     * but a dispute is not only the filer's record. It freezes a worker's settlement
-     * (`settlementPermitted` refuses while a dispute is open), so a dispute that exists only on the
-     * device is a stuck payment that no operator can see and no administrator can resolve.
-     *
-     * So: server first. If the server refuses, nothing is written locally and the refusal sentence goes
-     * back to the screen. Only a `Filed` result produces a Room row, and it carries the id and deadline
-     * the server chose rather than ones this client invented.
-     */
     /**
      * PHASE 2 / §9: what the server is willing to say about where the assigned worker is.
      *
@@ -2974,70 +2949,47 @@ class SkillsExchangeRepository(
     suspend fun acceptJobAgreement(jobId: String, version: Int): AgreementAcceptanceResult =
         firebaseService.acceptJobAgreement(jobId, version)
 
-    suspend fun fileDispute(jobId: String, category: String, description: String, raisedBy: String, respondentUid: String): DisputeFiledResult {
+    /** Server-first filing: only a bound receipt may produce a local filed projection. */
+    suspend fun fileDispute(jobId: String, category: String, description: String): DisputeFiledResult {
         val outcome = firebaseService.fileDispute(jobId, DisputeCategories.toServer(category), description)
         if (outcome is DisputeFiledResult.Filed) {
             val now = System.currentTimeMillis()
-            // insertDisputeIfAbsent, not insertDispute: the server has just confirmed this dispute is
-            // new, so a local row with the same id can only be a leftover from a previous attempt that
-            // the server rejected. Overwriting it with the server's version is correct; surfacing a
-            // "needs reconciliation" failure for a dispute that exists is not.
-            db.disputeDao().insertDisputeIfAbsent(
-                DisputeEntity(
-                    id = outcome.disputeId,
-                    jobId = jobId,
-                    reportedBy = raisedBy,
-                    reportedUserId = respondentUid,
-                    disputeReason = category,
-                    description = description,
-                    evidenceUrlsCsv = "",
-                    status = "AWAITING_RESPONSE",
-                    adminNotes = "",
-                    resolutionType = "",
-                    resolutionAmountMinor = 0L,
-                    createdAt = now,
-                    updatedAt = now,
-                    resolvedAt = 0L,
-                    resolvedBy = ""
+            // Keep the server id/parties. This is a cache projection, not a new filing or a
+            // replacement of any newer local case state; server lookup/reconciliation is separate.
+            try {
+                db.disputeDao().insertDisputeIfAbsent(
+                    DisputeEntity(
+                        id = outcome.disputeId,
+                        jobId = outcome.jobId,
+                        reportedBy = outcome.reportedBy,
+                        reportedUserId = outcome.reportedUserId,
+                        disputeReason = category,
+                        description = description,
+                        evidenceUrlsCsv = "",
+                        status = "AWAITING_RESPONSE",
+                        adminNotes = "",
+                        resolutionType = "",
+                        resolutionAmountMinor = 0L,
+                        createdAt = now,
+                        updatedAt = now,
+                        resolvedAt = 0L,
+                        resolvedBy = ""
+                    )
                 )
-            )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                // The server receipt is authoritative even if the local projection cannot be saved.
+                android.util.Log.w("SkillsRepository", "Confirmed dispute could not be cached locally")
+            }
         }
         return outcome
     }
 
+    /** FULL-040: local status and notifications cannot stand in for an operator decision. */
+    @Deprecated("Use the authoritative resolveDispute workflow")
     suspend fun updateDisputeStatus(disputeId: String, status: String, adminNotes: String = "", resolutionType: String = "", amount: Double = 0.0, resolvedBy: String = "") {
-        val amountMinor = com.example.util.DisputeMoney.fromUgx(amount)
-            ?: throw IllegalArgumentException("Resolution amount must be non-negative and safely representable")
-        check(db.disputeDao().updateDisputeStatus(disputeId, status, adminNotes, resolutionType, amountMinor, System.currentTimeMillis(), resolvedBy) == 1) {
-            "Dispute not found or amount needs reconciliation"
-        }
-
-        val dispute = db.disputeDao().getDisputeForJob(disputeId)
-        dispute?.let {
-            val title = when (status) {
-                "RESOLVED" -> "Dispute Resolved"
-                "REJECTED" -> "Dispute Rejected"
-                "ESCALATED" -> "Dispute Escalated"
-                else -> "Dispute Updated"
-            }
-            val body = when (status) {
-                "RESOLVED" -> "Your dispute has been resolved. Resolution: $resolutionType"
-                "REJECTED" -> "Your dispute has been rejected."
-                "ESCALATED" -> "Your dispute has been escalated for further review."
-                else -> "Dispute status updated to $status."
-            }
-            createNotification(
-                com.example.data.db.NotificationEntity(
-                    id = LocalIds.of("notif_dispute"),
-                    userId = it.reportedBy,
-                    type = "DISPUTE_UPDATE",
-                    title = title,
-                    body = body,
-                    jobId = it.jobId,
-                    createdAt = System.currentTimeMillis()
-                )
-            )
-        }
+        error("Dispute decisions require the authoritative server workflow")
     }
 
     // ==================== RATE-001: Rating Methods ====================
@@ -3057,16 +3009,17 @@ class SkillsExchangeRepository(
     /**
      * Submit identity documents for admin review.
      *
-     * Returns false when nothing was written, so the screen cannot claim "submitted" for a write the
-     * rules refused or the network dropped. The local Room KYC row is NOT advanced here: the
+     * Returns false when submission could not be confirmed (a lost response may follow a write).
+     * Only a positive server receipt permits the screen to claim "submitted". The local Room KYC row is NOT advanced here: the
      * authoritative status is the server document, read back through `fetchWorkerPrivileges`, and a
      * local row claiming SUBMITTED would be a second, disagreeing source of truth.
      */
     suspend fun submitWorkerKycApplication(
         photoPaths: List<String>,
         dateOfBirth: String,
-        adultConfirmed: Boolean
-    ): Boolean = firebaseService.submitWorkerKycApplication(photoPaths, dateOfBirth, adultConfirmed)
+        adultConfirmed: Boolean,
+        expectedRevision: String? = null
+    ): Boolean = firebaseService.submitWorkerKycApplication(photoPaths, dateOfBirth, adultConfirmed, expectedRevision)
 
     /**
      * Record the submission locally ONLY after the server accepted it, and notify the worker.
@@ -3784,7 +3737,7 @@ class SkillsExchangeRepository(
      */
     private val ACTION_SYNC_JOB = "SYNC_JOB_POST"
 
-    /** F-24.1: a dispute the review desk never received, retried through the same capped queue. */
+    /** Legacy dispute mirrors are preserved as failed work, never replayed as new filings. */
     private val ACTION_SYNC_DISPUTE = "SYNC_DISPUTE"
 
     /** What one reconciliation pass did. Returned so callers/tests can see it, never inferred. */
@@ -3824,33 +3777,9 @@ class SkillsExchangeRepository(
         return accepted
     }
 
-    /** Queue one dispute re-mirror, idempotently. */
-    private suspend fun enqueueDisputeMirrorRetry(disputeId: String) {
-        val actionId = "sync_dispute_$disputeId"
-        val existing = db.pendingActionDao().getPendingActionsList()
-            .any { it.id == actionId || (it.actionType == ACTION_SYNC_DISPUTE && it.payloadJson == disputeId) }
-        if (existing) return
-        db.pendingActionDao().insertAction(
-            PendingActionEntity(
-                id = actionId,
-                actionType = ACTION_SYNC_DISPUTE,
-                payloadJson = disputeId,
-                status = "PENDING"
-            )
-        )
-    }
-
-    /**
-     * Files a dispute and, when the review desk is unreachable, queues the retry the UI promises.
-     *
-     * The local row stays either way: it is what the filer sees, and losing the case because the
-     * network was down would be worse than delivering it late.
-     */
-    suspend fun createDisputeWithRetry(dispute: DisputeEntity): Boolean {
-        val delivered = createDispute(dispute)
-        if (!delivered) enqueueDisputeMirrorRetry(dispute.id)
-        return delivered
-    }
+    /** FULL-040: do not enqueue/replay local disputes as new authoritative filings. */
+    @Deprecated("Use fileDispute; legacy pending mirrors require reconciliation")
+    suspend fun createDisputeWithRetry(dispute: DisputeEntity): Boolean = false
 
     private suspend fun enqueueMirrorRetry(incidentId: String) {
         val actionId = "sync_sos_$incidentId"
@@ -3943,8 +3872,7 @@ class SkillsExchangeRepository(
         syncIncident: suspend (SosIncidentEntity) -> Boolean = { firebaseService.syncSosIncidentToFirestore(it) },
         // Inside the drain the action row is what owns the retry, so the sync must NOT re-enqueue
         // on failure -- that would reset the row it is already stepping toward its cap.
-        syncJob: suspend (JobPostEntity) -> Boolean = { firebaseService.syncJobToFirestore(it) },
-        syncDispute: suspend (DisputeEntity) -> Boolean = { firebaseService.syncDisputeToFirestore(it) }
+        syncJob: suspend (JobPostEntity) -> Boolean = { firebaseService.syncJobToFirestore(it) }
     ): PendingDrainReport {
         // 1. Re-mirror un-synced SOS incidents (idempotent, capped).
         val mirror = reconcilePendingMirrors(syncIncident)
@@ -3971,18 +3899,12 @@ class SkillsExchangeRepository(
             }
         }
 
-        // 3. Disputes the review desk never received (F-24.1). Same cap, same dead-letter.
+        // FULL-040: a legacy mirror is not an idempotent server filing request. Preserve its row
+        // and payload for manual reconciliation; never replay, delete, reset its cap or claim sent.
         for (action in db.pendingActionDao().getPendingActionsList().filter { it.actionType == ACTION_SYNC_DISPUTE }) {
-            val dispute = db.disputeDao().getDisputeById(action.payloadJson)
-            attempted++
-            if (dispute != null && syncDispute(dispute)) {
-                db.pendingActionDao().deleteAction(action.id)
-                succeeded++
-            } else if (advanceOrDeadLetter(action)) {
-                abandoned++
-            } else {
-                retryScheduled++
-            }
+            db.pendingActionDao().updateActionStatus(action.id, "FAILED", action.retryCount)
+            unsupported++
+            abandoned++
         }
 
         // 4. Anything else: bounded retries, then dead-letter. Never deleted while still PENDING.

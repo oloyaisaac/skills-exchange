@@ -1,3 +1,75 @@
+## 2026-11-24 — continuation iterations13–14, provider/dispute client authority
+
+- FULL-039 IMPLEMENTING: provider direct writes owner-only catalogue/id binding; admin bypass,
+  self-issued resident badge and client deletion removed. Android auth-owner payload matches.
+  Working direct-write inventory records remaining sinks, rollout and historical-trust gaps.
+- FULL-040 IMPLEMENTING: live filing uses existing callable; strict request/canonical receipt/parser,
+  no local dispute/status/notice fabrication, no automatic mirror retry. Legacy queue/case preserved
+  FAILED, local-only decisions refused. All direct dispute mutations denied, reads unchanged.
+-19 new Node tests; backend2640/2640,432 callable; provider source mutations1/1/1 and filing compiled
+  mutations1/2/1 rejected/restored.8 new rules,2 handlers,3 Kotlin and strengthened queue case unrun.
+-38 NOT_STARTED/4 BLOCKED/4 IMPLEMENTING/9 TESTING, none complete/external. NOT READY. Financial
+  serialization, evidence/readback/recovery, remaining audit and real Android/rules execution open.
+  No fees/flags/retention policy/provider/deploy/commit/push change; only permissions narrowed.
+
+## 2026-11-24 — continuation iteration12, durable in-app activation notice
+
+- FULL-055 TESTING: activation notification now shares grant/audit transaction, stable callback-retry
+  identity; notification persistence failure denies the new grant. No postcommit write hole.
+- Lost commit response retains all records; active retry does not duplicate/reset read state. Later
+  activation gets a new notice. Historical missing notes are not backfilled. Copy does not promise
+  present eligibility. This is in-app persistence, not push delivery or handset receipt.
+-8 new executed Node cases (red4pass4fail to8pass); backend2621/2621,419 callable. Mutations rejected
+  3/1/3 with exact restore.1 emulator test strengthened,1 new test written/unrun; no Kotlin edits.
+- Mission counts unchanged; NOT READY. Real isolation/Android/deployed checks, privileged direct
+  writes and FULL-038 completion workflow open. No rules/fees/flags/provider/deploy/commit/push.
+
+## 2026-11-24 — continuation iteration11, atomic activation boundary
+
+- FULL-055 TESTING: exact prerequisite reads, provider revision, grant and audit share one commit;
+  eligible active retry is read-only, competing safety update aborts, unknown commit is UNCONFIRMED.
+- Suspension CAS/compensation regression matrix preserved. Android validates bound receipt and
+  reports unknown honestly; UI matches existing activation/suspension capabilities without widening.
+- Backend2613/2613 (2202 core+411 callable);14 new Node cases, mutations rejected1/2/8 restored.
+  Two emulator and2 Compose cases written/unrun. No actual Android/Firestore/device/deploy proof.
+-55 mission stories:40 NOT_STARTED/4 BLOCKED/2 IMPLEMENTING/9 TESTING; none complete/external.
+  Notification recovery/global privileged bypasses/course completion remain open. NOT READY.
+  No rules/fees/flags/provider/deploy/commit/push change.
+
+## 2026-11-24 — continuation iteration10, training authority readback
+
+- FULL-038 IMPLEMENTING: read-only owner training status callable; no completion writer or grants.
+- Removed local finish-to-COMPLETED/profile-true/activation-ready notification path. Android caches
+  training completion only from explicit server status, clears it on unknown, guards owner/latest
+  response, and replaces3 global study collectors with1 UID-keyed flow. UI labels study notes and
+  offers status refresh rather than activation. No schema/rules/activation-policy change.
+- Backend2599/2599;397/397 callable subset;9 new executed Node tests.8 Kotlin tests and1 emulator
+  readback test written/unrun locally. Three compiled mutations rejected1/4/1; exact restore.
+- Mission40 NOT_STARTED/4 BLOCKED/2 IMPLEMENTING/8 TESTING/0 complete/external; NOT READY. Training
+  curriculum/duration evidence/operator certification still unfinished. No deploy/provider/commit/push.
+
+## 2026-11-24 — continuation iteration9, versioned KYC correction
+
+- FULL-037 TESTING: authenticated owner snapshot + exact-revision CHANGES_REQUIRED correction,
+  deterministic protected in-document review receipts, atomic queue return and strict pending retry.
+- Android fetches state before upload and passes revision through typed service/repository. Closed/
+  pending states do not reopen. Existing rules and all financial/activation policy unchanged.
+- Added13 executed Node regressions; backend2590/2590, separate388/388 callable subset. Two Kotlin,
+  two emulator-race and one rules test written but unexecuted locally. History cap32 is technical.
+- Mutation checks reject stale-revision1/closed-state1/history-omission3; restored exact compiled bytes.
+- Mission41 NOT_STARTED/4 BLOCKED/1 IMPLEMENTING/8 TESTING, no completed/external claim. NOT READY;
+  no new commit/push/deployment/provider calls. See progress report for final gates and limitations.
+
+## 2026-11-24 — continuation iteration 8, initial KYC submission contract
+
+- FULL-036: authenticated/App-Check typed callable replaces Android direct write rejected by rules.
+  Server validates evidence/age/private path shape, creates initial record transactionally and
+  supports exact pending read-only retry; no review/approval/activation overwrite.
+- FULL-054 separately records and fixes new-writer queue field mismatch with canonical status and
+  server submittedAt, retaining legacy fields. Actual queue reader exercised after submission.
+- Added15 passing Node cases and2 unexecuted Android contract tests. Backend2577/2577; no client
+  rule expansion, resubmission/training completion, provider traffic or deployment. Both TESTING.
+
 ## 2026-11-24 — continuation iteration 7, deadline-aware SMS fallback
 
 - FULL-053: after push attempt, short offers use already-permitted immediate SMS when delay+sweep

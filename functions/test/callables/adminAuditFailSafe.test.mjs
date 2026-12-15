@@ -548,8 +548,8 @@ test("C2: no production caller catches a mandatory audit failure", () => {
       // PROPAGATES -- there is no try/catch around it, so a failed audit write fails the decision
       // rather than approving a licence on the strength of an unrecorded act.
     // the grant stands. Walked with `enclosingTry`; the exemption is checked by compensation marker.
-      26,
-    `expected 26 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
+      27, // FULL-055 adds the activation-specific transactional audit; suspension keeps its old site.
+    `expected 27 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
       "re-verify each new one propagates rather than assuming"
   );
 
@@ -575,8 +575,13 @@ test("C2: no production caller catches a mandatory audit failure", () => {
     const throwsAuditFailure = block.includes('"AUDIT_WRITE_FAILED"');
     const rollsBack = block.includes("restoreIfUnchanged(");
     const saysEffectStands = /\bstands\b/i.test(block);
+    // FULL-055: a checked atomic grant/audit commit needs no later compensation. It must persist
+    // uncertainty, label the missing commit response honestly and rethrow a tagged error.
+    const atomicActivation = block.includes('after: { isActivated: true }, transaction') &&
+      block.includes('auditStatus: "UNCONFIRMED"') && block.includes('compensation: "not_required"') &&
+      block.includes('reason: "ACTIVATION_COMMIT_UNCONFIRMED"');
     assert.ok(
-      recordsAttempt && throwsAuditFailure && (rollsBack || saysEffectStands),
+      recordsAttempt && ((throwsAuditFailure && (rollsBack || saysEffectStands)) || atomicActivation),
       `the audit write at line ${number} sits inside a try/catch and neither undoes the decision nor ` +
         `says the decision stands. Either let the failure escape, or record the attempt and tell the ` +
         `operator what is true — a swallowed audit failure is the defect this test exists for.`
@@ -1032,24 +1037,25 @@ test("E5: a failed refund resolution says a refund may already have gone out and
 });
 
 test("E6: a failed audit leaves a durable reconciliation marker an admin can find", async () => {
+  // FULL-055: unchanged suspension path retains compensation and durable-marker coverage.
   // Defect 5: the failure existed only as a log line, so nothing durable recorded that an unattributable
   // decision had happened.
   const fake = new AuditWriteFails(seeded({ worker_kyc: { [WORKER]: { status: "APPROVED" } } }));
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true, reason: "audit fails on purpose" }, ADMIN)
+    .run({ userId: WORKER, activate: false, reason: "audit fails on purpose" }, ADMIN)
     .then(() => null)
     .catch(() => null);
 
-  const markers = reconciliationRows(fake).filter((row) => row.entityId === WORKER && row.operation === "WORKER_ACTIVATE");
+  const markers = reconciliationRows(fake).filter((row) => row.entityId === WORKER && row.operation === "WORKER_SUSPEND");
   assert.equal(markers.length, 1, "exactly one marker records the failed decision");
   const marker = markers[0];
   assert.equal(marker.entityType, "providers");
   assert.equal(marker.auditStatus, "MISSING");
   assert.equal(marker.requiresManualReconciliation, true);
   assert.equal(marker.reconciliationStatus, "PENDING");
-  assert.equal(marker.compensationStatus, "succeeded", "the activation was rolled back");
+  assert.equal(marker.compensationStatus, "succeeded", "the suspension was rolled back");
   assert.ok(typeof marker.failedAt === "number" && marker.failedAt > 0, "the failure is timestamped");
 });
 

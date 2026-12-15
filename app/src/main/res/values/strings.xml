@@ -621,14 +621,14 @@
     <string name="acctdlg_cancel">Cancel</string>
     <string name="acctdlg_certificate_photo">Certificate / Photo</string>
     <string name="acctdlg_complete">Complete</string>
-    <string name="acctdlg_complete_all_modules_to_activate_your">Complete all modules to activate your worker account and start receiving job bids. Training covers platform rules, escrow guidelines, and customer safety.</string>
+    <string name="acctdlg_complete_all_modules_to_activate_your">Training covers platform rules, escrow guidelines, and customer safety. Studying these notes does not certify the required 2–3 day programme; operator verification and separate activation are required.</string>
     <string name="acctdlg_delete">DELETE</string>
     <string name="acctdlg_delete_everything">Delete Everything</string>
     <string name="acctdlg_deleting">Deleting…</string>
     <string name="acctdlg_demo_video_link">Demo Video Link</string>
     <string name="acctdlg_district">District</string>
     <string name="acctdlg_done">Done</string>
-    <string name="acctdlg_finish_training_activate">Finish Training &amp; Activate</string>
+    <string name="acctdlg_finish_training_activate">Check verified training status</string>
     <string name="acctdlg_full_name">Full Name</string>
     <string name="acctdlg_need_help">Need Help?</string>
     <string name="acctdlg_privacy_policy_terms_of_service">PRIVACY POLICY &amp; TERMS OF SERVICE</string>
@@ -645,7 +645,7 @@
     <string name="acctdlg_worker_training_program">WORKER TRAINING PROGRAM</string>
     <string name="acctdlg_whatsapp_support_available">WhatsApp Support Available</string>
     <string name="acctdlg_withdraw_my_consent">Withdraw my consent</string>
-    <string name="acctdlg_your_account_is_eligible_for_admin">Your account is eligible for admin activation.</string>
+    <string name="acctdlg_your_account_is_eligible_for_admin">The server records training as completed. Separate operator activation and other verification checks are still required.</string>
     <string name="acctdlg_your_request_number_requestref">Your request number: $requestRef</string>
 
     <string name="kanban_count">$count</string>
@@ -1104,4 +1104,9 @@
     <string name="impersonation_open_action">Someone claimed to be support</string>
     <string name="drawer_sub_needs_incident_read">Your role does not include incident read access, so this desk shows nothing.</string>
     <string name="drawer_sub_needs_verification_review">Your role can open this queue but not review applications.</string>
+    <string name="training_local_notes_only">Module ticks are study notes saved on this device only. They are not verified training completion or activation.</string>
+    <string name="training_check_server_status">Check server training status</string>
+    <string name="training_status_unconfirmed">Training status could not be confirmed. Check your connection and try again. No completion or activation is assumed.</string>
+    <string name="training_mark_studied">Mark studied</string>
+    <string name="training_start_local_study">Start local study notes</string>
 </resources>

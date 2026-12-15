@@ -253,9 +253,9 @@ class PendingActionDrainTest {
         assertEquals("FAILED", db.pendingActionDao().getActionById("sync_job_job_m2")?.status)
     }
 
-    /** A dispute the desk never received is re-mirrored and leaves the queue on success. */
+    /** FULL-040: preserve legacy work for reconciliation, without replaying an unaudited filing. */
     @Test
-    fun `a queued dispute mirror is attempted and leaves the queue on success`() = runBlocking {
+    fun `a legacy queued dispute mirror is preserved as failed work without filing`() = runBlocking {
         // A dispute is foreign-keyed to a job, so the parent has to exist. `incident` creates one --
         // and it also leaves an unmirrored SOS row behind, which the ADOPT step of the drain picks up
         // and re-mirrors, so `succeeded` counted the incident as well as the dispute (2, not 1).
@@ -275,16 +275,22 @@ class PendingActionDrainTest {
         )
         queue("sync_dispute_dispute_m1", "SYNC_DISPUTE", "dispute_m1")
 
-        var delivered = 0
-        val report = repository.drainPendingActionQueue(
-            syncIncident = { true },
-            syncDispute = { delivered++; true }
-        )
+        val report = repository.drainPendingActionQueue(syncIncident = { true })
 
-        assertEquals(1, delivered)
-        assertEquals(1, report.succeeded)
+        assertEquals(0, report.attempted)
+        assertEquals(0, report.succeeded)
+        assertEquals(1, report.unsupported)
+        assertEquals(1, report.abandoned)
+        assertEquals(1, report.failedTotal)
         assertEquals(0, report.remaining)
-        assertNull(db.pendingActionDao().getActionById("sync_dispute_dispute_m1"))
+        val preserved = db.pendingActionDao().getActionById("sync_dispute_dispute_m1")
+        assertNotNull(preserved)
+        assertEquals("FAILED", preserved?.status)
+        assertEquals("dispute_m1", preserved?.payloadJson)
+        assertNotNull(db.disputeDao().getDisputeById("dispute_m1"))
+        val again = repository.drainPendingActionQueue(syncIncident = { true })
+        assertEquals(0, again.attempted)
+        assertEquals(1, again.failedTotal)
     }
 
     /**

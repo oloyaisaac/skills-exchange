@@ -1,5 +1,7 @@
 package com.example.ui.viewmodel
 
+import com.example.data.remote.WorkerTrainingStatus
+import com.example.data.remote.TrainingAuthorityState
 import android.app.Application
 import android.util.Log
 import android.net.Uri
@@ -155,6 +157,22 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             repository.getCurrentUserByUid(user?.uid)
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Local study notes are UID-keyed; they never determine server completion. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val currentTraining: StateFlow<com.example.data.db.WorkerTrainingEntity?> = firebaseUser
+        .flatMapLatest { user ->
+            if (user == null) kotlinx.coroutines.flow.flowOf<com.example.data.db.WorkerTrainingEntity?>(null)
+            else repository.getTrainingForUser(user.uid).catch { error ->
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                android.util.Log.w(TAG, "Local study notes unavailable")
+                emit(null)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val trainingAuthorityState = MutableStateFlow(TrainingAuthorityState())
+    private var trainingReadGeneration = 0L
 
     /**
      * F-27.1: notifications for whoever is signed in, switching cleanly when that changes.
@@ -391,17 +409,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         // collector now logs and stops instead of throwing; cancellation still propagates.
         viewModelScope.launch {
             try {
-                repository.currentTraining.collect { training ->
-                    currentTraining.value = training
-                }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                android.util.Log.e(TAG, "Training collector stopped", error)
-            }
-        }
-        viewModelScope.launch {
-            try {
                 repository.getPendingActions().collect { actions ->
                     pendingActions.value = actions
                 }
@@ -525,9 +532,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 // in the app ever wrote either. Both grants already existed server-side and were
                 // already written by admin callables; nothing read them back.
                 //
-                // Only ever UPGRADES on an explicit server value, and only for the authenticated uid's
-                // own row. A failed or offline read leaves the local values untouched (fail closed),
-                // which is what the surrounding restore already does for every other privileged field.
+                // KYC/activation retain their existing cache merge. FULL-038 training is different:
+                // old Room completion could be self-written, so only explicit server completion grants it.
+                // Unknown/offline training clears the local training grant, never infers completion.
                 val workerRow = resolveWorkerPrivileges(
                     row = restoredProfile,
                     privileges = repository.fetchWorkerPrivilegesFromServer(authoritativeUid)
@@ -1978,6 +1985,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * H7: surfaces a client-side pre-submission dispute failure
      */
     fun setDisputeError(message: String) {
+        disputeSubmissionGeneration++
         disputeSubmissionState.value = DisputeSubmissionState.Error(message)
     }
 
@@ -3514,7 +3522,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         selectedJob.value = null
         isAuthModalOpen.value = false
         authPendingAction.value = null
-        currentTraining.value = null
+        trainingReadGeneration++
+        trainingAuthorityState.value = TrainingAuthorityState()
         fcmToken.value = null
         hasNotificationPermission.value = false
         userRoleMode.value = "Hire a Neighbor"
@@ -3667,8 +3676,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     /**
      * REG-002: submit identity documents for admin review — the write that was missing.
      *
-     * [photoPaths] are Storage paths under `users/{uid}/guarantors/`, which is the prefix the
-     * creation rule checks. The state is reported from the server's answer, never assumed: a
+     * Uploaded paths are private to `users/{uid}/guarantors/`. An owner-only server snapshot selects
+     * initial filing or exact-revision CHANGES_REQUIRED correction. State follows the server answer: a
      * submission the rules refused, or that the network dropped, must not tell the worker they are
      * under review.
      */
@@ -3710,6 +3719,21 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 return@launch
             }
             kycSubmissionState.value = KycSubmissionUiState.Submitting
+            // Fetch authority before uploading; never infer "absent" from a failed state request.
+            val current = firebaseService.getMyKycSubmissionState()
+            if (current == null || currentAuthenticatedUid() != uid) {
+                kycSubmissionState.value = KycSubmissionUiState.Failed(
+                    "Could not confirm your current application. Check your connection and application status."
+                )
+                return@launch
+            }
+            if (current.exists && current.status != "CHANGES_REQUIRED") {
+                kycSubmissionState.value = KycSubmissionUiState.Failed(
+                    "An application already exists. Check its review status; no new documents were submitted."
+                )
+                return@launch
+            }
+            val expectedRevision = if (current.exists) current.revision else null
             // Upload first, submit second: a path only exists once the bytes are stored, and the
             // document must never name a path that has nothing behind it. A failed upload aborts
             // with nothing filed, rather than filing a partial application the reviewer cannot read.
@@ -3722,10 +3746,14 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                         return@launch
                     }
             }
-            val written = repository.submitWorkerKycApplication(paths, dateOfBirth, adultConfirmed)
+            if (currentAuthenticatedUid() != uid) {
+                kycSubmissionState.value = KycSubmissionUiState.Failed("Your account changed. Sign in again before submitting.")
+                return@launch
+            }
+            val written = repository.submitWorkerKycApplication(paths, dateOfBirth, adultConfirmed, expectedRevision)
             if (!written) {
                 kycSubmissionState.value = KycSubmissionUiState.Failed(
-                    "Your documents were not submitted. Check your connection and try again — nothing was filed."
+                    "We could not confirm submission. Check your connection and retry, or check your application status."
                 )
                 return@launch
             }
@@ -4074,15 +4102,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     /** Currently selected dispute for detail view. Null = queue view. */
     val selectedDispute = MutableStateFlow<Map<String, Any>?>(null)
 
-    val currentTraining = MutableStateFlow<com.example.data.db.WorkerTrainingEntity?>(null)
-
-    init {
-        viewModelScope.launch {
-            repository.currentTraining.collect { training ->
-                currentTraining.value = training
-            }
-        }
-    }
 
     // ==================== R10: Safety Desk (report triage) ====================
 
@@ -4384,14 +4403,32 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     fun completeTrainingModule(modulesCsv: String, moduleIndex: Int) {
         viewModelScope.launch {
             val userId = currentAuthenticatedUid() ?: return@launch
-            repository.updateTrainingModule(userId, modulesCsv, moduleIndex)
+            val knownModules = setOf("platform_rules", "escrow_guidelines", "customer_etiquette")
+            if (modulesCsv !in knownModules) return@launch
+            val prior = currentTraining.value?.takeIf { it.userId == userId }?.completedModulesCsv
+                .orEmpty().split(",").filter { it in knownModules }
+            repository.updateTrainingModule(userId, (prior + modulesCsv).distinct().joinToString(","), moduleIndex.coerceIn(0, knownModules.size))
         }
     }
 
     fun completeTraining() {
+        val userId = currentAuthenticatedUid() ?: return
+        val generation = ++trainingReadGeneration
+        trainingAuthorityState.value = TrainingAuthorityState(userId)
         viewModelScope.launch {
-            val userId = currentAuthenticatedUid() ?: return@launch
-            repository.completeTraining(userId)
+            val status = try {
+                repository.completeTraining(userId) {
+                    generation == trainingReadGeneration && currentAuthenticatedUid() == userId
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w(TAG, "Training status could not be applied")
+                WorkerTrainingStatus.UNCONFIRMED
+            }
+            if (generation == trainingReadGeneration && currentAuthenticatedUid() == userId) {
+                trainingAuthorityState.value = TrainingAuthorityState(userId, status)
+            }
         }
     }
 
@@ -4470,6 +4507,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     // DISP-002: Dispute state
     val disputes = MutableStateFlow<List<DisputeEntity>>(emptyList())
     val disputeSubmissionState = MutableStateFlow<DisputeSubmissionState>(DisputeSubmissionState.Idle)
+    private var disputeSubmissionGeneration = 0L
 
     // AUTH-001: Authentication state
     val authState = MutableStateFlow<AuthState>(AuthState.SignedOut)
@@ -4542,11 +4580,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     init {
-        viewModelScope.launch {
-            repository.currentTraining.collect { training ->
-                currentTraining.value = training
-            }
-        }
         viewModelScope.launch {
             repository.getPendingActions().collect { actions ->
                 pendingActions.value = actions
@@ -4649,94 +4682,52 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
     fun submitDispute(
         jobId: String,
-        reportedUserId: String,
         reason: DisputeReason,
         description: String,
         evidenceUrls: List<String> = emptyList()
     ) {
+        val generation = ++disputeSubmissionGeneration
         viewModelScope.launch {
+            if (generation != disputeSubmissionGeneration) return@launch
             disputeSubmissionState.value = DisputeSubmissionState.Submitting
-
             try {
-                // C2-2 Fix #3 (F7): the reporter is the authenticated Firebase UID.
-                val currentUserId = currentAuthenticatedUid() ?: run {
-                    disputeSubmissionState.value = DisputeSubmissionState.Error("User not authenticated")
+                val ownerUid = currentAuthenticatedUid() ?: run {
+                    disputeSubmissionState.value = DisputeSubmissionState.Error("Sign in before filing a dispute.")
                     return@launch
                 }
-
-                // Check for duplicate dispute
-                val existingDispute = repository.getDisputeForJob(jobId)
-                if (existingDispute != null && existingDispute.reportedBy == currentUserId) {
-                    disputeSubmissionState.value = DisputeSubmissionState.Error("A dispute has already been filed for this job")
+                // This filing endpoint does not accept evidence. Do not silently discard attachments
+                // or send private paths through a legacy mirror; evidence intake remains separate.
+                if (evidenceUrls.isNotEmpty()) {
+                    disputeSubmissionState.value = DisputeSubmissionState.Error(
+                        "Evidence attachments are not supported by this filing flow. Keep your evidence and contact support."
+                    )
                     return@launch
                 }
-
-                val dispute = DisputeEntity(
-                    id = LocalIds.of("dispute"),
-                    jobId = jobId,
-                    reportedBy = currentUserId,
-                    reportedUserId = reportedUserId,
-                    disputeReason = reason.value,
-                    description = description,
-                    evidenceUrlsCsv = evidenceUrls.joinToString(","),
-                    status = DisputeStatus.OPEN.value,
-                    createdAt = System.currentTimeMillis(),
-                    updatedAt = System.currentTimeMillis()
-                )
-
-                // AUDIT-R20: a rejected mirror means the case never reached the admin desk, even
-                // though it is filed locally. Surface it rather than letting the filer believe the
-                // dispute was delivered.
-                val deliveredToDesk = repository.createDisputeWithRetry(dispute)
-                // F-24.1: `quickRequestError` was the wrong surface here -- it is rendered only by
-                // the quick-request sheet, which is not open on this path, so the message above was
-                // written and never shown. `disputeSubmissionState` is what the escrow sheet reads
-                // (`MainScreen:728` -> `disputeSubmissionError`), so the outcome goes there. The
-                // retry it promises is now real: the failure queued an ACTION_SYNC_DISPUTE.
-
-                // DISP-005: Notify both parties about new dispute
-                val jobPost = repository.jobs.first().find { it.id == jobId }
-                val otherPartyId = if (currentUserId == jobPost?.postedByResident) reportedUserId else currentUserId
-                repository.createNotification(
-                    com.example.data.db.NotificationEntity(
-                        id = LocalIds.of("notif_dispute"),
-                        userId = otherPartyId,
-                        type = "DISPUTE_UPDATE",
-                        title = "New Dispute Filed",
-                        body = "A dispute has been filed for job: ${jobPost?.title ?: jobId}",
-                        jobId = jobId,
-                        createdAt = System.currentTimeMillis()
+                val outcome = repository.fileDispute(jobId, reason.value, description)
+                if (generation != disputeSubmissionGeneration) return@launch
+                if (currentAuthenticatedUid() != ownerUid) {
+                    disputeSubmissionState.value = DisputeSubmissionState.Error(
+                        com.example.data.remote.DisputeFilingReceipt.UNCONFIRMED
                     )
-                )
-
-                // C2-2 authorization: moving the job to DISPUTED is a status transition, so it goes
-                // through the secured boundary, which decides whether the authenticated actor may
-                // drive it. The dispute record itself is still filed either way (that is the user's
-                // right to report), but an unauthorized actor must not thereby move another user's
-                // job status, and must not be told that they did.
-                jobPost?.let {
-                    repository.updateJobStatus(jobId, "DISPUTED")
+                    return@launch
                 }
-
-                // Only a delivered dispute is a success. Reporting Success here regardless is how a
-                // case that never reached the desk looked filed.
-                disputeSubmissionState.value = if (deliveredToDesk) {
-                    DisputeSubmissionState.Success
-                } else {
-                    DisputeSubmissionState.Error(
-                        "Saved on this device, but it has not reached the review desk yet. " +
-                            "It will be retried while you are online."
-                    )
+                disputeSubmissionState.value = when (outcome) {
+                    is com.example.data.remote.DisputeFiledResult.Filed -> DisputeSubmissionState.Success
+                    is com.example.data.remote.DisputeFiledResult.Failed -> DisputeSubmissionState.Error(outcome.message)
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
-                disputeSubmissionState.value = DisputeSubmissionState.Error(e.message ?: "Failed to submit dispute")
+                if (generation != disputeSubmissionGeneration) return@launch
+                disputeSubmissionState.value = DisputeSubmissionState.Error(
+                    com.example.data.remote.DisputeFilingReceipt.UNCONFIRMED
+                )
             }
         }
     }
 
     fun resetDisputeSubmissionState() {
+        disputeSubmissionGeneration++
         disputeSubmissionState.value = DisputeSubmissionState.Idle
     }
 
@@ -5472,7 +5463,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             selectedJob.value = null
             isAuthModalOpen.value = false
             authPendingAction.value = null
-            currentTraining.value = null
+            trainingReadGeneration++
+            trainingAuthorityState.value = TrainingAuthorityState()
             fcmToken.value = null
             hasNotificationPermission.value = false
             // AUDIT-R39: operator state is session state and was never cleared. `isAdminVerified`
@@ -5699,12 +5691,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         /**
          * N6: merge the server's admin-granted worker privileges into the restored row.
          *
-         * Only `workerKycStatus` and `isWorkerActivated` are touched, and only in the UPGRADE
-         * direction: the local row already fails closed (new and restored identities are
-         * `UNVERIFIED` / `false`), so the only reachable change is the one the admin actually made.
-         * A row that does not belong to [privileges]' owner, or an already-granted row, is returned
-         * unchanged -- this never revokes state the surrounding restore decided to keep, and never
-         * manufactures a grant.
+         * Training completion is replaced by the explicit server observation (unknown is false).
+         * Legacy KYC/activation caching is unchanged here; local study cannot satisfy training.
          *
          * Deliberately pure: the decision is testable without Firebase, and the caller decides
          * whether to persist it.
@@ -5718,8 +5706,10 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // only has to guard against a locally-held grant being downgraded by a failed read.
             val kyc = if (privileges.kycStatus == "APPROVED") "APPROVED" else row.workerKycStatus
             val activated = row.isWorkerActivated || privileges.isActivated
-            if (kyc == row.workerKycStatus && activated == row.isWorkerActivated) return row
-            return row.copy(workerKycStatus = kyc, isWorkerActivated = activated)
+            if (kyc == row.workerKycStatus && activated == row.isWorkerActivated &&
+                row.trainingCompleted == privileges.trainingCompleted) return row
+            return row.copy(workerKycStatus = kyc, isWorkerActivated = activated,
+                trainingCompleted = privileges.trainingCompleted)
         }
 
         fun resolveAuthenticatedProfile(

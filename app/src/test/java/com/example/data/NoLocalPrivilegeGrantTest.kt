@@ -85,10 +85,9 @@ class NoLocalPrivilegeGrantTest {
     }
 
     @Test
-    fun `training completion is only written by the worker's own completion path`() {
-        // `updateTrainingStatus(..., true)` is legitimate in exactly one place: `completeTraining`,
-        // where the worker finished their own modules. `activateWorker` additionally requires KYC
-        // APPROVED, so training alone cannot reach the dashboard.
+    fun `training completion is only cached after a current server observation`() {
+        // FULL-038: a study tap is not certification. Keep the existing writer-count/placement
+        // checks and additionally require server readback, owner/latest-response guards and no grant.
         val source = repositorySource()
         val writerCall = "userProfileDao().updateTrainingStatus("
         val callLines = source.lines().filter {
@@ -100,6 +99,12 @@ class NoLocalPrivilegeGrantTest {
             callLines.size
         )
 
+        val completion = source.substringAfter("suspend fun completeTraining(").substringBefore("companion object")
+        assertTrue(completion.contains("fetchMyWorkerTrainingStatus()"))
+        assertTrue(completion.contains("if (!isCurrent()) return WorkerTrainingStatus.UNCONFIRMED"))
+        assertTrue(completion.contains("status == WorkerTrainingStatus.COMPLETED"))
+        assertTrue(!completion.contains("updateTrainingStatus(userId, true)"))
+        assertTrue(!completion.contains("workerTrainingDao().completeTraining"))
         val completionFnIndex = source.indexOf("suspend fun completeTraining(")
         assertTrue("completeTraining must still exist", completionFnIndex >= 0)
         val writerIndex = source.indexOf(writerCall)

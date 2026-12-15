@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.data.remote.WorkerTrainingStatus
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -1078,6 +1079,7 @@ data class TrainingModule(
 @Composable
 fun WorkerTrainingScreen(
     training: com.example.data.db.WorkerTrainingEntity?,
+    serverStatus: WorkerTrainingStatus = WorkerTrainingStatus.UNCONFIRMED,
     onStartTraining: () -> Unit,
     onCompleteModule: (String, Int) -> Unit,
     onCompleteTraining: () -> Unit,
@@ -1092,9 +1094,13 @@ fun WorkerTrainingScreen(
         )
     }
 
-    val status = training?.status ?: "NOT_STARTED"
-    val completedModules = training?.completedModulesCsv?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
-    val allModulesCompleted = completedModules.size >= modules.size
+    val status = when {
+        serverStatus == WorkerTrainingStatus.COMPLETED -> "COMPLETED"
+        serverStatus == WorkerTrainingStatus.UNCONFIRMED -> "UNCONFIRMED"
+        serverStatus == WorkerTrainingStatus.IN_PROGRESS || (training?.startedAt ?: 0) > 0 -> "IN_PROGRESS"
+        else -> "NOT_STARTED"
+    }
+    val completedModules = training?.completedModulesCsv?.split(",")?.filter { id -> modules.any { it.id == id } }?.toSet() ?: emptySet()
 
     Column(
         modifier = modifier
@@ -1176,7 +1182,12 @@ fun WorkerTrainingScreen(
             }
         }
 
+        Text(stringResource(R.string.training_local_notes_only), fontSize = 11.sp, color = Slate600)
+        OutlinedButton(onClick = onCompleteTraining, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.training_check_server_status))
+        }
         when (status) {
+            "UNCONFIRMED" -> Text(stringResource(R.string.training_status_unconfirmed), color = Slate600)
             "COMPLETED" -> {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
@@ -1244,23 +1255,13 @@ fun WorkerTrainingScreen(
                                     onClick = { onCompleteModule(module.id, index + 1) },
                                     shape = RoundedCornerShape(6.dp)
                                 ) {
-                                    Text(stringResource(R.string.acctdlg_complete), fontSize = 10.sp)
+                                    Text(stringResource(R.string.training_mark_studied), fontSize = 10.sp)
                                 }
                             }
                         }
                     }
                 }
 
-                if (allModulesCompleted) {
-                    Button(
-                        onClick = onCompleteTraining,
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4CAF50))
-                    ) {
-                        Text(stringResource(R.string.acctdlg_finish_training_activate), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
             }
             else -> {
                 Button(
@@ -1269,7 +1270,7 @@ fun WorkerTrainingScreen(
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
                 ) {
-                    Text(stringResource(R.string.acctdlg_start_training_program), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.training_start_local_study), fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

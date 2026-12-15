@@ -1025,37 +1025,11 @@ service cloud.firestore {
       // investigator needs them; an auditor or a payment administrator does not.
       allow read: if isAuthenticated() &&
         (resource.data.reportedBy == request.auth.uid || resource.data.reportedUserId == request.auth.uid || canReadDisputes());
-      // The legacy Android mirror still creates an OPEN report directly. Do not accept a
-      // fabricated resolution or a report about unrelated people: bind both parties to the job.
-      // This is not equivalent to the validated fileDispute callable and does not serialize filing
-      // with payout; direct writes still require migration before dispute settlement is safe.
-      function disputeJobWorker(job) {
-        return job.get('assignedProviderUid', null) != null
-          ? job.get('assignedProviderUid', '') : job.get('workerId', '');
-      }
-      function validLegacyDisputeForJob(job) {
-        return request.resource.data.keys().hasOnly(['id', 'jobId', 'reportedBy', 'reportedUserId',
-            'disputeReason', 'description', 'evidenceUrlsCsv', 'status', 'adminNotes', 'resolutionType',
-            'resolutionAmount', 'createdAt', 'updatedAt', 'resolvedAt', 'resolvedBy'])
-          && request.resource.data.get('id', disputeId) == disputeId
-          && request.resource.data.reportedBy == request.auth.uid
-          && request.resource.data.status == 'OPEN'
-          && job.get('postedByUid', '') is string && job.get('postedByUid', '').size() > 0
-          && disputeJobWorker(job) is string && disputeJobWorker(job).size() > 0
-          && job.get('postedByUid', '') != disputeJobWorker(job)
-          && ((request.auth.uid == job.get('postedByUid', '') && request.resource.data.reportedUserId == disputeJobWorker(job))
-            || (request.auth.uid == disputeJobWorker(job) && request.resource.data.reportedUserId == job.get('postedByUid', '')))
-          && request.resource.data.get('adminNotes', '') == '' && request.resource.data.get('resolutionType', '') == ''
-          && request.resource.data.get('resolutionAmount', 0) == 0 && request.resource.data.get('resolvedAt', 0) == 0
-          && request.resource.data.get('resolvedBy', '') == '';
-      }
-      function validLegacyDisputeCreate() {
-        return validLegacyDisputeForJob(get(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)).data);
-      }
-      allow create: if isAuthenticated() && validLegacyDisputeCreate();
-      // SEC-010: resolutions arrive through `resolveDispute` (Admin SDK, rules bypassed). These rules
-      // cover a direct client write, and only an investigator should be able to make one.
-      allow update, delete: if canReadDisputes();
+      // FULL-040: every mutation uses the authoritative filing/evidence/decision callable.
+      // A direct create bypasses filing locks/deadlines; an operator update/delete bypasses
+      // authorization, audit and settlement checks. Admin SDK callables bypass these rules.
+      // Old queued mirrors are deliberately not a compatibility write path.
+      allow create, update, delete: if false;
     }
 
     // PHASE 4 / §11: the digital job agreement.
@@ -1483,29 +1457,26 @@ service cloud.firestore {
       // maintains it and a client may not touch it.
       function isProviderSelfEditable() {
         return request.resource.data.diff(resource.data).affectedKeys().hasOnly(
-          ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate',
-           'isVerifiedResident', 'bio', 'skillsCsv']);
+          ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate', 'bio', 'skillsCsv'])
+          && request.resource.data.get('id', providerId) == providerId;
       }
-      // A new row may not arrive pre-activated or pre-approved either: `isActivated`/`kycStatus`
-      // are absent from the permitted set, so a create carrying them is refused by the same check.
-      // Same exclusion on create: a brand-new row must not arrive with a reputation it never earned.
       function isProviderSelfCreatable() {
         return request.resource.data.keys().hasOnly(
-          ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate',
-           'isVerifiedResident', 'bio', 'skillsCsv']);
+          ['id', 'name', 'tagline', 'category', 'neighborhood', 'hourlyRate', 'bio', 'skillsCsv'])
+          && request.resource.data.get('id', providerId) == providerId;
       }
-      // An admin may change anything, including isActivated/kycStatus: `setWorkerActivationStatus`,
-      // `resolveDispute` (WORKER_SUSPENDED) and the dispute console all write these from the client
-      // SDK, so the override is load-bearing, not a courtesy. What changes here is that the OWNER
-      // branch is now field-allowlisted -- previously the owner could write the admin-only fields
-      // too, which made every suspension and every training requirement advisory.
-      allow create: if (isAuthenticated() && request.auth.uid == providerId
-        && isProviderSelfCreatable()) || isAdmin();
-      allow update: if (canMonitorJobs()) || (isAuthenticated() && request.auth.uid == providerId
-        && isProviderSelfEditable());
-      // R07-P2-02: the provider may erase their own catalogue row (account erasure); admins may
-      // still delete any record for suspension. Both need the fresh-auth window.
-      allow delete: if canMonitorJobs() || (isAuthenticated() && request.auth.uid == providerId && hasFreshAuth());
+      // FULL-039: admin/monitor CLIENTS also bypassed the prerequisite+audit transaction through
+      // create/update overrides. They are not the Admin SDK: server callables/aggregates bypass
+      // these rules without an exception here. All clients get only their own catalogue fields;
+      // activation, safety, reputation, verified-resident badges and future fields are server-owned.
+      // isVerifiedResident used to be self-editable and is deliberately removed, not inferred true.
+      allow create: if isAuthenticated() && request.auth.uid == providerId
+        && isProviderSelfCreatable();
+      allow update: if isAuthenticated() && request.auth.uid == providerId
+        && isProviderSelfEditable();
+      // Deleting the row can erase server safety/trust/busy state. Account erasure must use the
+      // authoritative deleteMyAccount workflow (Admin SDK), not a fresh-auth client-side shortcut.
+      allow delete: if false;
     }
 
     // --- MODULE 1: JOB LIFECYCLE & ESCROW STATE MACHINE ---

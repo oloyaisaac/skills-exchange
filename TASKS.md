@@ -1423,7 +1423,7 @@ NOT CLAIMED. The Storage rules themselves remain unexecutable in this repo - the
 | REM-149 | MEDIUM | R09 | There was no way to save a worker or rehire one, so the most common real pattern started from search | REM-108 | DONE — 9 new tests in functions/test/savedWorkers.test.mjs (suite 1737 -> 1746, 1746/1746 passing here) and a rules test asserting the saved worker and a third resident are both REFUSED while the owner succeeds, and that no client can write a save -- including planting one in another resident's list. check_rules_test_coverage and check_contracts_are_called (68 contracts / 62 invoked) pass. The label is computed client-side because it is copy; the hire count is server-derived because it is a claim. Kotlin is STATIC-ONLY verified. |
 | REM-150 | MEDIUM | R09 | There was no invitation or referral system of any kind, and no guard against the frauds one invites | REM-108 | DONE — 22 new tests in functions/test/referrals.test.mjs (1768/1768 passing here) and a rules test proving a client cannot write referral_attributions or read referral_code_index; check_rules_test_coverage passes. The reward gate is asserted empty by test, so enabling a payout requires adding an amount AND a DECISIONS entry in front of a failing test. The screen copy states rewards are unavailable rather than implying a pending payment, because a promise no decision backs is a financial claim the platform may not make. Kotlin is STATIC-ONLY verified. |
 | REM-151 | HIGH | R09 | Discovery could search by word but not narrow by anything the platform already knew | | DONE — 14 new tests in app/src/test/java/com/example/data/WorkerFilterTest.kt, WRITTEN BUT NOT EXECUTED: this environment has no JDK, so Kotlin is static-only. Braces balance and every named argument was checked against ServiceProviderEntity's 21 fields and ProviderListContent's real signature. The empty explanation is computed by re-running the filter with each constraint dropped, so a suggestion is a measured count and a suggestion showing nobody is never offered. check_viewmodel_functions_are_called caught a dead view-model function, which was deleted rather than exempted. |
-| REM-152 | HIGH | R09 | A valid payment webhook that failed to process was logged and then lost | REM-108 | DONE — 18 new tests in functions/test/eventQueue.test.mjs, 18/18 passing here, full suite 1786/1786. Negative control: treating a failure as DONE made exactly the two loss-prevention tests fail (16/18), then reverted. check_firestore_indexes caught a missing composite index (status+nextAttemptAt) that would have failed in production; added. The rules test for event_queue is written but UNEXECUTED because the Firestore emulator needs a JVM this environment does not have. The sweep deliberately does not re-drive settlement: charging twice is worse than charging late, and that limit is stated in the source. |
+| REM-152 | HIGH | R09 | A valid payment webhook that failed to process was logged and then lost | REM-108 | DONE — 19 new tests in functions/test/eventQueue.test.mjs, 18/18 passing here, full suite 1786/1786. Negative control: treating a failure as DONE made exactly the two loss-prevention tests fail (16/18), then reverted. check_firestore_indexes caught a missing composite index (status+nextAttemptAt) that would have failed in production; added. The rules test for event_queue is written but UNEXECUTED because the Firestore emulator needs a JVM this environment does not have. The sweep deliberately does not re-drive settlement: charging twice is worse than charging late, and that limit is stated in the source. |
 | REM-153 | HIGH | R09 | The platform froze accounts for safety reports and gave the frozen person no way to answer | REM-108 | DONE — 3 new tests in functions/test/enforcement.test.mjs (29/29), full suite 1789/1789. `enforcement.ts` had submitAppeal/decideAppeal tested and unreachable since it was written; `reportIncident` wrote `appealable: true` citing §18(1) and nothing could act on it. Three guards caught real defects and each was fixed rather than exempted: admin-audit demanded the shared helper and then demanded it AFTER the mutation; capability enforcement demanded registration; hardcoded-surfaces caught a white Surface. The decision write is a compare-and-swap so two officers cannot silently overwrite each other. Kotlin is STATIC-ONLY verified (no JDK); the operator-side desk UI is not built. |
 | REM-044 | MEDIUM | R09 | Add consent records, processor disclosure and DSAR workflow | - | DONE |
 | REM-045 | MEDIUM | R09 | Minimise and mask NIN data | REM-041 | DONE |
@@ -1433,7 +1433,7 @@ NOT CLAIMED. The Storage rules themselves remain unexecutable in this repo - the
 | REM-052 | MEDIUM | R05 | Scope integration coroutines | REM-001 | DONE |
 | REM-053 | MEDIUM | R05 | Add provider contract tests and a real Maps key | REM-005 | IN_PROGRESS — **the build half was broken and is now fixed; the key is still not provisioned.** `manifestPlaceholders["MAPS_API_KEY"]` was assigned the literal `DEFAULT_MAPS_API_KEY` unconditionally, while the comment above it described reading `.env` — nothing read `.env`, so a provisioned key was silently ignored and the map stayed a fallback card forever. It now resolves env → Gradle property → `.env` via `mapsApiKey()`, and a `bundleRelease` without a key fails at configuration time (keyed on the bundle, not on "any Release task", because CI's `assembleRelease` is an R8 shrink check with no key and a gate that reddens every run gets deleted). Client side was already complete: `MapsApiKeyGuard` refuses placeholders and renders a fallback instead of crashing, with its own test. **Still open:** a provisioned key — an owner action. |
 | REM-057 | MEDIUM | R12 | Standardise money and error presentation | REM-056 | IN_PROGRESS — **money: done. errors: half.** Every displayed amount goes through `CurrencyRegion`/`Money` (one `legacyMajorUnitsText` hit in `JobPipelineKanban.kt:736` still reads a legacy field by name, but formats through the helper). For errors, `ErrorState` + `InlineErrorBanner` exist and are **used** — `JobPipelineKanban` renders a rejected transition through them (`:75-78`), which is the TASK-005 fix — with the Retryable/Terminal distinction and a deliberate contrast pair (5.24:1 / 5.74:1). Against that, **10 view-model properties still carry raw `String?`** (`authError`, `phoneError`, `otpError`, `quickRequestError`, `profilePhotoError`, `backupContactError`, `workerSkillsError`, `audioTranscriptionError`, `_adminSosError`, `_workerKycError`), so most failures still cannot say whether a retry is safe. `FullScreenErrorState` is **unused**, and correctly so — no screen presents a whole-surface failure, so there is nothing to adopt it. |
-| REM-058 | MEDIUM | R12 | Add UI test hooks and screenshot tests | REM-001; REM-005 | IN_PROGRESS — **the note was wrong and is replaced with the measured state.** It read "essentially absent ... exactly one instrumented test and one screenshot test", which was true when written and is not now. Measured: **33 composable tests across 8 files** run under Robolectric with `createComposeRule`, asserting on rendered nodes — `CriticalFlowComposeTest` (10: the post-a-job flow, button enablement across validation states, an error sentence a person reads), `AccessibilitySemanticsTest` (8), `EscrowGatingComposeTest` (5), `MapsApiKeyFallbackTest` (3), `AppIntroTest` (3), `OnboardingComposeTest` (2), `MapEmptyProvidersOverlayTest` (1), `GreetingScreenshotTest` (1). That is real rendered-UI coverage, and the difference matters: the previous note told the next person the strategy's largest gap was untested screens, when the gap is narrower. **What remains genuinely open:** zero `testTag` in `app/src/main`, so every assertion matches on visible text — which breaks when copy is localised to Swahili, and is exactly why `AccessibilitySemanticsTest` cannot assert on content descriptions a screen reader announces. `androidTest/` still holds only the Compose template. |
+| REM-058 | MEDIUM | R12 | Add UI test hooks and screenshot tests | REM-001; REM-005 | IN_PROGRESS — **the note was wrong and is replaced with the measured state.** It read "essentially absent ... exactly one instrumented test and one screenshot test", which was true when written and is not now. Measured: **37 composable tests across 10 files** declared for Robolectric with `createComposeRule`, asserting on rendered nodes — `CriticalFlowComposeTest` (10: the post-a-job flow, button enablement across validation states, an error sentence a person reads), `AccessibilitySemanticsTest` (8), `EscrowGatingComposeTest` (5), `MapsApiKeyFallbackTest` (3), `AppIntroTest` (3), `OnboardingComposeTest` (2), `MapEmptyProvidersOverlayTest` (1), `GreetingScreenshotTest` (1), plus `TrainingAuthorityComposeTest` (2 WRITTEN NOT EXECUTED locally) and `ActivationOutcomeComposeTest` (2 WRITTEN NOT EXECUTED locally). The first33 have prior rendered-UI coverage; these new four are source-only here. That is real rendered-UI coverage, and the difference matters: the previous note told the next person the strategy's largest gap was untested screens, when the gap is narrower. **What remains genuinely open:** zero `testTag` in `app/src/main`, so every assertion matches on visible text — which breaks when copy is localised to Swahili, and is exactly why `AccessibilitySemanticsTest` cannot assert on content descriptions a screen reader announces. `androidTest/` still holds only the Compose template. |
 | REM-061 | MEDIUM | R13 | Replace polling with push where possible | REM-035 | VERIFICATION_PENDING — settlement push from both the callable and the MTN webhook; poll stays as a bounded fallback (8×5s, clamped) and stops on a push; 5/5 mutants killed, 652 backend tests; the Kotlin is uncompiled (no JDK) and latency/battery is unmeasured |
 | REM-062 | MEDIUM | R13 | Reduce APK and asset size | REM-020 | DONE — enforced by `check_asset_budget.mjs`: **839 KB of 1024 KB** across 25 resources; largest is the offline launch video at 629 KB (own 800 KB cap), every other resource under 150 KB. The guard fails the build on regression. Measured 2026-11-24. |
 | REM-063 | MEDIUM | R13 | Add retries, circuit breaking and SLOs | REM-059 | IN_PROGRESS — **retries done; no circuit breaker, no SLOs.** `CallableRetry.kt` retries only transient codes (`UNAVAILABLE`, `DEADLINE_EXCEEDED`, `INTERNAL`, `ABORTED`), at most 3 attempts, with linear backoff, and deliberately **does not** wrap money callables (`createMoMoCollection`, `releaseEscrowToWorker`, `resolveDispute`) because the server already treats a repeat as an error and silently repeating a payment request is worse than showing the failure. There is no circuit breaker anywhere, and no SLO is defined, measured or alerted on. |
@@ -1457,7 +1457,7 @@ says.
 
 ## Full-system completion mission — 2026-11-24
 
-53 additive tasks; 0 completed or externally verified. The existing 342 stories remain unchanged.
+54 additive tasks; 0 completed or externally verified. The existing 342 stories remain unchanged.
 PRD is authoritative; detail/results/blockers are per story.
 
 | ID | Task | Dependencies | Status |
@@ -1497,11 +1497,11 @@ PRD is authoritative; detail/results/blockers are per story.
 | FULL-033 | Incapacity timer clocks | FULL-031 | NOT_STARTED |
 | FULL-034 | Operator backend | FULL-009, FULL-031 | NOT_STARTED |
 | FULL-035 | Operator Android workflow | FULL-034 | NOT_STARTED |
-| FULL-036 | KYC payload compatibility | Independent | NOT_STARTED |
-| FULL-037 | KYC changes-required resubmission | FULL-036 | NOT_STARTED |
-| FULL-038 | Authoritative training | FULL-037 | NOT_STARTED |
-| FULL-039 | Client-write security audit | FULL-036 | NOT_STARTED |
-| FULL-040 | Dispute callable boundary | FULL-019, FULL-039 | NOT_STARTED |
+| FULL-036 | KYC payload compatibility | Independent | TESTING |
+| FULL-037 | KYC changes-required resubmission | FULL-036 | TESTING |
+| FULL-038 | Authoritative training | FULL-037 | IMPLEMENTING |
+| FULL-039 | Client-write security audit | FULL-036 | IMPLEMENTING |
+| FULL-040 | Dispute callable boundary | FULL-019, FULL-039 | IMPLEMENTING |
 | FULL-041 | Authentication audit | FULL-030, FULL-039 | NOT_STARTED |
 | FULL-042 | Complete data export | FULL-029 | NOT_STARTED |
 | FULL-043 | Recoverable export delivery | FULL-042 | NOT_STARTED |
@@ -1515,6 +1515,8 @@ PRD is authoritative; detail/results/blockers are per story.
 | FULL-051 | Settlement push must not invent escrow application | FULL-001 | TESTING |
 | FULL-052 | Canonical job statuses must reach SMS delivery | FULL-025 | TESTING |
 | FULL-053 | SMS fallback must fit the authoritative dispatch window | FULL-025, FULL-028 | TESTING |
+| FULL-054 | Initial KYC submissions must enter the operator queue | FULL-036 | TESTING |
+| FULL-055 | Activation prerequisites and durable grant audit must commit atomically | FULL-037, FULL-038 | TESTING |
 
 
 ### 2026-11-24 continuation — iterations 4–5
@@ -1559,3 +1561,101 @@ and broader recovery remain open. No provider call, financial policy/flag, deplo
 Iteration7 final:2562/2562 restored full tests and365/365 callable subset;248 check_* commands plus
 the separate live coverage-document report gate, secret scan/syntax/temporary-index whitespace pass.
 Original342 story objects unchanged. No commit/push/new external verification performed.
+
+### Continuation iteration 8 — FULL-036 and separately confirmed FULL-054
+
+Initial KYC uses authenticated/App-Check callable rather than broaden client rules. Strict owner/
+evidence/age/path checks, transaction-only initial create and identical read-only retry; reviewed/
+changed/legacy state is not overwritten. Android typed payload/receipt and uncertainty copy wired.
+FULL-054 separately records queue schema mismatch and writes canonical status/submittedAt. Both
+TESTING; FULL-037 resubmission and FULL-038 authoritative training remain open and unchanged.
+54 stories:42 NOT_STARTED,4 BLOCKED,1 IMPLEMENTING,7 TESTING,0 complete/external. Backend2577/
+2577;15 new Node cases and2 unexecuted Android tests. No rules expansion/deploy/provider call/push.
+
+Iteration8 final:2577/2577 restored full suite,376/376 callable subset,248 check_* command invocations plus live
+coverage-document report, secret scan, syntax/parity and temporary-index whitespace pass. Initial
+new test filename collision fixed by renaming only the new callable test; no assertions removed.
+Original342 story objects/rules unchanged. No latest-code Android/emulator/provider verification.
+
+
+### Continuation iteration9 — FULL-037 version-checked correction
+
+Implemented owner snapshot/revision, strict evidence correction callable, atomic protected parent
+review receipts and canonical queue return; Android checks state before upload and carries revision.
+Approved/rejected/stale/foreign/pending replacements refuse; exact current pending retry read-only.
+Mission54:41 NOT_STARTED/4 BLOCKED/1 IMPLEMENTING/8 TESTING/0 complete/external. FULL-038 open.
+Backend2590/2590;388/388 callable subset;13 new Node cases. Two Kotlin, two real-Firestore races and
+one rules test WRITTEN NOT EXECUTED locally. Three restored compiled mutations rejected1/1/3.
+No rules/fees/flags/deploy/provider/push change; NOT READY. Final gates in progress report.
+
+Iteration9 final:248 runnable check_* commands, live coverage-doc, secret/syntax/parity/preservation/
+temporary-index whitespace pass. Real lint report gate NOT RUN (no Gradle artifact). No device/
+Android/emulator execution; verdict NOT READY.
+
+
+### Continuation iteration10 — FULL-038 authority readback, not certification
+
+IMPLEMENTING: authenticated owner-only training readback; Android finish is refresh, not local
+completion/activation. Server observation alone drives completion UI/profile training fact. Missing/
+failed/malformed observation denies training; UID/latest-response guards and1 owner-scoped notes
+flow replace3 global collectors. Existing Room module data is only local study notes, no migration.
+Nine new Node cases; backend2599/2599 and397/397 callable subset.8 new Kotlin and1 emulator
+case WRITTEN NOT RUN locally. Prior offline cached-training expectations strengthened. Mutations
+rejected auth1/foreign4/coercion1 with exact bytes restored.40 NOT_STARTED/4 BLOCKED/
+2 IMPLEMENTING/8 TESTING/0 complete/external. Real course/duration/operator attestation/activation
+concurrency and integration still unfinished. No rules/fees/flags/deploy/provider/commit/push change.
+
+Iteration10 final:248 runnable check_* commands plus separate live coverage-doc, secret/syntax/
+parity/preservation/temp-index whitespace pass. Real lint artifact gate unrun. Still NOT READY.
+
+
+### Continuation iteration11 — FULL-055 atomic activation boundary
+
+TESTING: prerequisite reads + version-pinned provider grant + audit now share one transaction.
+Active eligible retry revalidates and writes nothing. Lost commit response means UNCONFIRMED,
+not rollback; suspension retains CAS/compensation. Android checks bound receipt, reports unknown
+honestly and matches the two existing backend capabilities.14 new executed Node cases;2613 total
+(2202 core+411 callable). Mutation probes rejected1/2/8 tests with exact restoration.2 emulator
+and2 Compose cases WRITTEN NOT RUN locally.55 mission stories:40 NOT_STARTED/4 BLOCKED/
+2 IMPLEMENTING/9 TESTING/0 complete/external. Real isolation, Android, notification recovery and
+privileged direct writes remain open; FULL-038 course/duration/operator writer unfinished.
+No rules/fees/flags/deploy/provider/commit/push change. NOT READY. D-2026-11-24-60.
+
+
+### Continuation iteration12 — FULL-055 durable in-app activation notice
+
+TESTING: notification persistence now shares grant/audit transaction;1 ref per invocation survives
+callback retries. Failed note persistence denies new grant/audit, lost response retains1 note,
+active retry preserves read state, later reactivation gets fresh notice. Existing14 activation cases
+retained with stronger atomic-note expectations;8 new cases (red4pass4fail to8/8), backend2621/2621
+and419 callable, mutations3/1/3 rejected/restored.1 emulator case strengthened,1 added WRITTEN NOT RUN.
+No Kotlin edits; existing2 activation Compose cases unrun. In-app persistence is not push/receipt.
+No historical backfill, global privileged-write fix or FULL-038 completion.55 mission stories:
+40 NOT_STARTED/4 BLOCKED/2 IMPLEMENTING/9 TESTING, none complete/external. No rules/fees/flags/
+provider/deploy/commit/push. NOT READY. D-2026-11-24-61.
+
+
+### Continuation iteration13 — FULL-039 provider client boundary
+
+IMPLEMENTING, not full audit: provider direct create/update now owner+8-field catalogue only,
+no privileged-client bypass or self-issued resident badge. Id bound; Android owner-scoped merge
+payload matched. Client deletion denied; authoritative erasure remains separately gated. Six Node
+source checks0pass6fail→6pass; backend2627/2627. Six new rules cases written/unrun, old unsafe admin
+reputation/delete success expectations strengthened. docs/security/CLIENT_WRITE_AUDIT.md inventories
+remaining sinks and rollout/historical-data risks.39 NOT_STARTED/4 BLOCKED/3 IMPLEMENTING/9 TESTING;
+none complete/external. Actual rules/Android and remaining audit unfinished. NOT READY. D-62.
+
+
+### Continuation iteration14 — FULL-040 server-first dispute filing
+
+IMPLEMENTING: live screen now calls existing filing callable, strict selector/authority request,
+bound canonical receipt and safe parser before local projection. No client dispute/status/notice
+fabrication, local duplicate gate or automatic retry. Account/latest-response guards and explicit
+unsupported evidence refusal. Direct mutation denied to every client/operator; Admin SDK unaffected.
+Legacy mirror/create return false, local-only decision refuses, pending mirror rows preserved FAILED
+without replay/deletion. Source checks do not prove runtime behavior.13 new Node cases (9 real
+compiled callable/fake +4 source); initial12-case baseline5pass7fail, added party0pass1fail→13pass. Backend2640/2640,432 callable.
+Mutations injection1/unbound receipt2/stored-party bypass1 rejected/restored.3 Kotlin cases, strengthened queue test,
+2 new rules and2 new handler cases WRITTEN NOT RUN. FULL-019 financial serialization, evidence,
+unknown-id recovery, historical reconciliation and real Android/rules execution remain unfinished.
+38 NOT_STARTED/4 BLOCKED/4 IMPLEMENTING/9 TESTING, none complete/external. NOT READY. D-63.
