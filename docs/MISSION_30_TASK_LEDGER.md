@@ -89,7 +89,7 @@ made the new callable regression fail. CI run 49490801814 passed the emulator co
 passed both jobs on `d60c9eca`. Historic reports missing a job binding cannot be found by this query.
 
 
-## Continuation — revalidate incapacity filing facts (verification pending)
+## Continuation — revalidate incapacity filing facts
 
 **TASK 13 / 15 / 20: IN_PROGRESS.** Filing previously checked the job's parties and reportable status
 before risk lookups, but did not read the job inside the transaction that froze it. A removed worker or
@@ -100,13 +100,33 @@ Controlled fake tests cover participant changes, deletion, completion and a vers
 a Firestore emulator regression injects changes before the real transaction. TypeScript build,
 **2473/2473** backend tests, **2152/2152** pure-core coverage (97.05% lines, 90.25% branches,
 96.62% functions), documentation/static checks and an isolated guard-removal mutation all passed
-locally. Emulator verification is pending CI; no actual incident, payout or deployment is asserted.
+locally. CI [49497809078](https://github.com/oloyaisaac/skills-exchange/actions/runs/49497809078)
+passed all eight jobs on `260b49dc`, including **194 rules / 258 handler emulator tests**.
+Android run 49497809091 was still running at this entry. No actual incident, payout or deployment is asserted.
 
-A separate double-tap race remains: the duplicate query occurs outside the write transaction. Against
-the in-process fake, two concurrent filings by the same resident both succeeded and wrote two reports.
-The existing bounded query may also miss history when more than ten records match. This does not prove a
-real emergency or payout; duplicate history and a safe retry/withdrawal policy need further work.
+A separate double-tap race was reproduced against the in-process fake before the following change:
+two concurrent filings by the same resident both succeeded and wrote two reports. This is not evidence
+of a live emergency or payout.
 
+## Continuation — serialize duplicate incapacity filing (CI verification pending)
+
+**TASK 13 / 15 / 20: IN_PROGRESS.** Duplicate detection now runs in the same transaction as the
+report, job freeze and audit. The job's read/write serializes competing filings; every retry rechecks
+the report query. A new composite index supports a query scoped to the job, reporter and existing
+two-minute duplicate window (including the existing future-time tolerance). Old history can no longer
+hide a recent report behind the old ten-record cap. The query is bounded to 100; a full page with no
+visible duplicate refuses with a support-review/emergency-services message rather than guessing about
+unread history. Withdrawn reports do not block a new report unless this cap is reached, and different
+parties can still report independently. Historical malformed/non-numeric timestamps are not repaired;
+no operator recovery path is claimed. The required index has only been committed, not deployed.
+
+Local backend **2477/2477**, focused incapacity **28/28**, pure-core coverage **2152/2152**
+(97.05% lines, 90.25% branches, 96.62% functions), coverage transparency and relevant static checks
+passed. Removing the transactional duplicate guard in an isolated copy made the interleaved-commit
+regression fail. Added real-Firestore races assert one report/audit for three same-party calls (both
+roles) and two reports/audits for different parties despite twelve older records. These emulator races
+are pending CI, not proven by fake Firestore. Payment switches remain disabled; no deployment,
+provider call, live money movement, merge or historical record rewrite was performed.
 
 ## Continuation — operational rollback and recovery claims
 

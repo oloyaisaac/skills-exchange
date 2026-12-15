@@ -275,6 +275,7 @@ import {
 } from "./admin";
 import {
   MEDICAL_EMERGENCY_NOTICE,
+  DUPLICATE_WINDOW_MS,
   abuseRiskSignals,
   acknowledge,
   fileIncapacityReport,
@@ -9336,31 +9337,6 @@ export const reportWorkerIncapacity = functions.runWith(callable()).https.onCall
 
     const now = Date.now();
 
-    // A panicking person taps twice and a timed-out request retries itself; both must not queue two
-    // emergencies. The check is scoped to THIS reporter on THIS job, so a second genuine event by the other
-    // party is never swallowed.
-    const recent = await db
-      .collection("worker_incapacity_reports")
-      .where("jobId", "==", jobId)
-      .where("reportedByUid", "==", uid)
-      .limit(10)
-      .get();
-    const duplicate = isDuplicateOf(
-      { jobId, reportedByUid: uid, createdAt: now },
-      recent.docs.map((doc) => ({
-        jobId: String(doc.get("jobId") ?? ""),
-        reportedByUid: String(doc.get("reportedByUid") ?? ""),
-        createdAt: Number(doc.get("createdAt") ?? 0),
-        status: String(doc.get("status") ?? ""),
-      })),
-      now
-    );
-    if (duplicate !== null) {
-      // Not an error the caller should retry: it is a no-op they should stop making. The existing report is
-      // returned so their screen shows a state rather than an error.
-      throw new functions.https.HttpsError("already-exists", duplicate);
-    }
-
     const reportId = db.collection("worker_incapacity_reports").doc().id;
     const filed = fileIncapacityReport({
       reportId,
@@ -9439,6 +9415,25 @@ export const reportWorkerIncapacity = functions.runWith(callable()).https.onCall
       const currentParticipants = participantUidsOf(currentData);
       if (currentRole !== role || JSON.stringify(currentParticipants) !== JSON.stringify(originalParticipants)) {
         throw new functions.https.HttpsError("failed-precondition", "The job's participants changed while filing. Please try again.");
+      }
+      // The job read/write serializes competing filings, including reports absent on the first
+      // attempt. Re-run the query on every retry, before any writes; an external precheck races.
+      // Filter the actual duplicate window so old history cannot hide a recent report behind a cap.
+      const recent = await transaction.get(db.collection("worker_incapacity_reports")
+        .where("jobId", "==", jobId)
+        .where("reportedByUid", "==", uid)
+        .where("createdAt", ">=", now - DUPLICATE_WINDOW_MS)
+        .where("createdAt", "<=", now + DUPLICATE_WINDOW_MS)
+        .limit(100));
+      const duplicate = isDuplicateOf(
+        { jobId, reportedByUid: uid, createdAt: now },
+        recent.docs.map(doc => ({ jobId: String(doc.get("jobId") ?? ""),
+          reportedByUid: String(doc.get("reportedByUid") ?? ""),
+          createdAt: Number(doc.get("createdAt") ?? 0), status: String(doc.get("status") ?? "") })), now);
+      if (duplicate !== null) throw new functions.https.HttpsError("already-exists", duplicate);
+      if (recent.size === 100) {
+        throw new functions.https.HttpsError("failed-precondition",
+          "Recent reports need support review before filing again. If someone is hurt or in danger, call emergency services now.");
       }
       transaction.set(reportRef, {
         ...report,

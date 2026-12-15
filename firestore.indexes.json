@@ -302,6 +302,15 @@
       "collectionGroup": "worker_incapacity_reports",
       "queryScope": "COLLECTION",
       "fields": [
+        { "fieldPath": "jobId", "order": "ASCENDING" },
+        { "fieldPath": "reportedByUid", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "worker_incapacity_reports",
+      "queryScope": "COLLECTION",
+      "fields": [
         {
           "fieldPath": "reportedByUid",
           "order": "ASCENDING"

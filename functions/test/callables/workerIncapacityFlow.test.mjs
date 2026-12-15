@@ -215,6 +215,67 @@ test("a double tap does not queue the same emergency twice", async () => {
   assert.equal(writes(fake, "worker_incapacity_reports").length, 1, "a retry must not create a second report");
 });
 
+test("filing sees a duplicate committed after preliminary job checks", async () => {
+  const { fake, load } = withBackend();
+  const { lib } = await load();
+  const original = fake.runTransaction.bind(fake);
+  let injected = false;
+  fake.runTransaction = async fn => {
+    if (!injected) {
+      injected = true;
+      await fake.collection("worker_incapacity_reports").doc("winner").set({
+        jobId: "job_1", reportedByUid: "resident_1", createdAt: Date.now(), status: "OPEN" });
+    }
+    return original(fn);
+  };
+  const result = await refusal(lib.reportWorkerIncapacity.run({ jobId: "job_1", note: "The worker fell" }, RESIDENT));
+  assert.equal(injected, true);
+  assert.equal(result.code, "already-exists");
+  assert.equal((await fake.collection("worker_incapacity_reports").get()).size, 1);
+  assert.equal((await fake.collection("admin_audit").get()).size, 0);
+  assert.notEqual((await fake.collection("jobs").doc("job_1").get()).get("moneyMovementFrozen"), true);
+});
+
+test("old history cannot hide a recent nonwithdrawn incapacity report", async () => {
+  for (const status of ["OPEN", "ACKNOWLEDGED", "RESOLVED", "UNKNOWN"]) {
+    const reports = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`old-${i}`, {
+      jobId: "job_1", reportedByUid: "resident_1", createdAt: Date.now() - 300000, status: "OPEN" }]));
+    reports.latest = { jobId: "job_1", reportedByUid: "resident_1", createdAt: Date.now(), status };
+    const { fake, load } = withBackend(seeded({ worker_incapacity_reports: reports }));
+    const { lib } = await load();
+    assert.equal((await refusal(lib.reportWorkerIncapacity.run({ jobId: "job_1", note: "He fell" }, RESIDENT))).code,
+      "already-exists", status);
+    assert.equal((await fake.collection("worker_incapacity_reports").get()).size, 13);
+    assert.equal((await fake.collection("admin_audit").get()).size, 0);
+  }
+});
+
+test("withdrawn and out-of-window reports do not suppress a new filing", async () => {
+  const { fake, load } = withBackend(seeded({ worker_incapacity_reports: {
+    withdrawn: { jobId: "job_1", reportedByUid: "worker_1", createdAt: Date.now(), status: "WITHDRAWN" },
+    old: { jobId: "job_1", reportedByUid: "worker_1", createdAt: Date.now() - 300000, status: "OPEN" },
+    future: { jobId: "job_1", reportedByUid: "worker_1", createdAt: Date.now() + 300000, status: "OPEN" },
+    otherJob: { jobId: "job_2", reportedByUid: "worker_1", createdAt: Date.now(), status: "OPEN" },
+  } }));
+  const { lib } = await load();
+  assert.equal((await lib.reportWorkerIncapacity.run({ jobId: "job_1", note: "I fell" }, WORKER)).success, true);
+  assert.equal((await fake.collection("worker_incapacity_reports").get()).size, 5);
+  assert.equal((await fake.collection("admin_audit").get()).size, 1);
+});
+
+test("a saturated recent report page refuses without partial freeze or audit", async () => {
+  const reports = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`withdrawn-${i}`, {
+    jobId: "job_1", reportedByUid: "worker_1", createdAt: Date.now(), status: "WITHDRAWN" }]));
+  const { fake, load } = withBackend(seeded({ worker_incapacity_reports: reports }));
+  const { lib } = await load();
+  const result = await refusal(lib.reportWorkerIncapacity.run({ jobId: "job_1", note: "I fell" }, WORKER));
+  assert.equal(result.code, "failed-precondition");
+  assert.match(result.message, /call emergency services now/i);
+  assert.equal((await fake.collection("worker_incapacity_reports").get()).size, 100);
+  assert.equal((await fake.collection("admin_audit").get()).size, 0);
+  assert.notEqual((await fake.collection("jobs").doc("job_1").get()).get("moneyMovementFrozen"), true);
+});
+
 test("the OTHER party reporting the same job is not treated as a duplicate", async () => {
   // The resident reports; seconds later the worker's own phone raises it too. That is two people telling us
   // about one emergency, which is corroboration, not a duplicate.

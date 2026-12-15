@@ -590,6 +590,49 @@ test("incapacity filing rechecks changed job state in the Firestore transaction"
   }
 });
 
+test("concurrent same-party incapacity filings create one report and one audit", async () => {
+  for (const actor of [{ auth: { uid: "owner_1" } }, WORKER]) {
+    await reset();
+    await seedJob({ status: "IN_PROGRESS" });
+    const results = await Promise.allSettled(Array.from({ length: 3 }, () =>
+      callable.reportWorkerIncapacity({ jobId: "job_1", note: "The worker fell" }, actor)));
+    assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+    assert.equal(results.filter(result => result.status === "rejected" && result.reason.code === "already-exists").length, 2);
+    const reports = await db.collection("worker_incapacity_reports").get();
+    assert.equal(reports.size, 1);
+    assert.equal(reports.docs[0].get("reportedByUid"), actor.auth.uid);
+    assert.equal((await db.collection("admin_audit").get()).size, 1);
+    const job = await db.collection("jobs").doc("job_1").get();
+    assert.equal(job.get("incapacityReportId"), reports.docs[0].id);
+    assert.equal(job.get("moneyMovementFrozen"), true);
+    assert.equal(job.get("timersSuspended"), true);
+  }
+});
+
+test("concurrent different-party incapacity filings preserve both reports despite old history", async () => {
+  await reset();
+  await seedJob({ status: "IN_PROGRESS" });
+  const batch = db.batch();
+  for (let i = 0; i < 12; i++) batch.set(db.collection("worker_incapacity_reports").doc(`old-${i}`), {
+    jobId: "job_1", reportedByUid: "owner_1", createdAt: Date.now() - 300000, status: "OPEN" });
+  await batch.commit();
+  const results = await Promise.all([
+    callable.reportWorkerIncapacity({ jobId: "job_1", note: "The worker fell" }, { auth: { uid: "owner_1" } }),
+    callable.reportWorkerIncapacity({ jobId: "job_1", note: "I fell" }, WORKER),
+  ]);
+  assert.equal(results.filter(result => result.success).length, 2);
+  assert.equal((await db.collection("worker_incapacity_reports").get()).size, 14);
+  assert.equal((await db.collection("admin_audit").get()).size, 2);
+  const job = await db.collection("jobs").doc("job_1").get();
+  assert.ok(results.some(result => result.reportId === job.get("incapacityReportId")));
+  assert.equal(job.get("moneyMovementFrozen"), true);
+  assert.equal(job.get("timersSuspended"), true);
+  await assert.rejects(callable.reportWorkerIncapacity({ jobId: "job_1", note: "The worker fell" },
+    { auth: { uid: "owner_1" } }), error => error.code === "already-exists");
+  assert.equal((await db.collection("worker_incapacity_reports").get()).size, 14);
+  assert.equal((await db.collection("admin_audit").get()).size, 2);
+});
+
 test("an incapacity report concurrent with withdrawal keeps the job frozen", async () => {
   await reset();
   await seedJob({ status: "IN_PROGRESS", escrowStatus: "FUNDS_LOCKED_IN_ESCROW", moneyMovementFrozen: true,
