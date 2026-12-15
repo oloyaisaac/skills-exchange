@@ -56,10 +56,10 @@ class WorkerPrivilegeGrantN6Test {
     }
 
     @Test
-    fun `the server's approval and activation unlock the dashboard`() {
+    fun `the server's approval activation and training unlock the dashboard`() {
         val merged = SkillsExchangeViewModel.resolveWorkerPrivileges(
             row = profile(trainingDone = true),
-            privileges = FirebaseService.WorkerPrivileges(kycStatus = "APPROVED", isActivated = true)
+            privileges = FirebaseService.WorkerPrivileges(kycStatus = "APPROVED", isActivated = true, trainingCompleted = true)
         )
 
         assertEquals("APPROVED", merged.workerKycStatus)
@@ -91,8 +91,10 @@ class WorkerPrivilegeGrantN6Test {
             row = row,
             privileges = FirebaseService.WorkerPrivileges.NONE
         )
-        // Nothing changed, so the very same instance comes back -- no spurious Room write.
-        assertSame("an empty answer must be a no-op", row, merged)
+        // FULL-038: Room completion used to be self-written. A failed lookup cannot preserve it.
+        assertFalse("an empty answer must clear unverified training", merged.trainingCompleted)
+        assertEquals(row.workerKycStatus, merged.workerKycStatus)
+        assertEquals(row.isWorkerActivated, merged.isWorkerActivated)
         assertFalse(SkillsExchangeViewModel.isWorkerAuthorized(authenticated = true, user = merged))
     }
 
@@ -114,17 +116,18 @@ class WorkerPrivilegeGrantN6Test {
     }
 
     @Test
-    fun `a failed read never revokes a grant the local row already holds`() {
-        // The worker was approved on an earlier run; this launch happens to be offline or the read
-        // failed, so the server answer is NONE. Losing the grant here would lock out a worker the
-        // admin had already approved, on nothing more than a dropped connection.
+    fun `a failed training read denies cached local completion without changing KYC or activation`() {
+        // Prior tests pinned offline authorization on a self-writable Room training flag. That
+        // assumption is unsafe: only explicit server training completion can satisfy this gate.
         val row = profile(kycStatus = "APPROVED", activated = true)
         val merged = SkillsExchangeViewModel.resolveWorkerPrivileges(
             row = row,
             privileges = FirebaseService.WorkerPrivileges.NONE
         )
-        assertSame("a failed read must not downgrade local state", row, merged)
-        assertTrue(SkillsExchangeViewModel.isWorkerAuthorized(authenticated = true, user = merged))
+        assertEquals("APPROVED", merged.workerKycStatus)
+        assertTrue(merged.isWorkerActivated)
+        assertFalse(merged.trainingCompleted)
+        assertFalse(SkillsExchangeViewModel.isWorkerAuthorized(authenticated = true, user = merged))
     }
 
     @Test
@@ -148,8 +151,7 @@ class WorkerPrivilegeGrantN6Test {
 
     @Test
     fun `training is a separate gate the server decision cannot bypass`() {
-        // Activation is admin-granted, but training is the worker's own action. Even with both
-        // server grants present, an untrained worker stays out -- the merge must not fill this in.
+        // KYC and activation alone cannot certify training. A missing training observation denies it.
         val merged = SkillsExchangeViewModel.resolveWorkerPrivileges(
             row = profile(trainingDone = false),
             privileges = FirebaseService.WorkerPrivileges(kycStatus = "APPROVED", isActivated = true)
@@ -159,4 +161,24 @@ class WorkerPrivilegeGrantN6Test {
         assertFalse("training remains required", merged.trainingCompleted)
         assertFalse(SkillsExchangeViewModel.isWorkerAuthorized(authenticated = true, user = merged))
     }
+    @Test
+    fun `server training completion replaces missing local study progress`() {
+        val merged = SkillsExchangeViewModel.resolveWorkerPrivileges(
+            row = profile(trainingDone = false),
+            privileges = FirebaseService.WorkerPrivileges("APPROVED", true, trainingCompleted = true)
+        )
+        assertTrue(merged.trainingCompleted)
+        assertTrue(SkillsExchangeViewModel.isWorkerAuthorized(true, merged))
+    }
+
+    @Test
+    fun `server incomplete training revokes cached local completion`() {
+        val merged = SkillsExchangeViewModel.resolveWorkerPrivileges(
+            row = profile(kycStatus = "APPROVED", activated = true, trainingDone = true),
+            privileges = FirebaseService.WorkerPrivileges("APPROVED", true, trainingCompleted = false)
+        )
+        assertFalse(merged.trainingCompleted)
+        assertFalse(SkillsExchangeViewModel.isWorkerAuthorized(true, merged))
+    }
+
 }

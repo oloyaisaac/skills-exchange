@@ -34,6 +34,9 @@ data class CallableContract(
     val allowedFields: Set<String> get() = required.keys + optional.keys
 }
 
+/** Owner-only server snapshot. null service result means unconfirmed, never an absent application. */
+data class KycSubmissionSnapshot(val exists: Boolean, val status: String?, val revision: String?)
+
 /** A request that cannot be sent as typed; carries the offending field, never the value. */
 class CallableContractException(message: String) : IllegalArgumentException(message)
 
@@ -46,6 +49,25 @@ class CallableContractException(message: String) : IllegalArgumentException(mess
 object CallableContracts {
 
     val ALL: List<CallableContract> = listOf(
+        CallableContract(name = "getMyWorkerTrainingState"),
+        CallableContract(name = "getMyKycSubmissionState"),
+        CallableContract(
+            name = "resubmitWorkerKyc",
+            required = mapOf(
+                "photos" to CallableValueType.LIST,
+                "dateOfBirth" to CallableValueType.STRING,
+                "adultConfirmed" to CallableValueType.BOOLEAN,
+                "expectedRevision" to CallableValueType.STRING
+            )
+        ),
+        CallableContract(
+            name = "submitWorkerKyc",
+            required = mapOf(
+                "photos" to CallableValueType.LIST,
+                "dateOfBirth" to CallableValueType.STRING,
+                "adultConfirmed" to CallableValueType.BOOLEAN
+            )
+        ),
         // The SMS deep link the backend sends carries only an opaque reference, never a job id or
         // anything about the worker. This exchanges it for the job after authentication, which is what
         // makes a forwarded SMS harmless: possession of the link is not access to the posting.

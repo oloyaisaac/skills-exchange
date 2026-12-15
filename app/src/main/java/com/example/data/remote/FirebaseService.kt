@@ -2937,6 +2937,8 @@ class FirebaseService(private val context: Context? = null) {
 
     /** AUDIT-R20: returns whether the server accepted the mirror; see [syncJobToFirestore]. */
     suspend fun syncProviderToFirestore(provider: ServiceProviderEntity): Boolean {
+        val ownerUid = auth?.currentUser?.uid ?: return false
+        if (provider.id != ownerUid) return false
         val db = firestore ?: return false
         try {
             val providerData = mapOf(
@@ -2952,7 +2954,7 @@ class FirebaseService(private val context: Context? = null) {
                 // firestore.rules now refuses them from a client; withholding them here means the
                 // merged write stays accepted instead of being rejected wholesale. Reputation is
                 // maintained server-side (`worker_stats` from `submitRating`).
-                "isVerifiedResident" to provider.isVerifiedResident,
+                // FULL-039: residence verification is a server decision, never a local badge.
                 "bio" to provider.bio,
                 "skillsCsv" to provider.skillsCsv
             )
@@ -2963,7 +2965,7 @@ class FirebaseService(private val context: Context? = null) {
             // the owner-write allowlist in `firestore.rules` sees only these catalogue fields as
             // affected, which is exactly the set it permits.
             db.collection("providers")
-                .document(provider.id)
+                .document(ownerUid)
                 .set(providerData, com.google.firebase.firestore.SetOptions.merge())
                 .await()
             return true
@@ -2976,56 +2978,10 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
-    /**
-     * AUDIT-A-ARBITRATE: mirrors a locally-filed dispute into the Firestore `disputes`
-     * collection that the admin `getDisputesQueue` callable reads. Without this link the
-     * arbitration console would always show an empty queue because dispute filing only
-     * wrote the Room row.
-     *
-     * Best-effort, exactly like [syncJobToFirestore] / [syncProviderToFirestore]: the Room
-     * insert is the user's record of the report and is never rolled back when the network
-     * write fails. `firestore.rules` SEC-006 is the authorizer on create (the document's
-     * `reportedBy` must equal the caller's uid); the server-side `resolveDispute` callable
-     * gated by `isAdmin()` remains the only writer of any resolution outcome.
-     */
-    /** AUDIT-R20: returns whether the server accepted the mirror; see [syncJobToFirestore]. */
+    /** FULL-040: legacy full-document mirrors cannot create or mutate authoritative disputes. */
+    @Deprecated("Use fileDispute; old mirrors require reconciliation, not replay")
     suspend fun syncDisputeToFirestore(dispute: DisputeEntity): Boolean {
-        // A quarantined legacy amount must never be sent as a fabricated zero. Reporting `false`
-        // keeps that a visible refusal rather than a silent success.
-        val amountUgx = com.example.util.DisputeMoney.toFirestoreUgx(dispute.resolutionAmountMinor)
-            ?: return false
-        val db = firestore ?: return false
-        try {
-            val disputeData = mapOf(
-                "id" to dispute.id,
-                "jobId" to dispute.jobId,
-                "reportedBy" to dispute.reportedBy,
-                "reportedUserId" to dispute.reportedUserId,
-                "disputeReason" to dispute.disputeReason,
-                "description" to dispute.description,
-                "evidenceUrlsCsv" to dispute.evidenceUrlsCsv,
-                "status" to dispute.status,
-                "adminNotes" to dispute.adminNotes,
-                "resolutionType" to dispute.resolutionType,
-                "resolutionAmount" to amountUgx,
-                "createdAt" to dispute.createdAt,
-                "updatedAt" to dispute.updatedAt,
-                "resolvedAt" to dispute.resolvedAt,
-                "resolvedBy" to dispute.resolvedBy
-            )
-            db.collection("disputes")
-                .document(dispute.id)
-                .set(disputeData)
-                .await()
-            Log.d("FirebaseService", "Successfully synced dispute ${dispute.id} to Firestore")
-            return true
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            // AUDIT-R20: not silent -- a denied dispute write is a divergence a desk must see.
-            Log.w("FirebaseService", "Firestore sync dispute REJECTED ${dispute.id}: ${CrashSafeReporting.message(e)}")
-            return false
-        }
+        return false
     }
 
     /**
@@ -3150,9 +3106,8 @@ class FirebaseService(private val context: Context? = null) {
      * the identity sheet, see "not started", and had no control that changed it. The server's own
      * source calls this a blocked synchronisation, so this closes it on the client side.
      *
-     * The document shape is the rule's allowlist, exactly -- `{kycStatus, workerId,
-     * submissionTimestamp, photos}` and nothing else. Adding a field here makes every submission
-     * fail the rule, so the shape is built to the rule rather than to convenience.
+     * Initial submission uses submitWorkerKyc, which validates age evidence and private paths, then
+     * writes server-owned status and queue timestamps. The client supplies no review/status fields.
      *
      * `kycStatus` is deliberately not `APPROVED`: the creation rule forbids that value, because a
      * client that could write it would be approving itself. The admin callable moves the document to
@@ -3160,15 +3115,15 @@ class FirebaseService(private val context: Context? = null) {
      * without its parentheses on purpose: the reachability guard scans comments as call sites, and a
      * bare mention here marked a genuinely uncalled view-model function as called.)
      *
-     * Photo paths must sit under `users/{uid}/guarantors/` -- the rule checks the prefix char by
-     * char, so a path from `uploadKycDocument` (which writes `users/{uid}/kyc/`) is refused here.
+     * The callable checks the private users/uid/guarantors prefix; a path from the older
+     * uploadKycDocument helper is not an accepted submission path.
      */
     /**
      * Upload one identity photo to the prefix the submission rule accepts.
      *
      * `users/{uid}/guarantors/` and not `users/{uid}/kyc/`, even though the latter is what
-     * [uploadKycDocument] writes: the `worker_kyc` creation rule checks the stored path char by char
-     * against `users`, the uid, then `guarantors`, so a path from the older uploader is refused. The
+     * [uploadKycDocument] writes: the submission callable validates that private path prefix,
+     * so a path from the older uploader is refused. The
      * storage rule for that prefix additionally bounds size (<8 MB) and requires an image content
      * type, so both ends agree about what may be written there.
      *
@@ -3196,44 +3151,64 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
-    suspend fun submitWorkerKycApplication(
-        photoPaths: List<String>,
-        dateOfBirth: String,
-        adultConfirmed: Boolean
-    ): Boolean {
-        val db = firestore ?: return false
-        val uid = auth?.currentUser?.uid
-        if (uid.isNullOrBlank()) return false
-        if (photoPaths.isEmpty() || photoPaths.any { it.isBlank() }) return false
-        // Refuse a path that the creation rule would reject, so the failure is a sentence here
-        // rather than a rules denial the caller cannot explain.
-        if (photoPaths.any { !it.startsWith("users/$uid/guarantors/") }) {
-            Log.w("FirebaseService", "Refusing a KYC submission whose photo path is outside the owner prefix")
-            return false
-        }
+    suspend fun getMyKycSubmissionState(): KycSubmissionSnapshot? {
+        if (auth?.currentUser?.uid.isNullOrBlank()) return null
         return try {
-            db.collection("worker_kyc").document(uid).set(
-                mapOf(
-                    "kycStatus" to "SUBMITTED",
-                    "workerId" to uid,
-                    "submissionTimestamp" to System.currentTimeMillis(),
-                    "photos" to photoPaths,
-                    // GAP-008: the age decision is made SERVER-SIDE in reviewWorkerApplication, and it
-                    // can only be made if the evidence is on the record. These two fields are the
-                    // evidence. A client that omits them is refused at approval time, which is the
-                    // correct direction to fail.
-                    "dateOfBirth" to dateOfBirth,
-                    "adultConfirmed" to adultConfirmed
-                )
-            ).await()
-            true
+            val result = com.google.firebase.functions.FirebaseFunctions.getInstance()
+                .getHttpsCallable("getMyKycSubmissionState")
+                .call(CallableContracts.payload("getMyKycSubmissionState")).await()
+            val data = result.data as? Map<*, *> ?: return null
+            val exists = data["exists"] as? Boolean ?: return null
+            val status = data["status"] as? String
+            val revision = data["revision"] as? String
+            if (exists && (status.isNullOrBlank() || revision == null ||
+                    !Regex("[0-9]{1,12}:[0-9]{1,9}").matches(revision))) return null
+            KycSubmissionSnapshot(exists, status, revision)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            // Fail closed and say so: a submission that did not reach the server is not submitted,
-            // and telling a worker they are "under review" when nothing was written would leave them
-            // waiting on a queue that does not contain them.
-            Log.e("FirebaseService", "KYC submission failed: ${CrashSafeReporting.message(e)}")
+            Log.w("FirebaseService", "KYC state could not be confirmed: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    suspend fun submitWorkerKycApplication(
+        photoPaths: List<String>,
+        dateOfBirth: String,
+        adultConfirmed: Boolean,
+        expectedRevision: String? = null
+    ): Boolean {
+        val uid = auth?.currentUser?.uid
+        if (uid.isNullOrBlank()) return false
+        if (photoPaths.isEmpty() || photoPaths.any { !it.startsWith("users/$uid/guarantors/") }) return false
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = if (expectedRevision != null) {
+                functions.getHttpsCallable("resubmitWorkerKyc")
+                    .call(CallableContracts.payload(
+                        "resubmitWorkerKyc",
+                        "photos" to photoPaths,
+                        "dateOfBirth" to dateOfBirth,
+                        "adultConfirmed" to adultConfirmed,
+                        "expectedRevision" to expectedRevision
+                    )).await()
+            } else functions
+                .getHttpsCallable("submitWorkerKyc")
+                .call(
+                    CallableContracts.payload(
+                        "submitWorkerKyc",
+                        "photos" to photoPaths,
+                        "dateOfBirth" to dateOfBirth,
+                        "adultConfirmed" to adultConfirmed
+                    )
+                ).await()
+            val receipt = result.data as? Map<*, *>
+            if (receipt == null) false else receipt["success"] == true && receipt["status"] == "SUBMITTED"
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            // No evidence or identifier in logs; a lost response is unconfirmed, not proof of no write.
+            Log.w("FirebaseService", "KYC submission could not be confirmed: ${e.javaClass.simpleName}")
             false
         }
     }
@@ -4369,7 +4344,7 @@ class FirebaseService(private val context: Context? = null) {
                 .await()
             @Suppress("UNCHECKED_CAST")
             val data = result.data as? Map<String, Any> ?: emptyMap()
-            data["success"] as? Boolean ?: false
+            data["success"] == true && data["userId"] == userId && data["isActivated"] == activate
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -4704,9 +4679,11 @@ class FirebaseService(private val context: Context? = null) {
      * category and a sentence -- it does not get to name who it is disputing.
      *
      * Returns the dispute id and the deadline the server recorded, or a failure the caller can
-     * render. A refusal here means nothing was filed, so the local record must not claim otherwise.
+     * render. An unconfirmed response may have committed; do not infer absence or automatically replay.
      */
     suspend fun fileDispute(jobId: String, category: String, description: String): DisputeFiledResult {
+        val ownerUid = auth?.currentUser?.uid
+            ?: return DisputeFiledResult.Failed("Sign in before filing a dispute.")
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
             val result = functions
@@ -4720,16 +4697,11 @@ class FirebaseService(private val context: Context? = null) {
                     )
                 )
                 .await()
-            @Suppress("UNCHECKED_CAST")
-            val data = result.data as? Map<String, Any> ?: emptyMap()
-            val disputeId = data["disputeId"] as? String
-            if (disputeId.isNullOrBlank()) {
-                DisputeFiledResult.Failed("The server did not return a dispute id.")
+            if (auth?.currentUser?.uid != ownerUid) {
+                DisputeFiledResult.Failed(DisputeFilingReceipt.UNCONFIRMED)
             } else {
-                DisputeFiledResult.Filed(
-                    disputeId = disputeId,
-                    responseDeadline = (data["responseDeadline"] as? Number)?.toLong()
-                )
+                DisputeFilingReceipt.fromPayload(result.data, jobId, ownerUid)
+                    ?: DisputeFiledResult.Failed(DisputeFilingReceipt.UNCONFIRMED)
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -4882,7 +4854,16 @@ class FirebaseService(private val context: Context? = null) {
      */
     private fun disputeRefusalMessage(e: Exception): String {
         val detail = (e as? com.google.firebase.functions.FirebaseFunctionsException)?.message
-        return if (!detail.isNullOrBlank()) detail else "The dispute could not be filed. Nothing was recorded."
+        val code = (e as? com.google.firebase.functions.FirebaseFunctionsException)?.code
+        val refusedBeforeCommit = code in setOf(
+            com.google.firebase.functions.FirebaseFunctionsException.Code.INVALID_ARGUMENT,
+            com.google.firebase.functions.FirebaseFunctionsException.Code.UNAUTHENTICATED,
+            com.google.firebase.functions.FirebaseFunctionsException.Code.PERMISSION_DENIED,
+            com.google.firebase.functions.FirebaseFunctionsException.Code.NOT_FOUND,
+            com.google.firebase.functions.FirebaseFunctionsException.Code.FAILED_PRECONDITION,
+            com.google.firebase.functions.FirebaseFunctionsException.Code.ALREADY_EXISTS
+        )
+        return if (refusedBeforeCommit && !detail.isNullOrBlank()) detail else DisputeFilingReceipt.UNCONFIRMED
     }
 
     /** Collection initiation is disabled, including when connected to an older server. */
@@ -5054,10 +5035,27 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
+    /** Only the protected server record can report training completion. Network failure is unknown. */
+    suspend fun fetchMyWorkerTrainingStatus(): WorkerTrainingStatus {
+        val uid = auth?.currentUser?.uid ?: return WorkerTrainingStatus.UNCONFIRMED
+        return try {
+            val result = com.google.firebase.functions.FirebaseFunctions.getInstance()
+                .getHttpsCallable("getMyWorkerTrainingState")
+                .call(CallableContracts.payload("getMyWorkerTrainingState")).await()
+            if (auth?.currentUser?.uid != uid) WorkerTrainingStatus.UNCONFIRMED
+            else WorkerTrainingStatus.fromPayload(result.data)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "Training status unconfirmed: ${e.javaClass.simpleName}")
+            WorkerTrainingStatus.UNCONFIRMED
+        }
+    }
+
     suspend fun fetchWorkerPrivileges(userId: String): WorkerPrivileges {
         // Fail closed when unauthenticated or offline: absence of evidence is not approval.
         val db = firestore ?: return WorkerPrivileges.NONE
-        if (userId.isBlank()) return WorkerPrivileges.NONE
+        if (userId.isBlank() || auth?.currentUser?.uid != userId) return WorkerPrivileges.NONE
 
         val kycStatus = try {
             val doc = db.collection("worker_kyc").document(userId).get().await()
@@ -5079,20 +5077,22 @@ class FirebaseService(private val context: Context? = null) {
             false
         }
 
+        val trainingStatus = fetchMyWorkerTrainingStatus()
+        if (auth?.currentUser?.uid != userId) return WorkerPrivileges.NONE
         return WorkerPrivileges(
             // Only the exact server-approved value unlocks the gate; anything else stays unverified.
             kycStatus = if (kycStatus == "APPROVED") "APPROVED" else "UNVERIFIED",
-            isActivated = activated
+            isActivated = activated,
+            trainingCompleted = trainingStatus == WorkerTrainingStatus.COMPLETED
         )
     }
 
     /**
      * The server's answer to "may this worker use the worker dashboard?".
      *
-     * Deliberately a pair of raw facts rather than a boolean: the caller decides how to merge them
-     * into the local row, and a test can assert each half independently.
+     * Separate server facts, including training. Cached local study completion is never a grant.
      */
-    data class WorkerPrivileges(val kycStatus: String, val isActivated: Boolean) {
+    data class WorkerPrivileges(val kycStatus: String, val isActivated: Boolean, val trainingCompleted: Boolean = false) {
         companion object {
             /** Nothing granted. The default for every unauthenticated, offline or unknown case. */
             val NONE = WorkerPrivileges(kycStatus = "UNVERIFIED", isActivated = false)

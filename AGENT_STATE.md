@@ -1,3 +1,203 @@
+## 2026-11-24 — pull request publication
+
+User requested a pull request for this branch. Publication scope is the52 cumulative reviewed
+iteration8–14 onboarding/activation/provider/dispute files, on arena/15535ed2-skills-exchange;
+previous PR235 is merged, so this is a separate follow-on review. Fresh publication checks:
+TypeScript build and2640/2640 backend tests pass without skips/failures, suite-count/story-status
+and secret guards pass. Earlier detailed evidence/limitations below still apply; Android/real
+Firestore/Storage/device/deployed verification is not certified. NOT READY; this is not a release.
+
+Only the named patch is published;75 preexisting missing coverage artifacts and the ordinary index
+are preserved. No merge or deployment is authorized by this request. Earlier no-commit/no-push
+statements below describe the development checkpoints before this requested publication.
+
+---
+
+## 2026-11-24 — continuation iterations13–14 (NOT READY)
+
+User requested continued autonomous work. FULL-039/FULL-040 now IMPLEMENTING, not complete.
+Provider: direct writes owner+8 catalogue keys only, id bound, admin overrides/self-issued resident
+badge removed, direct deletion denied. Android payload auth-owner-bound/merge, no badge. SDK server
+writers unchanged. Client-first rule rollout; historical forged trust data/prerequisite provenance
+and other sinks remain open. docs/security/CLIENT_WRITE_AUDIT.md is working inventory, not full audit.
+
+Disputes: live ViewModel now server-first filing, no local duplicate/status/notice fabrication.
+Strict request selector/authority schema; canonical job/reporter/respondent receipt, strict parser,
+UID/latest-response UI guards. Local projection uses server parties; cache failure does not negate
+confirmed server receipt. Legacy mirror/create fail closed, unused local decision refuses. Pending
+SYNC_DISPUTE rows preserved FAILED with payload/count/local case, never replayed/deleted/claimed sent.
+Unknown response may have committed; unsupported evidence refuses visibly. Receipt backend before
+client before restrictive rules. FULL-019 financial serialization/freeze/payout race NOT solved;
+evidence/readback/request-id/notice recovery and historical reconciliation still unfinished.
+
+19 new Node cases (6 provider source +9 filing runtime/fake +4 source);2640/2640 backend=2208 core+
+432 callable, no skips/failures. Core96.68/90.46/96.48,index51.48/65.85/55.34,whole78.98/85.97/86.18.
+Provider SOURCE probes rejected1/1/1; filing COMPILED probes1/2/1; exact bytes restored. New8 rules and
+2 handler cases,3 Kotlin receipt cases and strengthened queue case WRITTEN NOT RUN locally. No
+Java/SDK/emulator/device/deployed proof. Rules changed only provider/dispute permissions, narrowing,
+no fee/flag/retention policy/provider/deploy/commit/push change.55 mission stories:38 NOT_STARTED/
+4 BLOCKED/4 IMPLEMENTING/9 TESTING; none complete/external.342 original legacy objects preserved.
+Final2640/2640 backend,432/432 callable subset, core floor and live coverage-doc pass;248 runnable
+CI check_* commands pass serially, actual lint artifact gate unrun. Secrets, emulator syntax and
+isolated125-JS parity pass.52-file temp-index whitespace, original342 stories,394 other objects,
+24 unrelated iteration8–12 files, prior requirement prefix and ordinary-index preservation pass.
+Rules diff isolated to provider/dispute; Storage/config and75 missing coverage files untouched.
+Gradle compile invocation ATTEMPTED, blocked before compilation: JAVA_HOME unset/no java (exit1).
+Real rules/Android runtime gate remains; do not claim new code is verified by historical CI or deploy.
+Details in docs/FULL_SYSTEM_PROGRESS.md. D-2026-11-24-62/63.
+
+Next safe work: run real rules/Android checks and staged rollout compatibility when environment is
+available; finish FULL-039 remaining direct sinks; independently investigate FULL-046 retention
+starvation without inventing legal retention periods (FULL-047 blocked). Backlog is NOT exhausted.
+No claim that there is nothing left to do; financial/provider/policy and real integration gates remain.
+
+---
+
+## 2026-11-24 — continuation iteration12 (NOT READY)
+
+FULL-055 TESTING follow-on: new activation now commits in-app notification with grant and audit.
+Allocate1 notification ref per invocation outside callback retries. No postcommit notification write;
+storage failure denies the entire new grant. Eligible active retry remains read-only, lost response
+still reconciles UNCONFIRMED without compensation, and committed notice survives it. Read state is
+not reset; later suspension/reactivation gets a fresh note. Historical active rows with no notice
+are not backfilled or claimed reconciled. Message records activation, not guaranteed current
+eligibility. In-app persistence is not push delivery/receipt. Suspension path unchanged.
+
+8 new executed Node cases (red4pass4fail to8/8); backend2621/2621=2202 core+419 callable, no skips/
+failures. Core96.68/90.46/96.48,index50.66/65.28/54.70,whole78.66/85.99/86.08. Compiled mutations
+rejected detached write3/unstable identity1/read-only bypass3; exact restoration. Strengthened1 real
+Firestore test, added1 commit-response-loss test; all3 FULL-055 emulator cases and2 Compose cases
+WRITTEN NOT RUN locally (no Java/SDK). No Kotlin edits this slice. Full-system55 mission stories:
+40 NOT_STARTED/4 BLOCKED/2 IMPLEMENTING/9 TESTING; none complete/external. FULL-038 programme/
+duration/operator writer unfinished. Real isolation/Android/deployed checks, privileged direct-write
+bypasses, historical notification reconciliation and push/handset receipt remain open. No rules/
+fees/flags/provider/deploy/commit/push change. Final248 runnable CI check_* commands, separate419
+callable subset, core coverage floor and live coverage-doc pass. Real lint artifact gate unrun.
+Secret scan, emulator syntax, isolated125-file compiled parity and42-file temp-index whitespace pass.
+Original342 story objects/rules/config,396 other stories, prior requirement prefix and27 unrelated
+iteration8–11 files preserved.75 missing coverage artifacts untouched; ordinary index unchanged.
+Details in docs/FULL_SYSTEM_PROGRESS.md.
+D-2026-11-24-61. Next: execute real environment checks when available, or continue the separately
+tracked FULL-039 client-write audit without claiming this closes global activation authority.
+
+---
+
+## 2026-11-24 — continuation iteration11 (NOT READY)
+
+FULL-055 TESTING: activation reads exact canonical KYC/training and provider revision, writes grant
+and audit in one transaction. No transient unaudited grant; active eligible retry revalidates and is
+read-only. Concurrent provider change aborts. Unknown commit records UNCONFIRMED reconciliation,
+no compensation, honest tagged error; cannot claim rollback. Suspension CAS/compensation retained.
+Android checks bound receipt, reports unconfirmed instead of refused, separates existing activation
+and suspension powers. No rules/fees/flags/deploy/provider/commit/push change; ordinary index retained.
+
+55 mission stories/397 total:40 NOT_STARTED/4 BLOCKED/2 IMPLEMENTING/9 TESTING/0 complete/external;
+342 historical objects preserved. FULL-038 programme/duration/operator completion still unfinished.
+Latest measured backend2613/2613=2202 core+411 callable,14 new Node tests including source wiring.
+Core96.68/90.46/96.48,index50.66/65.35/54.70,whole78.66/85.99/86.08. Compiled mutations rejected
+1/2/8 tests, exact restore.2 new emulator +2 Compose cases WRITTEN NOT RUN locally (no Java/SDK).
+Real Firestore isolation/Android/device/deployed verification remains open. Postcommit notification
+failure leaves grant/audit intact but unconfirmed client outcome; read-only retry does not re-notify.
+Durable notification recovery and global privileged direct provider writes remain outside this slice.
+Final248 locally runnable CI check_* commands pass serially; actual lint-artifact gate unrun.
+Separate411/411 callable subset and unchanged core coverage gate pass. Live coverage-doc, secrets,
+handler syntax and build freshness pass. Original342 story objects, rules/config bytes and original
+requirement prefix preserved;75 preexisting missing coverage files untouched. Explicit41-path
+cumulative temp-index whitespace passes; ordinary index hash unchanged. Details in
+docs/FULL_SYSTEM_PROGRESS.md. D-2026-11-24-60.
+
+---
+
+## 2026-11-24 — continuation iteration10 (NOT READY)
+
+FULL-038 IMPLEMENTING, not complete: delivered owner-only read-only server training status and
+removed false local-completion/activation claims.54 mission stories:40 NOT_STARTED/4 BLOCKED/
+2 IMPLEMENTING/8 TESTING/0 complete/external. Existing required2–3 day programme and explicit
+operator activation remain; no curriculum/evidence/duration/attestation writer was invented.
+
+getMyWorkerTrainingState requires auth/App Check, accepts no selector/evidence, returns only exact
+canonical protected status; unknown/malformed is UNCONFIRMED, absent is NOT_STARTED, read errors
+propagate. No writes, completion, audit or activation side effects. Android parses strictly, scopes
+state to owner, treats failed lookup as unknown and gates latest response/account before caching.
+Legacy finish action is now readback only, not a Room COMPLETED write or activation-ready notice.
+Training privilege at restore is explicit server completion, not a cached local grant. Offline/
+missing training now denies it; older unsafe test expectations strengthened, not used as authority.
+Other existing KYC/activation cache-merge semantics are unchanged and not re-verified here.
+
+Three device-global training collectors replaced by one UID-switched local-notes flow; foreign/
+legacy COMPLETED rows cannot render verified training. Local module ticks are labelled study notes,
+not enrolment/certification. Server state is a point-in-time observation, not a continuous listener.
+No DB migration, rule expansion, fee/flag/provider/deploy/commit/push change. Endpoint rollout must
+precede client rollout or status stays unconfirmed. FULL-038 completion workflow remains unfinished.
+
+Backend2599/2599 (2202 core+397 callable),9 new executed Node tests including source wiring.
+Core96.68/90.46/96.48,index50.45/64.51/54.17,whole78.62/85.95/85.99 line/branch/function. Three
+compiled mutations rejected auth bypass1/foreign record4/status coercion1; exact bytes restored.
+Eight new Kotlin tests and one real-Firestore handler case WRITTEN NOT RUN locally (no Java/SDK).
+Local fake/source checks do not prove Android compilation, async races, deployed App Check or
+operator/Storage integration. Final248 runnable check_* commands, live coverage-doc, secret/syntax/parity/preservation and
+temporary-index whitespace pass; real lint artifact gate unrun. Details in
+docs/FULL_SYSTEM_PROGRESS.md. D-2026-11-24-59.
+
+---
+
+## 2026-11-24 — continuation iteration 9 (NOT READY)
+
+FULL-037 changes-required correction is implemented locally and TESTING. Mission54:
+41 NOT_STARTED/4 BLOCKED/1 IMPLEMENTING/8 TESTING/0 complete or externally verified.
+Owner-only getMyKycSubmissionState returns status/exact seconds:nanoseconds revision, no evidence
+or account selector. Authenticated/App-Check resubmitWorkerKyc accepts typed evidence plus that
+revision; only the current owner CHANGES_REQUIRED row may change. One transaction/update preserves
+review metadata in deterministic correctionReceipts on the protected parent document and returns
+canonical queue fields to SUBMITTED. Approved/rejected/stale/foreign states refuse. Exact unchanged
+pending retry is read-only; reviewed-since-retry refuses. No approval/training/activation grant.
+
+Android checks authoritative state before upload (lookup failure is not absence), carries revision
+through repository/typed callable and checks success receipt. Pending/closed records cannot be
+replaced by re-upload retry. The sheet hides upload for pending/rejected/approved states; server
+checks remain authoritative. No automatic uncertain retry with different evidence. Receipts archive
+review metadata/fingerprints, not extra DOB/photos; parent placement avoids new orphan descendants.
+History is capped at32 receipts as a technical document bound, failing closed without dropping any.
+Existing account export/deletion/retention policy is unchanged; real lifecycle execution is unverified.
+
+Build/backend2590/2590 (2202 core+388 callable);13 new executed Node cases. Core96.68/90.46/96.48,
+index50.40/64.17/54.04,whole78.61/85.92/85.98 line/branch/function coverage. Core scope does not
+execute KYC persistence. Three compiled mutations rejected stale revision1/closed state1/history
+omission3; exact bytes restored. Two Kotlin contracts, two emulator races and one rules test WRITTEN
+NOT RUN locally (no Java/SDK/emulator). Fake transactions are not real Firestore concurrency proof.
+Final248 runnable check_* commands, live coverage-doc, secret/syntax/parity/preservation/temporary-
+index whitespace pass; actual lint-report artifact gate unrun. Details in docs/FULL_SYSTEM_PROGRESS.md.
+D-2026-11-24-58 records scope.
+No deployment, provider call, rule expansion, new commit or push. PR235's earlier green CI does not
+verify iteration8/9. FULL-038 training and real Android/Storage/operator integration remain open.
+
+---
+
+## 2026-11-24 — continuation iteration 8 (NOT READY)
+
+54 mission stories:42 NOT_STARTED/4 BLOCKED/1 IMPLEMENTING/7 TESTING/0 complete or externally
+verified. FULL-036 initial KYC callable implemented/TESTING; new FULL-054 canonical KYC queue contract
+TESTING. FULL-037 resubmission and FULL-038 training remain open; no reopening reviewed/rejected
+applications or self-certified activation. Prior audit findings are baseline, not all-current claims.
+
+Android submits typed evidence to authenticated/App-Check submitWorkerKyc. Server validates age
+using existing policy, bounds private owner-path shape and derives UID/status/timestamps. Transaction
+requires account, creates initial row, returns exact pending retry read-only and refuses changed/
+legacy/reviewed states. Queue status/submittedAt shape written and actual queue query exercised.
+No rules broadened. Blob existence/authenticity/completeness and legacy migration remain unverified.
+
+Build+backend2577/2577 (2201 core+376 callable);15 new Node cases,2 new Android contract tests
+WRITTEN NOT RUN (no JDK/SDK). Core97.01/90.46/96.76,index50.32/63.76/53.65,whole78.55/85.88/
+85.88. Three compiled mutations rejected3/2/6 cases; exact bytes restored. Final248 guards, live coverage-document report,376/376 callable subset, secret scan, syntax and
+compiled parity pass. Original342 stories and rules unchanged; temporary-index whitespace passes.
+Details in docs/FULL_SYSTEM_PROGRESS.md. Fake database is not real concurrency evidence.
+
+PR235 remains OPEN at fef251b (all21 checks reported successful for that earlier commit); these new
+edits are uncommitted and not CI/device/emulator/deployed verified. No push/deploy/provider calls.
+Preserve stale ordinary index and75 unrelated missing coverage files. D-2026-11-24-57 records scope.
+
+---
+
 ## 2026-11-24 — continuation iteration 7 (NOT READY)
 
 FULL-053 implemented through deadline-aware fallback, now TESTING.53 mission stories:

@@ -293,6 +293,7 @@ test("V3: a competing write with IDENTICAL values still prevents compensation", 
 
 test("V4: compensation never overwrites another administrator's decision", async () => {
   const fake = new AuditWriteFails(seeded({ worker_kyc: { [WORKER]: { status: "APPROVED" } } }));
+  // FULL-055: exercise unchanged suspension compensation; activation now commits its audit atomically.
   // The competing write deliberately differs from the value compensation would restore (compensation
   // restores `isActivated: false`, because that is what the decision read). It used to write
   // `isActivated: false` too, so a blind unconditional restore produced exactly the asserted state and
@@ -305,7 +306,7 @@ test("V4: compensation never overwrites another administrator's decision", async
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
   await lib.setWorkerActivationStatus
-    .run({ userId: WORKER, activate: true, reason: "audit fails on purpose" }, ADMIN)
+    .run({ userId: WORKER, activate: false, reason: "audit fails on purpose" }, ADMIN)
     .then(() => null)
     .catch(() => null);
   restoreCollection(fake);
@@ -344,6 +345,7 @@ test("V5: a superseded compensation is not recorded or reported as success", asy
 // ---------------------------------------------------------------------------
 
 test("R1: a reconciliation record persists the intended before and after state", async () => {
+  // FULL-055 atomic activation response failure cannot prove a missing audit; pin uncertainty.
   const fake = new AuditWriteFails(seeded({ worker_kyc: { [WORKER]: { status: "APPROVED" } } }));
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
@@ -369,7 +371,7 @@ test("R1: a reconciliation record persists the intended before and after state",
   assert.equal(marker.entityType, "providers");
   assert.equal(marker.entityId, WORKER);
   assert.equal(marker.actor, "admin_1");
-  assert.equal(marker.auditStatus, "MISSING");
+  assert.equal(marker.auditStatus, "UNCONFIRMED");
   assert.equal(marker.requiresManualReconciliation, true);
   assert.equal(marker.reconciliationStatus, "PENDING");
   assert.ok(typeof marker.failedAt === "number" && marker.failedAt > 0);
@@ -428,6 +430,7 @@ test("R3: a non-administrator cannot complete a reconciliation", async () => {
 });
 
 test("R4: an administrator can complete a valid reconciliation, attributed and timestamped", async () => {
+  // FULL-055 atomic activation response failure cannot prove a missing audit; pin uncertainty.
   const fake = new AuditFailsOnce(seeded());
   const { lib, id } = await seedPendingReconciliation(fake);
 
@@ -445,7 +448,7 @@ test("R4: an administrator can complete a valid reconciliation, attributed and t
   assert.equal(record.resolutionNote, "Suspension confirmed correct and recorded out of band");
   // The original failure details are preserved, not rewritten.
   assert.equal(record.operation, "WORKER_ACTIVATE");
-  assert.equal(record.auditStatus, "MISSING");
+  assert.equal(record.auditStatus, "UNCONFIRMED");
   assert.equal(record.entityId, WORKER);
 });
 
@@ -718,6 +721,7 @@ test("S3: a document created by a failed operation is REMOVED, not left as a pha
 });
 
 test("S3b: a document changed by another actor after our create is PRESERVED", async () => {
+  // FULL-055: exercise unchanged suspension compensation; activation now commits its audit atomically.
   // The competing write is injected at the compensation DELETE itself (see `withCompetingWrite`,
   // `when: "beforeDelete"`). The previous version of this test raced a `setTimeout(0)` and then guarded
   // both the injection and the assertion with `if (rows.has(WORKER))`. The whole callable -- read, create,
@@ -733,7 +737,7 @@ test("S3b: a document changed by another actor after our create is PRESERVED", a
   });
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: false, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
   restoreCollection(fake);
 
   const rows = fake.rows("providers");
@@ -963,6 +967,7 @@ test("S3f: an absent provider updatedAt is restored as ABSENT, not null or empty
 });
 
 test("S3g: a concurrent updatedAt change is not overwritten by the restore", async () => {
+  // FULL-055: exercise unchanged suspension compensation; activation now commits its audit atomically.
   // Someone else rewrites the provider after our decision's write but before compensation. The restore
   // is a conditional compare-and-swap on the version our write produced, so it must stand down rather
   // than put our stale timestamp back over theirs.
@@ -983,7 +988,7 @@ test("S3g: a concurrent updatedAt change is not overwritten by the restore", asy
     store.bumpVersion("providers", WORKER);
   });
   const { lib } = await loadBackendWithFakeFirestore(fake);
-  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: true, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
+  await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: false, reason: "KYC approved and training completed" }, ADMIN).catch(() => null);
   restoreCollection(fake);
 
   const provider = fake.rows("providers").get(WORKER);

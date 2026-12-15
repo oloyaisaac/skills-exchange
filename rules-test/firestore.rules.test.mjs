@@ -733,7 +733,9 @@ test("the account owner can erase their own data only with a fresh sign-in", asy
   await assertSucceeds(deleteDoc(doc(as(ERASER, freshAuth()), "users", ERASER)));
   await assertSucceeds(deleteDoc(doc(as(ERASER, freshAuth()), "worker_kyc", ERASER)));
   await assertSucceeds(deleteDoc(doc(as(ERASER, freshAuth()), "worker_training", ERASER)));
-  await assertSucceeds(deleteDoc(doc(as(ERASER, freshAuth()), "providers", ERASER)));
+  // FULL-039: a provider row can carry safety/trust state even for an unverified account.
+  // Direct deletion is not erasure; use the server erasure workflow for that decision-bearing row.
+  await assertFails(deleteDoc(doc(as(ERASER, freshAuth()), "providers", ERASER)));
 
   // And the half that matters for a verified worker: the profile is NOT self-erasable, because deleting
   // and recreating it would shed the name the KYC was approved against.
@@ -1416,10 +1418,9 @@ test("a provider cannot be created with a reputation already attached", async ()
   );
 });
 
-test("an admin may still correct a reputation derived from the ratings", async () => {
-  // The Admin SDK bypasses these rules, so a function-written aggregate is unaffected; this checks
-  // the admin-claim client path that the dispute console uses is not accidentally narrowed.
-  await assertSucceeds(
+test("an admin client cannot rewrite server-derived provider reputation", async () => {
+  // FULL-039 intentionally closes this unaudited override. The Admin SDK aggregate is unaffected.
+  await assertFails(
     updateDoc(doc(as(ADMIN, adminAuth()), "providers", WORKER), { rating: 4.2 })
   );
 });
@@ -1647,30 +1648,30 @@ test("a redacted dispute stays readable by the surviving party, and by nobody el
   await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "disputes", "d_redacted")));
 });
 
-test("a dispute can only be filed in your own name, and only an admin may resolve it", async () => {
+test("direct dispute filing and direct operator resolution are both refused", async () => {
   const asOwner = as(OWNER, freshAuth());
   // Filing against someone else's identity is refused at the boundary.
   await assertFails(
     setDoc(doc(asOwner, "disputes", "forged"), { jobId: JOB, reportedBy: WORKER, status: "OPEN" })
   );
-  // Filing in your own name is allowed.
-  await assertSucceeds(
+  // FULL-040: even correctly attributed intake must go through the callable.
+  await assertFails(
     setDoc(doc(asOwner, "disputes", "mine"), { jobId: JOB, reportedBy: OWNER, reportedUserId: WORKER, status: "OPEN" })
   );
   // Nobody resolves their own dispute from a client.
   await assertFails(updateDoc(doc(asOwner, "disputes", "d1"), { status: "RESOLVED" }));
-  await assertSucceeds(updateDoc(doc(as(ADMIN, adminAuth()), "disputes", "d1"), { status: "RESOLVED" }));
+  await assertFails(updateDoc(doc(as(ADMIN, adminAuth()), "disputes", "d1"), { status: "RESOLVED" }));
 });
 
-test("legacy direct dispute intake binds both job parties and refuses forged resolutions", async () => {
+test("legacy direct dispute intake is retired, including otherwise correctly attributed reports", async () => {
   const owner = as(OWNER, freshAuth());
   const worker = as(WORKER, freshAuth());
   const base = { id: "legacy", jobId: JOB, reportedBy: OWNER, reportedUserId: WORKER,
     disputeReason: "quality", description: "The work was not completed as agreed.", evidenceUrlsCsv: "",
     status: "OPEN", adminNotes: "", resolutionType: "", resolutionAmount: 0,
     createdAt: 1, updatedAt: 1, resolvedAt: 0, resolvedBy: "" };
-  await assertSucceeds(setDoc(doc(owner, "disputes", "legacy"), base));
-  await assertSucceeds(setDoc(doc(worker, "disputes", "worker-report"),
+  await assertFails(setDoc(doc(owner, "disputes", "legacy"), base));
+  await assertFails(setDoc(doc(worker, "disputes", "worker-report"),
     { ...base, id: "worker-report", reportedBy: WORKER, reportedUserId: OWNER }));
   const denied = [
     { status: "RESOLVED" }, { resolutionType: "RELEASE_TO_PROVIDER" }, { resolutionAmount: 1 },
@@ -4323,5 +4324,110 @@ test("D-2026-11-24-48: only a policy this build can honour may be stamped on a j
       ...requestShape,
       ...stamp,
     })));
+  }
+});
+
+
+test("FULL-037: clients cannot forge or erase protected KYC correction history", async () => {
+  const id = "worker_correction";
+  await env.withSecurityRulesDisabled(async ctx => {
+    await setDoc(doc(ctx.firestore(), "worker_kyc", id), {
+      workerId: id, status: "CHANGES_REQUIRED", correctionReceipts: { prior: { action: "KYC_CORRECTION_SUBMITTED" } }
+    });
+  });
+  const owner = env.authenticatedContext(id).firestore();
+  await assertSucceeds(getDoc(doc(owner, "worker_kyc", id)));
+  await assertFails(updateDoc(doc(owner, "worker_kyc", id), { status: "SUBMITTED", correctionReceipts: {} }));
+  await assertFails(updateDoc(doc(owner, "worker_kyc", id), { correctionReceipts: deleteField() }));
+  await assertFails(getDoc(doc(env.authenticatedContext(STRANGER).firestore(), "worker_kyc", id)));
+  await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), "worker_kyc", id)));
+});
+
+
+// FULL-039 provider boundary: WRITTEN NOT RUN locally, requires the real Firestore emulator.
+const providerRoleClaims = [
+  {}, { admin: true },
+  ...["super_admin", "verification_officer", "dispute_investigator", "safety_officer",
+    "support_officer", "payment_administrator", "read_only_auditor"]
+    .map(role => ({ admin: true, adminRoles: [role] })),
+];
+
+test("FULL-039: owner and admin clients cannot rewrite or erase provider decisions", async () => {
+  for (const claims of providerRoleClaims) {
+    const ref = doc(as(WORKER, { ...freshAuth(), ...claims }), "providers", WORKER);
+    // Same actor/row can make an ordinary catalogue edit: deny-all is not a passing boundary.
+    await assertSucceeds(updateDoc(ref, { bio: "Owner catalogue edit" }));
+    for (const patch of [{ isActivated: true }, { isActivated: deleteField() },
+      { kycStatus: "APPROVED" }, { isSuspended: false }, { isAvailable: true },
+      { dispatchTopic: "redirect" }, { rating: 5 }, { isVerifiedResident: true }]) {
+      await assertFails(updateDoc(ref, patch));
+    }
+    await assertFails(setDoc(ref, { name: "Replacement removing decisions" }));
+  }
+});
+
+test("FULL-039: no admin token can create a preauthorized provider row", async () => {
+  for (const claims of providerRoleClaims) {
+    const ref = doc(as(STRANGER, { ...freshAuth(), ...claims }), "providers", STRANGER);
+    await assertFails(setDoc(ref, { id: STRANGER, name: "Forged", isActivated: true }));
+    await assertFails(setDoc(ref, { id: STRANGER, name: "Forged", isVerifiedResident: true }));
+    // A worker with this same token still has ordinary owner catalogue create authority.
+    await assertSucceeds(setDoc(ref, { id: STRANGER, name: "Plain catalogue" }));
+    await env.withSecurityRulesDisabled(c => deleteDoc(doc(c.firestore(), "providers", STRANGER)));
+  }
+});
+
+test("FULL-039: all provider deletion goes through server erasure even for fresh admin clients", async () => {
+  for (const claims of providerRoleClaims) {
+    const ref = doc(as(WORKER, { ...freshAuth(), ...claims }), "providers", WORKER);
+    await assertSucceeds(getDoc(ref));
+    await assertFails(deleteDoc(ref));
+  }
+});
+
+test("FULL-039: provider catalogue identity cannot be changed or created under another payload id", async () => {
+  await assertFails(updateDoc(doc(as(WORKER), "providers", WORKER), { id: STRANGER }));
+  await assertFails(setDoc(doc(as(STRANGER), "providers", STRANGER), { id: WORKER, name: "Spoof" }));
+  await assertSucceeds(updateDoc(doc(as(WORKER), "providers", WORKER), {
+    id: WORKER, name: "Worker", tagline: "Plumber", category: "PLUMBING", neighborhood: "Kawempe",
+    hourlyRate: 25000, bio: "Owner catalogue", skillsCsv: "plumbing",
+  }));
+});
+
+test("FULL-039: an administrator cannot edit or create somebody else's catalogue directly", async () => {
+  const db = as(ADMIN, adminAuth());
+  await assertFails(updateDoc(doc(db, "providers", WORKER), { name: "Unattributed operator edit" }));
+  await assertFails(setDoc(doc(db, "providers", STRANGER), { id: STRANGER, name: "Operator created" }));
+  await assertSucceeds(setDoc(doc(db, "providers", ADMIN), { id: ADMIN, name: "Own catalogue" }));
+});
+
+test("FULL-039: unauthenticated requests have no provider write path", async () => {
+  const ref = doc(anon(), "providers", WORKER);
+  await assertFails(updateDoc(ref, { bio: "anonymous edit" }));
+  await assertFails(deleteDoc(ref));
+  await assertFails(setDoc(doc(anon(), "providers", "new_anon"), { name: "Anonymous" }));
+});
+
+
+// FULL-040: WRITTEN NOT RUN locally; real rules execution required before rollout.
+test("FULL-040: every owner and admin role is denied direct dispute create update and delete", async () => {
+  for (const claims of providerRoleClaims) {
+    const db = as(OWNER, { ...freshAuth(), ...claims });
+    // Same actor can still read the existing dispute: removing writes must not remove party access.
+    await assertSucceeds(getDoc(doc(db, "disputes", "d1")));
+    await assertFails(setDoc(doc(db, "disputes", "direct_forgery"), {
+      jobId: JOB, reportedBy: OWNER, reportedUserId: WORKER, status: "AWAITING_RESPONSE",
+      category: "quality", description: "The work was not completed properly.",
+    }));
+    await assertFails(updateDoc(doc(db, "disputes", "d1"), { status: "RESOLVED" }));
+    await assertFails(deleteDoc(doc(db, "disputes", "d1")));
+  }
+});
+
+test("FULL-040: respondent stranger and anonymous clients cannot mutate dispute evidence or attribution", async () => {
+  for (const db of [as(WORKER, freshAuth()), as(STRANGER, freshAuth()), anon()]) {
+    await assertFails(updateDoc(doc(db, "disputes", "d1"), { evidence: [{ evidenceRef: "forged" }] }));
+    await assertFails(updateDoc(doc(db, "disputes", "d1"), { reportedBy: STRANGER }));
+    await assertFails(deleteDoc(doc(db, "disputes", "d1")));
   }
 });

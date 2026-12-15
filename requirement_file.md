@@ -1125,3 +1125,123 @@ current-attempt authorization. Earlier SMS for short windows is an explicit timi
 transport-delivery guarantee; no provider/handset latency or actual scheduler SLA is claimed.
 Virtual-clock tests cover default/long offers, enqueue/send/accept/expiry/decline/opt-out/cancellation/
 uncertainty. Real connected environment verification and durable recovery remain open.
+
+### 20.4 Completion iteration 8: authoritative initial KYC evidence
+
+FULL-036 uses submitWorkerKyc rather than broadening Firestore client writes. Caller supplies photos,
+DOB and affirmation only; auth owns UID, server owns status/timestamps. Existing age policy and
+private-path shape validation apply. New transaction creates an initial application for an existing
+account; identical pending receipt retry is read-only, changed/reviewed/legacy evidence never replaced.
+Timeout means unconfirmed, not proof no server write. Android must check the actual callable receipt.
+
+FULL-054 independently tracks operator queue compatibility: new submissions write canonical
+status/submittedAt plus legacy compatibility fields and must be returned by the actual protected
+queue reader. Legacy backfill/reconciliation remains open. No blob existence, full-document/identity
+validation, approval, training or activation is inferred by filing. FULL-037 resubmission and FULL-038
+training remain unimplemented in this iteration. Mission54 stories; both new implementations TESTING,
+no whole-system completion or external verification claim. Rules/fees/payment flags unchanged.
+
+
+### 20.5 Completion iteration9: bounded changes-required correction
+
+FULL-037 must accept only authenticated owner evidence for the exact current CHANGES_REQUIRED
+review revision. Owner state lookup takes no account selector. Server rechecks owner/account/status/
+revision transactionally and atomically preserves review attribution/time/feedback in protected
+correctionReceipts while replacing evidence and returning canonical queue status/timestamps to
+SUBMITTED. Existing approved/rejected decisions stay closed; stale operator/correction races cannot
+overwrite decisions. Exact unchanged still-pending correction retry is read-only; a reviewed or
+changed-evidence retry must not claim a current pending submission. No automatic uncertain re-upload.
+Android must fetch authority before upload, distinguish lookup failure from absence and pass the
+revision through a typed callable. No direct-client rule broadening, approval, training or activation.
+
+Keep history on the existing protected parent to avoid new orphan descendants. Archive review
+metadata/fingerprints, not extra DOB/photo copies.32-receipt technical bound fails closed for operator
+assistance without erasing history. Existing retention/account-rights policy remains unchanged;
+actual lifecycle/Firestore/Android/App-Check/Storage/operator verification is still required. Local
+fake concurrency is not production evidence. FULL-037 TESTING, FULL-038 open; NOT READY.
+
+
+### 20.6 Completion iteration10: training status authority and honest local study
+
+FULL-038 first slice must not treat local module ticks, Room COMPLETED, elapsed device time or a
+profile flag as evidence of the required2–3 day programme. A read-only authenticated/App-Check
+owner endpoint accepts no selector/completion evidence and projects only canonical server training
+status. Missing is NOT_STARTED, malformed is UNCONFIRMED, read failure cannot fabricate either
+completion or absence. No write/activation/certification authority is granted to this endpoint.
+
+Android finish becomes server readback, not a local completion write/eligibility notification. Exact
+server completion may cache the training fact; unknown/offline must not retain a self-written grant.
+Use typed strict response parsing, account/latest-response guards and UID-keyed study queries. Label
+module ticks as local notes, not enrolment or verified training, and require separate operator
+activation. Keep Room schema/history and backend/rules activation policy unchanged.
+
+This is partial implementation, not completion: connected authoritative course/version/assets,
+attendance/assessment evidence, required duration, operator certification, server recording and
+real Android/Firestore/App-Check execution remain unfinished/unverified. FULL-038 IMPLEMENTING;
+no curriculum or financial policy is invented. Full-system verdict remains NOT READY.
+
+
+### 20.7 Completion iteration11: atomic activation prerequisites and audit
+
+FULL-055 requires exact authoritative KYC APPROVED/training COMPLETED at the provider activation
+commit, existing verification.review authority, and strict worker-id/decision/reason request. Provider
+version, KYC/training reads, grant and durable audit share one transaction; failed audit cannot expose
+a grant. Preserve competing provider safety updates. Eligible active retry revalidates and writes
+nothing. Unknown commit response must not claim rollback, no change or definite refusal; reconcile
+as UNCONFIRMED without overwriting concurrent decisions. Suspension retains user.suspend authority
+and conditional compensation. Android validates the bound receipt and reports unconfirmed honestly.
+
+Postcommit notification failure does not undo grant/audit; read-only retry is not notification
+recovery. Durable notification delivery, privileged direct provider-write bypasses, actual Firestore
+isolation, Android/operator/device and deployed checks remain open. FULL-055 TESTING, not completion
+of FULL-038 required programme/duration/operator certification. No new training policy or writer,
+no rules/fees/flags/provider/deploy change; NOT READY.
+
+
+### 20.8 Completion iteration12: durable in-app activation notice
+
+FULL-055 follow-on supersedes §20.7's postcommit notification gap for newly handled activations.
+Persist existing in-app ACTIVATED notification with grant/audit in one transaction; allocate one
+reference per invocation outside callback retries. Notification persistence failure must deny the
+new grant, not commit an unnotified activation. Unknown commit remains UNCONFIRMED, never rollback;
+a lost successful response leaves grant/audit/notice intact. Eligible active retry is read-only and
+preserves read state, including legacy rows missing a note (no inferred/backfilled decision). A later
+activation after suspension gets a separate notice. Text records a past activation and requires
+checking current state, not guaranteed current eligibility after intervening safety changes.
+
+This proves persistence only when verified: no push delivery/consumer/handset receipt assertion.
+Real Firestore, Android/operator/deployed execution, historical note reconciliation, suspension
+notification recovery and privileged direct provider-write bypasses remain open. FULL-055 TESTING;
+FULL-038 programme/duration/operator completion unfinished. No rules/fees/flags/provider/deploy
+change; NOT READY.
+
+
+### 20.9 Completion iteration13: provider client catalogue boundary (FULL-039)
+
+Direct provider creates/updates require document owner and only eight ordinary catalogue keys;
+payload id matches owner id. No privileged-client override, self-issued verified-resident badge,
+trust/reputation/safety field write or client deletion. Admin SDK server decisions/aggregates bypass
+rules as before. Android mirror is current-owner-bound, omits trust flag, uses merge and propagates
+cancellation. Server erasure is the only path for decision-bearing row deletion and remains under
+separate incomplete privacy/financial acceptance. Updated client precedes restrictive rules; old
+APK payloads with isVerifiedResident will be refused. Historical forged trust data is not reconciled.
+FULL-039 IMPLEMENTING: other direct sinks, prerequisite provenance, Storage/dynamic paths and actual
+rules/Android/deployed verification still open. No blanket completed-audit claim.
+
+### 20.10 Completion iteration14: authoritative dispute filing, no document replay (FULL-040)
+
+Migrate live filing to existing server callable. Only jobId/category/description accepted; server
+derives parties and returns bound job/reporter/respondent/status/id/deadline receipt. Exact parsed
+receipt permits local projection, not local status/notice fabrication or local duplicate authority.
+UID/latest-response guards prevent wrong-account/late UI; unknown response is unconfirmed and may
+have committed. A confirmed server case remains confirmed even if its local projection fails.
+Unsupported attachment requests refuse visibly, never silently drop evidence. Direct dispute
+create/update/delete denied to all clients, including operators; reads retained, Admin SDK unaffected.
+Retire legacy mirror/create/local-only decisions and preserve legacy pending work FAILED, no replay,
+no deletion, no invented delivered/absent case. Historical reconciliation requires separate workflow.
+
+Rollout backend receipt first, client migration second, rule restriction last after real tests. This
+is not FULL-019 financial settlement/payout/freeze serialization, evidence intake, full server case
+readback, unknown-id recovery, durable notification delivery or Android/real Firestore verification.
+FULL-040 IMPLEMENTING; overall NOT READY. No financial/retention policy, fees or flags changed;
+no provider/deploy call, commit or push. Only provider/dispute client permissions narrowed.

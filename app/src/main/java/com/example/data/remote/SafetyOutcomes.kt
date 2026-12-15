@@ -157,9 +157,9 @@ sealed interface MaterialAdvanceResult {
  * REM-027: what happened when a party tried to raise a dispute.
  *
  * Two cases only, because filing is synchronous and server-authoritative: either the server recorded
- * a dispute and told us its id and deadline, or it refused and nothing exists. There is deliberately
- * no "probably filed" case -- a dispute the server did not record must not appear in the client's
- * list, because an operator acting on a dispute that does not exist is worse than an error message.
+ * a dispute and returned a bound receipt, or filing was refused/could not be confirmed. A lost
+ * response can leave a durable dispute; failure is never proof that nothing exists. Only a validated
+ * receipt may produce a new local filed projection. Check existing cases before retrying uncertainty.
  */
 sealed interface DisputeFiledResult {
     /**
@@ -167,9 +167,15 @@ sealed interface DisputeFiledResult {
      * recorded, not one this client computed -- the workflow core sets it at filing time precisely so
      * the window cannot be decided later by whoever holds the document.
      */
-    data class Filed(val disputeId: String, val responseDeadline: Long?) : DisputeFiledResult
+    data class Filed(
+        val disputeId: String,
+        val responseDeadline: Long,
+        val jobId: String,
+        val reportedBy: String,
+        val reportedUserId: String
+    ) : DisputeFiledResult
 
-    /** Nothing was filed. [message] is the server's refusal, written for the person. */
+    /** Filing was refused or could not be confirmed; this does NOT prove that nothing was filed. */
     data class Failed(val message: String) : DisputeFiledResult
 }
 

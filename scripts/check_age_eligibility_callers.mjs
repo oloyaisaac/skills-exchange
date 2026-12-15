@@ -42,12 +42,13 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SRC = join(ROOT, "functions", "src");
 
 /**
- * The measured number of call sites OUTSIDE the defining file: 1, in the KYC-approve branch.
+ * The measured call sites OUTSIDE the defining file:2, in KYC approval and initial submission.
+ * FULL-036 validates submitted age evidence before filing; approval still independently rechecks it.
  *
  * Declared as an exact number, not a minimum, on purpose. "At least one" would let a second caller
  * appear without anyone noticing the note change; this makes each new gate a deliberate edit here.
  */
-export const EXPECTED_CALL_SITES = 1;
+export const EXPECTED_CALL_SITES = 2;
 
 /** Every `decideAgeEligibility(` call in `functions/src`, excluding the definition and the import. */
 export function findCallSites(dir = SRC) {
@@ -165,8 +166,8 @@ function main() {
   }
   console.log(
     `check_age_eligibility_callers: OK (the predicate refuses an unconfirmed affirmation FIRST, and ` +
-      `is called from exactly ${EXPECTED_CALL_SITES} place -- the KYC-approve branch. GAP-008 AC3 ` +
-      `remains an OPEN, RECORDED gap: every other callable accepts an unconfirmed account.)`
+      `is called from exactly ${EXPECTED_CALL_SITES} places -- initial KYC submission and approval. ` +
+      `Registration-affirmation gates are separate; this count does not verify all age authorization.)`
   );
 }
 

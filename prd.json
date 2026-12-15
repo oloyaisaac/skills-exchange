@@ -13337,27 +13337,53 @@
       "phase": 25,
       "title": "KYC payload compatibility",
       "priority": "P1",
-      "status": "NOT_STARTED",
+      "status": "TESTING",
       "problem": "Android DOB/adult-confirmation fields conflict with the KYC rules allowlist.",
-      "root_cause": "Audit finding to verify against connected callers and persisted records; Android DOB/adult-confirmation fields conflict with the KYC rules allowlist.",
+      "root_cause": "Android directly wrote DOB/affirmation outside the narrow Firestore create allowlist; no connected authoritative initial-submission API existed.",
       "files_likely_affected": [
-        "firestore.rules"
+        "functions/src/kycSubmission.ts",
+        "functions/src/index.ts",
+        "app/src/main/java/com/example/data/remote/FirebaseService.kt",
+        "app/src/main/java/com/example/data/remote/CallableContracts.kt",
+        "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt"
       ],
-      "implementation": [],
+      "implementation": [
+        "Added App-Check-enforced/authenticated submitWorkerKyc callable; owner derives only from auth. Strict evidence-only schema, bounded distinct owner-private paths and existing server-clock age policy validate before transaction.",
+        "Transaction requires existing account, creates initial application and returns an exact identical SUBMITTED retry read-only. Changed evidence, legacy/reviewed/changes-required records cannot be silently replaced. Concurrent create/review conflicts re-read current state.",
+        "Android uses the typed callable, checks literal success and SUBMITTED receipt and preserves cancellation; failure UI no longer claims nothing was filed after a lost response. No direct rule expansion or approval/activation grant.",
+        "Canonical operator queue fields are independently tracked as FULL-054. Changes-required resubmission is FULL-037, not smuggled into initial submission."
+      ],
       "acceptance_criteria": [
         "KYC payload compatibility works through the authoritative connected workflow, including authorized Android callers where applicable.",
         "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
         "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
       ],
-      "unit_tests": [],
-      "integration_tests": [],
-      "security_tests": [],
-      "test_results": [],
+      "unit_tests": [
+        "kycSubmission.test.mjs:4 validation/fingerprint/age/path/Android source-wiring cases executed.",
+        "CallableContractTest.kt:2 new typed-evidence/status-injection cases written, NOT EXECUTED locally."
+      ],
+      "integration_tests": [
+        "callables/kycSubmissionFlow.test.mjs:11 real compiled callable/fake-Firestore cases, including actual operator queue query, exact retry, duplicate/conflicting concurrent requests, interrupted commit and reviewer-wins race."
+      ],
+      "security_tests": [
+        "Unauthenticated and foreign/URL/traversal/nested/duplicate paths rejected; caller cannot supply owner, status, review or activation fields.",
+        "Existing approved/rejected/under-review/changes-required documents remain unchanged. Missing account cannot create orphan. Transaction errors never produce success receipt.",
+        "Firestore/Storage rules unchanged; App Check runtime guard and contract parity remain enforced. Fake invocation does not itself prove live App Check or deployed rules."
+      ],
+      "test_results": [
+        "Iteration8: TypeScript build and full2577/2577 backend tests pass (2201 core+376 callable), no failures/skips.",
+        "Core97.01/90.46/96.76,index50.32/63.76/53.65,whole78.55/85.88/85.88 line/branch/function coverage; not whole-system verification.",
+        "Three compiled mutations rejected queue-status drift3,age bypass2,review overwrite6; exact bytes restored.",
+        "Iteration8 final restored backend2577/2577, separate callable376/376, all248 check_* commands and live coverage-document report pass. Secret scan, syntax, compiled parity and temporary-index whitespace pass. Original342 story objects and Firestore/Storage rules unchanged. Latest Android/emulator/deployed verification not performed."
+      ],
       "limitations": [
-        "No external production verification; existing historical completion claims are not completion evidence for this story."
+        "Android compile/JVM/device and real emulator/App Check/Storage integration for these edits are unexecuted locally. No deployment/provider call.",
+        "Path validation establishes ownership-shaped references, not blob existence, identity authenticity, complete required document set or final KYC approval. Twelve-photo bound is technical, not a document-completeness policy.",
+        "A retry with newly uploaded/different photo paths is not the identical request and is refused rather than silently replacing evidence. Recovery after re-upload and reviewed/changes-required resubmission remain FULL-037/operator lifecycle work.",
+        "Legacy direct-write create rules remain narrow and unchanged; older APKs still sending the rejected DOB payload need rollout. Approval and activation remain operator/server-authoritative."
       ],
       "depends_on": [],
-      "verification_note": "Registered for implementation; no completion claimed.",
+      "verification_note": "TESTING: initial Android-to-callable payload path, protected transaction and local regressions implemented; no resubmission/training completion or real Android/emulator/deployed verification claimed.",
       "blocker": null
     },
     {
@@ -13365,29 +13391,59 @@
       "phase": 25,
       "title": "KYC changes-required resubmission",
       "priority": "P1",
-      "status": "NOT_STARTED",
+      "status": "TESTING",
       "problem": "Owner cannot reliably resubmit a changes-required application.",
-      "root_cause": "Audit finding to verify against connected callers and persisted records; Owner cannot reliably resubmit a changes-required application.",
+      "root_cause": "Direct owner updates are denied; initial submission intentionally refuses existing reviewed documents, and Android had no revision-checked correction API.",
       "files_likely_affected": [
-        "firestore.rules"
+        "functions/src/kycSubmission.ts",
+        "functions/src/index.ts",
+        "app/src/main/java/com/example/data/remote/FirebaseService.kt",
+        "app/src/main/java/com/example/data/remote/CallableContracts.kt",
+        "app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt",
+        "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt",
+        "app/src/main/java/com/example/ui/components/AccountCenterSheets.kt"
       ],
-      "implementation": [],
+      "implementation": [
+        "Added authenticated/App-Check owner-only state snapshot and evidence-only resubmitWorkerKyc with exact Firestore seconds:nanoseconds revision. No caller-selected account or status.",
+        "Correction transaction requires existing account and exact owner CHANGES_REQUIRED revision; atomically archives prior review metadata/fingerprints in deterministic correctionReceipts on protected parent and resets canonical queue/legacy submission fields. Removes old active review fields, no training/activation grant.",
+        "Identical lost-response retry is read-only only while same correction/evidence remains current SUBMITTED; stale, changed, reviewed, approved/rejected or foreign records refuse.",
+        "Android fetches authoritative state before upload, fails closed on lookup error/pending/closed state, forwards revision via repository/typed callable and confirms server receipt. Sheet hides upload for closed/pending states.",
+        "History remains on parent document to avoid new orphan descendants; no extra DOB/photo archive.32-receipt technical bound fails closed without history loss."
+      ],
       "acceptance_criteria": [
         "KYC changes-required resubmission works through the authoritative connected workflow, including authorized Android callers where applicable.",
         "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
         "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
       ],
-      "unit_tests": [],
-      "integration_tests": [],
-      "security_tests": [],
-      "test_results": [],
+      "unit_tests": [
+        "One executed Android source-wiring regression in kycSubmission.test.mjs (not Kotlin compilation).",
+        "Two new CallableContractTest.kt cases written for required revision and no arbitrary owner selector; NOT EXECUTED locally."
+      ],
+      "integration_tests": [
+        "12 actual compiled correction/state callable tests against existing FakeFirestore: state/auth/queue/history/retry/stale/closed/foreign/schema/age/path/concurrent/interrupted/review-race/bounds/missing rows.",
+        "Two real-Firestore handler duplicate/conflicting race tests written in handlers.emulator.mjs; NOT EXECUTED locally."
+      ],
+      "security_tests": [
+        "Auth-derived owner; strict evidence schema, server age and owner-private path checks; exact revision transaction; closed/reviewed states refuse. No client rules broadened.",
+        "Atomic in-document review receipt and evidence replacement; failed update leaves original row; exact retry performs no write. History malformed/technical-bound checks fail closed.",
+        "One Firestore-rules test for owner history forgery/erasure and stranger/anonymous reads written, NOT EXECUTED locally. App Check runtime configuration is not deployed verification."
+      ],
+      "test_results": [
+        "Iteration9 build and2590/2590 backend tests pass (2202 core+388 callable), separate388/388 callable subset; no failures/skips.13 new Node cases.",
+        "Coverage line/branch/function: core96.68/90.46/96.48,index50.40/64.17/54.04,whole78.61/85.92/85.98; core does not execute KYC persistence.",
+        "Compiled mutations rejected stale-revision bypass1, closed-state bypass1, history omission3; exact bytes restored. Final gates recorded in progress report.",
+        "Final restored2590/2590 backend and388/388 callable subset pass;248 locally runnable check_* commands, separate live coverage-doc, secret/syntax/parity/preservation/temp-index whitespace pass. Real lint report gate unrun without Gradle artifact; original342 stories and rules unchanged."
+      ],
       "limitations": [
-        "No external production verification; existing historical completion claims are not completion evidence for this story."
+        "No Java/Android SDK/emulator/device/deployed verification locally; two Kotlin, two emulator-race and one rules test written/unrun. Fake transactions do not prove real Firestore concurrency.",
+        "Path shape does not establish blob existence/authentic identity/complete required document set. Real operator/Android/Storage/App-Check and parent account-rights/retention execution remain unverified.",
+        "32-receipt cap is technical; reaching it needs operator assistance, never silent history erasure. Firestore document-size failure must remain unconfirmed, not success.",
+        "Android does not persist a replayable pending request across process death. A failed response is unconfirmed; current pending state prevents reupload replacement. No rejection reopening, training completion or activation granted."
       ],
       "depends_on": [
         "FULL-036"
       ],
-      "verification_note": "Registered for implementation; no completion claimed.",
+      "verification_note": "TESTING: versioned owner correction and Android caller source implemented with local backend regressions; real Android/emulator/Storage/operator/lifecycle verification remains open.",
       "blocker": null
     },
     {
@@ -13395,29 +13451,58 @@
       "phase": 25,
       "title": "Authoritative training",
       "priority": "P1",
-      "status": "NOT_STARTED",
+      "status": "IMPLEMENTING",
       "problem": "Room-only training cannot satisfy backend worker_training activation gate.",
-      "root_cause": "Audit finding to verify against connected callers and persisted records; Room-only training cannot satisfy backend worker_training activation gate.",
+      "root_cause": "Room-only finish marked local training/profile complete and announced activation eligibility, but no server completion was recorded. UI trusted Room status; three global first-row training collectors were not owner-scoped.",
       "files_likely_affected": [
-        "functions/src/index.ts"
+        "functions/src/index.ts",
+        "app/src/main/java/com/example/data/remote/WorkerTrainingStatus.kt",
+        "app/src/main/java/com/example/data/remote/FirebaseService.kt",
+        "app/src/main/java/com/example/data/remote/CallableContracts.kt",
+        "app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt",
+        "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt",
+        "app/src/main/java/com/example/ui/components/AccountComplianceDialog.kt",
+        "app/src/main/java/com/example/ui/screens/MainScreen.kt"
       ],
-      "implementation": [],
+      "implementation": [
+        "Read-only auth/App-Check getMyWorkerTrainingState accepts no selector/evidence; returns only exact canonical protected server status. Missing is NOT_STARTED; malformed is UNCONFIRMED; read errors propagate. No writes or grants.",
+        "Android finish action now refreshes server status only; no Room COMPLETED write, hardcoded profile true or activation-ready notification. Exact server completion alone populates profile training fact; unknown clears legacy self-written completion.",
+        "Typed strict status parser, owner/response-generation guards before caching/rendering, UID-switched local-study flow replacing three global collectors. Local legacy COMPLETED is ignored for verified-completion display; local module ticks labelled study notes.",
+        "No curriculum, duration enforcement, completion writer, operator attestation or backend activation policy was invented; this remains partial implementation."
+      ],
       "acceptance_criteria": [
         "Authoritative training works through the authoritative connected workflow, including authorized Android callers where applicable.",
         "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
         "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
       ],
-      "unit_tests": [],
-      "integration_tests": [],
-      "security_tests": [],
-      "test_results": [],
+      "unit_tests": [
+        "WorkerTrainingStatusTest.kt:3 parsing/evidence cases; CallableContractTest.kt:1 owner/read-only contract; WorkerPrivilegeGrantN6Test.kt:2 new completion/revocation cases. All WRITTEN NOT EXECUTED locally.",
+        "Prior unsafe offline cached-training assertions strengthened to deny unknown training; existing no-local-writer count/placement test retained and strengthened with server/owner/latest-response checks."
+      ],
+      "integration_tests": [
+        "trainingAuthorityFlow.test.mjs:8 actual compiled read-only callable/fake-Firestore cases +1 Android source-wiring regression, executed.",
+        "TrainingAuthorityComposeTest.kt:2 new local-vs-server completion UI cases; handlers.emulator.mjs:1 real-Firestore readback case. WRITTEN NOT EXECUTED locally."
+      ],
+      "security_tests": [
+        "Authentication before reads; no arbitrary account selection or client completion evidence; only owner protected status returned, no notes/profile fallback. Missing/malformed/error/repeated/concurrent/revoked states safe and no writes.",
+        "Unknown/failed Android training lookup denies local training grant; account/latest-response checks prevent delayed response attribution. Source/contract tests do not prove async Android execution.",
+        "Existing owner training-write-denial rules unchanged; no rule expansion, activation, financial or provider change."
+      ],
+      "test_results": [
+        "Iteration10 TypeScript build and2599/2599 backend tests pass (2202 core+397 callable), separate397/397 callable subset, no failures/skips.9 new Node cases; all9 targeted failed before implementation.",
+        "Coverage line/branch/function: core96.68/90.46/96.48,index50.45/64.51/54.17,whole78.62/85.95/85.99. Three compiled mutations rejected auth bypass1/foreign record4/completion coercion1; exact bytes restored.",
+        "Final restored2599/2599 backend and397/397 callable subset, core floor, all248 runnable check_* commands, live coverage-doc, secret/syntax/parity/preservation/temp-index whitespace pass. Real lint artifact gate unrun. Original342 stories/rules and requirement prefix preserved; no Android/emulator execution or readiness upgrade."
+      ],
       "limitations": [
-        "No external production verification; existing historical completion claims are not completion evidence for this story."
+        "IMPLEMENTING only. No connected authoritative curriculum/version/assets, duration/attendance/assessment validation, operator certification/completion writer or completion evidence/provenance delivered.",
+        "Eight new Kotlin and1 emulator case written/unrun locally; no Java/SDK/device/deployed App Check or real integration execution. Fake/source coverage is not Android concurrency or live backend verification.",
+        "Canonical protected status readback is a point-in-time observation, not proof of programme duration/evidence or a continuous listener. Existing backend activation prerequisite read/write concurrency and KYC/activation local caching remain outside this slice.",
+        "New endpoint must deploy before client rollout or training stays unconfirmed. No deployment/provider/commit/push performed; no completion/activation policy invented."
       ],
       "depends_on": [
         "FULL-037"
       ],
-      "verification_note": "Registered for implementation; no completion claimed.",
+      "verification_note": "IMPLEMENTING: safe server-status readback and removal of false local completion delivered; authoritative training completion workflow and connected verification still unfinished.",
       "blocker": null
     },
     {
@@ -13425,29 +13510,50 @@
       "phase": 25,
       "title": "Client-write security audit",
       "priority": "P0",
-      "status": "NOT_STARTED",
+      "status": "IMPLEMENTING",
       "problem": "Audit all client writes against authoritative server ownership and payloads.",
-      "root_cause": "Audit finding to verify against connected callers and persisted records; Audit all client writes against authoritative server ownership and payloads.",
+      "root_cause": "Provider client create/update overrides allowed privileged tokens to bypass callable prerequisites and audit; local provider sync also published its own verified-resident badge. Other direct-write sinks remain under audit.",
       "files_likely_affected": [
-        "firestore.rules"
+        "firestore.rules",
+        "app/src/main/java/com/example/data/remote/FirebaseService.kt",
+        "functions/test/providerClientBoundary.test.mjs",
+        "rules-test/firestore.rules.test.mjs",
+        "docs/security/CLIENT_WRITE_AUDIT.md"
       ],
-      "implementation": [],
+      "implementation": [
+        "Provider creates/updates are owner-only and restricted to eight catalogue keys with bound payload id; client admin overrides removed. Direct deletes denied to avoid erasing safety/trust state; authoritative server erasure remains separate.",
+        "Android provider sync requires current owner, omits isVerifiedResident, uses owner document id, retains merge and cancellation. Server Admin SDK writers remain unaffected.",
+        "Documented remaining literal Android direct-write inventory, unreviewed surfaces and rollout/historical trust-data limitations. This is only the provider slice, not the completed audit."
+      ],
       "acceptance_criteria": [
         "Client-write security audit works through the authoritative connected workflow, including authorized Android callers where applicable.",
         "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
         "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
       ],
-      "unit_tests": [],
-      "integration_tests": [],
-      "security_tests": [],
-      "test_results": [],
+      "unit_tests": [
+        "Six Node source-contract regressions: initial0pass6fail, implementation6/6pass. These are source checks, not rules execution."
+      ],
+      "integration_tests": [
+        "Six new real Firestore actor-matrix rules cases WRITTEN NOT RUN locally, including owner/legacy-admin/all7 role-scoped admin claims, privileged create/update/remove/replace, delete, cross-owner, id spoof and anonymous writes, with ordinary owner edit/create positive controls."
+      ],
+      "security_tests": [
+        "Replaced obsolete success expectations for direct admin reputation writes and fresh-owner provider deletion with refusal assertions; legitimate own catalogue payload remains allowed.",
+        "No client permission broadened. Actual rules evaluation and Android runtime still require execution."
+      ],
+      "test_results": [
+        "Iteration13 full2627/2627 backend tests pass=2208 core (including6 source-contract tests)+419 callable; no failures/skips. Rules test file syntax passes; actual emulator/JVM unavailable.",
+        "Final iterations13–14 backend2640/2640,432/432 callable subset, core coverage floor, live coverage-doc and248 runnable CI guard commands pass. Secrets/syntax/isolated125-JS parity/52-file temp-index whitespace and preservation pass. Gradle compile invocation blocked before compilation by missing JAVA_HOME/java (exit1); real Android/rules/handler/device/deployed checks remain unverified. No readiness upgrade or commit/push/deploy."
+      ],
       "limitations": [
-        "No external production verification; existing historical completion claims are not completion evidence for this story."
+        "IMPLEMENTING: only provider boundary examined and narrowed; other direct-write sinks, dynamic paths, Storage, job/quote/dispute/admin bypasses, identity/recovery/cache authority and full acceptance remain unfinished.",
+        "No real Firestore rules/Android/device execution locally. New rules must not deploy until tested. Updated Android payload must precede rules restriction; old APK provider sync including isVerifiedResident will be refused.",
+        "Historical forged badges/reputation and current UI trust in old records are not reconciled. No new verification writer or catalogue operator mutation endpoint invented.",
+        "Client provider deletion intentionally retired in favor of server account erasure, whose financial/privacy blockers are separately unfinished. No deployment/provider/commit/push."
       ],
       "depends_on": [
         "FULL-036"
       ],
-      "verification_note": "Registered for implementation; no completion claimed.",
+      "verification_note": "IMPLEMENTING: bounded provider direct-write bypass hardening and audit inventory delivered; real rules/Android execution and remaining client-write audit are open.",
       "blocker": null
     },
     {
@@ -13455,30 +13561,61 @@
       "phase": 25,
       "title": "Dispute callable boundary",
       "priority": "P0",
-      "status": "NOT_STARTED",
+      "status": "IMPLEMENTING",
       "problem": "Direct dispute writes bypass transactional freeze and audit.",
-      "root_cause": "Audit finding to verify against connected callers and persisted records; Direct dispute writes bypass transactional freeze and audit.",
+      "root_cause": "Live submitDispute used local-first full-document Firestore mirroring despite an existing server filing callable; rules also let operator clients mutate/delete disputes directly. Pending mirrors could replay stale case state; transport failure copy falsely claimed nothing was recorded.",
       "files_likely_affected": [
-        "functions/src/index.ts"
+        "functions/src/index.ts",
+        "firestore.rules",
+        "app/src/main/java/com/example/data/remote/FirebaseService.kt",
+        "app/src/main/java/com/example/data/remote/DisputeFilingReceipt.kt",
+        "app/src/main/java/com/example/data/remote/SafetyOutcomes.kt",
+        "app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt",
+        "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt",
+        "app/src/main/java/com/example/ui/screens/MainScreen.kt",
+        "functions/test/callables/disputeClientBoundaryFlow.test.mjs",
+        "rules-test/firestore.rules.test.mjs",
+        "functions/test/handlers.emulator.mjs"
       ],
-      "implementation": [],
+      "implementation": [
+        "Direct dispute creates/updates/deletes denied to all clients, including legacy/role-scoped admin tokens. Reads unchanged. Admin SDK callables remain the mutation authority.",
+        "Live ViewModel filing now uses the existing server callable first, no local dispute/status/notification fabrication, no local duplicate gate, no automatic mirror retry. Unsupported evidence attachment requests explicitly refuse rather than discard evidence. UID and response-generation checks guard UI attribution. Strict stored party ids are required before filing; neither booleans/numbers nor whitespace/path-bearing ids may be coerced into canonical respondents, including transaction revalidation.",
+        "fileDispute request accepts only jobId/category/description and validates path/type/schema before business reads. Receipt includes canonical job/reporter/respondent; Android parser validates exact binding/status/id/deadline before projecting a filed result.",
+        "Repository caches only confirmed canonical receipt, does not overwrite newer cache state, does not reinterpret projection failure as server refusal. Cancellation propagates. Legacy create/mirror entry points return false and local-only decision method refuses.",
+        "Legacy SYNC_DISPUTE pending actions preserved as FAILED with original payload/count and local record, never replayed/deleted or claimed delivered. Historical reconciliation is separate."
+      ],
       "acceptance_criteria": [
         "Dispute callable boundary works through the authoritative connected workflow, including authorized Android callers where applicable.",
         "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
         "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
       ],
-      "unit_tests": [],
-      "integration_tests": [],
-      "security_tests": [],
-      "test_results": [],
+      "unit_tests": [
+        "Three DisputeFilingReceiptTest Kotlin cases WRITTEN NOT RUN locally; prior PendingActionDrainTest mirror-success expectation strengthened to preservation/no-replay/dead-letter behavior, also unrun."
+      ],
+      "integration_tests": [
+        "Nine executed compiled callable/fake-Firestore cases plus4 source-contract checks. Initial12-case red baseline5pass7fail; later malformed-party regression0pass1fail; expanded13/13pass. Fake competing-commit test forces deterministic interference, not a real parallel scheduler.",
+        "Two new real Firestore handler tests for response loss and request-authority injection, two existing receipt tests strengthened. Two new rules actor-matrix cases; legacy direct-write success expectations strengthened to denials. All latest real rules/emulator cases WRITTEN NOT RUN locally."
+      ],
+      "security_tests": [
+        "Auth/party checks, strict selector/authority schema, noncoerced stored party ids, canonical server parties, lock duplicate/changed-party/interrupted/lost-response behavior and source wiring tested. Compiled mutations rejected request injection1/unbound respondent2/stored-party bypass1 cases, exact restoration.",
+        "Client decision/status/notification fabrication and legacy retry producer/consumer retired. Read-only party access retained in rules matrix positive controls. No permission broadening."
+      ],
+      "test_results": [
+        "Latest backend2640/2640 passes=2208 core (including6 provider source-contract cases)+432 callable (including9 new filing runtime and4 source-contract cases), no failures/skips. TypeScript build passes.",
+        "Coverage line/branch/function: core96.68/90.46/96.48,index51.48/65.85/55.34,whole78.98/85.97/86.18; index15273/38494 compiled lines. Source coverage is not Android/rules execution.",
+        "Final iterations13–14 backend2640/2640,432/432 callable subset, core coverage floor, live coverage-doc and248 runnable CI guard commands pass. Secrets/syntax/isolated125-JS parity/52-file temp-index whitespace and preservation pass. Gradle compile invocation blocked before compilation by missing JAVA_HOME/java (exit1); real Android/rules/handler/device/deployed checks remain unverified. No readiness upgrade or commit/push/deploy."
+      ],
       "limitations": [
-        "No external production verification; existing historical completion claims are not completion evidence for this story."
+        "IMPLEMENTING only: this closes direct-client mutation paths in the working tree, not FULL-019 atomic dispute/financial settlement. Filing lock does not itself prove payout/freeze serialization. No new financial effects or policy invented.",
+        "No local Java/SDK/real Firestore rules/Android runtime/device/deployed verification. Three new Kotlin cases and strengthened queue case unrun. Backend receipt must roll out before new client; client migration/replay retirement before rule restrictions. Old APK mirrors will be denied, intentionally.",
+        "Unknown filing response can leave a durable case with no returned id and missing best-effort respondent notice; check existing cases before retrying. No request-id recovery/outbox, full server case readback, historical queue reconciliation or evidence intake delivered.",
+        "Server-confirmed case may fail local caching (success still reflects server receipt); local cache reconciliation is unfinished. Local deadlines/evidence/operator full lifecycle display still open. No deployment/provider/commit/push."
       ],
       "depends_on": [
         "FULL-019",
         "FULL-039"
       ],
-      "verification_note": "Registered for implementation; no completion claimed.",
+      "verification_note": "IMPLEMENTING: server-first client filing and deny-direct-mutation boundary delivered with bound receipts and safe legacy replay retirement; FULL-019 financial serialization, real integration and historical recovery remain open.",
       "blocker": null
     },
     {
@@ -13958,6 +14095,112 @@
           "readiness": "NOT READY; no mission completion or external-verification promotion."
         }
       ]
+    },
+    {
+      "id": "FULL-054",
+      "phase": 25,
+      "title": "Initial KYC submissions must enter the operator queue",
+      "priority": "P1",
+      "status": "TESTING",
+      "problem": "Even without the age-field rule rejection, the legacy Android writer used kycStatus/submissionTimestamp while the operator queue queried status/submittedAt; new KYC submissions could be invisible to the queue.",
+      "root_cause": "KYC submission and review-queue consumers maintained incompatible status/timestamp field contracts.",
+      "files_likely_affected": [
+        "functions/src/kycSubmission.ts",
+        "functions/src/index.ts",
+        "functions/test/callables/kycSubmissionFlow.test.mjs"
+      ],
+      "implementation": [
+        "Initial server submission writes canonical status=SUBMITTED and server submittedAt consumed by getPendingVerificationQueue, while preserving legacy kycStatus/submissionTimestamp for compatibility. No approval or activation is granted."
+      ],
+      "acceptance_criteria": [
+        "A successful initial submission is discoverable through the actual capability-gated operator queue with canonical fields.",
+        "Submitted timestamps are server-issued and caller cannot inject review/priority/status metadata.",
+        "Legacy records, review races, retries and operator/Android connected verification are covered or explicitly left open."
+      ],
+      "unit_tests": [
+        "Shared strict submission validation and fingerprint cases execute with FULL-036."
+      ],
+      "integration_tests": [
+        "Real compiled submitWorkerKyc followed by getPendingVerificationQueue against FakeFirestore returns the submitted worker. Queue-status mutation causes3 targeted failures."
+      ],
+      "security_tests": [
+        "Auth-derived owner, server queue timestamp and evidence-only schema; existing review records are not rewritten; queue capability gate unchanged."
+      ],
+      "test_results": [
+        "Iteration8 full2577/2577 tests pass; shared11 submission callable cases include actual queue reader. No real emulator/device verification for new code.",
+        "Iteration8 final restored backend2577/2577, separate callable376/376, all248 check_* commands and live coverage-document report pass. Secret scan, syntax, compiled parity and temporary-index whitespace pass. Original342 story objects and Firestore/Storage rules unchanged. Latest Android/emulator/deployed verification not performed."
+      ],
+      "limitations": [
+        "Legacy missing canonical fields are not bulk migrated or inferred approved. Safe backfill/reconciliation and actual operator UI verification remain open.",
+        "No actual deployed queue, Storage document fetch or Android workflow verification performed."
+      ],
+      "depends_on": [
+        "FULL-036"
+      ],
+      "verification_note": "TESTING: new writer and actual queue reader agree in compiled-handler/fake-Firestore regression; legacy migration and real operator/Android verification remain open.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-055",
+      "phase": 25,
+      "title": "Activation prerequisites and durable grant audit must commit atomically",
+      "priority": "P0",
+      "status": "TESTING",
+      "problem": "Activation read KYC/training before a separate provider write, allowing stale eligibility and a transient unaudited grant before compensation.",
+      "root_cause": "Eligibility reads, grant and audit had separate commit boundaries; compensating a failed audit cannot undo grants already observed by another operation.",
+      "files_likely_affected": [
+        "functions/src/index.ts",
+        "functions/test/callables/activationPrerequisiteFlow.test.mjs",
+        "functions/test/handlers.emulator.mjs",
+        "app/src/main/java/com/example/ui/components/AdminQueueSheet.kt",
+        "app/src/main/java/com/example/data/remote/FirebaseService.kt",
+        "functions/test/callables/activationNotificationFlow.test.mjs"
+      ],
+      "acceptance_criteria": [
+        "Require existing verification.review authority for activation, user.suspend for suspension, strict request schema and authoritative exact KYC APPROVED and training COMPLETED at activation commit.",
+        "Read prerequisites and provider version, stage grant and durable audit atomically; no grant without audit; preserve concurrent provider safety updates rather than compensating over them.",
+        "Eligible already-active retry is read-only and revalidates prerequisites; duplicate/stale/interrupted/commit-response-loss behavior must not fabricate success, rollback or definite refusal.",
+        "Execute connected Firestore and Android evidence or explicitly keep verification open; notification delivery and global privileged direct-write bypasses must not be represented as solved.",
+        "New activation grant, durable audit and in-app notification persist together; failed notification persistence leaves no grant/audit; callback retries, lost responses and duplicate calls cannot duplicate/reset notifications. In-app persistence is not push delivery or handset receipt."
+      ],
+      "implementation": [
+        "Activation transaction reads provider/KYC/training, checks prior provider version, and stages grant plus recordAdminDecision in the same transaction. Already-active eligible retry writes nothing.",
+        "Non-Https commit errors record UNCONFIRMED reconciliation with compensation not_required and tagged ACTIVATION_COMMIT_UNCONFIRMED error. Lost response may mean both grant and audit committed; no unbound compensation.",
+        "Suspension keeps existing CAS/conditional compensation. Compensation race tests now explicitly exercise suspension; activation has its own transaction races and interruption tests.",
+        "Android validates success/userId/isActivated receipt, keeps cancellation propagation, describes false as unconfirmed and separates activation verification.review from suspension user.suspend UI gates.",
+        "Iteration12: persist the in-app ACTIVATED notification with the provider grant and audit in the same transaction, using one preallocated notification reference per invocation across callback retries. No postcommit notification write; persistence failure aborts the grant. Copy describes a historical activation and instructs checking current status, not guaranteed present eligibility."
+      ],
+      "unit_tests": [
+        "14 executed Node cases:13 compiled callable/fake-Firestore activation regressions and1 Android source/receipt/copy wiring check. Source checks are not Kotlin execution.",
+        "Iteration12 activationNotificationFlow.test.mjs:8 executed real compiled callable/fake-Firestore cases for atomic staging, failed note rollback/retry, lost commit response, stable callback-retry identity, duplicate concurrency, later reactivation, precommit interruption and legacy active no-backfill."
+      ],
+      "integration_tests": [
+        "Three FULL-055 real-Firestore handler tests: same-updateTime grant/audit/notification plus read-only retry preserving read state; KYC/training revocation commit ordering; real commit followed by simulated response loss and read-only retry. All WRITTEN NOT RUN locally; iteration12 adds the third and strengthens the first.",
+        "ActivationOutcomeComposeTest.kt:2 rendered message/capability cases WRITTEN NOT RUN locally."
+      ],
+      "security_tests": [
+        "Exact prerequisites checked at commit, capability denial before business reads/writes, schema/path rejection, concurrent provider abort, grant/audit write failure and unknown commit response tested.",
+        "Three compiled mutations rejected by1 training-read,2 provider-version and8 detached-audit regressions; exact compiled bytes restored.",
+        "Iteration12 compiled mutations rejected detached notification3/unstable retry identity1/active-retry rewrite3 tests. Exact compiled bytes restored. Existing14 activation cases preserved, with stricter same-commit notification/allocation-failure expectations replacing obsolete postcommit behavior."
+      ],
+      "test_results": [
+        "Initial definitive red baseline2 pass/7 fail; initial implementation9 pass. Expanded target14/14 pass.",
+        "Latest measured backend2613/2613 (2202 core+411 callable), no skips/failures; TypeScript build passes. Coverage core96.68/90.46/96.48,index50.66/65.35/54.70,whole78.66/85.99/86.08 line/branch/function.",
+        "Iteration12 initial red baseline4pass4fail; implementation8/8 new tests pass. Full2621/2621=2202 core+419 callable, no failures/skips. Coverage core96.68/90.46/96.48,index50.66/65.28/54.70,whole78.66/85.99/86.08 line/branch/function.",
+        "Final iteration12 restored build2621/2621 backend,419/419 callable subset, unchanged core coverage floor, all248 runnable CI check_* commands and live coverage-doc pass. Secrets/syntax/isolated125-JS parity/42-file temp-index whitespace pass. Ordinary index and unrelated prior files/stories/rules/config preserved; actual lint, Android and emulator/deployed checks remain unrun."
+      ],
+      "limitations": [
+        "TESTING, not complete. Three FULL-055 emulator and two Compose cases unrun locally; no Java/SDK, real Firestore isolation, device or deployed App Check proof.",
+        "Iteration12 supersedes the postcommit notification gap for newly handled activations by atomic in-app persistence. Notification storage outage now prevents new activation. Push/handset delivery, downstream consumers, historical missing notifications and suspension notification recovery remain open; read-only active retry deliberately does not backfill.",
+        "Iteration13 FULL-039 removes privileged direct provider write/delete overrides in the working-tree rules; real rules/deployed verification remains unrun. Other prerequisite provenance/admin-write bypasses, historical forged trust data and FULL-038 programme/duration/operator completion remain unfinished.",
+        "No deploy/provider calls, fee/flag/rules change, commit or push."
+      ],
+      "depends_on": [
+        "FULL-037",
+        "FULL-038"
+      ],
+      "verification_note": "TESTING: callable activation grant/audit/in-app-notification atomicity and honest client outcomes implemented; real Firestore/Android execution, privileged bypasses, historical notification reconciliation and push delivery remain unverified/open.",
+      "blocker": null
     }
   ],
   "current_story": "MSG-001",

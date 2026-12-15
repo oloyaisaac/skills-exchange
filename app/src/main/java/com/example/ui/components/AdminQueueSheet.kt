@@ -73,7 +73,7 @@ fun AdminVerificationQueueSheet(
      * an enabled Approve button that the callable then refused.
      */
     canReviewVerification: Boolean = true,
-    /** GAP-006: whether the server will honour `user.suspend`, which the activation switch needs. */
+    /** Whether the server will honour `user.suspend`; activation instead needs verification.review. */
     canSuspendUser: Boolean = true,
     onUnlockOperator: () -> Unit = {},
     onRefresh: () -> Unit,
@@ -147,6 +147,7 @@ fun AdminVerificationQueueSheet(
                     AdminVerificationRow(
                         row = row,
                         actionsEnabled = isAdminUnlocked && canReviewVerification && pendingUser == null,
+                        canSuspend = isAdminUnlocked && canSuspendUser && pendingUser == null,
                         feedback = feedbackByUser[key].orEmpty(),
                         onFeedbackChange = { value ->
                             feedbackByUser = feedbackByUser + (key to value)
@@ -181,13 +182,11 @@ fun AdminVerificationQueueSheet(
                         },
                         onSetActivation = { activate ->
                             val reason = reasonByUser[key].orEmpty()
-                            // GAP-006: the switch needs `user.suspend`, which is a different capability
-                            // from `verification.review`. An operator who may approve documents but not
-                            // suspend an income is told which grant is missing instead of watching the
-                            // callable refuse with the same sentence a server bug would produce.
-                            if (!canSuspendUser) {
-                                inlineError = "Changing a worker's activation needs the \"user.suspend\" " +
-                                    "capability. Your role does not include it."
+                            // Match the existing backend's two powers; UI checks grant no authority.
+                            if (activate && !canReviewVerification) {
+                                inlineError = "Activation requires the verification.review capability."
+                            } else if (!activate && !canSuspendUser) {
+                                inlineError = "Suspension requires the user.suspend capability."
                             } else if (!ActivationReasonLogic.isSubmittable(reason)) {
                                 inlineError = ActivationReasonLogic.guidance()
                             } else {
@@ -203,7 +202,7 @@ fun AdminVerificationQueueSheet(
                                         }
                                         reasonByUser = reasonByUser - key
                                     } else {
-                                        inlineError = "The decision was refused. Check your capability and retry."
+                                        inlineError = "The decision could not be confirmed. Check the worker state and audit before retrying."
                                     }
                                 }
                             }
@@ -312,6 +311,7 @@ private fun Map<String, Any>.adminQueueUserId(): String? =
 private fun AdminVerificationRow(
     row: Map<String, Any>,
     actionsEnabled: Boolean,
+    canSuspend: Boolean,
     feedback: String,
     onFeedbackChange: (String) -> Unit,
     onDecide: (String) -> Unit,
@@ -370,7 +370,7 @@ private fun AdminVerificationRow(
                 value = reason,
                 onValueChange = onReasonChange,
                 label = { Text(stringResource(R.string.adminqueuesh_reason_label)) },
-                enabled = actionsEnabled && !isPending,
+                enabled = (actionsEnabled || canSuspend) && !isPending,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -384,7 +384,7 @@ private fun AdminVerificationRow(
                 )
                 AdminDecisionButton(
                     label = stringResource(R.string.adminqueuesh_suspend),
-                    enabled = actionsEnabled && !isPending && userId.isNotBlank(),
+                    enabled = canSuspend && !isPending && userId.isNotBlank(),
                     container = RedDanger,
                     modifier = Modifier.weight(1f),
                     onClick = { onSetActivation(false) }

@@ -378,7 +378,8 @@ fun IdentityVerificationSheet(
     var dateOfBirthInput by remember { mutableStateOf(workerKyc?.dateOfBirth.orEmpty()) }
     var adultConfirmed by remember { mutableStateOf(false) }
     val dateOfBirthLooksValid = Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(dateOfBirthInput.trim())
-    val canSubmitDocuments = dateOfBirthLooksValid && adultConfirmed && !isSubmittingDocuments
+    val acceptsIdentityDocuments = idStatus in setOf("NOT_STARTED", "NOT_APPLIED", "UNVERIFIED", "CHANGES_REQUIRED")
+    val canSubmitDocuments = acceptsIdentityDocuments && dateOfBirthLooksValid && adultConfirmed && !isSubmittingDocuments
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -466,7 +467,7 @@ fun IdentityVerificationSheet(
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(stringResource(R.string.kyc_submission_dismiss)) }
                 }
-                if (idStatus != "APPROVED") {
+                if (acceptsIdentityDocuments) {
                     // The picker lives in the CALLER, because only it holds the authenticated
                     // upload path. This control therefore asks for documents rather than sending an
                     // empty list -- an empty submission is refused by the caller's guard and would

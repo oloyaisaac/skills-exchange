@@ -601,6 +601,7 @@ import { decideAcceptance, filledAttempt, losersToNotify } from "./matching/acce
 import { currentAcceptanceExclusion } from "./matching/acceptanceEligibility";
 import { dispatchContactAllowed, loadMutualBlockedUids, withDispatchContactPermission } from "./matching/contactEligibility";
 import { planOpportunityFallback } from "./messaging/fallbackTiming";
+import { correctKycSubmission, fileKycSubmission, KycSubmissionError, readMyKycSubmissionState } from "./kycSubmission";
 import { buildClosedNotice, planAttemptClosing } from "./matching/opportunity";
 import { decideDecline } from "./matching/decline";
 import { buildHistoryEntry } from "./jobHistory";
@@ -6561,6 +6562,60 @@ export const completeAuditReconciliation = functions.runWith(callable()).https.o
   return { success: true, reconciliationId, alreadyComplete: false };
 });
 
+/** FULL-036: initial KYC evidence is server-written, not a client rules allowlist workaround. */
+export const submitWorkerKyc = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to submit identity evidence.");
+  if (!data || typeof data !== "object" || Array.isArray(data) ||
+      Object.keys(data).some(key => !["photos", "dateOfBirth", "adultConfirmed"].includes(key))) {
+    throw new functions.https.HttpsError("invalid-argument", "Only identity evidence may be submitted.");
+  }
+  const { photos, dateOfBirth, adultConfirmed } = data;
+  try {
+    return await fileKycSubmission(db, context.auth.uid, { photos, dateOfBirth, adultConfirmed }, Date.now());
+  } catch (error) {
+    if (error instanceof KycSubmissionError) throw new functions.https.HttpsError(error.code, error.message);
+    throw error; // database errors cannot turn into a successful submission receipt
+  }
+});
+
+/** FULL-037: owner-only state token, never identity evidence or a caller-selected account. */
+export const getMyKycSubmissionState = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to view your application state.");
+  if (data != null && (typeof data !== "object" || Array.isArray(data) || Object.keys(data).length !== 0)) {
+    throw new functions.https.HttpsError("invalid-argument", "No account selector or other fields are accepted.");
+  }
+  return readMyKycSubmissionState(db, context.auth.uid);
+});
+
+/** FULL-037: submit corrections only to the exact requested review revision. */
+export const resubmitWorkerKyc = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to correct identity evidence.");
+  if (!data || typeof data !== "object" || Array.isArray(data) ||
+      Object.keys(data).some(key => !["photos", "dateOfBirth", "adultConfirmed", "expectedRevision"].includes(key))) {
+    throw new functions.https.HttpsError("invalid-argument", "Only versioned identity evidence may be submitted.");
+  }
+  const { photos, dateOfBirth, adultConfirmed, expectedRevision } = data;
+  try {
+    return await correctKycSubmission(db, context.auth.uid, { photos, dateOfBirth, adultConfirmed, expectedRevision }, Date.now());
+  } catch (error) {
+    if (error instanceof KycSubmissionError) throw new functions.https.HttpsError(error.code, error.message);
+    throw error;
+  }
+});
+
+/** FULL-038: read-only training authority. Local study taps cannot certify completion. */
+export const getMyWorkerTrainingState = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to view your training status.");
+  if (data != null && (typeof data !== "object" || Array.isArray(data) || Object.keys(data).length !== 0)) {
+    throw new functions.https.HttpsError("invalid-argument", "No account selector or completion evidence is accepted.");
+  }
+  const snapshot = await db.collection("worker_training").doc(context.auth.uid).get();
+  if (!snapshot.exists) return { status: "NOT_STARTED" };
+  const status = snapshot.get("status");
+  // No trimming/coercion, profile fallback or inferred completion from module count/time.
+  return { status: status === "NOT_STARTED" || status === "IN_PROGRESS" || status === "COMPLETED" ? status : "UNCONFIRMED" };
+});
+
 export const getPendingVerificationQueue = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!isAdmin(context)) {
     throw new functions.https.HttpsError(
@@ -6866,8 +6921,13 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
     );
   }
 
+  if (!data || typeof data !== "object" || Array.isArray(data) ||
+      Object.keys(data).some(key => !["userId", "activate", "reason"].includes(key))) {
+    throw new functions.https.HttpsError("invalid-argument", "Only a worker id, activation decision and reason are accepted.");
+  }
   const { userId, activate } = data;
-  if (!userId || typeof activate !== "boolean") {
+  if (typeof userId !== "string" || !userId || userId.length > 128 || userId === "." || userId === ".." ||
+      /[\s/\x00-\x1f\x7f]/.test(userId) || typeof activate !== "boolean") {
     throw new functions.https.HttpsError(
       "invalid-argument",
       "Missing required parameters: userId, activate (boolean)."
@@ -6921,31 +6981,6 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
     await requireCapability(context, "user.suspend");
   }
 
-  // TRAIN-003: Enforce activation gate - KYC approved + training completed required
-  if (activate) {
-    const kycDoc = await db.collection("worker_kyc").doc(userId).get();
-    const kycData = kycDoc.data();
-    const kycStatus = kycData?.status || "NOT_STARTED";
-
-    if (kycStatus !== "APPROVED") {
-      throw new functions.https.HttpsError(
-        "failed-precondition",
-        "Worker KYC verification must be approved before activation."
-      );
-    }
-
-    const trainingDoc = await db.collection("worker_training").doc(userId).get();
-    const trainingData = trainingDoc.data();
-    const trainingStatus = trainingData?.status || "NOT_STARTED";
-
-    if (trainingStatus !== "COMPLETED") {
-      throw new functions.https.HttpsError(
-        "failed-precondition",
-        "Worker must complete mandatory training before activation."
-      );
-    }
-  }
-
     const providerRef = db.collection("providers").doc(userId);
     const priorProvider = await providerRef.get();
     const wasActivated = priorProvider.exists && priorProvider.get("isActivated") === true;
@@ -6957,8 +6992,63 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
       value: priorProvider.get("updatedAt"),
     };
 
-    // GAP-005: conditional on the activation state this decision was based on, so a concurrent
-    // activation/suspension aborts instead of being overwritten (and then compensated over).
+    if (activate) {
+      // FULL-055: prerequisites, provider version, grant audit and in-app notification share one commit.
+      // Do not move the audit into a second transaction or try to discover our version by rereading.
+      try {
+        // Allocate once per invocation, outside the retryable callback. This is only an in-app
+        // record: committing it does not assert push delivery or handset receipt. Failed persistence
+        // must abort the entire grant, not strand a postcommit notification that retry cannot repair.
+        const activationNotificationRef = db.collection("notifications").doc();
+        await db.runTransaction(async transaction => {
+          const [currentProvider, kyc, training] = await Promise.all([
+            transaction.get(providerRef),
+            transaction.get(db.collection("worker_kyc").doc(userId)),
+            transaction.get(db.collection("worker_training").doc(userId)),
+          ]);
+          if (kyc.get("status") !== "APPROVED") {
+            throw new functions.https.HttpsError("failed-precondition", "Worker KYC verification must be approved before activation.");
+          }
+          if (training.get("status") !== "COMPLETED") {
+            throw new functions.https.HttpsError("failed-precondition", "Worker must complete mandatory training before activation.");
+          }
+          // Preserve a competing suspension/catalogue update, including same-valued state changes.
+          if (!sameVersion(currentProvider.updateTime, priorProvider.updateTime)) throw concurrentChangeError();
+          if (currentProvider.get("isActivated") === true) return;
+          const fields = { isActivated: true, updatedAt: admin.firestore.FieldValue.serverTimestamp() };
+          if (currentProvider.exists) transaction.update(providerRef, fields);
+          else transaction.create(providerRef, fields);
+          await recordAdminDecision({
+            action: "WORKER_ACTIVATE", targetUid: userId, actor: context.auth?.uid, reason,
+            before: { isActivated: wasActivated }, after: { isActivated: true }, transaction,
+          });
+          transaction.create(activationNotificationRef, {
+            userId, type: "ACTIVATED",
+            message: "Your worker account was activated. Check your current account status before accepting work.",
+            createdAt: admin.firestore.FieldValue.serverTimestamp(), read: false,
+          });
+        });
+      } catch (error) {
+        if (error instanceof functions.https.HttpsError) throw error;
+        // A lost commit response can mean grant, audit AND notification committed. Never infer rollback or
+        // run compensation from an unbound post-read version. Reconciliation checks actual state.
+        const reconciliation = await recordAuditReconciliation({
+          operation: "WORKER_ACTIVATE", entityType: "providers", entityId: userId,
+          actor: context.auth?.uid, targetUid: userId,
+          before: { isActivated: wasActivated, updatedAt: priorProviderUpdatedAt.present ? "present" : "absent" },
+          after: { isActivated: true, updatedAt: "serverTimestamp" },
+          compensation: "not_required", externalEffectPossible: false, auditError: error, auditStatus: "UNCONFIRMED",
+        });
+        throw new functions.https.HttpsError("internal",
+          "Activation could not be confirmed. Check the worker state and activation audit before retrying." +
+          (reconciliation.markerWritten ? " This is tracked for reconciliation." : " The reconciliation record could not be saved; manual follow-up from server logs is required."),
+          { reason: "ACTIVATION_COMMIT_UNCONFIRMED" });
+      }
+      return { success: true, userId, isActivated: true };
+    }
+
+    // Suspension keeps GAP-005's commit-response version and conditional compensation. Activation
+    // returned above after its atomic prerequisite/grant/audit commit; it never enters this path.
     const write = await writeIfUnchanged(providerRef, priorProvider.updateTime, {
       isActivated: activate,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -7700,13 +7790,17 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in before filing a dispute.");
   }
-  const callerUid = context.auth.uid;
-  const jobId = typeof data?.jobId === "string" ? data.jobId.trim() : "";
-  if (!jobId) {
-    throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: jobId.");
+  if (!data || typeof data !== "object" || Array.isArray(data) ||
+      Object.keys(data).some(key => !["jobId", "category", "description"].includes(key)) ||
+      typeof data.jobId !== "string" || !data.jobId || data.jobId.length > 128 ||
+      data.jobId === "." || data.jobId === ".." || /[\s/\x00-\x1f\x7f]/.test(data.jobId) ||
+      typeof data.category !== "string" || typeof data.description !== "string") {
+    throw new functions.https.HttpsError("invalid-argument", "Only a job id, category and description are accepted.");
   }
-  const category = typeof data?.category === "string" ? data.category.trim() : "";
-  const description = typeof data?.description === "string" ? data.description : "";
+  const callerUid = context.auth.uid;
+  const jobId = data.jobId;
+  const category = data.category.trim();
+  const description = data.description;
 
   const jobDoc = await db.collection("jobs").doc(jobId).get();
   if (!jobDoc.exists) {
@@ -7716,8 +7810,13 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
 
   // Both parties, read from the document. `assignedProviderUid` is the canonical worker identity;
   // `postedByUid` is the resident. Anything else is a stranger.
-  const ownerUid = String(job.postedByUid ?? "").trim();
-  const workerUid = String(job.assignedProviderUid ?? job.workerId ?? "").trim();
+  const ownerUid = job.postedByUid;
+  const workerUid = job.assignedProviderUid ?? job.workerId;
+  const isPartyId = (value: unknown): value is string => typeof value === "string" &&
+    value.length > 0 && value.length <= 128 && value !== "." && value !== ".." && !/[\s/\x00-\x1f\x7f]/.test(value);
+  if (!isPartyId(ownerUid) || !isPartyId(workerUid)) {
+    throw new functions.https.HttpsError("failed-precondition", "This job's parties need reconciliation before filing.");
+  }
   let respondentUid: string;
   if (ownerUid && callerUid === ownerUid) respondentUid = workerUid;
   else if (workerUid && callerUid === workerUid) respondentUid = ownerUid;
@@ -7787,8 +7886,8 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
     const currentJob = await tx.get(db.collection("jobs").doc(jobId));
     const lock = await tx.get(filingLock);
     const current = currentJob.data() ?? {};
-    if (!currentJob.exists || String(current.postedByUid ?? "").trim() !== ownerUid ||
-        String(current.assignedProviderUid ?? current.workerId ?? "").trim() !== workerUid) {
+    if (!currentJob.exists || current.postedByUid !== ownerUid ||
+        (current.assignedProviderUid ?? current.workerId) !== workerUid) {
       throw new functions.https.HttpsError("failed-precondition", "Job parties changed; review and file again.");
     }
     if (lock.exists) {
@@ -7841,6 +7940,7 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
   }
 
   return {
+    jobId, reportedBy: callerUid, reportedUserId: respondentUid,
     disputeId: disputeRef.id,
     status: "AWAITING_RESPONSE",
     responseDeadline: record.responseDeadline,
@@ -15114,6 +15214,8 @@ export const getAdminAccess = functions.runWith(callable()).https.onCall(async (
       compensation: "not_required" | "succeeded" | "superseded" | "failed";
     /** Set when an external provider call may already have happened. */
     externalEffectPossible: boolean;
+    /** Atomic commit response loss cannot prove the audit is missing. Legacy failures stay MISSING. */
+    auditStatus?: "MISSING" | "UNCONFIRMED";
     /** The audit-write error, message only - never the whole object. */
     auditError: unknown;
   }
@@ -15249,7 +15351,7 @@ async function recordAuditReconciliation(input: ReconciliationInput): Promise<Re
       failedAt,
       intendedBefore,
       intendedAfter,
-      auditStatus: "MISSING" as const,
+      auditStatus: input.auditStatus ?? "MISSING",
       compensationStatus: input.compensation,
       requiresManualReconciliation: true,
       reconciliationStatus: "PENDING" as const,

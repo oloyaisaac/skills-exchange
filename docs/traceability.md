@@ -159,4 +159,14 @@ or if a requirement id named here does not exist above. Counts are story counts,
    means the code and test source exist, not that the test passed.
 3. This matrix claims no requirement is *verified*; it records where each requirement lives.
 
-| FULL | 53 | REQ-INT-01, REQ-INT-12, REQ-INT-09 | Completion mission in requirement_file.md §20; each story tracks connected workflow acceptance, tests and explicit blockers. |
+| FULL | 55 | REQ-INT-01, REQ-INT-12, REQ-INT-09 | Completion mission in requirement_file.md §20; each story tracks connected workflow acceptance, tests and explicit blockers. |
+
+
+| FULL-037 | requirement_file.md §20.5 | kycSubmission.ts + index.ts owner state/correction, FirebaseService/repository/ViewModel/sheet |12 executed callable +1 source-wiring Node cases;2 Kotlin,2 emulator and1 rules case written/unrun | TESTING, real integration and FULL-038 open |
+
+| FULL-038 | requirement_file.md §20.6 | index.ts owner-only status; typed Android parser/service/repository/ViewModel/screen |8 executed fake-callable +1 source-wiring case;8 new Kotlin and1 emulator written/unrun | IMPLEMENTING; course/duration/operator completion/real integration unfinished |
+
+| FULL-055 | requirement_file.md §20.7–20.8 | index.ts atomic activation + in-app notice; FirebaseService bound receipt; AdminQueueSheet capability/outcome UI |21 executed callable +1 source-wiring Node cases;3 emulator +2 Compose written/unrun | TESTING; provider client override narrowed by FULL-039 but real rules/deployed, prerequisite provenance, push/handset and historical notes open |
+
+| FULL-039 | requirement_file.md §20.9 | provider rules + owner-bound FirebaseService payload; docs/security/CLIENT_WRITE_AUDIT.md |6 executed source-contract checks;6 rules cases written/unrun | IMPLEMENTING; remaining sinks, historical trust data and real rules/Android open |
+| FULL-040 | requirement_file.md §20.10 | strict fileDispute + canonical receipt; server-first Android filing; retired mirror/replay/decisions; server-only dispute rules |9 executed callable +4 source checks;3 Kotlin + strengthened queue,2 rules +2 handlers written/unrun | IMPLEMENTING; FULL-019 financial serialization, historical cases/evidence/readback/recovery and actual integration open |

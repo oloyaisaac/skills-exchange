@@ -69,6 +69,9 @@ const {
   // never imported here, so the emulator suite exercised `resolveDispute`'s suspension branch but not
   // its sibling paths -- `setWorkerActivationStatus` and `reviewWorkerApplication` were fake-only.
   reviewWorkerApplication,
+  getMyKycSubmissionState,
+  getMyWorkerTrainingState,
+  resubmitWorkerKyc,
   setWorkerActivationStatus,
   completeAuditReconciliation,
   fileReport,
@@ -185,6 +188,9 @@ const callable = {
   accept: ft.wrap(acceptDispatch),
   decline: ft.wrap(declineDispatch),
   // GAP-005: the admin decision path, through its real handlers.
+  trainingState: ft.wrap(getMyWorkerTrainingState),
+  kycState: ft.wrap(getMyKycSubmissionState),
+  correctKyc: ft.wrap(resubmitWorkerKyc),
   reviewApplication: ft.wrap(reviewWorkerApplication),
   setActivation: ft.wrap(setWorkerActivationStatus),
   completeReconciliation: ft.wrap(completeAuditReconciliation),
@@ -2598,6 +2604,9 @@ test("a party can file a dispute and the respondent is told", async () => {
   );
   assert.ok(result.disputeId, "a dispute id is returned");
   assert.equal(result.status, "AWAITING_RESPONSE");
+  assert.equal(result.jobId, "job_d1");
+  assert.equal(result.reportedBy, "resident_1");
+  assert.equal(result.reportedUserId, "worker_1");
   assert.ok(result.responseDeadline > Date.now(), "the deadline is in the future and set by the server");
 
   const stored = (await db.collection("disputes").doc(result.disputeId).get()).data();
@@ -2619,6 +2628,9 @@ test("the respondent may also file, and the roles invert from the job", async ()
     { auth: { uid: "worker_1" } }
   );
   const stored = (await db.collection("disputes").doc(result.disputeId).get()).data();
+  assert.equal(result.jobId, "job_d1");
+  assert.equal(result.reportedBy, "worker_1");
+  assert.equal(result.reportedUserId, "resident_1");
   assert.equal(stored.reportedBy, "worker_1");
   assert.equal(stored.reportedUserId, "resident_1", "the resident is the respondent when the worker files");
 });
@@ -5225,4 +5237,193 @@ test("FULL-025: leaving the contacted radius prevents acceptance", async () => {
   await db.collection("providers").doc("w1").update({ latitude: 1.3476 });
   await assert.rejects(callable.accept({ jobId: "job_dispatch", attemptNumber: 1 }, { auth: { uid: "w1", token: {} } }), e => e.code === "failed-precondition");
   assert.equal((await db.collection("dispatch_attempts").doc("dispatch_job_dispatch_1").get()).get("status"), "ACTIVE");
+});
+
+
+// FULL-037: WRITTEN, NOT EXECUTED locally (no JVM/emulator). These must prove real Timestamp
+// revisions, single-document atomic receipt persistence and transaction conflict retries in CI.
+test("FULL-037: real KYC correction duplicate race records exactly one durable review receipt", async () => {
+  await reset();
+  const ref = db.collection("worker_kyc").doc("worker_correction");
+  await db.collection("users").doc("worker_correction").set({ role: "worker" });
+  await ref.set({ workerId: "worker_correction", status: "CHANGES_REQUIRED", reviewedBy: "verifier", reviewFeedback: "Replace the blurred image" });
+  const owner = { auth: { uid: "worker_correction", token: {} } };
+  const state = await callable.kycState({}, owner);
+  const snapshot = await ref.get();
+  assert.equal(state.revision, `${snapshot.updateTime.seconds}:${snapshot.updateTime.nanoseconds}`);
+  const request = { photos: ["users/worker_correction/guarantors/fixed.jpg"], dateOfBirth: "1990-01-01", adultConfirmed: true, expectedRevision: state.revision };
+  const results = await Promise.all([callable.correctKyc(request, owner), callable.correctKyc(request, owner)]);
+  assert.equal(results.filter(r => !r.alreadySubmitted).length, 1);
+  const saved = (await ref.get()).data();
+  assert.equal(saved.status, "SUBMITTED");
+  assert.ok(saved.submittedAt.toMillis() > 0);
+  const receipts = Object.values(saved.correctionReceipts);
+  assert.equal(receipts.length, 1);
+  assert.equal(receipts[0].previousReview.reviewFeedback, "Replace the blurred image");
+  assert.ok(receipts[0].createdAt.toMillis() > 0);
+  assert.equal(saved.reviewFeedback, undefined);
+});
+
+test("FULL-037: real KYC conflicting corrections cannot both replace one review revision", async () => {
+  await reset();
+  const ref = db.collection("worker_kyc").doc("worker_correction");
+  await db.collection("users").doc("worker_correction").set({ role: "worker" });
+  await ref.set({ workerId: "worker_correction", status: "CHANGES_REQUIRED" });
+  const owner = { auth: { uid: "worker_correction", token: {} } };
+  const request = { photos: ["users/worker_correction/guarantors/fixed.jpg"], dateOfBirth: "1990-01-01", adultConfirmed: true, expectedRevision: (await callable.kycState({}, owner)).revision };
+  const results = await Promise.allSettled([callable.correctKyc(request, owner), callable.correctKyc({ ...request, dateOfBirth: "1991-01-01" }, owner)]);
+  assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+  assert.equal(results.find(r => r.status === "rejected").reason.code, "failed-precondition");
+  assert.equal(Object.keys((await ref.get()).get("correctionReceipts")).length, 1);
+});
+
+
+// FULL-038: WRITTEN NOT EXECUTED locally (no JVM/emulator).
+test("FULL-038: training readback observes the protected server record and never certifies modules", async () => {
+  await reset();
+  const owner = { auth: { uid: "worker_training_readback", token: {} } };
+  const ref = db.collection("worker_training").doc(owner.auth.uid);
+  await ref.delete();
+  assert.deepEqual(await callable.trainingState({}, owner), { status: "NOT_STARTED" });
+  assert.equal((await ref.get()).exists, false);
+  await ref.set({ status: "IN_PROGRESS", privateNotes: "not returned" });
+  const before = await ref.get();
+  assert.deepEqual(await callable.trainingState({}, owner), { status: "IN_PROGRESS" });
+  assert.ok((await ref.get()).updateTime.isEqual(before.updateTime));
+  await assert.rejects(callable.trainingState({ status: "COMPLETED" }, owner), e => e.code === "invalid-argument");
+  await assert.rejects(callable.trainingState({}, {}), e => e.code === "unauthenticated");
+  await ref.update({ status: "COMPLETED" });
+  assert.deepEqual(await callable.trainingState({}, owner), { status: "COMPLETED" });
+  await ref.delete();
+});
+
+// FULL-055: WRITTEN NOT EXECUTED locally (no Java/emulator).
+test("FULL-055: activation audit/grant/notification commit together and an already-active retry is read-only", async () => {
+  await reset();
+  const uid = "worker_activation_atomic";
+  const provider = db.collection("providers").doc(uid);
+  await db.collection("worker_kyc").doc(uid).set({ status: "APPROVED" });
+  await db.collection("worker_training").doc(uid).set({ status: "COMPLETED" });
+  await provider.set({ isActivated: false });
+  const request = { userId: uid, activate: true, reason: "KYC and mandatory training verified" };
+  assert.deepEqual(await callable.setActivation(request, ADMIN), { success: true, userId: uid, isActivated: true });
+  const committed = await provider.get();
+  assert.ok(committed.get("updatedAt").toMillis() > 0);
+  const audit = await db.collection("admin_audit").where("targetUid", "==", uid).get();
+  assert.equal(audit.size, 1);
+  assert.equal(audit.docs[0].get("action"), "WORKER_ACTIVATE");
+  assert.ok(audit.docs[0].updateTime.isEqual(committed.updateTime));
+  const notifications = await db.collection("notifications").where("userId", "==", uid).get();
+  assert.equal(notifications.size, 1);
+  assert.equal(notifications.docs[0].get("type"), "ACTIVATED");
+  assert.ok(notifications.docs[0].updateTime.isEqual(committed.updateTime));
+  assert.ok(notifications.docs[0].get("createdAt").isEqual(committed.get("updatedAt")));
+  await notifications.docs[0].ref.update({ read: true });
+  await callable.setActivation(request, ADMIN);
+  assert.ok((await provider.get()).updateTime.isEqual(committed.updateTime));
+  assert.equal((await db.collection("admin_audit").where("targetUid", "==", uid).get()).size, 1);
+  const retriedNotes = await db.collection("notifications").where("userId", "==", uid).get();
+  assert.equal(retriedNotes.size, 1);
+  assert.equal(retriedNotes.docs[0].id, notifications.docs[0].id);
+  assert.equal(retriedNotes.docs[0].get("read"), true);
+});
+
+test("FULL-055: real activation/revocation races respect commit order", async () => {
+  await reset();
+  const uid = "worker_activation_race";
+  const provider = db.collection("providers").doc(uid);
+  for (const collection of ["worker_training", "worker_kyc"]) {
+    await db.collection("worker_kyc").doc(uid).set({ status: "APPROVED" });
+    await db.collection("worker_training").doc(uid).set({ status: "COMPLETED" });
+    await provider.set({ isActivated: false });
+    const prerequisite = db.collection(collection).doc(uid);
+    const [activation, revocation] = await Promise.allSettled([
+      callable.setActivation({ userId: uid, activate: true, reason: "KYC and mandatory training verified" }, ADMIN),
+      prerequisite.update({ status: collection === "worker_training" ? "IN_PROGRESS" : "REJECTED" }),
+    ]);
+    assert.equal(revocation.status, "fulfilled");
+    const saved = await provider.get();
+    if (activation.status === "fulfilled") {
+      assert.equal(saved.get("isActivated"), true);
+      const grant = saved.updateTime;
+      const revoke = revocation.value.writeTime;
+      assert.ok(grant.seconds < revoke.seconds || (grant.seconds === revoke.seconds && grant.nanoseconds <= revoke.nanoseconds),
+        "activation may win before revocation, never commit afterward using stale prerequisites");
+    } else {
+      assert.ok(["failed-precondition", "aborted"].includes(activation.reason.code));
+      assert.equal(saved.get("isActivated"), false);
+    }
+  }
+});
+
+
+// FULL-055 iteration12: WRITTEN NOT EXECUTED locally (no Java/emulator).
+test("FULL-055: real committed activation response loss retains a notification and retry is read-only", async () => {
+  await reset();
+  const uid = "worker_activation_lost_response";
+  const provider = db.collection("providers").doc(uid);
+  await db.collection("worker_kyc").doc(uid).set({ status: "APPROVED" });
+  await db.collection("worker_training").doc(uid).set({ status: "COMPLETED" });
+  await provider.set({ isActivated: false });
+  const original = db.runTransaction;
+  let loseResponse = true;
+  db.runTransaction = async (...args) => {
+    const result = await original.apply(db, args);
+    if (loseResponse) { loseResponse = false; throw Error("simulated loss of real commit response"); }
+    return result;
+  };
+  const request = { userId: uid, activate: true, reason: "KYC and mandatory training verified" };
+  try {
+    await assert.rejects(callable.setActivation(request, ADMIN), e => e.code === "internal" && e.details?.reason === "ACTIVATION_COMMIT_UNCONFIRMED");
+  } finally { db.runTransaction = original; }
+  const committed = await provider.get();
+  assert.equal(committed.get("isActivated"), true);
+  const notifications = await db.collection("notifications").where("userId", "==", uid).get();
+  const audit = await db.collection("admin_audit").where("targetUid", "==", uid).get();
+  assert.equal(notifications.size, 1);
+  assert.equal(audit.size, 1);
+  assert.ok(notifications.docs[0].updateTime.isEqual(committed.updateTime));
+  assert.ok(audit.docs[0].updateTime.isEqual(committed.updateTime));
+  await notifications.docs[0].ref.update({ read: true });
+  const readReceipt = await notifications.docs[0].ref.get();
+  await callable.setActivation(request, ADMIN);
+  assert.ok((await provider.get()).updateTime.isEqual(committed.updateTime));
+  assert.ok((await readReceipt.ref.get()).updateTime.isEqual(readReceipt.updateTime));
+  assert.equal((await db.collection("notifications").where("userId", "==", uid).get()).size, 1);
+  assert.equal((await db.collection("admin_audit").where("targetUid", "==", uid).get()).size, 1);
+});
+
+
+// FULL-040: WRITTEN NOT RUN locally; real Firestore commit with synthetic response loss.
+test("FULL-040: filing response loss leaves one authoritative dispute, not permission to replay a mirror", async () => {
+  await reset();
+  await seedDisputableJob();
+  const original = db.runTransaction;
+  let lose = true;
+  db.runTransaction = async (...args) => {
+    const result = await original.apply(db, args);
+    if (lose) { lose = false; throw Error("simulated lost dispute filing response"); }
+    return result;
+  };
+  const body = { jobId: "job_d1", category: "quality", description: "The gate was not completed as agreed." };
+  try {
+    await assert.rejects(callable.fileDispute(body, { auth: { uid: "resident_1" } }), /simulated lost dispute filing response/);
+  } finally { db.runTransaction = original; }
+  assert.equal((await db.collection("disputes").get()).size, 1);
+  assert.equal((await db.collection("dispute_filing_locks").get()).size, 1);
+  await assert.rejects(callable.fileDispute(body, { auth: { uid: "resident_1" } }), e => e.code === "already-exists");
+  assert.equal((await db.collection("disputes").get()).size, 1);
+});
+
+test("FULL-040: request cannot inject a resolution or select another respondent", async () => {
+  await reset();
+  await seedDisputableJob();
+  const request = { jobId: "job_d1", category: "quality", description: "The gate was not completed as agreed." };
+  for (const extra of [{ status: "RESOLVED" }, { reportedUserId: "stranger" }, { evidence: [] }]) {
+    await assert.rejects(callable.fileDispute({ ...request, ...extra }, { auth: { uid: "resident_1" } }), e => e.code === "invalid-argument");
+  }
+  assert.equal((await db.collection("disputes").get()).size, 0);
+  assert.equal((await db.collection("dispute_filing_locks").get()).size, 0);
+  const result = await callable.fileDispute(request, { auth: { uid: "resident_1" } });
+  assert.equal(result.reportedUserId, "worker_1");
 });
