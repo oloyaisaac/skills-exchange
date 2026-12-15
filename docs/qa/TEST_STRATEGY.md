@@ -11,9 +11,9 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
-| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **2192** | local + CI; the `npm test` suite pins 2549 including the 357 callables | yes |
-| Backend coverage floor | same 129 pure-core files | `npm run test:coverage` | **2192** | CI, same job; thresholds 90/80/90 | yes |
-| Backend callables (guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **357** | local + CI; count pinned to 357 | yes |
+| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **2197** | local + CI; the `npm test` suite pins 2562 including the 365 callables | yes |
+| Backend coverage floor | same 130 pure-core files | `npm run test:coverage` | **2197** | CI, same job; thresholds 90/80/90 | yes |
+| Backend callables (guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **365** | local + CI; count pinned to 365 | yes |
 | Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **266** | CI (`Backend handler tests`), count pinned to 266 in CI | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **207** (194 executed + 13 gated Storage) | **YES — CI run 48855966614 at `4fdcb70`** ran the whole suite green, and un-gating it (run 48860487842) produced `pass 174 / fail 13 / skipped 0`, which proves all 174 Firestore assertions execute. The 175th is the must-succeed regression test for the jobs-update evaluation error (run 48865474301). The 181st-182nd are GAP-009: a job the content moderator marked REFUSED, and one merely hidden, are both refused a quote while the SAME request against an ordinary open job is accepted in the same test — without that control, a rule that denied every quote would pass. The 176th-180th are SEC-003's denial-assertion self-test, which needs no emulator: it proves a "denied" assertion can distinguish a rule denial from `storage/unknown`, the error the gated Storage tests would otherwise report as a PASS. | **YES** |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
@@ -94,13 +94,13 @@ with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-11-24 (No
 
 | | Measurement | Tests | Line | Branch | Function | Enforced? |
 |---|---|---|---|---|---|---|
-| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2192 | **97.10 %** | 90.38 % | 96.85 % | **yes, 90/80/90** |
-| **B** | **Callable suite** — `test/callables/*.test.mjs` | 357 | `index.js` alone: 49.94 % | 62.31 % | 53.11 % | count-pinned, not coverage-gated |
+| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2197 | **97.11 %** | 90.42 % | 96.85 % | **yes, 90/80/90** |
+| **B** | **Callable suite** — `test/callables/*.test.mjs` | 365 | `index.js` alone: 50.25 % | 63.46 % | 53.39 % | count-pinned, not coverage-gated |
 | **C** | **Emulator integration** — handler + SOS tests | 266 + 6 | **not collected** | — | — | count-pinned |
-| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 2549 | **78.37 %** | 85.59 % | 85.71 % | **no floor; reported only** |
+| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 2562 | **78.50 %** | 85.79 % | 85.80 % | **no floor; reported only** |
 
-**A is the gate**, and it describes the pure cores, not the backend. At measurement it covers 117 of
-123 compiled modules. `lib/index.js` is **not** among them: it is {INDEX} of {TOTAL} compiled lines
+**A is the gate**, and it describes the pure cores, not the backend. At measurement it covers 118 of
+124 compiled modules. `lib/index.js` is **not** among them: it is {INDEX} of {TOTAL} compiled lines
 (**{PERCENT} %** of the artifact), loaded by the callable and emulator suites; its callable-suite
 measurement is above. A line is a run of characters ended by `\n` plus any final unterminated run —
 `tsc` writes every compiled file without a trailing newline, so `wc -l` undercounts each module by
@@ -184,11 +184,11 @@ follow-up, and it should be raised only against a measured number.
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
-   ({PERCENT} %) and sits at 49.94 % lines, which is why the whole-codebase figure is 78.37 % against a
-   97.10 % pure-core gate. The 266 handler tests and 357 callable tests exercise the safety and money
+   ({PERCENT} %) and sits at 50.25 % lines, which is why the whole-codebase figure is 78.50 % against a
+   97.11 % pure-core gate. The 266 handler tests and 365 callable tests exercise the safety and money
    callables; of the 120 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
-   test. (Figures remeasured for PR #234 by running all three coverage scopes with
-   --experimental-test-coverage; local figures agree with the failing CI annotation. The
+   test. (Figures remeasured in continuation iteration7 after PR #234 by running all three coverage scopes with
+   --experimental-test-coverage; prior PR #234 figures agreed with its CI annotation; the iteration7 code is locally verified only. The
    previous text quoted 33.19 / 74.03 / 97.66 / 98 / 85 / 55 and every one of them had gone stale;
    `report_coverage_transparency --check-docs` now reads this paragraph and refuses it when a figure
    disagrees with the tree, so the next drift is a red build rather than a wrong document.) The pure
@@ -300,3 +300,13 @@ three scopes, then updated the current table, gap2, module counts and exact hand
 No guard, tolerance, floor, assertion or suite discovery changed. This is documentation drift, not a
 new code-coverage claim or production-readiness upgrade. The test transparency command must be run
 alongside the248 check_* commands: it is a separate report_* gate and was missed in that inventory.
+
+### Continuation iteration 7 — deadline-aware opportunity fallback
+
+Backend2562/2562 (2197 core +365 callable), no failures/skips. New5 pure timing/queue cases
+and8 production-handler virtual-clock cases cover default immediate fallback, long-window enqueue/
+scheduled send/accept, decline, opt-out, cancellation, expiry and uncertain outcomes. No sleeps or
+provider calls. Core97.11/90.42/96.85; index50.25/63.46/53.39; whole78.50/85.79/85.80.
+The live table and gap2 are refreshed from the separate transparency report, not only core coverage.
+Three compiled mutations rejected4/1/2 cases and exact bytes restored. These are fake-clock/database/
+transport results, not real scheduler cadence, handset latency, transaction contention or delivery.

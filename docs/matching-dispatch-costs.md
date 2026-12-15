@@ -103,8 +103,8 @@ write. Contact checks do not add a cross-job worker reservation. Delivery is out
 retries and cannot be atomic with a later block/consent change. No measured cloud bill/soak evidence
 is claimed. The actual production sweeps run every minute, not the historical five-second model above.
 
-Default delayed SMS currently waits90 seconds against a default25-second offer; FULL-053 tracks this
-connected timing defect. Refusing expired attempts is required safety, not proof of useful fallback.
+At iteration6, default delayed SMS waited90 seconds against a default25-second offer. FULL-053
+addresses that mismatch in iteration7 below; refusing expired attempts remains required safety.
 
 ## What is not covered
 
@@ -117,3 +117,12 @@ connected timing defect. Refusing expired attempts is required safety, not proof
   runs, oldest-first only if the query says so -- and it does not, so under sustained load some jobs
   are served less often than every minute. That is a throughput limitation, not an unbounded read,
   and it is listed as unverified below rather than claimed as solved.
+
+## Iteration 7 timing adjustment
+
+The default90s delay+minute sweep cannot fit a25s attempt. FULL-053 now attempts permitted SMS
+after push immediately in that case; longer configured offers retain delayed fallback. This may
+incur SMS earlier on uncertain/stale push, under unchanged group/cost caps. It adds one decline
+acknowledgment read for push-then-SMS; current-contact and external-send behavior remain as above.
+New queue rows pin the original deadline; late sweeps/retries expire without sending. No acceptance
+window or scheduler frequency change. Nominal sweep budgeting is not a scheduler/transport SLA.

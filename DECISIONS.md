@@ -2936,3 +2936,24 @@ are required before that story advances. Positive queued-delivery fixtures delib
 attempt; they do not prove default-timing usability. Cross-job worker reservations, broader preference
 coverage and durable notification history/recovery remain open. No financial policy/flags, provider
 traffic, deployment, commit or push changed.
+
+## D-2026-11-24-56 — deadline-aware fallback, not longer acceptance
+
+FULL-053 is independent of financial blockers. Do not extend25-second default offers to accommodate
+a90-second fallback or a minute scheduler. Push is attempted first. When delay plus one nominal
+sweep does not fit strictly before the original deadline, attempt the already-permitted SMS now
+through the existing contact gate, opt-out, cost caps and provider key. This deliberately brings SMS
+earlier for uncertain/stale push on short windows, rather than silently queuing a guaranteed-expired
+offer. Reliable push stays push-only. No SMS recipient group, cost ceiling or payment flag is widened.
+
+For sufficiently long configured offers, keep the delayed queue; pin the original deadline in the
+new row and expire rows whose dueAt/retry or actual sweep reaches it. Legacy rows remain subject to
+current-attempt authorization. The helper budgets the actual nominal minute schedule, tested against
+production source wiring, not an imagined faster timer or a new deployment dependency.
+
+Recorded decline is the acknowledgment the backend actually supports. Recheck it before fallback;
+do not call a token, delivered push or opened app an acknowledgment. Virtual-clock tests exercise
+production enqueue/scheduled delivery/acceptance and stop paths. Nominal cadence and fake transport
+latency are NOT real scheduler/handset guarantees. Transport completion can exceed expiry after the
+point-in-time gate. Durable immediate-path recovery and actual provider idempotency remain unverified.
+No new provider traffic, deployment, financial policy, commit or push is authorized by this iteration.

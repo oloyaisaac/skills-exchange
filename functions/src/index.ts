@@ -600,6 +600,7 @@ import { deserializeDispatchState } from "./matching/persistence";
 import { decideAcceptance, filledAttempt, losersToNotify } from "./matching/acceptance";
 import { currentAcceptanceExclusion } from "./matching/acceptanceEligibility";
 import { dispatchContactAllowed, loadMutualBlockedUids, withDispatchContactPermission } from "./matching/contactEligibility";
+import { planOpportunityFallback } from "./messaging/fallbackTiming";
 import { buildClosedNotice, planAttemptClosing } from "./matching/opportunity";
 import { decideDecline } from "./matching/decline";
 import { buildHistoryEntry } from "./jobHistory";
@@ -16844,10 +16845,16 @@ async function sendJobAlertFallbackSms(input: {
       link,
     });
 
-    // Push was already delivered for this worker, so an SMS now would be a second message for one
-    // opportunity -- which is the opposite of what "push first, SMS as fallback" means. The decision is
-    // recorded and re-decided later, by `sendPendingSms`, once the acknowledgement question has an
-    // answer. `sendOne` is reached only for `sms_immediate`.
+    // FULL-053: the nominal90s fallback plus a minute sweep cannot fit a default25s offer.
+    // Push was attempted first. If waiting cannot fit, use the same permitted/cost-capped SMS now;
+    // never extend acceptance or enqueue an offer known to be stale before the sweep can send it.
+    const decidedAt = Date.now();
+    const timing = planOpportunityFallback({ now: decidedAt, deadline: input.deadline });
+    if (timing.action === "suppress" ||
+        (decision.action === "push_then_sms" && await workerAcknowledged(input.jobId, input.attemptNumber, uid))) {
+      suppressed += 1;
+      continue;
+    }
     if (!await dispatchContactAllowed(db, {
       jobId: input.jobId, workerUid: uid, attemptNumber: input.attemptNumber, channel: "sms",
     })) {
@@ -16855,7 +16862,7 @@ async function sendJobAlertFallbackSms(input: {
       continue;
     }
 
-    if (decision.action === "push_then_sms") {
+    if (decision.action === "push_then_sms" && timing.action === "queue") {
       await store.set(
         `sms_pending/${pendingId(messageId)}`,
         buildPending({
@@ -16866,7 +16873,9 @@ async function sendJobAlertFallbackSms(input: {
           attemptNumber: input.attemptNumber,
           recipientMasked: maskPhone(phone),
           body,
-          now: Date.now(),
+          now: decidedAt,
+          delayMs: timing.dueAt - decidedAt,
+          attemptDeadline: input.deadline,
         }),
         true
       );

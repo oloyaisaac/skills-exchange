@@ -1,3 +1,13 @@
+## 2026-11-24 — continuation iteration 7, deadline-aware SMS fallback
+
+- FULL-053: after push attempt, short offers use already-permitted immediate SMS when delay+sweep
+  cannot fit; longer offers queue with pinned deadline. Expired offers never reopen.
+- Preserved default acceptance duration, queue delay/schedule, contact gates, cost caps and message
+  key. Recorded decline rechecked. Earlier fallback is explicit, not a delivery guarantee.
+- Added5 pure cases+8 production-handler virtual-clock cases. Backend2562/2562; core97.11/90.42/
+  96.85 and whole78.50/85.79/85.80 measured. Three mutations rejected and exact bytes restored.
+- FULL-053 remains TESTING; no new story complete/external verification, provider call or deployment.
+
 ## PR #234 — repair stale coverage-document measurements
 
 - Corrected the live coverage table and gap2 figures to measured2192 core/357 callable/266 handler
