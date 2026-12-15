@@ -173,8 +173,11 @@ as a pipeline. The configuration being ready is not the same as the environment 
 | Data | **No scheduled export exists.** `check_backup_policy.mjs` was cited here and does not support this row: it asserts that Android *device* backup excludes personal data (`allowBackup="false"` + the two XML policies) and contains no reference to Firestore at all. There is no export bucket, no schedule and no retention policy in this repository. See §4a for the procedure to put in place, and treat this cell as an open gap rather than a capability. | unknown until a schedule exists | restoring a whole database overwrites later writes, so only a targeted restore is safe; the procedure is in §4a |
 | Client | Play staged rollout halt; the previous APK can be re-promoted | minutes | versionCode must still increase for any new upload |
 
-Rollback of a **financial** change is not a deploy operation: a payout that already left the provider
-is reversed by the refund path (`refundEscrow`), not by redeploying an older function.
+Rollback of a **financial** change does not reverse a transfer. A customer refund does not reverse
+or claw back a worker payout. Do not retry an uncertain payment, copy old money records over live
+ones, or assume the refund path can compensate a payout. Refunds and outbound payouts are disabled
+in this repository pending safety review; any recovery requires separately authorized investigation
+and a reviewed procedure, not an invented accounting or recovery policy.
 
 ## 4a. Targeted restore — the procedure (never executed)
 
@@ -198,9 +201,12 @@ balances and escrow state that a later transaction has already moved.
    `gcloud firestore import gs://<bucket>/<prefix> --collection-ids=<collection>` with
    `--database=(default)` pointed at the scratch project. Read the document back, then write it into the
    real collection by id with an admin console action or a one-off script that logs the before/after value.
-4. **Money documents are not restorable by copying.** `wallets`, `momo_payouts` and `refunds` are moved by
-   provider events; restoring an old copy of one would claim a balance the provider does not agree with.
-   Reconcile those through `refreshRefundStatus` / the reconciliation path, not by restore.
+4. **Money documents are not restorable by copying.** Restoring `wallets`, payout, collection, or
+   refund records over later events can misstate money. Preserve the records for authorized review;
+   do not use `refreshRefundStatus` as a recovery procedure. The scheduled `reconcilePayments`
+   endpoint is inert. If deployed, `openReconciliationCase` and evidence-fingerprint intake only
+   record an investigation and asserted hashes; they do not authenticate provider evidence, settle
+   funds, repair balances, or authorize a retry. A complete money-recovery procedure is not established.
 5. **Record the timings** into §4's table, which is the only thing that turns this from a plan into a
    control.
 

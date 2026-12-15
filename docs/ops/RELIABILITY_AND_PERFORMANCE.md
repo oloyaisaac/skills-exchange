@@ -165,7 +165,7 @@ What is specified, so the work is a configuration task rather than a design task
 | ANR rate | ANRs per session | ≤ 0.5 % | Crashlytics ANR reporting |
 | Callable latency | p95 duration of `PROVIDER_CALL` handlers | ≤ 8 s | Cloud Monitoring on Cloud Functions metrics |
 | Callable error rate | 5xx + unhandled errors per callable | ≤ 1 % | Cloud Monitoring / Cloud Logging |
-| Escrow reconciliation drift | Settled jobs whose ledger disagrees with the provider | 0 | `reconcilePayments` report (§8 of the roadmap) |
+| Escrow reconciliation drift | Settled jobs whose ledger disagrees with the provider | 0 | Not measured: `reconcilePayments` is inert; verified provider evidence and reporting are not implemented |
 | Offline queue residue | Pending actions older than 24 h on a device that has been online | 0 | `pendingActionCount` / `lastDrainReport` once telemetry exists |
 
 **Error budget policy (proposed):** a breach of the crash-free-session or callable-error SLO freezes

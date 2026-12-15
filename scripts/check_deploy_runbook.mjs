@@ -98,6 +98,22 @@ export function audit(runbook, workflow) {
     }
   }
 
+  // A customer refund does not undo a worker payout. A rollback runbook must not turn a
+  // money-moving endpoint or an inert status sweep into an unapproved recovery procedure.
+  if (/payout[^.\n]*\s+is reversed by the refund path/i.test(runbook) ||
+      /reconcile those through `refreshRefundStatus`/i.test(runbook)) {
+    problems.push("financial rollback contains an unsafe reversal or status-refresh recovery instruction");
+  }
+  if (!/refund does not reverse\s+or claw back a worker payout/i.test(runbook)) {
+    problems.push("financial rollback must state that a customer refund does not reverse or claw back a worker payout");
+  }
+  if (!/scheduled `reconcilePayments`\s+endpoint is inert/i.test(runbook)) {
+    problems.push("financial recovery must state that reconcilePayments is inert");
+  }
+  if (!/do not use `refreshRefundStatus` as a recovery procedure/i.test(runbook)) {
+    problems.push("financial recovery must not recommend refund status refresh as a recovery procedure");
+  }
+
   return problems;
 }
 
@@ -115,6 +131,9 @@ function selftest() {
     Add the FIREBASE_SERVICE_ACCOUNT secret. No rule has ever been applied to the project.
     Roles: Firebase Rules Admin, Cloud Functions Admin, Service Account User, Cloud Datastore Index Admin.
     No broader role is needed; anything else is unnecessary.
+    A customer refund does not reverse or claw back a worker payout.
+    The scheduled \`reconcilePayments\` endpoint is inert.
+    Do not use \`refreshRefundStatus\` as a recovery procedure.
   `;
   eq("the fix passes", audit(good, workflow).length, 0);
 
@@ -161,6 +180,37 @@ function selftest() {
     "mentioning Owner while warning against it is fine",
     audit(`${good}\nDo not use roles/owner; it is unnecessary.`, workflow).length,
     0
+  );
+
+  eq(
+    "an unsafe payout reversal claim is caught",
+    audit(good.replace("refund does not reverse or claw back a worker payout", "refund reverses a worker payout"), workflow)
+      .some((p) => p.includes("does not reverse or claw back")),
+    true
+  );
+  eq(
+    "an unsafe reversal cannot be hidden beside the warning",
+    audit(`${good}\nA payout that left the provider is reversed by the refund path.`, workflow)
+      .some((p) => p.includes("unsafe reversal")),
+    true
+  );
+  eq(
+    "an unsafe refresh instruction cannot be hidden beside the warning",
+    audit(`${good}\nReconcile those through \`refreshRefundStatus\`.`, workflow)
+      .some((p) => p.includes("unsafe reversal")),
+    true
+  );
+  eq(
+    "a missing inert reconciliation warning is caught",
+    audit(good.replace("endpoint is inert", "endpoint repairs balances"), workflow)
+      .some((p) => p.includes("is inert")),
+    true
+  );
+  eq(
+    "a missing refund refresh warning is caught",
+    audit(good.replace("Do not use `refreshRefundStatus` as a recovery procedure", "Refresh refunds to repair balances"), workflow)
+      .some((p) => p.includes("must not recommend")),
+    true
   );
 
   if (fails.length) {
