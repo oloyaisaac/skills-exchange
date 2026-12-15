@@ -126,10 +126,10 @@ passed. Removing the transactional duplicate guard in an isolated copy made the 
 regression fail. Added real-Firestore races assert one report/audit for three same-party calls (both
 roles) and two reports/audits for different parties despite twelve older records. CI [49498439503](https://github.com/oloyaisaac/skills-exchange/actions/runs/49498439503)
 on `bee8afa2` passed all eight jobs, including **194 rules / 260 handler emulator tests** and these
-races. Android run 49498439447 was still running at this entry. Payment switches remain disabled; no deployment,
+races. Android run 49498439447 was subsequently superseded/cancelled; current implementation evidence follows. Payment switches remain disabled; no deployment,
 provider call, live money movement, merge or historical record rewrite was performed.
 
-## Continuation — cancellation respects an active incapacity pause (CI verification pending)
+## Continuation — cancellation respects an active incapacity pause
 
 **TASK 13 / 15 / 20: IN_PROGRESS.** The real cancellation callable against the fake changed a
 paused job to `CANCELLED` / `REFUND_PENDING` while its money freeze remained true. No provider was
@@ -146,7 +146,13 @@ Local backend **2479/2479**, focused incapacity **30/30**, pure-core coverage **
 guards passed. Removing the cancellation pause guard in an isolated copy made both new callable
 regressions fail. Added real-handler tests cover both parties and either pause flag, plus an actual
 concurrent filing/cancellation pair; expanded the existing rules cancellation test with paused denials
-and unfrozen, dispute and proof positive controls. Emulator execution of these changes is pending CI.
+and unfrozen, dispute and proof positive controls. CI [49499333232](https://github.com/oloyaisaac/skills-exchange/actions/runs/49499333232)
+passed all eight jobs on `1644db0b`, including **194 rules / 262 handler emulator tests**, the
+filing/cancellation race and the direct-write pause controls. All **253** single-command documentation
+checks/selftests from the CI workflow also passed locally.
+[Android 49499333231](https://github.com/oloyaisaac/skills-exchange/actions/runs/49499333231)
+passed both jobs on `1644db0b`: compile, lint, JVM tests, JaCoCo coverage and release/R8 build.
+Prior Android runs 49497809091 / 49498439447 were superseded, not evidence of test failure.
 The general `timersSuspended` field is a marker, not proof of a running no-show/SLA scheduler: no such
 consumer was found in the current functions source. Historical freeze provenance, provider-request
 races after reservations, operator resolution and client mirror integration remain unverified.
@@ -164,7 +170,7 @@ inert, and describe case intake and fingerprints as non-settling assertions rath
 The deploy-runbook guard checks these warnings with negative selftests. No real recovery workflow,
 backup, deployment, operator decision, or provider verification is claimed.
 
-## Continuation — historical failed refunds are not proof of non-payment (verification pending)
+## Continuation — historical failed refunds are not proof of non-payment
 
 **TASK 12 / 15: IN_PROGRESS.** The production refund reservation previously excluded all historical
 `FAILED` rows from committed amounts and allowed another request, even though earlier provider/transport
@@ -182,7 +188,7 @@ passed all eight jobs, including **256 handler-emulator tests** and the new regr
 [49489350009](https://github.com/oloyaisaac/skills-exchange/actions/runs/49489350009) passed both
 jobs on the same commit. No provider call or deployment is involved.
 
-## Continuation — Android refund evidence under version skew (verification pending)
+## Continuation — Android refund evidence under version skew
 
 **TASK 12 / 15: IN_PROGRESS.** An updated Android client can still reach an older server whose
 read-only response described a historical stored success as provider-confirmed. The client parser
@@ -202,7 +208,7 @@ split until a versioned, verified messaging contract exists. A prior cancellatio
 before each local check to avoid displaying it on a later refused attempt. This does not update
 installed clients or deployed backend code.
 
-## Continuation — collection and confirmation state alignment (verification pending)
+## Continuation — collection and confirmation state alignment
 
 **TASK 10 / 13 / 15: IN_PROGRESS.** Collection validation previously blocked only funded or
 released escrow, while provider-success confirmation only locks `QUOTE_PENDING`. A job with an
@@ -224,7 +230,7 @@ to fail in isolated copies. CI run 49488196442 passed the 255 handler-emulator t
 new reservation and confirmation checks; its only failure was the now-corrected Android test-file
 documentation count. Android run 49488196329 passed both jobs on the same commit.
 
-## Continuation — refund status presentation (verification pending)
+## Continuation — refund status presentation
 
 **TASK 12 / 13 / 15: IN_PROGRESS.** The read-only refund callable previously treated a stored
 `SUCCESS` as provider confirmation, despite historical records that may have used a collection
@@ -244,8 +250,8 @@ refund settlement and may require an operator for otherwise valid records.
 Local TypeScript build, backend **2468/2468**, coverage **2151/2151** (97.05% lines,
 90.26% branches, 96.31% functions), focused callable tests and static guards passed. Isolated
 mutation checks made the callable tests fail when the direct read falsely returned success (five
-failures) or when the multi-record refusal was removed (one failure). Emulator and Android
-verification are pending CI. CI run [49487136921](https://github.com/oloyaisaac/skills-exchange/actions/runs/49487136921)
+failures) or when the multi-record refusal was removed (one failure). Initial emulator and Android
+verification was pending when this entry was written; subsequent CI evidence follows. CI run [49487136921](https://github.com/oloyaisaac/skills-exchange/actions/runs/49487136921)
 on `7c77698` passed the 254-handler emulator and six other jobs, but failed the coverage-document
 check because the index coverage changed from the previously documented 44.59% to 44.42%; the
 reported figures are corrected and the transparency guard passes locally in this continuation.
