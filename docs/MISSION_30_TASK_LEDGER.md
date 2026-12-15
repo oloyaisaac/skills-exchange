@@ -80,7 +80,8 @@ not identify the withdrawing report, and only clears it otherwise. Concurrent re
 the same job, so it conflicts with the withdrawal's job read. This remains conservative for legacy
 or malformed records, and a full operator recovery flow is not provided. Client confirmation text no
 longer promises the job will resume. Focused fake and emulator concurrency regressions are added.
-Local backend **2470/2470**, pure-core coverage **2152/2152** (97.05% lines, 90.25% branches,
+An injected transaction failure regression also verifies that neither report nor job is changed.
+Local backend **2471/2471**, pure-core coverage **2152/2152** (97.05% lines, 90.25% branches,
 96.62% functions), transparency and static guards passed; an isolated mutation that forced unfreeze
 made the new callable regression fail. Emulator and Android verification are pending CI. Historic
 reports missing a job binding cannot be found by this query, and report filing's initial party check

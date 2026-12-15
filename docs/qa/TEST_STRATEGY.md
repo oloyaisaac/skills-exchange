@@ -51,9 +51,9 @@ three commands. Its `--selftest` proves the guard can fail.
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (2470 = 2152 pure-core + 318 callable), the same suite
+1. `functions`: install, `tsc` build, `npm test` (2471 = 2152 pure-core + 319 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
-   (2152 pure-core tests only), and `npm run test:callables` (318, pinned) as its own gate.
+   (2152 pure-core tests only), and `npm run test:callables` (319, pinned) as its own gate.
 2. `functions-handlers`: the 257 handler tests on the Firestore emulator; the step asserts
    `# pass 257` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
 3. `rules`: 207 emulator tests (194 executed, 13 gated) asserted `# tests 207`, `# pass 194` and
@@ -185,7 +185,7 @@ follow-up, and it should be raised only against a measured number.
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
    ({PERCENT} %) and sits at 44.42 % lines, which is why the whole-codebase figure is 76.00 % against a
-   97.05 % pure-core gate. The 257 handler tests and 318 callable tests exercise the safety and money
+   97.05 % pure-core gate. The 257 handler tests and 319 callable tests exercise the safety and money
    callables; of the 120 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
    test. (Figures measured 2026-11-24 by running both suites with --experimental-test-coverage. The
    previous text quoted 33.19 / 74.03 / 97.66 / 98 / 85 / 55 and every one of them had gone stale;

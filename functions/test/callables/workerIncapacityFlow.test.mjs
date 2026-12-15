@@ -290,6 +290,27 @@ test("withdrawing one report cannot clear another open report or uncertain histo
   }
 });
 
+test("withdrawal leaves report and job unchanged if the transaction cannot commit", async () => {
+  const before = { reportId: "worker-report", jobId: "job_1", status: "OPEN",
+    reporterRole: "WORKER", reportedByUid: "worker_1" };
+  const { fake, load } = withBackend(seeded({ jobs: { job_1: job({ moneyMovementFrozen: true,
+    timersSuspended: true, incapacityReportId: "worker-report" }) },
+    worker_incapacity_reports: { "worker-report": before } }));
+  const { lib } = await load();
+  const original = fake.runTransaction.bind(fake);
+  fake.runTransaction = fn => original(async tx => {
+    await fn(tx);
+    throw new Error("injected commit failure");
+  });
+  await assert.rejects(lib.withdrawIncapacityReport.run({ reportId: "worker-report" }, WORKER), /injected commit failure/);
+  assert.equal((await fake.collection("worker_incapacity_reports").doc("worker-report").get()).get("status"), "OPEN");
+  const after = await fake.collection("jobs").doc("job_1").get();
+  assert.equal(after.get("moneyMovementFrozen"), true);
+  assert.equal(after.get("timersSuspended"), true);
+  assert.deepEqual(writes(fake, "worker_incapacity_reports"), []);
+  assert.deepEqual(writes(fake, "jobs"), []);
+});
+
 test("the WORKER cannot withdraw a report the RESIDENT raised", async () => {
   // The worker is a party and can see this report, but it is not theirs to withdraw: a resident who tells us
   // someone collapsed must not have their account of it deleted by the person it is about.
