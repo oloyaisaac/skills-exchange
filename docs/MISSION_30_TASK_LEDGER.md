@@ -56,6 +56,30 @@ supersede earlier risk descriptions and counts; a historical statement is not th
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; unlike-amount refund reservations serialize; successful-retry idempotency and interrupted success application remain unsafe. |
 
 
+## Continuation — refund status presentation (verification pending)
+
+**TASK 12 / 13 / 15: IN_PROGRESS.** The read-only refund callable previously treated a stored
+`SUCCESS` as provider confirmation, despite historical records that may have used a collection
+reference; it also described `FAILED` as a provider rejection and `RESERVED` as pending at the
+provider. The job-level read filtered out failed attempts, limited an unordered query to 20, and
+selected the highest amount while calling it the latest. These are presentation defects, not proof
+of a transfer or an authorization to settle one.
+
+Both read-only views now report `NEEDS_RECONCILIATION` without changing documents or contacting a
+provider. The job view reads at most two records of any status and refuses to pick one if multiple
+exist. This is deliberately conservative, including for newer records, until verified evidence and
+an aggregate/status contract exist. Android shows an uncertainty warning on lookup failure; the
+cancellation response describes an assessment rather than promising a refund. No fee, recovery,
+escrow, or provider policy was changed. This does not implement reconciliation or end-to-end
+refund settlement and may require an operator for otherwise valid records.
+
+Local TypeScript build, backend **2468/2468**, coverage **2151/2151** (97.05% lines,
+90.26% branches, 96.31% functions), focused callable tests and static guards passed. Isolated
+mutation checks made the callable tests fail when the direct read falsely returned success (five
+failures) or when the multi-record refusal was removed (one failure). Emulator and Android
+verification are pending CI. No provider call, live transaction, deployment or payment switch
+change was made.
+
 ## Continuation — legacy release evidence CI
 
 `a4f4672` passed all eight jobs in [CI 49384760409](https://github.com/oloyaisaac/skills-exchange/actions/runs/49384760409),

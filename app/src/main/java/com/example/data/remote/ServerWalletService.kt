@@ -54,10 +54,8 @@ class ServerWalletService(
      * become a settlement trigger the moment the flag flips. The invariant has to hold beyond the
      * flag. `IntegrationHygieneTest` pins it.
      *
-     * The consequence is a real gap, recorded rather than papered over: `cancelJob` tells a resident
-     * money "will be returned to you", and `refunds` is admin-readable only, so there is no way for
-     * them to check. Closing that needs a read-only callable on the server -- one that returns the
-     * stored document and never refreshes -- not a client change.
+     * Use the read-only callables below instead. They do not verify provider outcomes; existing
+     * records still need reconciliation and multiple attempts cannot be represented as one.
      */
     suspend fun fetchRefundStatus(refundRef: String): Result<ServerRefundStatus> {
         require(refundRef.isNotBlank()) { "refundRef is required" }
@@ -66,18 +64,7 @@ class ServerWalletService(
         ))
     }
 
-    /**
-     * What the refund document SAYS -- without asking the provider and without moving escrow.
-     *
-     * This is the answer the refusal above was standing in front of. `cancelJob` tells a resident money
-     * "will be returned to you" and the rules make `refunds` admin-readable only, so without this the
-     * promise was unverifiable by the person it was made to.
-     *
-     * Safe to call as often as a screen likes: `readRefundStatus` performs no provider call, no
-     * `refreshRefundStatus`, no `applyRefundEffect`, and no write. It reports the stored status, so a
-     * refund that nobody has confirmed reads as pending rather than as success -- which is the honest
-     * answer, and the reason this is a separate callable from `getRefundStatus`.
-     */
+    /** Read without provider calls or writes. Stored historical outcomes require reconciliation. */
     suspend fun readRefundStatus(refundRef: String): Result<ServerRefundStatus> {
         require(refundRef.isNotBlank()) { "refundRef is required" }
         return call("readRefundStatus", "refundRef" to refundRef) { data ->
@@ -86,14 +73,7 @@ class ServerWalletService(
         }
     }
 
-    /**
-     * The latest refund recorded for a job, by job id.
-     *
-     * REM-027: this replaces deriving `REFUND-<jobId>` on the client. A job may hold several refunds
-     * (a partial refund followed by the rest), so the id is not derivable; guessing it would read
-     * `not-found` for a job whose money is on its way back. Same no-provider-call, no-write guarantee
-     * as [readRefundStatus].
-     */
+    /** Read a single job refund without refreshing. Multiple records require manual review. */
     suspend fun readJobRefundStatus(jobId: String): Result<ServerRefundStatus> {
         require(jobId.isNotBlank()) { "jobId is required" }
         return call("readJobRefundStatus", "jobId" to jobId) { data ->

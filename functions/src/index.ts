@@ -3046,9 +3046,9 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
     providerOwedUgx,
     // The sentence a screen can show verbatim, and it must not imply money moved.
     message: splitOutcome
-      ? `The job was cancelled. UGX ${providerOwedUgx} is payable to the worker and UGX ${refundOwedUgx} to you; an operator settles both.`
+      ? `The job was cancelled. The assessment is UGX ${providerOwedUgx} for the worker and UGX ${refundOwedUgx} for you. An operator must review settlement; this does not confirm a refund.`
       : refundOwedUgx > 0
-        ? `The job was cancelled. UGX ${refundOwedUgx} will be returned to you; an operator releases refunds.`
+        ? `The job was cancelled. The assessed refund is UGX ${refundOwedUgx}; an operator must review settlement. This does not confirm a refund.`
         : "The job was cancelled.",
   };
 });
@@ -3801,25 +3801,8 @@ async function applyRefundEffect(refundRef: string, refund: Record<string, unkno
   }).catch(() => undefined);
 }
 
-/**
- * Read a refund the caller is allowed to see, WITHOUT refreshing it.
- *
- * `getRefundStatus` above is named like a read and is not one: it calls `refreshRefundStatus`, which
- * asks the provider and, on a confirmed SETTLE, moves escrow through `applyRefundEffect`. A client
- * that polls it is asking to settle, not asking what happened. `IntegrationHygieneTest` pins that no
- * client wrapper calls it, and that pin must survive `REFUNDS_ENABLED` flipping -- a status poll
- * becoming a settlement trigger is exactly the regression that flag is hiding today.
- *
- * The gap that pin leaves: `cancelJob` answers "UGX X will be returned to you", `refunds` is
- * admin-readable only in the rules, and with no read-only entry point a resident had no way to check
- * whether the money came back. This callable is that entry point, and it is deliberately incapable of
- * changing anything: no provider call, no `refreshRefundStatus`, no `applyRefundEffect`, no write. It
- * reports the stored document exactly as it stands, including `NEEDS_RECONCILIATION`, which is an
- * honest answer to "where is my refund" and not a promise that it landed.
- *
- * The authorization is the same predicate as the refreshing callable: administrator, the requester,
- * or the job's owner.
- */
+/** Read a refund without provider calls or writes. Historical stored statuses are not
+ * verified refund evidence, so do not present them as provider-confirmed outcomes. */
 export const readRefundStatus = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to check a refund.");
@@ -3846,23 +3829,13 @@ export const readRefundStatus = functions.runWith(callable()).https.onCall(async
     throw new functions.https.HttpsError("permission-denied", "You may not view this refund.");
   }
 
-  const stored = String(refund.status || "PENDING");
   return {
     refundRef,
-    status: stored,
+    status: "NEEDS_RECONCILIATION",
     amount: Number(refund.amount || 0),
     currency: String(refund.currency || "UGX"),
     jobId: refund.jobId || null,
-    // The sentence is chosen from the STORED status alone. A `PENDING` that the provider never
-    // confirmed is reported as pending, never as succeeded -- this callable cannot know more than
-    // the document says, and must not imply otherwise.
-    message: stored === "SUCCESS"
-      ? "The refund was confirmed by the payment provider."
-      : stored === "FAILED"
-        ? "The payment provider rejected the refund; the escrow is unchanged."
-        : stored === "NEEDS_RECONCILIATION"
-          ? "The refund status needs manual reconciliation; do not assume it succeeded or failed."
-          : "The refund is recorded and still pending with the payment provider.",
+    message: "The refund record needs manual reconciliation; do not assume it succeeded or failed.",
   };
 });
 
@@ -4042,17 +4015,7 @@ export const getPlatformRevenueReport = functions.runWith(callable()).https.onCa
   };
 });
 
-/**
- * The latest refund recorded for a job, without asking the provider.
- *
- * REM-027: refund claim ids used to be `REFUND-<jobId>`, and the Android client derived that id
- * itself (`readRefundStatusForJob`). That was only safe because one job could hold at most one
- * refund. A job can now hold several -- a partial refund, then the rest -- so the id is no longer
- * derivable on the client, and a client that kept guessing would read `not-found` for every job and
- * render "no refund" where a refund exists. The job is what the resident actually knows, so the
- * lookup moves here and stays party-scoped: only the job's owner, a `payment.read` holder, or the
- * recorded requester sees it.
- */
+/** Read a single recorded refund by job without refreshing or selecting an arbitrary attempt. */
 export const readJobRefundStatus = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to check a refund.");
@@ -4070,31 +4033,24 @@ export const readJobRefundStatus = functions.runWith(callable()).https.onCall(as
     throw new functions.https.HttpsError("permission-denied", "You may not view this job's refund.");
   }
 
-  // A refund that FAILED moved no money and is not "the refund on this job" for a resident asking
-  // what is coming back to them; when every attempt failed the answer is `not-found`, which the
-  // client already renders as "nothing is coming back yet" rather than as a completion.
+  // There is no reliable ordering or evidence-backed aggregate across legacy attempts. Fetch at
+  // most two, including failed/unknown statuses, and refuse to misrepresent multiple attempts as one.
   const snap = await db.collection("refunds")
     .where("jobId", "==", String(jobId))
-    .where("status", "in", ["RESERVED", "PENDING", "SUCCESS", "NEEDS_RECONCILIATION"])
-    .limit(20)
+    .limit(2)
     .get();
   if (snap.empty) throw new functions.https.HttpsError("not-found", "No refund is recorded for this job.");
-  const docs = snap.docs
-    .map((doc) => ({ id: doc.id, data: doc.data() }))
-    .sort((a, b) => Number(b.data.amount || 0) - Number(a.data.amount || 0));
-  const refund = docs[0].data;
-  const stored = String(refund.status || "PENDING");
+  if (snap.docs.length > 1) {
+    throw new functions.https.HttpsError("failed-precondition", "Multiple refund records need manual reconciliation; do not assume an outcome.");
+  }
+  const refund = snap.docs[0].data();
   return {
-    refundRef: docs[0].id,
-    status: stored,
+    refundRef: snap.docs[0].id,
+    status: "NEEDS_RECONCILIATION",
     amount: Number(refund.amount || 0),
     currency: String(refund.currency || "UGX"),
     jobId: String(jobId),
-    message: stored === "SUCCESS"
-      ? "The refund was confirmed by the payment provider."
-      : stored === "NEEDS_RECONCILIATION"
-        ? "The refund status needs manual reconciliation; do not assume it succeeded or failed."
-        : "The refund is recorded and still pending with the payment provider.",
+    message: "The refund record needs manual reconciliation; do not assume it succeeded or failed.",
   };
 });
 

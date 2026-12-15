@@ -1913,9 +1913,8 @@ fun MainScreen(
             text = {
                 Column {
                     Text(cancellationMessage!!, fontSize = 13.sp)
-                    // The sentence above says money "will be returned". This is the only place the
-                    // app can tell them what the refund document actually says, and it stays silent
-                    // when the lookup has not returned.
+                    // The read-only answer is not provider confirmation. A lookup failure is
+                    // described in the cancellation message instead of being treated as no refund.
                     val refund = pendingRefundStatus
                     if (refund != null) {
                         Spacer(Modifier.height(8.dp))

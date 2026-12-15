@@ -67,24 +67,24 @@ const refused = (promise) =>
 
 test("readRefundStatus: the requester still reads their own refund (party path intact)", async () => {
   const result = await run("readRefundStatus", REQUESTER, { refundRef: "REF-1" });
-  assert.equal(result.status, "PENDING");
+  assert.equal(result.status, "NEEDS_RECONCILIATION");
 });
 
 test("readRefundStatus: the job's owner still reads it (party path intact)", async () => {
   const result = await run("readRefundStatus", JOB_OWNER, { refundRef: "REF-1" });
-  assert.equal(result.status, "PENDING");
+  assert.equal(result.status, "NEEDS_RECONCILIATION");
 });
 
 test("readRefundStatus: a payment_administrator reaches the admin branch", async () => {
   const result = await run("readRefundStatus", PAYMENT, { refundRef: "REF-1" });
-  assert.equal(result.status, "PENDING");
+  assert.equal(result.status, "NEEDS_RECONCILIATION");
 });
 
 test("readRefundStatus: a legacy administrator keeps access (migration not complete)", async () => {
   // Removing the fallback before the migration is done locks real operators out. The legacy token holds
   // every capability by design.
   const result = await run("readRefundStatus", LEGACY, { refundRef: "REF-1" });
-  assert.equal(result.status, "PENDING");
+  assert.equal(result.status, "NEEDS_RECONCILIATION");
 });
 
 test("readRefundStatus: a safety_officer is REFUSED (the narrowing)", async () => {
@@ -170,7 +170,7 @@ test("getSosDispatchStatus: a stranger is REFUSED", async () => {
 // was only correct while a job could hold ONE refund; a partial refund followed by the rest is two
 // documents with ids that carry the amount and the attempt, so the client cannot derive them. These
 // tests pin the replacement: same party scope, same no-provider-call guarantee, and -- the case the
-// old client could not express -- the most recent refund found by job rather than by guessed id.
+// old client could not express -- multiple records that cannot safely be represented as one.
 
 const SEED_MULTI = {
   jobs: {
@@ -183,23 +183,31 @@ const SEED_MULTI = {
   },
 };
 
+const SEED_SINGLE = { ...SEED_MULTI, refunds: {
+  "REFUND-1": { jobId: "JOB-1", status: "PENDING", amount: 20000, currency: "UGX" },
+} };
+
 async function runOn(seed, callable, caller, data) {
   const store = new FakeFirestore(seed);
   const { lib } = await loadBackendWithFakeFirestore(store);
   return lib[callable].run(data, caller);
 }
 
-test("readJobRefundStatus: finds the refund on a job whose id the client cannot derive", async () => {
-  const result = await runOn(SEED_MULTI, "readJobRefundStatus", JOB_OWNER, { jobId: "JOB-1" });
-  // The larger refund is the one still in flight; it is the answer the resident needs.
-  assert.equal(result.status, "PENDING");
-  assert.equal(result.amount, 30000);
-  assert.equal(result.refundRef, "REFUND-JOB-1-30000-0");
-  assert.equal(result.jobId, "JOB-1");
+test("readJobRefundStatus: multiple attempts are not represented as the largest or latest", async () => {
+  const error = await refused(runOn(SEED_MULTI, "readJobRefundStatus", JOB_OWNER, { jobId: "JOB-1" }));
+  assert.match(errorCodeAndDetails(error).code, /failed-precondition/);
+  assert.match(error.message, /multiple refund records.*reconciliation/i);
+  // A failed historical attempt must not be filtered out, even before a later active record.
+  const refunds = Object.fromEntries(Array.from({ length: 21 }, (_, i) => [
+    `failed-${i}`, { jobId: "JOB-1", amount: 99999, status: "FAILED" },
+  ]));
+  refunds.latest = { jobId: "JOB-1", amount: 1, status: "PENDING" };
+  const crowded = await refused(runOn({ jobs: SEED_MULTI.jobs, refunds }, "readJobRefundStatus", JOB_OWNER, { jobId: "JOB-1" }));
+  assert.match(errorCodeAndDetails(crowded).code, /failed-precondition/);
 });
 
 test("readJobRefundStatus: the job's owner reads it, a stranger does not", async () => {
-  const ok = await runOn(SEED_MULTI, "readJobRefundStatus", JOB_OWNER, { jobId: "JOB-1" });
+  const ok = await runOn(SEED_SINGLE, "readJobRefundStatus", JOB_OWNER, { jobId: "JOB-1" });
   assert.ok(ok.refundRef);
 
   const error = await refused(runOn(SEED_MULTI, "readJobRefundStatus", STRANGER, { jobId: "JOB-1" }));
@@ -208,7 +216,7 @@ test("readJobRefundStatus: the job's owner reads it, a stranger does not", async
 });
 
 test("readJobRefundStatus: a payment_administrator reads it; a safety officer does not", async () => {
-  const ok = await runOn(SEED_MULTI, "readJobRefundStatus", PAYMENT, { jobId: "JOB-1" });
+  const ok = await runOn(SEED_SINGLE, "readJobRefundStatus", PAYMENT, { jobId: "JOB-1" });
   assert.ok(ok.refundRef);
 
   const error = await refused(runOn(SEED_MULTI, "readJobRefundStatus", SAFETY, { jobId: "JOB-1" }));
@@ -216,19 +224,17 @@ test("readJobRefundStatus: a payment_administrator reads it; a safety officer do
   assert.match(errorCodeAndDetails(error).code, /permission-denied/);
 });
 
-test("readJobRefundStatus: a FAILED refund is not reported as money coming back", async () => {
-  // A provider rejection moved nothing. Reporting it as the job's refund would tell the resident a
-  // refund exists when the escrow is unchanged -- the exact sentence `readRefundStatus` is careful to
-  // avoid.
-  const seed = {
-    jobs: { "JOB-1": { postedByUid: "owner_1", status: "CANCELLED" } },
-    refunds: {
-      "REFUND-JOB-1-20000-0": { jobId: "JOB-1", amount: 20000, currency: "UGX", status: "FAILED" },
-    },
-  };
-  const error = await refused(runOn(seed, "readJobRefundStatus", JOB_OWNER, { jobId: "JOB-1" }));
-  assert.ok(error, "a failed refund must not be served as the job's refund");
-  assert.match(errorCodeAndDetails(error).code, /not-found/);
+test("read-only refund views do not assert unverified historical outcomes", async () => {
+  for (const status of ["RESERVED", "PENDING", "SUCCESS", "FAILED", "NEEDS_RECONCILIATION", "UNKNOWN"]) {
+    const seed = { jobs: { "JOB-1": { postedByUid: "owner_1" } }, refunds: {
+      "REFUND-1": { jobId: "JOB-1", requestedBy: "owner_1", amount: 20000, status },
+    } };
+    for (const [name, data] of [["readJobRefundStatus", { jobId: "JOB-1" }], ["readRefundStatus", { refundRef: "REFUND-1" }]]) {
+      const result = await runOn(seed, name, JOB_OWNER, data);
+      assert.equal(result.status, "NEEDS_RECONCILIATION", `${name}: ${status}`);
+      assert.match(result.message, /do not assume/i);
+    }
+  }
 });
 
 test("readJobRefundStatus: an unauthenticated caller is refused", async () => {

@@ -934,9 +934,8 @@
          knows whether money is owed and whether an operator still has to release it. -->
     <string name="cancel_job_dialog_title">Job Cancellation</string>
     <string name="cancel_job_dialog_ok">OK</string>
-    <!-- REM-027: a cancellation tells the resident money will be returned. This is the answer to
-         "did it?". %1$s is the server's own sentence, which is the only text allowed to claim an
-         outcome; the app never decides whether a refund succeeded. -->
+    <!-- %1$s is the server's read-only refund message. Neither the app nor an unverified stored
+         status proves that a refund succeeded. -->
     <string name="cancel_job_refund_status">Refund: %1$s</string>
 
     <!-- REG-001 (PRD 13.2): a first-time worker registration costs UGX 20,000, and the registration

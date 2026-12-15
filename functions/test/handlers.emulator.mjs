@@ -54,6 +54,7 @@ const {
   refundEscrow,
   getRefundStatus,
   readRefundStatus,
+  readJobRefundStatus,
   resolveDispute,
   appealDispute,
   fileDispute,
@@ -135,6 +136,7 @@ const callable = {
   refund: ft.wrap(refundEscrow),
   refundStatus: ft.wrap(getRefundStatus),
   readRefundStatus: ft.wrap(readRefundStatus),
+  readJobRefundStatus: ft.wrap(readJobRefundStatus),
   dispute: ft.wrap(resolveDispute),
   appealDispute: ft.wrap(appealDispute),
   fileDispute: ft.wrap(fileDispute),
@@ -1356,8 +1358,8 @@ test("the read-only refund status cannot settle a refund, however often it is po
     currency: "UGX", providerReferenceId: "original-collection-reference" });
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const result = await callable.readRefundStatus({ refundRef: ref.id }, { auth: { uid: "owner_1" } });
-    assert.equal(result.status, "PENDING");
-    assert.match(result.message, /still pending/i);
+    assert.equal(result.status, "NEEDS_RECONCILIATION");
+    assert.match(result.message, /do not assume/i);
     assert.equal(result.amount, 50000);
   }
   assert.equal((await ref.get()).get("status"), "PENDING");
@@ -1374,8 +1376,24 @@ test("the read-only refund status refuses a stranger and never reports a stored 
     return true;
   });
   const result = await callable.readRefundStatus({ refundRef: ref.id }, { auth: { uid: "owner_1" } });
-  assert.equal(result.status, "FAILED");
-  assert.match(result.message, /rejected/i);
+  assert.equal(result.status, "NEEDS_RECONCILIATION");
+  assert.match(result.message, /do not assume/i);
+});
+
+test("job refund read refuses multiple records and does not claim a historical success", async () => {
+  await reset();
+  await seedJob();
+  const refunds = db.collection("refunds");
+  await refunds.doc("old-success").set({ jobId: "job_1", status: "SUCCESS", amount: 50000 });
+  const auth = { auth: { uid: "owner_1" } };
+  const single = await callable.readJobRefundStatus({ jobId: "job_1" }, auth);
+  assert.equal(single.status, "NEEDS_RECONCILIATION");
+  assert.match(single.message, /do not assume/i);
+  await refunds.doc("new-pending").set({ jobId: "job_1", status: "PENDING", amount: 10000 });
+  await assert.rejects(callable.readJobRefundStatus({ jobId: "job_1" }, auth), error =>
+    error.code === "failed-precondition" && /multiple refund records/i.test(error.message));
+  assert.equal((await refunds.doc("old-success").get()).get("status"), "SUCCESS");
+  assert.equal((await refunds.doc("new-pending").get()).get("status"), "PENDING");
 });
 
 test("disabled dispute refund leaves the dispute unmodified", async () => {

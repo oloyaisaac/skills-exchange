@@ -98,7 +98,7 @@ test("cancelling a funded job records what is OWED, and does not claim it was pa
   const result = await cancel(OWNER, { jobId: "job2" });
 
   assert.equal(result.refundOwedUgx, 400_000);
-  assert.match(result.message, /will be returned/, "the message must not imply the money moved");
+  assert.match(result.message, /does not confirm a refund/i, "the message must not imply the money moved");
   assert.doesNotMatch(result.message, /has been refunded|refunded to you/);
 
   const job = (await db.collection("jobs").doc("job2").get()).data();

@@ -1451,24 +1451,24 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     fun cancelJob(jobId: String, reason: String = "") {
         viewModelScope.launch {
             val canceled = repository.cancelJob(jobId, reason)
-            // REM-027: the server's sentence is the only one that can say what is owed. On success it
-            // may be "UGX 400,000 will be returned to you; an operator releases refunds" -- a refund
-            // that has NOT happened -- and on failure it says why. The previous version returned
-            // silently on failure, so a resident whose cancellation was refused saw the button do
-            // nothing at all and had no way to know whether anything had been cancelled.
+            // The server's cancellation assessment is not a confirmed transfer. On refusal, show why.
             cancellationMessage.value = repository.lastCancellationMessage
             if (!canceled) return@launch
             val updatedJob = repository.jobs.first().find { it.id == jobId }
             selectedJob.value = updatedJob
 
-            // That sentence says money "will be returned". Until now a resident had no way to check:
-            // `refunds` is admin-readable only and the refreshing callable is deliberately unwired
-            // (it can settle escrow -- see ServerWalletService.fetchRefundStatus). `readRefundStatus`
-            // only reads, so it is safe to ask here and safe for a screen to poll.
-            //
-            // Asked after the cancellation succeeded, so the answer sits beside the promise. A failed
-            // lookup leaves this null and must NOT clear the sentence: the cancellation DID happen.
-            pendingRefundStatus.value = repository.readRefundStatusForJob(jobId).getOrNull()
+            // A lookup failure (including multiple records) is not proof that no refund exists.
+            // Keep the cancellation result visible, and do not silently hide the uncertainty.
+            val displayedCancellation = cancellationMessage.value
+            val refundRead = repository.readRefundStatusForJob(jobId)
+            if (displayedCancellation == null || cancellationMessage.value != displayedCancellation) return@launch
+            pendingRefundStatus.value = refundRead.getOrNull()
+            if (refundRead.isFailure) {
+                cancellationMessage.value = listOfNotNull(
+                    cancellationMessage.value,
+                    "Refund status could not be determined; do not assume an outcome."
+                ).joinToString("\n\n")
+            }
         }
     }
 
