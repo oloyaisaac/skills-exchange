@@ -41,6 +41,7 @@ export type DropReason =
   | "job_assigned"
   | "job_closed"
   | "opted_out"
+  | "not_eligible"
   | "window_elapsed"
   | "invalid_number"
   /**

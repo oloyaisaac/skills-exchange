@@ -20,10 +20,15 @@ export interface RefundView {
 }
 
 export interface ProviderRefundView {
+  /** Internal provenance from a verified refund-specific adapter, NOT fields trusted from a callback.
+   * The current collection-status adapter cannot supply this evidence. Tags alone are not provider
+   * authentication; the adapter must bind its authenticated response to this exact refund request. */
+  operation?: "REFUND_STATUS" | "COLLECTION_STATUS";
+  operationReference?: string;
   /** Only `"ok"` means the provider answered; every other kind is an unreachable or failed query. */
   kind: string;
   status?: string | null;
-  /** The provider may report the amount as a string, so it is coerced before comparison. */
+  /** Refund-specific adapter output; the amount may be a decimal string, never a boolean or empty value. */
   amount?: number | string | null;
   currency?: string | null;
 }
@@ -47,19 +52,26 @@ export function decideRefundStatus(refund: RefundView, provider: ProviderRefundV
   if (provider.kind !== "ok") return { kind: "NOOP", note: `provider ${provider.kind}` };
 
   const providerStatus = String(provider.status || "").trim().toUpperCase();
+  if (["SUCCESSFUL", "SUCCESS", "FAILED", "REJECTED"].includes(providerStatus) &&
+      (provider.operation !== "REFUND_STATUS" || !refund.refundRef || provider.operationReference !== refund.refundRef)) {
+    return { kind: "FLAG", status: "NEEDS_RECONCILIATION", note: "refund-specific provider reference evidence is unavailable" };
+  }
   if (providerStatus === "SUCCESSFUL" || providerStatus === "SUCCESS") {
-    const providerAmount = provider.amount === undefined || provider.amount === null
-      ? null
-      : Number(provider.amount);
-    if (providerAmount !== null && (!Number.isSafeInteger(providerAmount) || providerAmount !== Number(refund.amount ?? 0))) {
+    // A success label without the exact monetary evidence does not prove a refund. In particular
+    // Number(null), Number("") and Number(true) must not turn missing evidence into money.
+    const providerAmount = typeof provider.amount === "number" ? provider.amount
+      : typeof provider.amount === "string" && /^[0-9]+(?:\.0+)?$/.test(provider.amount)
+        ? Number(provider.amount) : NaN;
+    if (typeof refund.amount !== "number" || !Number.isSafeInteger(refund.amount) || refund.amount <= 0 ||
+        !Number.isSafeInteger(providerAmount) || providerAmount <= 0 || providerAmount !== refund.amount) {
       return {
         kind: "FLAG",
         status: "NEEDS_RECONCILIATION",
         note: `refund amount mismatch: provider ${providerAmount}, stored ${refund.amount}`,
       };
     }
-    if (provider.currency != null && String(provider.currency).trim().toUpperCase() !== String(refund.currency || "").trim().toUpperCase()) {
-      return { kind: "FLAG", status: "NEEDS_RECONCILIATION", note: "refund currency mismatch" };
+    if (refund.currency !== "UGX" || typeof provider.currency !== "string" || provider.currency.trim().toUpperCase() !== "UGX") {
+      return { kind: "FLAG", status: "NEEDS_RECONCILIATION", note: "refund currency evidence is missing or mismatched" };
     }
     return { kind: "SETTLE", status: "SUCCESS", note: "provider confirmed the refund" };
   }

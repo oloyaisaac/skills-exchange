@@ -130,18 +130,23 @@ class ServerWalletTest {
     }
 
     @Test
-    fun `a refund status is terminal only when the provider settled it`() {
-        val refund = ServerWalletParser.parseRefund(
-            mapOf("refundRef" to "REFUND-1", "status" to "SUCCESS", "amount" to 20_000L, "message" to "ok")
-        )!!
-        assertEquals("SUCCESS", refund.status)
-        assertEquals(20_000L, refund.amountUgx)
-        assertTrue(refund.isTerminal)
-
-        val pending = ServerWalletParser.parseRefund(mapOf("refundRef" to "REFUND-2", "status" to "PENDING"))!!
-        assertFalse(pending.isTerminal)
-
-        assertNull(ServerWalletParser.parseRefund(mapOf("status" to "SUCCESS")))
+    fun `unverified refund responses never become a terminal outcome`() {
+        for (status in listOf("SUCCESS", "FAILED", "PENDING", "RESERVED", "NEEDS_RECONCILIATION", "OTHER")) {
+            val refund = ServerWalletParser.parseRefund(
+                mapOf("refundRef" to "REFUND-1", "status" to status, "amount" to 20_000L,
+                    "currency" to "UGX", "message" to "Confirmed by provider")
+            )!!
+            assertEquals("NEEDS_RECONCILIATION", refund.status)
+            assertEquals(20_000L, refund.amountUgx)
+            assertFalse(refund.isTerminal)
+            assertTrue(refund.message.contains("do not assume"))
+            assertFalse(refund.message.contains("Confirmed by provider"))
+        }
+        for (amount in listOf(null, 0L, -1L, 0.5, Double.NaN, Double.POSITIVE_INFINITY, 9_007_199_254_740_992.0)) {
+            assertNull(ServerWalletParser.parseRefund(mapOf("refundRef" to "REFUND-1", "amount" to amount)))
+        }
+        assertNull(ServerWalletParser.parseRefund(mapOf("refundRef" to "REFUND-1", "amount" to 1L, "currency" to "USD")))
+        assertNull(ServerWalletParser.parseRefund(mapOf("status" to "SUCCESS", "amount" to 1L)))
     }
 
     @Test

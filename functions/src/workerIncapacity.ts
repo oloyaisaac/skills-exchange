@@ -587,7 +587,7 @@ export function statusForReporter(report: IncapacityReport): {
       return {
         ...base,
         emergencyNotice,
-        message: "You withdrew this report. The job is no longer paused because of it.",
+        message: "You withdrew this report. The job may remain paused if other reports or reviews are open.",
       };
   }
 }

@@ -67,9 +67,8 @@ import kotlinx.coroutines.launch
  *    exists for.
  *  - **Success is only shown on a stored report.** `reportWorkerIncapacity` returns a reportId or nothing, and
  *    a null means the server refused; showing "paused" over a refusal would stop the person retrying.
- *  - **Withdraw is offered, and only as an undo.** A report raised in error freezes a worker's pay. The way
- *    back has to be on the same screen, or the freeze is a trap. The server refuses anyone but the reporter,
- *    and this says so rather than silently failing.
+ *  - **Withdraw is offered for the worker's own report.** Other reports or uncertain history may
+ *    keep the job paused; withdrawal must not promise that payment or timers will resume.
  *
  * WHAT THIS DOES NOT DO (and must not be described as doing):
  *  - It does not call, message or dispatch any emergency service. There is no integration, by design and by

@@ -56,6 +56,209 @@ supersede earlier risk descriptions and counts; a historical statement is not th
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; unlike-amount refund reservations serialize; successful-retry idempotency and interrupted success application remain unsafe. |
 
 
+## Continuation — protect incapacity freeze fields and serialize withdrawal
+
+**TASK 13 / 15 / 20: IN_PROGRESS.** The rules source previously omitted `moneyMovementFrozen`,
+`timersSuspended` and the incapacity report metadata from both create protection and the server-owned
+update list. The owner could attempt to clear a freeze alongside an otherwise permitted job-status
+transition; the assigned worker has a separate progress-transition path. The source-level finding is
+not proof that a transfer occurred, and payout/refund switches remain disabled. Historic job records
+may already contain untrusted fields and are not repaired or verified by this prospective rule change.
+
+The rules now deny client create/update/delete of these five fields while server Admin SDK writes
+remain available. The existing rules emulator test now checks both parties against positive controls
+and create-time forgery; the static guard checks every field and both guard calls, with mutation
+selftests. CI [49490801814](https://github.com/oloyaisaac/skills-exchange/actions/runs/49490801814)
+on `d60c9eca` passed all eight jobs, including **194 Firestore-rules emulator tests** and **257
+handler-emulator tests**. No report, transfer, deploy or live change was performed.
+
+A separate callable-path defect was reproduced against the in-process Firestore fake: after the
+worker and resident both filed reports, withdrawing the worker's report left the resident report
+`OPEN` but wrote `moneyMovementFrozen=false` and `timersSuspended=false`. This is not evidence of
+a real payout. Withdrawal now reads the report, job and bounded report history in one transaction,
+retains the freeze if another report is open/unknown, history reaches the cap, or the job marker does
+not identify the withdrawing report, and only clears it otherwise. Concurrent report filing writes
+the same job, so it conflicts with the withdrawal's job read. This remains conservative for legacy
+or malformed records, and a full operator recovery flow is not provided. Client confirmation text no
+longer promises the job will resume. Focused fake and emulator concurrency regressions are added.
+An injected transaction failure regression also verifies that neither report nor job is changed.
+Local backend **2471/2471**, pure-core coverage **2152/2152** (97.05% lines, 90.25% branches,
+96.62% functions), transparency and static guards passed; an isolated mutation that forced unfreeze
+made the new callable regression fail. CI run 49490801814 passed the emulator concurrency regression;
+[Android run 49490801823](https://github.com/oloyaisaac/skills-exchange/actions/runs/49490801823)
+passed both jobs on `d60c9eca`. Historic reports missing a job binding cannot be found by this query.
+
+
+## Continuation — revalidate incapacity filing facts
+
+**TASK 13 / 15 / 20: IN_PROGRESS.** Filing previously checked the job's parties and reportable status
+before risk lookups, but did not read the job inside the transaction that froze it. A removed worker or
+an otherwise-finished job could therefore pass stale checks. The transaction now rereads the job,
+rechecks actor and status, and rejects a changed ordered participant list or role so that report access
+and the audit target cannot be derived from stale parties. Transaction retries repeat these checks.
+Controlled fake tests cover participant changes, deletion, completion and a version-conflict retry;
+a Firestore emulator regression injects changes before the real transaction. TypeScript build,
+**2473/2473** backend tests, **2152/2152** pure-core coverage (97.05% lines, 90.25% branches,
+96.62% functions), documentation/static checks and an isolated guard-removal mutation all passed
+locally. CI [49497809078](https://github.com/oloyaisaac/skills-exchange/actions/runs/49497809078)
+passed all eight jobs on `260b49dc`, including **194 rules / 258 handler emulator tests**.
+Android run 49497809091 was superseded/cancelled by the next push, not a test failure. No actual incident, payout or deployment is asserted.
+
+A separate double-tap race was reproduced against the in-process fake before the following change:
+two concurrent filings by the same resident both succeeded and wrote two reports. This is not evidence
+of a live emergency or payout.
+
+## Continuation — serialize duplicate incapacity filing
+
+**TASK 13 / 15 / 20: IN_PROGRESS.** Duplicate detection now runs in the same transaction as the
+report, job freeze and audit. The job's read/write serializes competing filings; every retry rechecks
+the report query. A new composite index supports a query scoped to the job, reporter and existing
+two-minute duplicate window (including the existing future-time tolerance). Old history can no longer
+hide a recent report behind the old ten-record cap. The query is bounded to 100; a full page with no
+visible duplicate refuses with a support-review/emergency-services message rather than guessing about
+unread history. Withdrawn reports do not block a new report unless this cap is reached, and different
+parties can still report independently. Historical malformed/non-numeric timestamps are not repaired;
+no operator recovery path is claimed. The required index has only been committed, not deployed.
+
+Local backend **2477/2477**, focused incapacity **28/28**, pure-core coverage **2152/2152**
+(97.05% lines, 90.25% branches, 96.62% functions), coverage transparency and relevant static checks
+passed. Removing the transactional duplicate guard in an isolated copy made the interleaved-commit
+regression fail. Added real-Firestore races assert one report/audit for three same-party calls (both
+roles) and two reports/audits for different parties despite twelve older records. CI [49498439503](https://github.com/oloyaisaac/skills-exchange/actions/runs/49498439503)
+on `bee8afa2` passed all eight jobs, including **194 rules / 260 handler emulator tests** and these
+races. Android run 49498439447 was subsequently superseded/cancelled; current implementation evidence follows. Payment switches remain disabled; no deployment,
+provider call, live money movement, merge or historical record rewrite was performed.
+
+## Continuation — cancellation respects an active incapacity pause
+
+**TASK 13 / 15 / 20: IN_PROGRESS.** The real cancellation callable against the fake changed a
+paused job to `CANCELLED` / `REFUND_PENDING` while its money freeze remained true. No provider was
+called and no money moved. That still contradicts the report's promise not to cancel while paused.
+Cancellation now checks both pause flags inside its existing transaction. Concurrent filing and
+cancellation write the same job, so the loser must revalidate rather than recording both outcomes.
+Direct client/offline transitions to `CANCELLED` are likewise denied by rules while either flag is
+true. This does not disable dispute filing or ground-proof uploads, whose positive controls are
+included in the rules regression. Existing unfrozen cancellation remains permitted. No fee,
+refund entitlement or timer implementation is introduced by this change.
+
+Local backend **2479/2479**, focused incapacity **30/30**, pure-core coverage **2152/2152**
+(97.05% lines / 90.25% branches / 96.62% functions), coverage transparency and relevant rules/static
+guards passed. Removing the cancellation pause guard in an isolated copy made both new callable
+regressions fail. Added real-handler tests cover both parties and either pause flag, plus an actual
+concurrent filing/cancellation pair; expanded the existing rules cancellation test with paused denials
+and unfrozen, dispute and proof positive controls. CI [49499333232](https://github.com/oloyaisaac/skills-exchange/actions/runs/49499333232)
+passed all eight jobs on `1644db0b`, including **194 rules / 262 handler emulator tests**, the
+filing/cancellation race and the direct-write pause controls. All **253** single-command documentation
+checks/selftests from the CI workflow also passed locally.
+[Android 49499333231](https://github.com/oloyaisaac/skills-exchange/actions/runs/49499333231)
+passed both jobs on `1644db0b`: compile, lint, JVM tests, JaCoCo coverage and release/R8 build.
+Prior Android runs 49497809091 / 49498439447 were superseded, not evidence of test failure.
+The general `timersSuspended` field is a marker, not proof of a running no-show/SLA scheduler: no such
+consumer was found in the current functions source. Historical freeze provenance, provider-request
+races after reservations, operator resolution and client mirror integration remain unverified.
+
+
+## Continuation — operational rollback and recovery claims
+
+**TASK 27 / 28 (inferred ops scope): IN_PROGRESS.** The rollback runbook incorrectly claimed that
+`refundEscrow` reverses a worker payout, and the restore section recommended `refreshRefundStatus`
+as a money-recovery procedure. The reliability SLO table also cited an inert `reconcilePayments`
+report as a measurement source. Those are documentation claims, not evidence that a payout was
+actually reversed or an operator executed either path. The runbooks now state the no-clawback
+boundary, preserve uncertain money records for authorized review, identify the scheduled sweep as
+inert, and describe case intake and fingerprints as non-settling assertions rather than recovery.
+The deploy-runbook guard checks these warnings with negative selftests. No real recovery workflow,
+backup, deployment, operator decision, or provider verification is claimed.
+
+## Continuation — historical failed refunds are not proof of non-payment
+
+**TASK 12 / 15: IN_PROGRESS.** The production refund reservation previously excluded all historical
+`FAILED` rows from committed amounts and allowed another request, even though earlier provider/transport
+failures may be ambiguous. The pure arithmetic helper remains available for callers with proven
+non-payment, but the production transaction now refuses any `FAILED` history before writes; even a
+current token-before-provider failure needs reconciliation until an evidence-backed recovery flow
+exists. This may strand valid retries, deliberately, and does not establish that any real double
+refund occurred. `SUCCESS` rows are still counted, not erased or reclassified; historical provenance,
+collection matching, post-release accounting and retry idempotency remain open. Refunds remain disabled.
+The TypeScript build, backend tests **2469/2469**, coverage **2152/2152** (97.05% lines,
+90.25% branches, 96.62% functions), transparency and static guards passed locally. Removing the
+FAILED-history refusal in an isolated mutation made the new focused test fail. CI
+[49489350290](https://github.com/oloyaisaac/skills-exchange/actions/runs/49489350290) on `0836d2c`
+passed all eight jobs, including **256 handler-emulator tests** and the new regression. Android run
+[49489350009](https://github.com/oloyaisaac/skills-exchange/actions/runs/49489350009) passed both
+jobs on the same commit. No provider call or deployment is involved.
+
+## Continuation — Android refund evidence under version skew
+
+**TASK 12 / 15: IN_PROGRESS.** An updated Android client can still reach an older server whose
+read-only response described a historical stored success as provider-confirmed. The client parser
+now treats every read-only response as requiring reconciliation, refuses an absent, invalid or
+unsafe amount and rejects a non-UGX currency, without trusting the server's outcome sentence. This
+is intentionally conservative until an evidence contract exists. A regression covers legacy server
+success, failure and other statuses. Local Kotlin execution is unavailable because no JDK is
+installed; Android CI is required. CI run 49488196442 at `19c1d3b` failed the onboarding-doc guard
+because the newly added test file changed the Android test-file count from 116 to 117; this count is
+corrected in this continuation; the other seven CI jobs passed, including the 255 handler-emulator
+tests and backend build/tests. Android run [49488196329](https://github.com/oloyaisaac/skills-exchange/actions/runs/49488196329)
+passed both jobs on `19c1d3b`, including JVM tests and release build. Successful cancellation display
+also uses a neutral message
+instead of relaying an older server's refund promise; failed attempts keep their reason or use a
+neutral fallback. The tradeoff is that the client does not display the server's assessed amount or
+split until a versioned, verified messaging contract exists. A prior cancellation message is cleared
+before each local check to avoid displaying it on a later refused attempt. This does not update
+installed clients or deployed backend code.
+
+## Continuation — collection and confirmation state alignment
+
+**TASK 10 / 13 / 15: IN_PROGRESS.** Collection validation previously blocked only funded or
+released escrow, while provider-success confirmation only locks `QUOTE_PENDING`. A job with an
+allowed job status but refunded, pending-refund, missing or unknown escrow state could therefore be
+accepted for a collection that confirmation would not lock. Collection validation also ignored
+`moneyMovementFrozen`, including during confirmation. This is a latent path in the current build:
+`createMoMoCollection` requires both outbound payout and refund switches, which remain false. No
+real provider transaction was attempted and no historical double collection is asserted.
+
+Validation now requires exactly `QUOTE_PENDING` and refuses a true or malformed freeze flag;
+transactional collection reservation revalidates the same fields and pins freeze and agreed
+additional charges. Confirmation preserves a reported provider success without locking a frozen
+job. Historic provider outcomes still require reconciliation; this is not an offset, recovery,
+refund, or dispute atomicity policy. A freeze occurring after reservation but before the provider
+request is not atomic with that external call. Local backend tests passed **2468/2468**, pure-core
+coverage **2151/2151** (97.05% lines, 90.29% branches, 96.31% functions), and static guards
+passed. Removing either the escrow-state or freeze check separately caused the focused unit test
+to fail in isolated copies. CI run 49488196442 passed the 255 handler-emulator tests including the
+new reservation and confirmation checks; its only failure was the now-corrected Android test-file
+documentation count. Android run 49488196329 passed both jobs on the same commit.
+
+## Continuation — refund status presentation
+
+**TASK 12 / 13 / 15: IN_PROGRESS.** The read-only refund callable previously treated a stored
+`SUCCESS` as provider confirmation, despite historical records that may have used a collection
+reference; it also described `FAILED` as a provider rejection and `RESERVED` as pending at the
+provider. The job-level read filtered out failed attempts, limited an unordered query to 20, and
+selected the highest amount while calling it the latest. These are presentation defects, not proof
+of a transfer or an authorization to settle one.
+
+Both read-only views now report `NEEDS_RECONCILIATION` without changing documents or contacting a
+provider. The job view reads at most two records of any status and refuses to pick one if multiple
+exist. This is deliberately conservative, including for newer records, until verified evidence and
+an aggregate/status contract exist. Android shows an uncertainty warning on lookup failure; the
+cancellation response describes an assessment rather than promising a refund. No fee, recovery,
+escrow, or provider policy was changed. This does not implement reconciliation or end-to-end
+refund settlement and may require an operator for otherwise valid records.
+
+Local TypeScript build, backend **2468/2468**, coverage **2151/2151** (97.05% lines,
+90.26% branches, 96.31% functions), focused callable tests and static guards passed. Isolated
+mutation checks made the callable tests fail when the direct read falsely returned success (five
+failures) or when the multi-record refusal was removed (one failure). Initial emulator and Android
+verification was pending when this entry was written; subsequent CI evidence follows. CI run [49487136921](https://github.com/oloyaisaac/skills-exchange/actions/runs/49487136921)
+on `7c77698` passed the 254-handler emulator and six other jobs, but failed the coverage-document
+check because the index coverage changed from the previously documented 44.59% to 44.42%; the
+reported figures are corrected and the transparency guard passes locally in this continuation.
+Android run [49487136875](https://github.com/oloyaisaac/skills-exchange/actions/runs/49487136875)
+passed both jobs on `7c77698`. No provider call, live transaction, deployment or payment switch
+change was made.
+
 ## Continuation — legacy release evidence CI
 
 `a4f4672` passed all eight jobs in [CI 49384760409](https://github.com/oloyaisaac/skills-exchange/actions/runs/49384760409),
@@ -865,7 +1068,8 @@ CI evidence are above. No completion is claimed for TASKS 25–26. No instrument
 
 ## Phase 7 — Ops, observability, recovery (27–28)
 
-Not started.
+TASKS 27–28 (inferred ops scope): **IN_PROGRESS**. The continuation above corrects unsafe rollback
+and monitoring claims; provider verification, operator recovery and measured telemetry remain open.
 
 ## Phase 8 — Final regression & consolidated report (29–30)
 

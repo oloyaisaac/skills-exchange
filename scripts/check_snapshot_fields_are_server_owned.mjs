@@ -53,6 +53,25 @@ export function createProtectionProblems(source, written) {
   return errors;
 }
 
+// Freeze state controls collection, refunds and payouts. Create has no old document to diff.
+const INCAPACITY_FIELDS = ["moneyMovementFrozen", "timersSuspended", "incapacityReportId", "incapacityRaisedAt", "incapacityClearedAt"];
+export function incapacityProtectionProblems(source) {
+  const clean = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const update = /function serverOwnedJobFieldsTouched\(\)[\s\S]*?\.hasAny\(\[([\s\S]*?)\]\)/.exec(clean);
+  const create = /function incapacityFieldsAbsentOnCreate\(\)\s*\{\s*return\s*!request\.resource\.data\.keys\(\)\.hasAny\(\[([\s\S]*?)\]\);\s*\}/.exec(clean);
+  const job = /match\s+\/jobs\/\{jobId\}\s*\{[\s\S]*?allow\s+create\s*:\s*if\s+([\s\S]*?);/.exec(clean);
+  const jobUpdate = /match\s+\/jobs\/\{jobId\}\s*\{[\s\S]*?allow\s+update\s*:\s*if\s+([\s\S]*?);/.exec(clean);
+  const problems = [];
+  for (const field of INCAPACITY_FIELDS) {
+    for (const [name, match] of [["update", update], ["create", create]]) {
+      if (!match || !new RegExp(`'${field}'`).test(match[1])) problems.push(`incapacity ${name} does not protect ${field}`);
+    }
+  }
+  if (!job || !/&&\s*incapacityFieldsAbsentOnCreate\(\)\s*&&/.test(job[1])) problems.push("job create does not require incapacity protection");
+  if (!jobUpdate || !/!serverOwnedJobFieldsTouched\(\)/.test(jobUpdate[1])) problems.push("job update does not require server ownership protection");
+  return problems;
+}
+
 async function main() {
   if (!existsSync(RULES)) {
     console.error("check_snapshot_fields_are_server_owned: firestore.rules not found");
@@ -107,6 +126,7 @@ async function main() {
     }
   }
   problems.push(...createProtectionProblems(rules, written));
+  problems.push(...incapacityProtectionProblems(rules));
   if (process.argv.includes("--selftest")) {
     const helperStart = rules.indexOf("function jobSnapshotFieldsAbsentOnCreate()");
     const helperEnd = rules.indexOf("\n    }", helperStart);
@@ -119,6 +139,23 @@ async function main() {
         !createProtectionProblems(inverted, written).length) {
       problems.push("snapshot create guard selftest failed to detect a removed field, call or negation");
     } else console.log("snapshot create guard selftest: OK (removed field, call and negation refused)");
+    const updateStart = rules.indexOf("function serverOwnedJobFieldsTouched()");
+    const updateEnd = rules.indexOf("\n    }", updateStart);
+    const createStart = rules.indexOf("function incapacityFieldsAbsentOnCreate()");
+    const createEnd = rules.indexOf("\n    }", createStart);
+    for (const field of INCAPACITY_FIELDS) {
+      const withoutUpdate = rules.slice(0, updateStart) + rules.slice(updateStart, updateEnd).replace(`'${field}'`, "") + rules.slice(updateEnd);
+      const withoutCreate = rules.slice(0, createStart) + rules.slice(createStart, createEnd).replace(`'${field}'`, "") + rules.slice(createEnd);
+      if (!incapacityProtectionProblems(withoutUpdate).length || !incapacityProtectionProblems(withoutCreate).length) {
+        problems.push(`incapacity guard selftest did not detect missing ${field}`);
+      }
+    }
+    if (!incapacityProtectionProblems(rules.replace("        incapacityFieldsAbsentOnCreate() &&", "")).length ||
+        !incapacityProtectionProblems(rules.replace("        !serverOwnedJobFieldsTouched() &&", "")).length) {
+      problems.push("incapacity guard selftest did not detect a missing create or update guard");
+    } else {
+      console.log("incapacity guard selftest: removed create/update fields and calls refused");
+    }
   }
 
   // The reverse direction: a listed snapshot field the writer no longer produces is coverage that has

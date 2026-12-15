@@ -24,6 +24,7 @@
  * `--selftest` proves every refusal with fixtures.
  */
 import fs from "node:fs";
+import { auditCompletionStory, COMPLETION_STATUSES } from "./lib/completion_stories.mjs";
 
 // Phrases that contradict a DONE. Deliberately narrow: these are words an honest PARTIAL note uses,
 // not words a real evidence note uses. "does not meet threshold" would be a false positive, so the
@@ -53,6 +54,12 @@ export function auditStories(stories) {
     if (!story.id) problems.push("a story has no id");
     if (seen.has(story.id)) problems.push(`${id}: duplicate story id`);
     seen.add(story.id);
+
+    // FULL-* is additive: legacy completion claims retain their original evidence rules.
+    if (/^FULL-\d{3}$/.test(id)) {
+      problems.push(...auditCompletionStory(story));
+      continue;
+    }
 
     if (!STATUSES.includes(story.status)) {
       problems.push(`${id}: status '${story.status}' is not in the vocabulary ${STATUSES.join(" / ")}`);
@@ -106,7 +113,7 @@ export function auditStories(stories) {
 /** The task table carries the same statuses; a second hand-maintained copy drifts silently. */
 export function auditTaskTable(text, statusById) {
   const problems = [];
-  const rows = text.split("\n").filter((line) => /^\|\s*REM-\d{3}\s*\|/.test(line));
+  const rows = text.split("\n").filter((line) => /^\|\s*(?:REM|FULL)-\d{3}\s*\|/.test(line));
   if (rows.length === 0) problems.push("TASKS.md has no REM rows to cross-check");
 
   for (const row of rows) {
@@ -115,7 +122,8 @@ export function auditTaskTable(text, statusById) {
     const raw = cells[cells.length - 2];
     // The status column is "DONE" followed by a long evidence note, so compare the leading
     // vocabulary word rather than the whole cell -- otherwise every annotated row reads as drift.
-    const status = STATUSES.find((word) => new RegExp(`^${word}\\b`).test(raw));
+    const rowStatuses = id.startsWith("FULL-") ? COMPLETION_STATUSES : STATUSES;
+    const status = rowStatuses.find((word) => new RegExp(`^${word}\\b`).test(raw));
     if (!statusById.has(id)) {
       problems.push(`${id}: a TASKS.md row with no story in prd.json`);
     } else if (!status) {
@@ -131,13 +139,13 @@ export function auditTaskTable(text, statusById) {
   // passed -- and the pass message still claimed "TASKS.md agrees row for row", which is the sentence
   // a reader would trust. REM-093 was registered exactly that way: 276 stories, 275 rows, green.
   //
-  // The obligation is scoped to REM-* on purpose. TASKS.md's `| ID |` table is the remediation
+  // The obligation covers REM-* and the additive FULL-* mission. TASKS.md's `| ID |` table is the remediation
   // tracker; the brief-derived families (MATCH, SAFETY, INT, GAP and the feature stories) are tracked
   // in the PRD and their own documents, not here. Requiring a row for all 276 would demand 183 rows
   // nobody intends to write and would fail for ever, which is how a guard gets deleted.
   const tracked = new Set(rows.map((row) => row.split("|")[1].trim()));
   for (const id of statusById.keys()) {
-    if (!/^REM-\d{3}$/.test(id)) continue;
+    if (!/^(?:REM|FULL)-\d{3}$/.test(id)) continue;
     if (!tracked.has(id)) {
       problems.push(
         `${id} has a story in prd.json and no row in TASKS.md. A remediation story the tracker omits ` +
@@ -240,6 +248,12 @@ function selftest() {
   const counts = histogram(ok);
   if (counts.DONE !== 1 || counts.UNVERIFIED !== 1) throw new Error("selftest: the histogram is wrong");
 
+  const withFull = new Map(statusById).set("FULL-001", "TESTING");
+  const missionRow = "\n| FULL-001 | Financial contract | Independent | TESTING |";
+  if (auditTaskTable(table + missionRow, withFull).length !== 0) throw new Error("selftest: agreeing FULL lifecycle refused");
+  if (!auditTaskTable(table, withFull).some(p => p.includes("FULL-001 has a story"))) throw new Error("selftest: untracked FULL story accepted");
+  if (!auditTaskTable(table + missionRow.replace("TESTING", "COMPLETED"), withFull).some(p => p.includes("TASKS.md says COMPLETED"))) throw new Error("selftest: FULL drift accepted");
+
   console.log(
     "Story-status selftest passed: vocabulary, evidence, UNVERIFIED-note, duplicate-id, task-table drift, phantom-row and untracked-story refusals all fire."
   );
@@ -273,7 +287,7 @@ if (process.argv.includes("--selftest")) {
   }
 
   const counts = histogram(stories);
-  const summary = STATUSES.map((status) => `${status} ${counts[status] || 0}`).join(", ");
+  const summary = [...new Set([...STATUSES, ...COMPLETION_STATUSES])].map((status) => `${status} ${counts[status] || 0}`).join(", ");
   console.log(
     `Story-status check passed: ${stories.length} stories in one vocabulary (${summary}); ` +
       `every DONE carries evidence, every UNVERIFIED carries a reason, ` +

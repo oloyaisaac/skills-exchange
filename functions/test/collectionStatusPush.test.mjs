@@ -9,7 +9,7 @@ import {
   isTerminalCollectionState,
 } from "../lib/collectionStatusPush.js";
 
-const base = { transactionRef: "tx-1", jobId: "job_1", amountUgx: 50000, serviceLabel: "plumbing" };
+const base = { escrowLocked: true, transactionRef: "tx-1", jobId: "job_1", amountUgx: 50000, serviceLabel: "plumbing" };
 
 test("a successful collection tells the payer the money moved and is held", () => {
   const push = buildCollectionSettlementPush({ ...base, status: "SUCCESSFUL" });
@@ -22,6 +22,7 @@ test("a successful collection tells the payer the money moved and is held", () =
     jobId: "job_1",
     transactionRef: "tx-1",
     status: "SUCCESSFUL",
+    escrowLocked: "true",
     deepLink: "skillsexchange://job/job_1/payment/tx-1",
   });
 });
@@ -69,7 +70,7 @@ test("a push that cannot name the transaction is not sent", () => {
 
 test("an unknown amount or label degrades to a sentence that is still true", () => {
   const push = buildCollectionSettlementPush({
-    status: "SUCCESSFUL", transactionRef: "tx-1", jobId: "job_9",
+    escrowLocked: true, status: "SUCCESSFUL", transactionRef: "tx-1", jobId: "job_9",
   });
   assert.match(push.body, /your payment/i);
   assert.match(push.body, /job #job_9/);
@@ -82,7 +83,7 @@ test("an unknown amount or label degrades to a sentence that is still true", () 
 
 test("the deep link encodes both ids so a hostile one cannot escape the path", () => {
   const push = buildCollectionSettlementPush({
-    status: "SUCCESSFUL", transactionRef: "../users/x", jobId: "a/b",
+    escrowLocked: true, status: "SUCCESSFUL", transactionRef: "../users/x", jobId: "a/b",
   });
   assert.equal(push.data.deepLink, "skillsexchange://job/a%2Fb/payment/..%2Fusers%2Fx");
   assert.ok(!push.data.deepLink.includes("../"));
@@ -124,4 +125,18 @@ test("the default budget matches the constant the Android client uses", async ()
   // waits 5s, which is a drift the test was written to catch and did not.
   assert.equal(Number(interval[1].replace(/_/g, "")), budget.intervalMs);
   assert.equal(budget.totalMs, 40_000);
+});
+
+
+test("FULL-051: provider success without an explicit escrow effect never claims funded success", () => {
+  for (const escrowLocked of [undefined, null, false, "true", 1]) {
+    const push = buildCollectionSettlementPush({ ...base, status: "SUCCESSFUL", escrowLocked });
+    assert.equal(push, null, "an old APK must never receive a SUCCESSFUL push without a lock");
+  }
+});
+
+test("FULL-051: non-success cannot claim an escrow effect even with a contradictory input", () => {
+  for (const status of ["FAILED", "CANCELLED", "TIMEOUT"]) {
+    assert.equal(buildCollectionSettlementPush({ ...base, status, escrowLocked: true }).data.escrowLocked, "false");
+  }
 });

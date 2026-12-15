@@ -1,3 +1,115 @@
+## PR #234 — coverage-document CI correction
+
+User authorized fixing checks and merging PR234 after green CI. Head4c15a0e failed only the live
+coverage-document step in both CI events; build,2549 tests, three flake repeats and pure-core floor
+passed. Logs' external download host was inaccessible; check-run annotations provided the exact
+failures, which were independently reproduced locally. Remeasured index49.94%, whole78.37%,
+core97.10/90.38/96.85, counts2192 core/357 callable/266 handlers. Corrected TEST_STRATEGY table/gap2
+and module counts without changing guards/tolerances/floors. report_coverage_transparency is a
+separate report_* gate not included in the248 check_* inventory; run it explicitly.
+
+PR commit4c15a0e also has successful remote Android compile/unit/release and emulator handler/rules/
+SOS/auth checks, but this is not handset/provider/production verification and no mission status is
+promoted. Await fresh complete checks for the correction before merge; no payment flags changed.
+Preserve the stale ordinary index; use a temporary index for the focused commit as before.
+
+---
+
+## 2026-11-24 — Full-system completion, continuation iteration 6 (NOT READY)
+
+53 mission stories: **44 NOT_STARTED, 4 BLOCKED, 1 IMPLEMENTING, 4 TESTING, 0 COMPLETED or
+VERIFIED_EXTERNALLY**. All 342 legacy story objects preserved. FULL-025 remains TESTING. New
+FULL-052 SMS lifecycle spelling fix is TESTING; new FULL-053 fallback timing defect is NOT_STARTED.
+
+Production code: discovery unions both top-level block directions with a 500-per-direction technical
+read ceiling (fail closed, not a product limit). Push, immediate SMS, queue insertion and pending SMS
+now read current job/provider/attempt/user/both blocks, including master/channel switches. Refused
+pending contacts drop as not_eligible. External sends are outside transaction retries; authorization
+is point-in-time, not atomic with future consent changes. SMS policy now shares canonical pre-hire
+statuses; pure-policy legacy OPEN remains, without expanding authoritative dispatch.
+
+Executed: TypeScript build; full backend **2549/2549**, no failures/skips (2192 core + 357 adapter/
+callable). Added25 cases; production sweep and pending-SMS entry points run against fake Firestore/
+FCM/fetch, not live providers. Core coverage **97.10/90.38/96.85** lines/branches/functions; contact
+module100% lines/functions,91.55% branches. Four compiled mutations rejected2/14/4/6 failures and
+exact bytes restored. Final248 distinct current CI guards pass (including required YAML differential), separate callable
+subset357/357, secret scan, emulator-file syntax and temporary-index diff whitespace pass. Original342
+story objects reverified equal to baseline. Details in docs/FULL_SYSTEM_PROGRESS.md.
+
+Open: cross-job reservations/owner-hire consistency, broader notification prefs/history/recovery,
+real emulator races/Android/provider verification, financial canonicalization and atomic recovery.
+FULL-053: default90s fallback exceeds25s offer with minute sweeps; no silent deadline extension.
+Refund-specific adapter blocker remains; no financial flags/policy/deploy/provider calls/commit/push.
+Current report: docs/FULL_SYSTEM_PROGRESS.md; decision D-2026-11-24-55. Preserve stale ordinary index.
+
+---
+
+## 2026-11-24 — Full-system completion, continuation iterations 4–5 (NOT READY)
+
+51 mission stories: **43 NOT_STARTED, 4 BLOCKED, 1 IMPLEMENTING, 3 TESTING, 0 COMPLETED or
+VERIFIED_EXTERNALLY**. Original 342 story objects preserved. FULL-025 remains TESTING; FULL-013
+moves from NOT_STARTED to BLOCKED with implemented hardening and an exact missing-adapter remedy.
+
+Code: transaction-read current skill, finite/fresh coordinates and contacted radius now reuse
+matching eligibility; both deterministic mutual-block documents (including absence) are read in the
+assignment transaction. Generic refusal hides the blocker; lookup errors fail closed. Missing poster,
+self-assignment, revoked opt-in and malformed/path/control/overlength IDs or coerced/unsafe attempt
+numbers cannot assign. Existing winner retries stay read-only. Cross-job exclusivity remains open.
+
+Refund status now requires exact refund-specific adapter provenance for terminal success/failure;
+collection status can never certify a refund. Success also requires exact positive safe integer amount
+and explicit matching UGX currency. Decimal provider strings and currency normalization remain valid.
+One unsafe pre-existing missing-money-success assertion was strengthened to FLAG, not removed. The
+actual verified refund adapter/provider contract is unavailable; gates stay false and no call ran.
+
+Evidence: TypeScript build passes; restored complete Node suite **2524/2524**, no skips/failures
+(previous milestone2510, +14 cases). Pure-core coverage **97.06/90.33/96.63** lines/branches/functions;
+not whole-system coverage. Four new sabotage checks rejected block/radius/provenance/currency bypass
+(2/2/1/2 failures), compiled files restored. Two more real-emulator cases written, cumulative4 mission
+handler tests unexecuted locally; Android JVM/device work still unexecuted. Java/SDK/emulator/provider
+limitations unchanged. Guard run initially found missing report-map registration and duplicate ADR
+addendum heading from earlier work; corrected without relaxing guards. Final rerun: all 247 CI guard commands pass; separate callable suite 347/347, secret scan and diff whitespace check pass.
+
+Next: FULL-025 cross-job worker reservation, discovery/SMS contact-boundary rechecks and owner-hire consistency; FULL-001 remaining financial
+consumer migration and FULL-014/015 atomic refund recovery/effects. FULL-013 requires an authorized,
+verified refund-specific adapter, not the existing collection query. Other independent Android,
+privacy and security work remains actionable. No policy, payment flags, deployment, commit or push.
+Current report: docs/FULL_SYSTEM_PROGRESS.md; details in PRD and D-2026-11-24-54.
+
+---
+
+## 2026-11-24 — Full-system completion, iterations 1–3 (NOT READY)
+
+**Mission incomplete.** 51 new independent stories registered in existing `prd.json`, phase 25;
+342 original story objects preserved exactly. Counts: 44 NOT_STARTED, 3 BLOCKED, 1 IMPLEMENTING,
+3 TESTING, 0 COMPLETED, 0 VERIFIED_EXTERNALLY. FULL-001 is implementing; FULL-010/025/051 testing.
+`docs/FULL_SYSTEM_PROGRESS.md` records every incomplete story's missing work, dependencies, remedy
+and launch impact, exact evidence and environment limitations.
+
+Code: dispatch pause/current provider contract gates now transaction-bound; runner skips pauses.
+Canonical collection evidence distinguishes SUCCESSFUL + verification version from internal escrow
+application; confirmation and refund share predicates. Refund resolves exact server-applied collection
+and checks job/payer/reservation bindings. Push never promotes provider-only success to escrow: unsafe
+success pushes suppressed for old APKs; Android uses explicit effect flag and matching non-null ref.
+
+Final local evidence: TypeScript build passed; Node 2510 passed / 0 failed / 0 skipped (baseline2479).
+Callable subset 341/341. Pure-core coverage 97.05% lines / 90.29% branches / 96.63% functions; not whole
+system coverage. 247 CI guard commands plus secret scan passed. Four compiled-code sabotage checks
+rejected regressions and exact bytes restored. Two new emulator + two Android JVM tests are WRITTEN,
+NOT EXECUTED here. No Java/adb/firebase/Android SDK. No actual MTN/FCM/deploy/provider verification.
+
+Next: finish FULL-001 financial consumer migration and FULL-010 refund connected-workflow evidence;
+finish FULL-025 skill/location/mutual blocks/other assignment checks; run real transaction races.
+Advance offset FULL-018 and retention FULL-047 require approved decisions; FULL-007 requires authorized
+provider environment. Continue other independent tasks, do not enable payment flags or deploy.
+
+Baseline: same-branch remote730f98ac matched working files except75 pre-existing absent coverage
+artifacts. Branch ref aligned, but ordinary index still older; no reset/clean/broad stage/commit/push.
+Compare new edits with a temporary index based on remote, never mistake preserved initial work for
+this mission's changes. D-2026-11-24-53 records baseline and order decisions.
+
+---
+
 ## 2026-11-24 (MISSION PHASES 1-3) — PR #231 opened, all 11 checks pass
 
 **PR #231 — https://github.com/oloyaisaac/skills-exchange/pull/231 — OPEN, MERGEABLE (`CLEAN`), NOT

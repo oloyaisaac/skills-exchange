@@ -389,6 +389,9 @@ service cloud.firestore {
                  // Reconciliation and release markers determine whether money may be paid again.
                  'remainingEscrowUgx', 'refundedUgx', 'lastRefundRef', 'refundEscrowReconciliationRequired',
                  'releasePayoutRef', 'releaseProviderReferenceId',
+                 // Incapacity freezes and their provenance are managed only by the server.
+                 'moneyMovementFrozen', 'timersSuspended', 'incapacityReportId',
+                 'incapacityRaisedAt', 'incapacityClearedAt',
                  'cancelledAt', 'cancelledByUid', 'cancelledByRole', 'cancellationCase',
                  'cancellationPolicyVersion', 'cancellationReason',
                  // PHASE 4 / §11: the total both parties accepted. Written by `acceptJobAgreement`
@@ -440,6 +443,14 @@ service cloud.firestore {
         'workerNetEarningsUgx', 'customerTotalUgx', 'commissionUgx', 'maintenanceUgx',
         'platformFeeUgx', 'pricingSnapshotVersion', 'pricingSnapshotSource',
         'pricingPolicyVersion', 'pricingCommissionBps', 'pricingMaintenanceBps', 'additionalChargesUgx'
+      ]);
+    }
+
+    // A new job must not pre-seed or impersonate an incapacity freeze and its provenance.
+    function incapacityFieldsAbsentOnCreate() {
+      return !request.resource.data.keys().hasAny([
+        'moneyMovementFrozen', 'timersSuspended', 'incapacityReportId',
+        'incapacityRaisedAt', 'incapacityClearedAt'
       ]);
     }
 
@@ -1560,6 +1571,7 @@ service cloud.firestore {
         request.resource.data.status == 'REQUESTED' &&
         request.resource.data.escrowStatus == 'QUOTE_PENDING' &&
         jobSnapshotFieldsAbsentOnCreate() &&
+        incapacityFieldsAbsentOnCreate() &&
         !request.resource.data.keys().hasAny(['activeCollectionId', 'escrowLockedAt', 'escrowLockedByTransactionId',
           'remainingEscrowUgx', 'refundedUgx', 'lastRefundRef', 'refundEscrowReconciliationRequired',
           'releasePayoutRef', 'releaseProviderReferenceId']) &&
@@ -1601,6 +1613,11 @@ service cloud.firestore {
         // R07-P2-03: server-owned fields, escrow state and priced amounts are pinned here so a
         // client cannot forge a payout outcome alongside a legal status transition.
         !serverOwnedJobFieldsTouched() &&
+        // Keep direct/offline cancellation consistent with the callable's emergency pause guard.
+        // Disputes and evidence are not cancellation and retain their existing authorizations.
+        (request.resource.data.status != 'CANCELLED' ||
+         (resource.data.get('moneyMovementFrozen', false) != true &&
+          resource.data.get('timersSuspended', false) != true)) &&
         (resource.data.get('activeCollectionId', '') == '' ||
          (!request.resource.data.diff(resource.data).affectedKeys().hasAny([
            'grandTotal', 'budget', 'escrowAmount', 'laborTotal', 'materialsSubtotal', 'platformFee',

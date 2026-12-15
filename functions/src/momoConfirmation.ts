@@ -39,6 +39,7 @@
  */
 
 import type { MomoConfig } from "./momoCollection";
+import { hasVerifiedCollectionSuccess, hasRecordedEscrowApplication } from "./collectionEvidence";
 
 
 /**
@@ -387,7 +388,7 @@ export async function verifyAndConfirmCollection(
     }
     // Older code could accept success without provider amount/currency. Do not retroactively
     // certify it or rewrite evidence just because the record says SUCCESSFUL or has a lock.
-    if (storedStatus === "SUCCESSFUL" && stored.successEvidenceVersion !== 1) {
+    if (storedStatus === "SUCCESSFUL" && !hasVerifiedCollectionSuccess(stored)) {
       return { ok: true, transactionRef: stored.transactionId, status: "NEEDS_RECONCILIATION",
         escrowLocked: false, escrowLockReason: "historical_success_unverified",
         message: "This recorded payment success needs reconciliation. Do not assume its outcome or retry payment." };
@@ -397,10 +398,10 @@ export async function verifyAndConfirmCollection(
       ok: true,
       transactionRef: stored.transactionId,
       status: storedStatus as ConfirmationStatus,
-      escrowLocked: storedStatus === "SUCCESSFUL" && !!stored.escrowLockedAt,
+      escrowLocked: hasRecordedEscrowApplication(stored),
       escrowLockReason: "already_terminal",
       message: storedStatus === "SUCCESSFUL"
-        ? stored.escrowLockedAt
+        ? hasRecordedEscrowApplication(stored)
           ? "Payment confirmed; escrow was previously locked for this transaction."
           : "Payment confirmed by the provider, but escrow locking is not recorded. This payment needs attention. Do not retry."
         : confirmationMessageFor(storedStatus as ConfirmationStatus),

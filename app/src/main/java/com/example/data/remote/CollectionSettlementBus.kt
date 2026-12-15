@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 object CollectionSettlementBus {
 
     /** A terminal payment state reported by the server. */
-    data class Settlement(val transactionRef: String, val jobId: String, val status: String)
+    data class Settlement(val transactionRef: String, val jobId: String, val status: String, val escrowLocked: Boolean = false)
 
     /**
      * The four states the server may report, mirroring `TERMINAL_COLLECTION_STATES` in
@@ -40,10 +40,13 @@ object CollectionSettlementBus {
      * Returns whether it was accepted, so the caller can log a refused payload rather than silently
      * swallowing it -- a dropped push is the failure mode this whole story exists to remove.
      */
-    fun record(transactionRef: String?, jobId: String?, status: String?): Boolean {
+    fun record(transactionRef: String?, jobId: String?, status: String?, escrowLocked: String? = null): Boolean {
         if (transactionRef.isNullOrBlank() || jobId.isNullOrBlank() || status.isNullOrBlank()) return false
         if (status !in TERMINAL_STATUSES) return false
-        _settled.value = Settlement(transactionRef, jobId, status)
+        // Old/malformed payloads are not proof of an internal financial effect. A provider
+        // SUCCESSFUL state is distinct from applying the payment to the job's escrow.
+        val applied = status == "SUCCESSFUL" && escrowLocked == "true"
+        _settled.value = Settlement(transactionRef, jobId, status, applied)
         return true
     }
 

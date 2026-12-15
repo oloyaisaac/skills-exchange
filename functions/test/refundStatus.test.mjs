@@ -23,7 +23,7 @@ const refund = (overrides = {}) => ({
 
 test("refund: a terminal refund is never re-opened", () => {
   for (const status of ["SUCCESS", "FAILED"]) {
-    const action = decideRefundStatus(refund({ status }), { kind: "ok", status: "SUCCESSFUL" });
+    const action = decideRefundStatus(refund({ status }), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "SUCCESSFUL" });
     assert.equal(action.kind, "NOOP");
     assert.equal(action.note, "already terminal");
   }
@@ -37,23 +37,23 @@ test("refund: an unreachable provider leaves the refund pending", () => {
 });
 
 test("refund: SUCCESSFUL settles; a different amount is flagged instead of accepted", () => {
-  const settled = decideRefundStatus(refund(), { kind: "ok", status: "SUCCESSFUL", amount: 20000 });
+  const settled = decideRefundStatus(refund(), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "SUCCESSFUL", amount: 20000, currency: "UGX" });
   assert.equal(settled.kind, "SETTLE");
   assert.equal(settled.status, "SUCCESS");
 
-  const asString = decideRefundStatus(refund(), { kind: "ok", status: "SUCCESS", amount: "20000" });
+  const asString = decideRefundStatus(refund(), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "SUCCESS", amount: "20000", currency: "UGX" });
   assert.equal(asString.status, "SUCCESS", "a provider that reports the amount as a string still settles");
 
-  const mismatch = decideRefundStatus(refund(), { kind: "ok", status: "SUCCESSFUL", amount: 25000 });
+  const mismatch = decideRefundStatus(refund(), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "SUCCESSFUL", amount: 25000 });
   assert.equal(mismatch.kind, "FLAG");
   assert.equal(mismatch.status, "NEEDS_RECONCILIATION");
 });
 
 test("refund: FAILED/REJECTED settles as failed, PENDING stays pending, unknown is flagged", () => {
-  assert.equal(decideRefundStatus(refund(), { kind: "ok", status: "FAILED" }).status, "FAILED");
-  assert.equal(decideRefundStatus(refund(), { kind: "ok", status: "REJECTED" }).status, "FAILED");
-  assert.equal(decideRefundStatus(refund(), { kind: "ok", status: "PENDING" }).kind, "NOOP");
-  assert.equal(decideRefundStatus(refund(), { kind: "ok", status: "???" }).kind, "FLAG");
+  assert.equal(decideRefundStatus(refund(), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "FAILED" }).status, "FAILED");
+  assert.equal(decideRefundStatus(refund(), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "REJECTED" }).status, "FAILED");
+  assert.equal(decideRefundStatus(refund(), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "PENDING" }).kind, "NOOP");
+  assert.equal(decideRefundStatus(refund(), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "???" }).kind, "FLAG");
 });
 
 test("escrow: a partial refund reduces the escrow and keeps the remainder payable", () => {
@@ -313,11 +313,13 @@ test("partially refunded escrow cannot release or advance more than remains", as
 
 test("provider refund success with malformed amount or mismatched currency requires reconciliation", () => {
   for (const amount of ["bad", 20_000.5, Infinity]) {
-    assert.equal(decideRefundStatus(refund(), { kind: "ok", status: "SUCCESS", amount }).kind, "FLAG");
+    assert.equal(decideRefundStatus(refund(), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "SUCCESS", amount }).kind, "FLAG");
   }
-  assert.equal(decideRefundStatus(refund(), { kind: "ok", status: "SUCCESS", amount: 20_000, currency: "USD" }).kind, "FLAG");
-  assert.equal(decideRefundStatus(refund(), { kind: "ok", status: "SUCCESS", amount: 20_000, currency: "ugx" }).kind, "SETTLE");
-  assert.equal(decideRefundStatus(refund(), { kind: "ok", status: "SUCCESS" }).kind, "SETTLE");
+  assert.equal(decideRefundStatus(refund(), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "SUCCESS", amount: 20_000, currency: "USD" }).kind, "FLAG");
+  assert.equal(decideRefundStatus(refund(), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "SUCCESS", amount: 20_000, currency: "ugx" }).kind, "SETTLE");
+  // FULL-013: the old expectation certified success without ANY amount/currency evidence.
+  // Strengthen it to require reconciliation rather than preserving an unsafe success assertion.
+  assert.equal(decideRefundStatus(refund(), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "SUCCESS" }).kind, "FLAG");
 });
 
 test("cancellation distinguishes a snapshot quote from collected money and refuses uncertain states", async () => {
@@ -338,4 +340,39 @@ test("cancellation distinguishes a snapshot quote from collected money and refus
     assert.equal(cancellationCollectedUgx({ ...quoted, escrowStatus: "FUNDS_LOCKED_IN_ESCROW", ...refundEvidence }), undefined);
   }
   assert.equal(cancellationCollectedUgx({ ...quoted, escrowStatus: "FUNDS_LOCKED_IN_ESCROW", refundedUgx: 0 }), 150000);
+});
+
+
+test("FULL-013: provider success without exact positive amount evidence requires reconciliation", () => {
+  for (const amount of [undefined, null, "", " ", true, false, "2e4", "0x4e20", "20000oops", 0, -1, 20000.5, NaN, Infinity]) {
+    const result = decideRefundStatus(refund(), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "SUCCESSFUL", amount, currency: "UGX" });
+    assert.equal(result.kind, "FLAG", String(amount));
+    assert.equal(result.status, "NEEDS_RECONCILIATION");
+  }
+});
+
+test("FULL-013: provider success requires both stored and observed currency evidence", () => {
+  for (const currency of [undefined, null, "", "USD"]) {
+    assert.equal(decideRefundStatus(refund(), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "SUCCESSFUL", amount: 20000, currency }).kind, "FLAG");
+    assert.equal(decideRefundStatus(refund({ currency }), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "SUCCESSFUL", amount: 20000, currency: "UGX" }).kind, "FLAG");
+  }
+});
+
+test("FULL-013: malformed stored amounts cannot be certified by coercible provider data", () => {
+  for (const amount of [null, 0, -1, 1.5, "20000", Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal(decideRefundStatus(refund({ amount }), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "SUCCESSFUL", amount, currency: "UGX" }).kind, "FLAG");
+  }
+  assert.equal(decideRefundStatus(refund(), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "SUCCESSFUL", amount: "20000.00", currency: "UGX" }).kind, "SETTLE");
+});
+
+
+test("FULL-013: collection status and wrong refund identity never certify a refund", () => {
+  const money = { kind: "ok", status: "SUCCESSFUL", amount: 20000, currency: "UGX" };
+  for (const evidence of [{}, { operation: "COLLECTION_STATUS", operationReference: "REFUND-1" },
+    { operation: "REFUND_STATUS", operationReference: "other-refund" },
+    { operation: "REFUND_STATUS", operationReference: "" }]) {
+    assert.equal(decideRefundStatus(refund(), { ...money, ...evidence }).kind, "FLAG");
+    assert.equal(decideRefundStatus(refund(), { ...money, ...evidence, status: "FAILED" }).kind, "FLAG");
+  }
+  assert.equal(decideRefundStatus(refund(), { ...money, operation: "REFUND_STATUS", operationReference: "REFUND-1" }).kind, "SETTLE");
 });

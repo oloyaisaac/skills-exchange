@@ -2839,3 +2839,100 @@ run without Firestore.
 **Consequences.** A lower-case resolution type now has exactly the effect the decision describes.
 The emulator test has NOT been executed here (no firebase CLI or Java in the sandbox); it is written
 to the existing fixture's shape and will run in the CI handler job.
+
+## D-2026-11-24-53 — additive completion lifecycle, baseline preservation and dependency order
+
+The full-system implementation assignment supersedes the finished read-only audit. Preserve all
+342 existing stories and their history; add FULL-001–FULL-050 plus independently confirmed defects
+(FULL-051 is first). New stories use NOT_STARTED / INVESTIGATING / BLOCKED / IMPLEMENTING / TESTING /
+COMPLETED / VERIFIED_EXTERNALLY. The status guard scopes that vocabulary to FULL-* without relaxing
+legacy evidence guards. Completion requires implementation, unit/integration/security/results evidence,
+no hidden blocker; external verification additionally requires dated environment evidence.
+
+Baseline: local branch HEAD initially 3a40682, with 680 status entries; remote same branch 730f98ac.
+A temporary-index comparison against remote showed identical working files except 75 absent generated
+coverage files. Fetched remote and aligned the current branch ref to that existing same-branch commit;
+no checkout/reset/clean, index rewrite, broad stage, deletion or replacement of pre-existing work.
+The ordinary index still reflects older state and must not be broadly staged or committed. No push,
+commit, deployment or provider call is authorized by this baseline reconciliation.
+
+Dependency order: begin with canonical financial evidence investigation. Fix dispatch pause/current
+contract gates (FULL-025) in parallel because they are independent transaction-bound security defects
+and need no financial policy. FULL-051 is an additional P0 discovered during FULL-001: provider success
+was promoted to escrow-held success by both push copy and Android. Fix that boundary immediately,
+without changing provider states, money, rounding, fees or payment-enable switches. Suppress success
+pushes when escrow is unapplied: older APKs ignore additional payload fields and would otherwise still
+claim success. Updated APKs require an explicit server escrow-effect flag and a matching transaction.
+
+No advance offset or partial-refund fee policy is invented. FULL-007 requires authorized provider
+access; FULL-018 requires an approved offset decision; FULL-047 needs approved legal retention periods.
+Continue independent implementation; none of these blockers authorizes payment enablement or deploy.
+
+### Iteration 3 addendum to D-2026-11-24-53 — exact collection evidence before automatic refunds
+
+The confirmation writer persists SUCCESSFUL, successEvidenceVersion=1 and an escrow application
+stamp; the refund reader queried SUCCESS. Do not fix this with an alias accepting both historical
+strings: old success records may have skipped monetary evidence checks. Shared collectionEvidence
+predicates distinguish versioned provider success from a valid persisted escrow application timestamp.
+Confirmation and refund policy use them. Automatic refund selects escrowLockedByTransactionId,
+then the reservation rechecks job ID, payer UID, activeCollectionId and applied-collection binding in
+its transaction. Malformed/legacy records require reconciliation; no policy or currency is guessed.
+Positive test fixtures now carry the writer's actual evidence fields, with original assertions kept.
+Payment flags remain off. This does not complete all refund history, execution, atomic-effect or
+post-release policy work, and is not permission to run a provider call.
+
+## D-2026-11-24-54 — present dispatch geography/blocks and refund-specific evidence
+
+Completion iterations 4–5 continue FULL-025 and FULL-013 without enabling payments or contacting a
+provider. Both are safety-boundary corrections independent of undecided commission/advance policies.
+
+**Dispatch:** historical contact is not current permission. Reuse discovery's eligibility policy on
+transaction-read provider/job snapshots, with validated coordinates, the contacted attempt's radius
+and server-time freshness. Read both deterministic block documents (including absence) in the same
+assignment transaction. Do not disclose the blocking party. Refuse missing poster, self-assignment,
+revoked dispatch opt-in, path-shaped job IDs and coerced attempt numbers. A lookup failure propagates;
+it is never interpreted as “nobody blocked.” Existing winner retry semantics remain unchanged. This
+still does NOT serialize one worker across different jobs or make the owner-hire path authoritative;
+those requirements remain open in FULL-025/FULL-023. No new worker-lock collection or expiry policy
+is introduced without its complete release/recovery lifecycle.
+
+**Refund evidence:** the pure status policy accepted a success label with neither amount nor
+currency. One old test explicitly required that unsafe outcome. Strengthen that expectation to FLAG
+instead of retaining a false success; keep positive complete-evidence, decimal-string and currency
+normalization assertions. Require a positive safe stored integer amount, exact observed amount,
+explicit matching UGX currency, and a refund-specific adapter's provenance bound to the exact refund
+reference before terminal success OR failure. Adapter provenance is internal metadata, not an invented
+provider API field or authentication by itself. No current collection-status response can satisfy it.
+
+The actual refund-specific status API/adapter remains unverified and feature-gated off. Mark FULL-013
+BLOCKED with this exact dependency, while retaining its implemented hardening/test evidence. Do not
+claim sandbox mocks establish a refund endpoint, provider response contract, or actual money movement.
+
+## D-2026-11-24-55 — current opportunity contact authorization and SMS lifecycle agreement
+
+Iteration 6 extends FULL-025 independently of financial-policy blockers. Two top-level equality
+queries load outgoing and incoming blocked_users relationships. Either 500-row result is an
+incomplete technical read ceiling: stop discovery rather than silently omit blockers. This is not a
+product limit on blocking and does not require a collection-group query or new rule permission.
+
+Push, immediate SMS, queue insertion and pending-SMS dispatch re-read job, provider, attempt, user
+preferences and both deterministic block documents. Require opt-in, unassigned/unpaused/open/unexpired
+job, current eligibility, live contacted nondeclined attempt and master/channel consent. External
+FCM/SMS sends occur only AFTER the read transaction returns, never in a retryable transaction body.
+The authorization is point-in-time; a later consent/block write cannot be made atomic with external
+delivery. No claim of absolute race-free external contact or new exactly-once delivery is made.
+Existing delivery idempotency/cost/phone opt-out controls remain in force.
+
+Connected fake-handler tests exposed a separate confirmed defect: the SMS lifecycle policy allowed
+POSTED/OPEN but rejected the app's REQUESTED/QUOTED states. Register FULL-052 separately; use the
+shared pre-hire vocabulary and retain legacy OPEN only in the pure notification policy. Authoritative
+dispatch contact still uses the shared stricter set. Two production-wiring regressions failed before
+the fix and pass afterward; no closed/assigned/later state becomes eligible.
+
+Register FULL-053 separately: default fallback delay 90 seconds exceeds the default 25-second attempt
+window, with both production sweeps every minute. Do NOT extend deadlines or allow expired offers
+just to obtain SMS delivery. A coherent scheduling/fallback design and connected virtual-clock tests
+are required before that story advances. Positive queued-delivery fixtures deliberately retain a live
+attempt; they do not prove default-timing usability. Cross-job worker reservations, broader preference
+coverage and durable notification history/recovery remain open. No financial policy/flags, provider
+traffic, deployment, commit or push changed.

@@ -147,6 +147,57 @@ test("a job that does not exist cannot be reported on, and the answer does not c
   assert.equal(refused.code, "permission-denied");
 });
 
+test("filing revalidates job status and every participant before writing a report", async () => {
+  const scenarios = [
+    { patch: { assignedProviderUid: "worker_2" }, actor: WORKER, code: "permission-denied" },
+    { patch: { assignedProviderUid: "worker_2" }, actor: RESIDENT, code: "failed-precondition" },
+    { patch: { postedByUid: "resident_2" }, actor: WORKER, code: "failed-precondition" },
+    { patch: { status: "COMPLETED" }, actor: RESIDENT, code: "failed-precondition" },
+    { remove: true, actor: RESIDENT, code: "permission-denied" },
+  ];
+  for (const scenario of scenarios) {
+    const { fake, load } = withBackend();
+    const { lib } = await load();
+    const original = fake.runTransaction.bind(fake);
+    fake.runTransaction = async fn => {
+      const ref = fake.collection("jobs").doc("job_1");
+      if (scenario.remove) await ref.delete(); else await ref.update(scenario.patch);
+      return original(fn);
+    };
+    const refused = await refusal(lib.reportWorkerIncapacity.run({ jobId: "job_1", note: "The worker fell" }, scenario.actor));
+    assert.equal(refused.code, scenario.code, JSON.stringify(scenario));
+    assert.equal((await fake.collection("worker_incapacity_reports").get()).size, 0);
+    assert.equal((await fake.collection("admin_audit").get()).size, 0);
+    const after = await fake.collection("jobs").doc("job_1").get();
+    if (!scenario.remove) assert.notEqual(after.get("moneyMovementFrozen"), true);
+  }
+});
+
+test("a filing transaction retries its job read and refuses a newly finished job", async () => {
+  const { fake, load } = withBackend();
+  const { lib } = await load();
+  const original = fake.runTransaction.bind(fake);
+  let injected = false;
+  let jobReads = 0;
+  fake.runTransaction = fn => original(tx => fn({ ...tx, get: async ref => {
+    const snapshot = await tx.get(ref);
+    if (ref.collectionPath === "jobs" && ref.id === "job_1") {
+      jobReads++;
+      if (!injected) {
+        injected = true;
+        await ref.update({ status: "COMPLETED" });
+      }
+    }
+    return snapshot;
+  } }));
+  const refused = await refusal(lib.reportWorkerIncapacity.run({ jobId: "job_1", note: "The worker fell" }, RESIDENT));
+  assert.equal(refused.code, "failed-precondition");
+  assert.ok(jobReads >= 2, "the version conflict must cause a fresh read");
+  assert.equal((await fake.collection("worker_incapacity_reports").get()).size, 0);
+  assert.equal((await fake.collection("admin_audit").get()).size, 0);
+  assert.notEqual((await fake.collection("jobs").doc("job_1").get()).get("moneyMovementFrozen"), true);
+});
+
 // ------------------------------------------------------------------------------------------------
 // Duplicates and abuse.
 // ------------------------------------------------------------------------------------------------
@@ -162,6 +213,67 @@ test("a double tap does not queue the same emergency twice", async () => {
   assert.equal(refused.code, "already-exists");
   assert.match(refused.message, /already raised/i);
   assert.equal(writes(fake, "worker_incapacity_reports").length, 1, "a retry must not create a second report");
+});
+
+test("filing sees a duplicate committed after preliminary job checks", async () => {
+  const { fake, load } = withBackend();
+  const { lib } = await load();
+  const original = fake.runTransaction.bind(fake);
+  let injected = false;
+  fake.runTransaction = async fn => {
+    if (!injected) {
+      injected = true;
+      await fake.collection("worker_incapacity_reports").doc("winner").set({
+        jobId: "job_1", reportedByUid: "resident_1", createdAt: Date.now(), status: "OPEN" });
+    }
+    return original(fn);
+  };
+  const result = await refusal(lib.reportWorkerIncapacity.run({ jobId: "job_1", note: "The worker fell" }, RESIDENT));
+  assert.equal(injected, true);
+  assert.equal(result.code, "already-exists");
+  assert.equal((await fake.collection("worker_incapacity_reports").get()).size, 1);
+  assert.equal((await fake.collection("admin_audit").get()).size, 0);
+  assert.notEqual((await fake.collection("jobs").doc("job_1").get()).get("moneyMovementFrozen"), true);
+});
+
+test("old history cannot hide a recent nonwithdrawn incapacity report", async () => {
+  for (const status of ["OPEN", "ACKNOWLEDGED", "RESOLVED", "UNKNOWN"]) {
+    const reports = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`old-${i}`, {
+      jobId: "job_1", reportedByUid: "resident_1", createdAt: Date.now() - 300000, status: "OPEN" }]));
+    reports.latest = { jobId: "job_1", reportedByUid: "resident_1", createdAt: Date.now(), status };
+    const { fake, load } = withBackend(seeded({ worker_incapacity_reports: reports }));
+    const { lib } = await load();
+    assert.equal((await refusal(lib.reportWorkerIncapacity.run({ jobId: "job_1", note: "He fell" }, RESIDENT))).code,
+      "already-exists", status);
+    assert.equal((await fake.collection("worker_incapacity_reports").get()).size, 13);
+    assert.equal((await fake.collection("admin_audit").get()).size, 0);
+  }
+});
+
+test("withdrawn and out-of-window reports do not suppress a new filing", async () => {
+  const { fake, load } = withBackend(seeded({ worker_incapacity_reports: {
+    withdrawn: { jobId: "job_1", reportedByUid: "worker_1", createdAt: Date.now(), status: "WITHDRAWN" },
+    old: { jobId: "job_1", reportedByUid: "worker_1", createdAt: Date.now() - 300000, status: "OPEN" },
+    future: { jobId: "job_1", reportedByUid: "worker_1", createdAt: Date.now() + 300000, status: "OPEN" },
+    otherJob: { jobId: "job_2", reportedByUid: "worker_1", createdAt: Date.now(), status: "OPEN" },
+  } }));
+  const { lib } = await load();
+  assert.equal((await lib.reportWorkerIncapacity.run({ jobId: "job_1", note: "I fell" }, WORKER)).success, true);
+  assert.equal((await fake.collection("worker_incapacity_reports").get()).size, 5);
+  assert.equal((await fake.collection("admin_audit").get()).size, 1);
+});
+
+test("a saturated recent report page refuses without partial freeze or audit", async () => {
+  const reports = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`withdrawn-${i}`, {
+    jobId: "job_1", reportedByUid: "worker_1", createdAt: Date.now(), status: "WITHDRAWN" }]));
+  const { fake, load } = withBackend(seeded({ worker_incapacity_reports: reports }));
+  const { lib } = await load();
+  const result = await refusal(lib.reportWorkerIncapacity.run({ jobId: "job_1", note: "I fell" }, WORKER));
+  assert.equal(result.code, "failed-precondition");
+  assert.match(result.message, /call emergency services now/i);
+  assert.equal((await fake.collection("worker_incapacity_reports").get()).size, 100);
+  assert.equal((await fake.collection("admin_audit").get()).size, 0);
+  assert.notEqual((await fake.collection("jobs").doc("job_1").get()).get("moneyMovementFrozen"), true);
 });
 
 test("the OTHER party reporting the same job is not treated as a duplicate", async () => {
@@ -269,6 +381,48 @@ test("withdrawing a report lifts the freeze, so the money is not held indefinite
   assert.equal(jobWrite.value.timersSuspended, false);
 });
 
+test("withdrawing one report cannot clear another open report or uncertain history", async () => {
+  for (const [status, count, marker] of [["OPEN", 1, "worker-report"], ["ACKNOWLEDGED", 1, "worker-report"],
+    ["UNKNOWN", 1, "worker-report"], ["WITHDRAWN", 99, "worker-report"], ["WITHDRAWN", 1, "other-marker"]]) {
+    const reports = { "worker-report": { reportId: "worker-report", jobId: "job_1", status: "OPEN",
+      reporterRole: "WORKER", reportedByUid: "worker_1" } };
+    for (let i = 0; i < count; i++) reports[`other-${i}`] = { reportId: `other-${i}`, jobId: "job_1", status,
+      reporterRole: "RESIDENT", reportedByUid: "resident_1" };
+    const { fake, load } = withBackend(seeded({ jobs: { job_1: job({ moneyMovementFrozen: true,
+      timersSuspended: true, incapacityReportId: marker }) }, worker_incapacity_reports: reports }));
+    const { lib } = await load();
+    const result = await lib.withdrawIncapacityReport.run({ reportId: "worker-report" }, WORKER);
+    assert.equal(result.success, true);
+    assert.equal(result.freezeReleased, false, `${status}, ${count}, ${marker}`);
+    const after = await fake.collection("jobs").doc("job_1").get();
+    assert.equal(after.get("moneyMovementFrozen"), true);
+    assert.equal(after.get("timersSuspended"), true);
+    assert.equal((await fake.collection("worker_incapacity_reports").doc("worker-report").get()).get("status"), "WITHDRAWN");
+    assert.equal((await fake.collection("worker_incapacity_reports").doc("other-0").get()).get("status"), status);
+  }
+});
+
+test("withdrawal leaves report and job unchanged if the transaction cannot commit", async () => {
+  const before = { reportId: "worker-report", jobId: "job_1", status: "OPEN",
+    reporterRole: "WORKER", reportedByUid: "worker_1" };
+  const { fake, load } = withBackend(seeded({ jobs: { job_1: job({ moneyMovementFrozen: true,
+    timersSuspended: true, incapacityReportId: "worker-report" }) },
+    worker_incapacity_reports: { "worker-report": before } }));
+  const { lib } = await load();
+  const original = fake.runTransaction.bind(fake);
+  fake.runTransaction = fn => original(async tx => {
+    await fn(tx);
+    throw new Error("injected commit failure");
+  });
+  await assert.rejects(lib.withdrawIncapacityReport.run({ reportId: "worker-report" }, WORKER), /injected commit failure/);
+  assert.equal((await fake.collection("worker_incapacity_reports").doc("worker-report").get()).get("status"), "OPEN");
+  const after = await fake.collection("jobs").doc("job_1").get();
+  assert.equal(after.get("moneyMovementFrozen"), true);
+  assert.equal(after.get("timersSuspended"), true);
+  assert.deepEqual(writes(fake, "worker_incapacity_reports"), []);
+  assert.deepEqual(writes(fake, "jobs"), []);
+});
+
 test("the WORKER cannot withdraw a report the RESIDENT raised", async () => {
   // The worker is a party and can see this report, but it is not theirs to withdraw: a resident who tells us
   // someone collapsed must not have their account of it deleted by the person it is about.
@@ -370,5 +524,43 @@ test("every client contract names an export that actually exists", async () => {
   for (const name of exported.filter((n) => /Incapacity/.test(n))) {
     assert.ok(names.includes(name), `export "${name}" has no matching client contract`);
     assert.ok(!name.endsWith("Callable"), `export "${name}" carries a suffix, so the deployed name is wrong`);
+  }
+});
+
+
+test("an active incapacity pause prevents cancellation by either party without changing the job", async () => {
+  for (const patch of [{ moneyMovementFrozen: true }, { timersSuspended: true }]) {
+    for (const actor of [RESIDENT, WORKER]) {
+      const { fake, load } = withBackend(seeded({ jobs: { job_1: job({ escrowLockedAt: 1234, ...patch }) } }));
+      const { lib } = await load();
+      const before = (await fake.collection("jobs").doc("job_1").get()).data();
+      const result = await refusal(lib.cancelJob.run({ jobId: "job_1" }, actor));
+      assert.equal(result.code, "failed-precondition");
+      assert.match(result.message, /paused/i);
+      assert.deepEqual((await fake.collection("jobs").doc("job_1").get()).data(), before);
+      assert.equal((await fake.collection("refunds").get()).size, 0);
+    }
+  }
+});
+
+test("cancellation rechecks a pause committed after preliminary checks and allows an unfrozen control", async () => {
+  for (const freeze of [true, false]) {
+    const { fake, load } = withBackend(seeded({ jobs: { job_1: job({ escrowLockedAt: 1234 }) } }));
+    const { lib } = await load();
+    const original = fake.runTransaction.bind(fake);
+    fake.runTransaction = async fn => {
+      await fake.collection("jobs").doc("job_1").update({ moneyMovementFrozen: freeze });
+      return original(fn);
+    };
+    if (freeze) {
+      assert.equal((await refusal(lib.cancelJob.run({ jobId: "job_1" }, RESIDENT))).code, "failed-precondition");
+      const record = await fake.collection("jobs").doc("job_1").get();
+      assert.equal(record.get("status"), "IN_PROGRESS");
+      assert.equal(record.get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
+      assert.equal(record.get("refundOwedUgx"), undefined);
+    } else {
+      assert.equal((await lib.cancelJob.run({ jobId: "job_1" }, RESIDENT)).success, true);
+      assert.equal((await fake.collection("jobs").doc("job_1").get()).get("status"), "CANCELLED");
+    }
   }
 });

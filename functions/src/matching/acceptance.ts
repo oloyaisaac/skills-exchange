@@ -33,6 +33,7 @@ export type AcceptanceRefusal =
   | "JOB_CANCELLED"
   | "JOB_ALREADY_ASSIGNED"
   | "JOB_NOT_DISPATCHABLE"
+  | "JOB_PAUSED"
   | "NO_ACTIVE_ATTEMPT"
   | "WORKER_NOT_CONTACTED"
   | "WINDOW_EXPIRED"
@@ -41,6 +42,8 @@ export type AcceptanceRefusal =
 
 export interface AcceptanceJob {
   status: string;
+  moneyMovementFrozen?: boolean;
+  timersSuspended?: boolean;
   assignedProviderId?: string | null;
   assignedProviderUid?: string | null;
 }
@@ -126,6 +129,11 @@ export function decideAcceptance(input: AcceptanceInput): AcceptanceDecision {
       reason: "JOB_ALREADY_ASSIGNED",
       detail: "another worker was already assigned this job",
     };
+  }
+
+  // Preserve idempotent winner retries above, but never create an assignment during a pause.
+  if (job.moneyMovementFrozen === true || job.timersSuspended === true) {
+    return { kind: "REFUSED", reason: "JOB_PAUSED", detail: "this job is paused for review" };
   }
 
   if (!ACCEPTABLE_STATUSES.has(status)) {

@@ -111,7 +111,7 @@ function makeDeps(overrides = {}) {
       // `customerTotalUgx`/`workerNetEarningsUgx`/`pricingSnapshotVersion` to the real list precisely
       // because a snapshot rewritten mid-collection was invisible. `check_pinned_fields_parity.mjs`
       // lives under scripts/ to stop the two lists drifting again.
-      const fields = ["postedByUid", "assignedProviderId", "assignedProviderUid", "assignedProvider", "assignedWorkerId", "escrowAmount", "status", "escrowStatus", "grandTotal", "budget", "laborTotal", "materialsSubtotal", "platformFee", "momoPhoneNumber", "currency", "customerTotalUgx", "workerNetEarningsUgx", "pricingSnapshotVersion"];
+      const fields = ["postedByUid", "assignedProviderId", "assignedProviderUid", "assignedProvider", "assignedWorkerId", "escrowAmount", "status", "escrowStatus", "moneyMovementFrozen", "grandTotal", "budget", "laborTotal", "materialsSubtotal", "additionalChargesUgx", "platformFee", "momoPhoneNumber", "currency", "customerTotalUgx", "workerNetEarningsUgx", "pricingSnapshotVersion"];
       if (fields.some(key => !Object.is(job[key], expectedJob[key]))) return { ok: false, error: { code: "amount_mismatch", message: "Changed" } };
       if (reservation) return { ok: false, error: { code: "duplicate_request", message: "Already reserved", transactionId: reservation } };
       reservation = transactionId;
@@ -426,11 +426,32 @@ test("non-owner is rejected (authorization)", () => {
   assert.equal(r.error.code, "not_job_owner");
 });
 
-test("job already funded is rejected", () => {
-  const job = eligibleJob({ escrowStatus: "FUNDS_LOCKED_IN_ESCROW" });
-  const r = validateCollectionInput({ job, callerUid: OWNER_UID });
-  assert.equal(r.ok, false);
-  assert.equal(r.error.code, "already_funded");
+test("collection accepts only an unfrozen QUOTE_PENDING escrow", async () => {
+  for (const escrowStatus of ["FUNDS_LOCKED_IN_ESCROW", "RELEASED_TO_WORKER", "REFUND_PENDING", "REFUNDED", "OTHER", "", null, undefined, 42, {}]) {
+    const job = eligibleJob({ escrowStatus });
+    const result = validateCollectionInput({ job, callerUid: OWNER_UID });
+    assert.equal(result.ok, false, `escrow ${escrowStatus}`);
+    const { deps, calls } = makeDeps({ job });
+    const attempt = await initiateCollection({ jobId: JOB_ID, callerUid: OWNER_UID, env: SANDBOX_ENV }, deps);
+    assert.equal(attempt.ok, false);
+    assert.equal(calls.token, 0);
+    assert.equal(calls.requestToPay, 0);
+    assert.equal(calls.persist.length, 0);
+  }
+  for (const moneyMovementFrozen of [true, "true", 0, {}]) {
+    const job = eligibleJob({ moneyMovementFrozen });
+    const result = validateCollectionInput({ job, callerUid: OWNER_UID });
+    assert.equal(result.ok, false);
+    const { deps, calls } = makeDeps({ job });
+    const attempt = await initiateCollection({ jobId: JOB_ID, callerUid: OWNER_UID, env: SANDBOX_ENV }, deps);
+    assert.equal(attempt.ok, false);
+    assert.equal(calls.token, 0);
+    assert.equal(calls.requestToPay, 0);
+    assert.equal(calls.persist.length, 0);
+  }
+  for (const moneyMovementFrozen of [false, null, undefined]) {
+    assert.equal(validateCollectionInput({ job: eligibleJob({ moneyMovementFrozen }), callerUid: OWNER_UID }).ok, true);
+  }
 });
 
 test("invalid job state is rejected", () => {

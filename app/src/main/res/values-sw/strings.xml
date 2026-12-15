@@ -1527,8 +1527,8 @@
     <string name="incapacity_filed_ref">Namba ya ripoti</string>
     <string name="incapacity_filed_notice">Bado piga simu ya gari la wagonjwa ikiwa mtu amejeruhiwa. Ripoti hii haikufanya hivyo.</string>
     <string name="incapacity_withdraw">Ripoti ilitolewa kwa makosa — iondoe</string>
-    <string name="incapacity_withdraw_confirm">Ondoa ripoti hii? Kazi itaendelea na saa itaanza tena.</string>
-    <string name="incapacity_withdrawn">Ripoti imeondolewa. Kazi inaweza kuendelea.</string>
+    <string name="incapacity_withdraw_confirm">Ondoa ripoti hii? Kazi inaweza kubaki imesitishwa ikiwa ripoti nyingine au ukaguzi bado upo.</string>
+    <string name="incapacity_withdrawn">Ripoti imeondolewa. Kazi inaweza kubaki imesitishwa ikisubiri ukaguzi.</string>
     <string name="incapacity_failed">Ripoti haikuweza kuwasilishwa. Tafadhali jaribu tena — na ikiwa mtu amejeruhiwa, piga simu ya gari la wagonjwa sasa.</string>
     <string name="incapacity_note_only_worker">Ni mfanyakazi tu anayeweza kuondoa ripoti hii. Mkazi aliyeiwasilisha, au msimamizi, anapaswa kuiondoa.</string>
     <string name="incapacity_withdraw_keep">Iache iripotiwe</string>

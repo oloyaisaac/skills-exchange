@@ -1,3 +1,48 @@
+## PR #234 — repair stale coverage-document measurements
+
+- Corrected the live coverage table and gap2 figures to measured2192 core/357 callable/266 handler
+  tests, index49.94% line coverage and whole-codebase78.37%; updated the measured module counts.
+- Reproduced the CI failure locally; no test, guard, tolerance, coverage floor or production code was
+  changed. The248 check_* commands alone do not include the separate coverage-transparency gate.
+
+## 2026-11-24 — Full-system completion iteration 6
+
+- FULL-025 discovery loads mutual block relationships with bounded fail-closed queries. Current
+  push/immediate/queued SMS authorization rechecks job/provider/attempt/user/blocks and consent; no
+  external delivery runs inside a retryable transaction. Ineligible pending rows drop explicitly.
+- FULL-052 separately repairs canonical REQUESTED/QUOTED SMS status rejection; later/closed/assigned
+  states stay refused. FULL-053 separately records the unresolved default fallback/window/cadence gap.
+- Added 25 executed Node cases (14 contact, 10 production scheduled-handler/fake-transport, 1 status
+  policy). Full suite 2549/2549, core coverage 97.10/90.38/96.85. Four mutations rejected and restored.
+- No completed/external-verification claims, payment enablement, provider calls, deploy, commit or push.
+
+## 2026-11-24 — Full-system completion iterations 4–5
+
+- FULL-025 now reuses discovery eligibility for current skill, finite/fresh location and contact
+  radius. Both block directions are read transactionally; failed lookup is fail-closed and refusals
+  do not identify the blocker. Revoked opt-in, missing poster and self-assignment are denied.
+- Dispatch acceptance rejects malformed/path-shaped IDs and coerced/unsafe attempt numbers before
+  database access. Existing winner retry remains read-only.
+- FULL-013 rejects refund outcomes sourced from collection status, unbound refund references and
+  missing/malformed monetary evidence. The existing unsafe no-amount/no-currency success assertion
+  was strengthened, not discarded. The actual refund-specific adapter remains BLOCKED and disabled.
+- Added 14 executable Node tests and 2 real-emulator tests (the latter not run locally). No deployment,
+  provider calls, fee-policy changes, payment enablement, commits or pushes.
+
+## 2026-11-24 — Full-system completion iterations 1–3
+
+- Added FULL-001–FULL-051 to the existing tracker without changing the earlier 342 stories.
+- Added mission-specific lifecycle/evidence validation while preserving legacy status guards.
+- Dispatch acceptance now reads present provider contract gates in its transaction; both acceptance
+  and dispatch runner refuse paused jobs. Two suspension-field spellings are recognized.
+- Settlement pushes carry the explicit escrow effect; unsafe provider-success-only pushes are
+  suppressed for older APKs. Android no longer derives a lock from SUCCESSFUL and requires a matching
+  transaction reference before adopting a push.
+- Connected shared canonical collection-evidence predicates to confirmation/refunds; refund selects the
+  exact applied collection and transactionally checks job/payer/reservation bindings.
+- Added 31 executed Node regressions/guards, 2 unexecuted emulator regressions and 2 unexecuted Android
+  JVM cases. Updated suite pins and traceability. No production completion claimed.
+
 ## 2026-11-24 — the fee policy was right; the worker's statement of it was not
 
 **Commit `da0a6e2`. Nothing deployed, no rate changed, no refund policy invented.**

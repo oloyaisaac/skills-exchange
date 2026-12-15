@@ -158,3 +158,5 @@ or if a requirement id named here does not exist above. Counts are story counts,
 2. Android tests below `app/src/test` exist but cannot run in this environment; "implemented" here
    means the code and test source exist, not that the test passed.
 3. This matrix claims no requirement is *verified*; it records where each requirement lives.
+
+| FULL | 53 | REQ-INT-01, REQ-INT-12, REQ-INT-09 | Completion mission in requirement_file.md §20; each story tracks connected workflow acceptance, tests and explicit blockers. |

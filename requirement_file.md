@@ -1051,3 +1051,64 @@ Help & Support, and receive something they can quote back.
 No record download and no financial statement download in Task 49. No general-purpose data download in
 Task 50. Identity changes continue to go through the Task 19 correction process. Clients and workers both
 remain **free to register**; no charge is introduced without approval.
+
+## 20. Full-system completion implementation mission (2026-11-24)
+
+This additive section supersedes earlier documentation-only restrictions for the active completion
+assignment, not the approved business/security policy. The original requirements and 342 prior PRD
+stories remain intact. The source of truth for progress is `prd.json` FULL-001–FULL-050, with additional
+independently confirmed findings registered separately (FULL-051: push must not equate provider success
+with escrow application).
+
+| Stories | Required connected workflow |
+|---|---|
+| FULL-001–007 | Canonical payment/evidence contracts, initiation, reservation, verification, atomic escrow application, recovery and actual provider verification |
+| FULL-008–020 | Automatic/manual reconciliation; refund eligibility/idempotency/execution/status/recovery/atomic effects; payout execution/recovery; approved advance treatment; atomic disputes; immutable integer ledger |
+| FULL-021–028 | Authoritative quote pricing/submission/acceptance; complete job sync; present dispatch eligibility and pause; real provider directory; non-invented location; durable notifications |
+| FULL-029–035 | Reliable/paginated chat; executed secure recovery; incapacity lifecycle/reference/clocks; capability-gated backend and Android operator workflow |
+| FULL-036–041 | KYC payload and resubmission; authoritative training; complete client-write audit; transactional dispute boundary; authentication audit |
+| FULL-042–047 | Complete/recoverable export; complete deletion blockers and server discovery; starvation-free retention and one approved category policy |
+| FULL-048–050 | Meaningful instrumentation, cross-system integration and factual final readiness verification |
+| FULL-051 | Neither settlement push text nor Android UI may infer escrow application from provider SUCCESSFUL; old payloads default to unapplied, and old APKs must not receive an unsafe success push |
+
+Every FULL story records problem/root cause, affected files, implementation, acceptance, unit,
+integration/security tests, results, limitations and dependencies. Lifecycle: NOT_STARTED,
+INVESTIGATING, BLOCKED, IMPLEMENTING, TESTING, COMPLETED, VERIFIED_EXTERNALLY. Legacy statuses remain
+unchanged. COMPLETED requires connected workflow evidence, passing relevant checks and no concealed
+blocker; VERIFIED_EXTERNALLY additionally requires actual dated external-environment evidence.
+
+Financial authority stays on the backend. No deployment, provider calls or switch enablement is
+implied. Approved 5% commission + 5% maintenance on labour only, zero customer fee, integer UGX and
+existing rounding remain unchanged. Timeout is uncertainty, not failure; no uncertain operation may be
+retried as a new transfer. Legal periods, advance offsets and partial-refund fee treatment must not be
+invented. Sandbox tests are never production verification. Current verdict remains NOT READY.
+
+### 20.1 Completion iterations 4–5: current eligibility and refund evidence
+
+- Dispatch acceptance must recheck the current worker skill, fresh coordinates, contact radius and
+  block relationship in both directions within the assignment transaction. A revoked dispatch opt-in,
+  missing poster, self-assignment, malformed identifier/attempt or failed block lookup cannot assign.
+  A person must not learn who blocked whom from the refusal. Cross-job worker exclusivity remains a
+  requirement, not a claim delivered by these checks.
+- An automatic refund outcome must be tied to the exact refund operation by a verified server-side
+  refund adapter. Collection success or failure is not refund evidence. Success additionally requires
+  an exact positive whole-UGX amount and explicit currency; absent/coercible/malformed evidence needs
+  reconciliation. Internal adapter tags do not authenticate a provider response. FULL-013 remains
+  blocked on a verified refund-specific adapter; financial gates stay off.
+
+### 20.2 Completion iteration 6: contact authorization and connected notification defects
+
+- FULL-025 discovery must honor both top-level block directions and fail closed on errors or an
+  incomplete bounded lookup. Push, immediate SMS, queue insertion and queued delivery require current
+  job/provider/attempt/user consent plus both blocks, not only historical candidate membership. A
+  retried transaction must never send externally. This is point-in-time authorization, not atomic
+  external delivery. Closed/assigned/paused/expired jobs and declined/expired offers cannot contact.
+- FULL-052 is a separate confirmed defect: canonical REQUESTED/QUOTED jobs must reach the same SMS
+  lifecycle policy as local POSTED/QUOTING; later/unknown states remain refused. Pure-policy legacy
+  OPEN compatibility must not expand authoritative dispatch eligibility.
+- FULL-053 is a separate confirmed defect: 90-second default SMS fallback cannot fit a default
+  25-second attempt with minute sweeps. Implement a coherent scheduling design and virtual-clock
+  connected test; do not silently extend or revive acceptance windows. Remains NOT_STARTED.
+- Mission now has 53 additive stories (FULL-001–053); 342 original story objects remain unchanged.
+  Broader preferences, durable delivery/history, cross-job exclusivity and actual emulator/Android
+  verification remain requirements. No provider success or production readiness is inferred from fakes.

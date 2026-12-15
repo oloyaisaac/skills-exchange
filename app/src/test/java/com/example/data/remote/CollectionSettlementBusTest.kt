@@ -67,4 +67,22 @@ class CollectionSettlementBusTest {
         CollectionSettlementBus.clear()
         assertNull(CollectionSettlementBus.settled.value)
     }
+
+    @Test
+    fun `provider success without explicit escrow proof stays unapplied`() {
+        for (flag in listOf(null, "false", "TRUE", " true ", "1", "yes")) {
+            assertTrue(CollectionSettlementBus.record("tx-1", "job_1", "SUCCESSFUL", flag))
+            assertFalse(CollectionSettlementBus.settled.value!!.escrowLocked)
+        }
+    }
+
+    @Test
+    fun `explicit server escrow effect is carried independently of provider status`() {
+        assertTrue(CollectionSettlementBus.record("tx-1", "job_1", "SUCCESSFUL", "true"))
+        assertTrue(CollectionSettlementBus.settled.value!!.escrowLocked)
+        for (status in listOf("FAILED", "TIMEOUT", "CANCELLED")) {
+            assertTrue(CollectionSettlementBus.record("tx-1", "job_1", status, "true"))
+            assertFalse(CollectionSettlementBus.settled.value!!.escrowLocked)
+        }
+    }
 }

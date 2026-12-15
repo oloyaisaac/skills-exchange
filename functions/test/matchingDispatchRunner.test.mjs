@@ -703,3 +703,23 @@ test("REM-109: a job already has a worker is still NOT dispatched, in either voc
     assert.deepEqual(notifications, []);
   }
 });
+
+
+  test(`FULL-025: paused moneyMovementFrozen job never opens or expires an opportunity`, async () => {
+    const fixture = makePorts({ jobDoc: job({ moneyMovementFrozen: true }), candidates: [worker("w1")] });
+    const result = await runDispatchTick("job_1", fixture.ports, { now: NOW });
+    assert.equal(result.action, "SKIPPED");
+    assert.match(result.reason, /paused/);
+    assert.equal(fixture.saved.length, 0);
+    assert.equal(fixture.notifications.length, 0);
+    assert.equal(fixture.expiredNotices.length, 0);
+  });
+  test(`FULL-025: paused timersSuspended job never opens or expires an opportunity`, async () => {
+    const fixture = makePorts({ jobDoc: job({ timersSuspended: true }), candidates: [worker("w1")] });
+    const result = await runDispatchTick("job_1", fixture.ports, { now: NOW });
+    assert.equal(result.action, "SKIPPED");
+    assert.match(result.reason, /paused/);
+    assert.equal(fixture.saved.length, 0);
+    assert.equal(fixture.notifications.length, 0);
+    assert.equal(fixture.expiredNotices.length, 0);
+  });

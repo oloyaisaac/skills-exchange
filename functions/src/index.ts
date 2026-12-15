@@ -275,6 +275,7 @@ import {
 } from "./admin";
 import {
   MEDICAL_EMERGENCY_NOTICE,
+  DUPLICATE_WINDOW_MS,
   abuseRiskSignals,
   acknowledge,
   fileIncapacityReport,
@@ -597,6 +598,8 @@ import {
 import { attemptDocumentId, toEpochMs, type AttemptDocument } from "./matching/persistence";
 import { deserializeDispatchState } from "./matching/persistence";
 import { decideAcceptance, filledAttempt, losersToNotify } from "./matching/acceptance";
+import { currentAcceptanceExclusion } from "./matching/acceptanceEligibility";
+import { dispatchContactAllowed, loadMutualBlockedUids, withDispatchContactPermission } from "./matching/contactEligibility";
 import { buildClosedNotice, planAttemptClosing } from "./matching/opportunity";
 import { decideDecline } from "./matching/decline";
 import { buildHistoryEntry } from "./jobHistory";
@@ -2057,7 +2060,8 @@ function buildConfirmationDeps(): ConfirmationDeps {
 /**
  * REM-061: push the payer when a collection settles.
  *
- * Never throws. The payment already succeeded and the escrow is already locked; a delivery failure is
+ * Never throws. Provider success does not imply escrow application; both facts are passed explicitly.
+ * A delivery failure is
  * a notification the person did not get, not a payment that did not happen, and turning it into an
  * error would make a caller retry a confirmation that already completed.
  *
@@ -2067,6 +2071,7 @@ function buildConfirmationDeps(): ConfirmationDeps {
 async function sendCollectionSettlementPush(input: {
   status: string;
   transactionRef: string;
+  escrowLocked: boolean;
   payerUid: unknown;
   jobId: unknown;
 }): Promise<void> {
@@ -2142,6 +2147,7 @@ export const getMoMoCollectionStatus = functions.runWith(callable()).https.onCal
   await sendCollectionSettlementPush({
     status: outcome.status,
     transactionRef: outcome.transactionRef,
+    escrowLocked: outcome.escrowLocked,
     // `authorizeStatusQuery` has already refused a null record, but TypeScript cannot see through
     // that; reading it defensively keeps the push from being the thing that throws after a payment
     // succeeded.
@@ -2997,6 +3003,12 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
       throw new functions.https.HttpsError("failed-precondition", "A payment reservation needs review before cancellation.");
     }
     const current = fresh.data() ?? {};
+    // Filing a report and cancelling both read/write this job: whichever commits first forces
+    // the other to revalidate. A frozen job is for review, not a new cancellation assessment.
+    if (current.moneyMovementFrozen === true || current.timersSuspended === true) {
+      throw new functions.https.HttpsError("failed-precondition",
+        "This job is paused for review and cannot be cancelled while the pause is active.");
+    }
     const currentStatus = String(current.status ?? "");
     // The decision above used these exact authorization and financial facts. If any changed,
     // recompute on a fresh invocation rather than writing a stale refund or actor.
@@ -3046,9 +3058,9 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
     providerOwedUgx,
     // The sentence a screen can show verbatim, and it must not imply money moved.
     message: splitOutcome
-      ? `The job was cancelled. UGX ${providerOwedUgx} is payable to the worker and UGX ${refundOwedUgx} to you; an operator settles both.`
+      ? `The job was cancelled. The assessment is UGX ${providerOwedUgx} for the worker and UGX ${refundOwedUgx} for you. An operator must review settlement; this does not confirm a refund.`
       : refundOwedUgx > 0
-        ? `The job was cancelled. UGX ${refundOwedUgx} will be returned to you; an operator releases refunds.`
+        ? `The job was cancelled. The assessed refund is UGX ${refundOwedUgx}; an operator must review settlement. This does not confirm a refund.`
         : "The job was cancelled.",
   };
 });
@@ -3469,14 +3481,16 @@ async function performEscrowRefund(
     throw new functions.https.HttpsError("failed-precondition", config.error);
   }
 
-  const txSnap = await db.collection("momo_transactions")
-    .where("jobId", "==", jobId)
-    .where("status", "==", "SUCCESS")
-    .limit(1)
-    .get();
-  if (txSnap.empty) throw new functions.https.HttpsError("failed-precondition", "No settled payment exists for this job.");
-  // Re-read payment and full refund history under the per-job transactional reservation.
-  const claim = await reserveRefundAgainstCollection(db, jobId, txSnap.docs[0].id, {
+  // Resolve the exact server-applied collection, never an arbitrary first status match.
+  // Collections write SUCCESSFUL, whereas payouts/refunds write SUCCESS. Historical spellings
+  // without current verification evidence require reconciliation, not an automatic alias.
+  const refundJob = await db.collection("jobs").doc(jobId).get();
+  const paymentId: unknown = refundJob.get("escrowLockedByTransactionId");
+  if (typeof paymentId !== "string" || !paymentId.trim() || paymentId.includes("/")) {
+    throw new functions.https.HttpsError("failed-precondition", "No applied collection is bound to this job; reconcile before refunding.");
+  }
+  // Re-read payment, exact job binding and full history under the transactional reservation.
+  const claim = await reserveRefundAgainstCollection(db, jobId, paymentId, {
     amount, reason, actor,
   }, () => admin.firestore.FieldValue.serverTimestamp());
   if (!claim.ok) throw new functions.https.HttpsError("failed-precondition", claim.message);
@@ -3801,25 +3815,8 @@ async function applyRefundEffect(refundRef: string, refund: Record<string, unkno
   }).catch(() => undefined);
 }
 
-/**
- * Read a refund the caller is allowed to see, WITHOUT refreshing it.
- *
- * `getRefundStatus` above is named like a read and is not one: it calls `refreshRefundStatus`, which
- * asks the provider and, on a confirmed SETTLE, moves escrow through `applyRefundEffect`. A client
- * that polls it is asking to settle, not asking what happened. `IntegrationHygieneTest` pins that no
- * client wrapper calls it, and that pin must survive `REFUNDS_ENABLED` flipping -- a status poll
- * becoming a settlement trigger is exactly the regression that flag is hiding today.
- *
- * The gap that pin leaves: `cancelJob` answers "UGX X will be returned to you", `refunds` is
- * admin-readable only in the rules, and with no read-only entry point a resident had no way to check
- * whether the money came back. This callable is that entry point, and it is deliberately incapable of
- * changing anything: no provider call, no `refreshRefundStatus`, no `applyRefundEffect`, no write. It
- * reports the stored document exactly as it stands, including `NEEDS_RECONCILIATION`, which is an
- * honest answer to "where is my refund" and not a promise that it landed.
- *
- * The authorization is the same predicate as the refreshing callable: administrator, the requester,
- * or the job's owner.
- */
+/** Read a refund without provider calls or writes. Historical stored statuses are not
+ * verified refund evidence, so do not present them as provider-confirmed outcomes. */
 export const readRefundStatus = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to check a refund.");
@@ -3846,23 +3843,13 @@ export const readRefundStatus = functions.runWith(callable()).https.onCall(async
     throw new functions.https.HttpsError("permission-denied", "You may not view this refund.");
   }
 
-  const stored = String(refund.status || "PENDING");
   return {
     refundRef,
-    status: stored,
+    status: "NEEDS_RECONCILIATION",
     amount: Number(refund.amount || 0),
     currency: String(refund.currency || "UGX"),
     jobId: refund.jobId || null,
-    // The sentence is chosen from the STORED status alone. A `PENDING` that the provider never
-    // confirmed is reported as pending, never as succeeded -- this callable cannot know more than
-    // the document says, and must not imply otherwise.
-    message: stored === "SUCCESS"
-      ? "The refund was confirmed by the payment provider."
-      : stored === "FAILED"
-        ? "The payment provider rejected the refund; the escrow is unchanged."
-        : stored === "NEEDS_RECONCILIATION"
-          ? "The refund status needs manual reconciliation; do not assume it succeeded or failed."
-          : "The refund is recorded and still pending with the payment provider.",
+    message: "The refund record needs manual reconciliation; do not assume it succeeded or failed.",
   };
 });
 
@@ -4042,17 +4029,7 @@ export const getPlatformRevenueReport = functions.runWith(callable()).https.onCa
   };
 });
 
-/**
- * The latest refund recorded for a job, without asking the provider.
- *
- * REM-027: refund claim ids used to be `REFUND-<jobId>`, and the Android client derived that id
- * itself (`readRefundStatusForJob`). That was only safe because one job could hold at most one
- * refund. A job can now hold several -- a partial refund, then the rest -- so the id is no longer
- * derivable on the client, and a client that kept guessing would read `not-found` for every job and
- * render "no refund" where a refund exists. The job is what the resident actually knows, so the
- * lookup moves here and stays party-scoped: only the job's owner, a `payment.read` holder, or the
- * recorded requester sees it.
- */
+/** Read a single recorded refund by job without refreshing or selecting an arbitrary attempt. */
 export const readJobRefundStatus = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to check a refund.");
@@ -4070,31 +4047,24 @@ export const readJobRefundStatus = functions.runWith(callable()).https.onCall(as
     throw new functions.https.HttpsError("permission-denied", "You may not view this job's refund.");
   }
 
-  // A refund that FAILED moved no money and is not "the refund on this job" for a resident asking
-  // what is coming back to them; when every attempt failed the answer is `not-found`, which the
-  // client already renders as "nothing is coming back yet" rather than as a completion.
+  // There is no reliable ordering or evidence-backed aggregate across legacy attempts. Fetch at
+  // most two, including failed/unknown statuses, and refuse to misrepresent multiple attempts as one.
   const snap = await db.collection("refunds")
     .where("jobId", "==", String(jobId))
-    .where("status", "in", ["RESERVED", "PENDING", "SUCCESS", "NEEDS_RECONCILIATION"])
-    .limit(20)
+    .limit(2)
     .get();
   if (snap.empty) throw new functions.https.HttpsError("not-found", "No refund is recorded for this job.");
-  const docs = snap.docs
-    .map((doc) => ({ id: doc.id, data: doc.data() }))
-    .sort((a, b) => Number(b.data.amount || 0) - Number(a.data.amount || 0));
-  const refund = docs[0].data;
-  const stored = String(refund.status || "PENDING");
+  if (snap.docs.length > 1) {
+    throw new functions.https.HttpsError("failed-precondition", "Multiple refund records need manual reconciliation; do not assume an outcome.");
+  }
+  const refund = snap.docs[0].data();
   return {
-    refundRef: docs[0].id,
-    status: stored,
+    refundRef: snap.docs[0].id,
+    status: "NEEDS_RECONCILIATION",
     amount: Number(refund.amount || 0),
     currency: String(refund.currency || "UGX"),
     jobId: String(jobId),
-    message: stored === "SUCCESS"
-      ? "The refund was confirmed by the payment provider."
-      : stored === "NEEDS_RECONCILIATION"
-        ? "The refund status needs manual reconciliation; do not assume it succeeded or failed."
-        : "The refund is recorded and still pending with the payment provider.",
+    message: "The refund record needs manual reconciliation; do not assume it succeeded or failed.",
   };
 });
 
@@ -5199,6 +5169,7 @@ export const processMoMoWebhook = functions.https.onRequest(
     await sendCollectionSettlementPush({
       status: outcome.status,
       transactionRef: outcome.transactionRef,
+      escrowLocked: outcome.escrowLocked,
       payerUid: stored?.clientUid,
       jobId: stored?.jobId,
     });
@@ -9380,31 +9351,6 @@ export const reportWorkerIncapacity = functions.runWith(callable()).https.onCall
 
     const now = Date.now();
 
-    // A panicking person taps twice and a timed-out request retries itself; both must not queue two
-    // emergencies. The check is scoped to THIS reporter on THIS job, so a second genuine event by the other
-    // party is never swallowed.
-    const recent = await db
-      .collection("worker_incapacity_reports")
-      .where("jobId", "==", jobId)
-      .where("reportedByUid", "==", uid)
-      .limit(10)
-      .get();
-    const duplicate = isDuplicateOf(
-      { jobId, reportedByUid: uid, createdAt: now },
-      recent.docs.map((doc) => ({
-        jobId: String(doc.get("jobId") ?? ""),
-        reportedByUid: String(doc.get("reportedByUid") ?? ""),
-        createdAt: Number(doc.get("createdAt") ?? 0),
-        status: String(doc.get("status") ?? ""),
-      })),
-      now
-    );
-    if (duplicate !== null) {
-      // Not an error the caller should retry: it is a no-op they should stop making. The existing report is
-      // returned so their screen shows a state rather than an error.
-      throw new functions.https.HttpsError("already-exists", duplicate);
-    }
-
     const reportId = db.collection("worker_incapacity_reports").doc().id;
     const filed = fileIncapacityReport({
       reportId,
@@ -9466,6 +9412,43 @@ export const reportWorkerIncapacity = functions.runWith(callable()).https.onCall
     const jobRef = db.collection("jobs").doc(jobId);
     const otherPartyUid = participantUidsOf(jobData).find((participant) => participant !== uid) ?? "";
     await db.runTransaction(async (transaction) => {
+      // The preliminary checks precede risk lookups and may already be stale. Bind the eventual
+      // report and audit target to the same job version that the freeze writes. A retry rechecks it.
+      const currentJob = await transaction.get(jobRef);
+      const currentData = currentJob.exists ? ((currentJob.data() || {}) as Record<string, unknown>) : undefined;
+      const currentRole = reporterRoleFor(currentData, uid);
+      if (currentRole === null) {
+        throw new functions.https.HttpsError("permission-denied", "You are not a party to this job, so you cannot report on it.");
+      }
+      const currentReportable = reportabilityOf(currentData);
+      if (!currentReportable.reportable) {
+        throw new functions.https.HttpsError("failed-precondition", currentReportable.reason);
+      }
+      // Preserve order too: it determines which party is named as the audit target.
+      const originalParticipants = participantUidsOf(jobData);
+      const currentParticipants = participantUidsOf(currentData);
+      if (currentRole !== role || JSON.stringify(currentParticipants) !== JSON.stringify(originalParticipants)) {
+        throw new functions.https.HttpsError("failed-precondition", "The job's participants changed while filing. Please try again.");
+      }
+      // The job read/write serializes competing filings, including reports absent on the first
+      // attempt. Re-run the query on every retry, before any writes; an external precheck races.
+      // Filter the actual duplicate window so old history cannot hide a recent report behind a cap.
+      const recent = await transaction.get(db.collection("worker_incapacity_reports")
+        .where("jobId", "==", jobId)
+        .where("reportedByUid", "==", uid)
+        .where("createdAt", ">=", now - DUPLICATE_WINDOW_MS)
+        .where("createdAt", "<=", now + DUPLICATE_WINDOW_MS)
+        .limit(100));
+      const duplicate = isDuplicateOf(
+        { jobId, reportedByUid: uid, createdAt: now },
+        recent.docs.map(doc => ({ jobId: String(doc.get("jobId") ?? ""),
+          reportedByUid: String(doc.get("reportedByUid") ?? ""),
+          createdAt: Number(doc.get("createdAt") ?? 0), status: String(doc.get("status") ?? "") })), now);
+      if (duplicate !== null) throw new functions.https.HttpsError("already-exists", duplicate);
+      if (recent.size === 100) {
+        throw new functions.https.HttpsError("failed-precondition",
+          "Recent reports need support review before filing again. If someone is hurt or in danger, call emergency services now.");
+      }
       transaction.set(reportRef, {
         ...report,
         riskSignals,
@@ -9596,34 +9579,39 @@ export const withdrawIncapacityReport = functions.runWith(callable()).https.onCa
     throw new functions.https.HttpsError("invalid-argument", "A valid report id is required.");
   }
   const ref = db.collection("worker_incapacity_reports").doc(reportId);
-  const doc = await ref.get();
-  if (!doc.exists) {
-    throw new functions.https.HttpsError("not-found", "That report does not exist.");
-  }
-  const report = doc.data() as unknown as IncapacityReport;
-  const result = withdrawIncapacityRecord(report, context.auth.uid, Date.now());
-  if (!result.ok) {
-    // TWO different refusals, and conflating them was a bug the tests caught.
-    //
-    // The FIRST check is `report.reportedByUid !== uid` -- the only case where masking as `not-found` is
-    // right, because a stranger probing a report id must not learn that it exists. Everything else is a
-    // party who simply may not do this (the resident, or a worker who already had it resolved), and they are
-    // entitled to the real reason: `not-found` about a report they can see on their own screen is worse
-    // than useless.
-    if (report.reportedByUid !== context.auth.uid) {
-      throw new functions.https.HttpsError("not-found", "That report does not exist.");
+  const actor = context.auth.uid;
+  const now = Date.now();
+  return db.runTransaction(async tx => {
+    const doc = await tx.get(ref);
+    if (!doc.exists) throw new functions.https.HttpsError("not-found", "That report does not exist.");
+    const report = doc.data() as unknown as IncapacityReport;
+    const result = withdrawIncapacityRecord(report, actor, now);
+    if (!result.ok) {
+      if (report.reportedByUid !== actor) throw new functions.https.HttpsError("not-found", "That report does not exist.");
+      throw new functions.https.HttpsError("failed-precondition", result.reason);
     }
-    throw new functions.https.HttpsError("failed-precondition", result.reason);
-  }
-  await ref.set({ ...result.report });
-  // The freeze is lifted with it: a report the worker withdrew is not a reason to hold the resident's money.
-  await db.collection("jobs").doc(report.jobId).update({
-    moneyMovementFrozen: false,
-    timersSuspended: false,
-    incapacityClearedAt: Date.now(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    if (typeof report.jobId !== "string" || !report.jobId || report.jobId.includes("/")) {
+      throw new functions.https.HttpsError("failed-precondition", "The report's job needs review before withdrawal.");
+    }
+    const jobRef = db.collection("jobs").doc(report.jobId);
+    const job = await tx.get(jobRef);
+    // Every new report writes this job in its own transaction. Reading it here serializes an
+    // unfreeze with a concurrently filed report, including one that was absent from this query.
+    const reports = await tx.get(db.collection("worker_incapacity_reports")
+      .where("jobId", "==", report.jobId).limit(100));
+    // A full page, a missing job/marker or any other unrecognised/open report keeps the freeze.
+    // No historical status is rewritten and this does not imply a recovery procedure exists.
+    const mayUnfreeze = job.exists && job.get("incapacityReportId") === reportId &&
+      job.get("moneyMovementFrozen") === true && reports.size < 100 &&
+      reports.docs.every(other => other.id === reportId || ["RESOLVED", "WITHDRAWN"].includes(other.get("status")));
+    tx.update(ref, { status: result.report.status, resolvedAt: result.report.resolvedAt,
+      resolvedBy: result.report.resolvedBy });
+    if (mayUnfreeze) {
+      tx.update(jobRef, { moneyMovementFrozen: false, timersSuspended: false,
+        incapacityClearedAt: now, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+    }
+    return { success: true, ...statusForReporter(result.report), freezeReleased: mayUnfreeze };
   });
-  return { success: true, ...statusForReporter(result.report) };
 });
 
 /** The support desk's queue. Capability-gated and audited, because it reads medical-adjacent reports. */
@@ -13362,7 +13350,9 @@ export const sendPendingSms = functions
       // fire. Counted from today's messages rather than a second counter document, which would drift
       // the moment a send failed between the two writes.
       const dayCounts = await countTodaySends(store, now);
-      const outcome = await sendOne({
+      const guarded = await withDispatchContactPermission(db, {
+        jobId: pending.jobId, workerUid: pending.workerUid, attemptNumber: pending.attemptNumber, channel: "sms",
+      }, () => sendOne({
         store,
         provider,
         limits,
@@ -13384,7 +13374,13 @@ export const sendPendingSms = functions
           jobId: pending.jobId,
         },
         now: Date.now(),
-      });
+      }));
+      if (!guarded.allowed) {
+        await doc.ref.set({ status: "dropped", droppedReason: "not_eligible", updatedAt: Date.now() }, { merge: true });
+        dropped += 1;
+        continue;
+      }
+      const outcome = guarded.result;
 
       if (outcome.ok) {
         await doc.ref.set({ status: "sent", updatedAt: Date.now() }, { merge: true });
@@ -16542,6 +16538,8 @@ function dispatchPorts(): DispatchPorts {
         status: String(data.status ?? ""),
         // D-2026-11-24-3: opt-in per job. Anything but a literal true is off.
         dispatchEnabled: data.dispatchEnabled === true,
+        moneyMovementFrozen: data.moneyMovementFrozen === true,
+        timersSuspended: data.timersSuspended === true,
         category: String(data.category ?? data.serviceCategory ?? ""),
         skill: String(data.skill ?? data.service ?? data.category ?? data.serviceCategory ?? ""),
         latitude: typeof data.latitude === "number" ? data.latitude : null,
@@ -16549,7 +16547,7 @@ function dispatchPorts(): DispatchPorts {
         assignedProviderId: data.assignedProviderId ?? data.assignedProviderUid ?? null,
         createdAtMs: createdAt,
         // GAP-007: the app writes `postedByUid`; older server paths wrote `customerId`. Either names the
-        // poster, and a job with neither has no block list rather than no dispatch.
+        // poster. Final contact authorization refuses jobs with neither.
         posterUid: String(data.postedByUid ?? data.customerId ?? data.customerUid ?? "") || null,
       };
     },
@@ -16587,7 +16585,7 @@ function dispatchPorts(): DispatchPorts {
           isActivated: data.isActivated === true,
           kycStatus: String(data.kycStatus ?? ""),
           isAvailable: data.isAvailable === true,
-          suspended: data.suspended === true,
+          suspended: data.suspended === true || data.isSuspended === true,
           latitude: typeof data.latitude === "number" ? data.latitude : null,
           longitude: typeof data.longitude === "number" ? data.longitude : null,
           lastLocationAt: toEpochMs(data.lastLocationAt),
@@ -16596,23 +16594,10 @@ function dispatchPorts(): DispatchPorts {
       });
     },
 
-    /**
-     * GAP-007: who the poster has blocked, so dispatch stops contacting them.
-     *
-     * `blocked_users` is written by `blockUser` and keyed by the BLOCKER, so one equality query returns
-     * everyone the poster blocked. The reverse direction -- someone who blocked the poster -- is honoured
-     * on the quote and chat paths, which run as that person and can read their own records; it cannot be
-     * read here without a collection-group query that would cost an index per relationship type.
-     *
-     * A failure PROPAGATES. The runner fails closed, because "we could not tell who is blocked" and
-     * "nobody is blocked" must not look the same: contacting someone who asked not to be contacted is
-     * the single outcome this feature exists to prevent.
-     */
-    loadBlockedUids: async (_jobId: string, posterUid: string) => {
-      if (!posterUid) return [];
-      const snapshot = await db.collection("blocked_users").where("blockerUid", "==", posterUid).get();
-      return snapshot.docs.map((doc) => String(doc.data().blockedUid ?? "")).filter(Boolean);
-    },
+    // FULL-025: both directions are top-level equality queries, not a collection-group query.
+    // A read failure, malformed row or incomplete capped result propagates: never contact from a
+    // block list whose completeness cannot be established.
+    loadBlockedUids: async (_jobId: string, posterUid: string) => loadMutualBlockedUids(db, posterUid),
 
     loadStats: async (uids: readonly string[]) => {
       if (uids.length === 0) return {};
@@ -16698,7 +16683,9 @@ function dispatchPorts(): DispatchPorts {
         if (!shouldNotifyWorker({ isAvailable: data.isAvailable, isActivated: data.isActivated })) {
           continue;
         }
-        await sendUserPush(uid, content.title, content.body, content.data);
+        await withDispatchContactPermission(db, {
+          jobId: input.jobId, workerUid: uid, attemptNumber: input.attemptNumber, channel: "push",
+        }, () => sendUserPush(uid, content.title, content.body, content.data));
       }
 
       // Push has gone out. Now decide who also needs an SMS, and record honestly when nobody could be
@@ -16861,6 +16848,13 @@ async function sendJobAlertFallbackSms(input: {
     // opportunity -- which is the opposite of what "push first, SMS as fallback" means. The decision is
     // recorded and re-decided later, by `sendPendingSms`, once the acknowledgement question has an
     // answer. `sendOne` is reached only for `sms_immediate`.
+    if (!await dispatchContactAllowed(db, {
+      jobId: input.jobId, workerUid: uid, attemptNumber: input.attemptNumber, channel: "sms",
+    })) {
+      suppressed += 1;
+      continue;
+    }
+
     if (decision.action === "push_then_sms") {
       await store.set(
         `sms_pending/${pendingId(messageId)}`,
@@ -16880,7 +16874,9 @@ async function sendJobAlertFallbackSms(input: {
       continue;
     }
 
-    const outcome = await sendOne({
+    const guarded = await withDispatchContactPermission(db, {
+      jobId: input.jobId, workerUid: uid, attemptNumber: input.attemptNumber, channel: "sms",
+    }, () => sendOne({
       store,
       provider,
       limits,
@@ -16906,7 +16902,12 @@ async function sendJobAlertFallbackSms(input: {
         jobId: input.jobId,
       },
       now: Date.now(),
-    });
+    }));
+    if (!guarded.allowed) {
+      suppressed += 1;
+      continue;
+    }
+    const outcome = guarded.result;
 
     if (outcome.ok) {
       sent += 1;
@@ -17192,11 +17193,14 @@ export const acceptDispatch = functions.runWith(callable()).https.onCall(async (
   // The worker identity comes from the auth context, never from the payload. A caller naming itself
   // is the one thing a race must not allow.
   const workerUid = context.auth.uid;
-  const jobId = String((data ?? {}).jobId || "").trim();
-  const attemptNumber = Number((data ?? {}).attemptNumber);
+  const jobId = typeof data?.jobId === "string" ? data.jobId.trim() : "";
+  const attemptNumber = data?.attemptNumber;
 
-  if (!jobId) throw new functions.https.HttpsError("invalid-argument", "jobId is required.");
-  if (!Number.isInteger(attemptNumber) || attemptNumber < 1) {
+  if (!jobId || jobId === "." || jobId === ".." || jobId.includes("/") ||
+      /[\u0000-\u001f\u007f]/.test(jobId) || Buffer.byteLength(jobId, "utf8") > 1500) {
+    throw new functions.https.HttpsError("invalid-argument", "A valid jobId is required.");
+  }
+  if (typeof attemptNumber !== "number" || !Number.isSafeInteger(attemptNumber) || attemptNumber < 1) {
     throw new functions.https.HttpsError("invalid-argument", "attemptNumber must be a positive integer.");
   }
 
@@ -17227,6 +17231,8 @@ export const acceptDispatch = functions.runWith(callable()).https.onCall(async (
     const decision = decideAcceptance({
       job: {
         status: String(jobData.status ?? ""),
+        moneyMovementFrozen: jobData.moneyMovementFrozen === true,
+        timersSuspended: jobData.timersSuspended === true,
         assignedProviderId: (jobData.assignedProviderId as string | null) ?? null,
         assignedProviderUid: (jobData.assignedProviderUid as string | null) ?? null,
       },
@@ -17242,6 +17248,30 @@ export const acceptDispatch = functions.runWith(callable()).https.onCall(async (
     if (decision.kind === "ALREADY_WON") {
       // A retry that must converge on the same answer. No write: the state is already correct.
       return { kind: "ALREADY_WON" as const, workerUid: decision.workerUid };
+    }
+
+    // Contact eligibility is historical. Read current, server-owned gates in this SAME
+    // transaction so a concurrent suspension/deactivation forces revalidation before assignment.
+    const providerSnap = await tx.get(db.collection("providers").doc(workerUid));
+    const posterUid = String(jobData.postedByUid ?? jobData.customerId ?? jobData.customerUid ?? "");
+    if (!posterUid || posterUid === workerUid || jobData.dispatchEnabled !== true) {
+      return { kind: "REFUSED" as const, reason: "JOB_NOT_DISPATCHABLE",
+        detail: "This job is not available for dispatch acceptance." };
+    }
+    // Read BOTH deterministic block documents, including absence, inside this transaction. A block
+    // created while accepting conflicts with these reads. Do not reveal which party blocked whom.
+    const [posterBlock, workerBlock] = await Promise.all([
+      tx.get(db.collection("blocked_users").doc(blockIdFor(posterUid, workerUid))),
+      tx.get(db.collection("blocked_users").doc(blockIdFor(workerUid, posterUid))),
+    ]);
+    const exclusion = currentAcceptanceExclusion({
+      workerUid, provider: providerSnap.exists ? providerSnap.data() ?? {} : null,
+      job: jobData, radiusKm: decision.attempt.radiusKm, now: Date.now(),
+      mutuallyBlocked: posterBlock.exists || workerBlock.exists,
+    });
+    if (exclusion !== null) {
+      return { kind: "REFUSED" as const, reason: "WORKER_INELIGIBLE",
+        detail: "This opportunity is no longer available. Refresh your availability and location before trying another job." };
     }
 
     const winner = decision.assignment.assignedProviderUid;

@@ -68,9 +68,8 @@ export interface DispatchPorts {
    * not work: the whole point is that the platform stops contacting that person about your work.
    *
    * Returned as one set rather than a predicate because the rule is MUTUAL: either party blocking the
-   * other stops contact in both directions, so the poster's own list (which they can read) is enough to
-   * exclude everyone they blocked, and `blockedCounterparties` folds in the reverse direction where the
-   * data allows it.
+   * other stops contact in both directions, so production queries both top-level relationship directions. A read failure or
+   * incomplete result must propagate rather than default to an empty list.
    */
   loadBlockedUids?: (jobId: string, posterUid: string) => Promise<readonly string[]>;
   /** Server-maintained statistics by uid. Missing entries mean "no history". */
@@ -110,6 +109,8 @@ export interface DispatchJob {
   status: string;
   /** Per-job switch (D-2026-11-24-3). Absent or false means "do not dispatch". */
   dispatchEnabled?: boolean;
+  moneyMovementFrozen?: boolean;
+  timersSuspended?: boolean;
   category: string;
   skill: string;
   /** Pinned at creation (D-2026-11-24-2). */
@@ -121,9 +122,8 @@ export interface DispatchJob {
    * GAP-007: who posted the job, so their block list can be honoured.
    *
    * `postedByUid` is the app's authorship column (`AppDatabase.kt` C2-2 fix #4). Optional because jobs
-   * created before that column existed have no trustworthy owner, and a job with no owner simply has no
-   * block list -- it is not an error, and refusing to dispatch it would be a worse failure than
-   * dispatching it without the check.
+   * created before that column existed have no trustworthy owner, and discovery test doubles may omit it. Production contact authorization refuses a job
+   * without an authoritative poster; no historical contacted list overrides that refusal.
    */
   posterUid?: string | null;
   assignedProviderId?: string | null;
@@ -208,6 +208,9 @@ export async function runDispatchTick(
   // a misconfigured job cannot start a dispatch through any other path either.
   if (job.dispatchEnabled !== true) {
     return { jobId, action: "SKIPPED", reason: "dispatch not enabled for this job" };
+  }
+  if (job.moneyMovementFrozen === true || job.timersSuspended === true) {
+    return { jobId, action: "SKIPPED", reason: "job is paused for review" };
   }
   const status = String(job.status || "").toUpperCase();
   if (!DISPATCHABLE_STATUSES.has(status)) {

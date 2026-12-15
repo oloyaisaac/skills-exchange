@@ -114,6 +114,11 @@
       "id": 24,
       "name": "UgaText Messaging & Offline Worker Notifications",
       "goal": "Replace Africa's Talking behind a provider-independent seam and build backend-controlled notifications that reach workers who are not using the app: push first, SMS fallback chosen from an honest reachability model, duplicate suppression keyed on job+worker+stage, stopping rules that apply to already-queued SMS, HMAC-verified delivery webhooks, and per-message cost control. OTP migrates to UgaText Verify but ships disabled behind a flag so a pending account approval cannot break registration or login."
+    },
+    {
+      "id": 25,
+      "name": "Full-system completion and production-readiness implementation",
+      "goal": "Connect and verify the 50 requested workflows plus separately confirmed defects without unapproved financial, legal, provider or deployment actions."
     }
   ],
   "stories": [
@@ -12146,6 +12151,1786 @@
       "rollback": "Revert the malformed-claim branch; the absent-claim fallback is untouched.",
       "notes": "Found during T-01 by executing the real function against malformed shapes, not by reading it. Distinct from GAP-006: GAP-006 ends the legacy fallback by provisioning the fleet, which does NOT fix this, because a malformed claim would still fail open afterwards.",
       "status_note": "Created from the T-01 GAP-006 design review. NOT_STARTED; no source change made. Fail-open authorization parsing is a security defect independent of the migration."
+    },
+    {
+      "id": "FULL-001",
+      "phase": 25,
+      "title": "Canonical payment contracts",
+      "priority": "P0",
+      "status": "IMPLEMENTING",
+      "problem": "Collection SUCCESSFUL is confused with internal settlement and escrow application.",
+      "root_cause": "Collections persist provider SUCCESSFUL while refund selection/policy expected SUCCESS; provider success and escrow effect were conflated by push/Android.",
+      "files_likely_affected": [
+        "functions/src/momoConfirmation.ts"
+      ],
+      "implementation": [
+        "Added collectionEvidence.ts with independent predicates for versioned provider success and persisted escrow application.",
+        "Confirmation terminal reads and refund policy consume the same predicates; historical status strings do not certify success.",
+        "Refund automatic initiation resolves the exact job-bound collection; see FULL-010 and separate push defect FULL-051."
+      ],
+      "acceptance_criteria": [
+        "Canonical payment contracts works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [
+        "collectionEvidence.test.mjs: 4 tests covering canonical status/version, independent escrow application, malformed timestamps, strict currency and integer inputs."
+      ],
+      "integration_tests": [
+        "refundCollectionBinding.test.mjs: 3 transaction-helper/fake-Firestore tests; real emulator and Android integration unexecuted."
+      ],
+      "security_tests": [
+        "Reject historical SUCCESS/unversioned SUCCESSFUL, malformed timestamps, contradictory/missing bindings and coercible money/currency."
+      ],
+      "test_results": [
+        "2026-11-24: npm --prefix functions run build passed.",
+        "2026-11-24: npm --prefix functions test: 2510 passed, 0 failed, 0 skipped; separate callable subset 341/341 passed.",
+        "Pure-core coverage gate: lines 97.05%, branches 90.29%, functions 96.63%; not whole-system coverage.",
+        "247 CI-declared guard commands and secret scan pass. Four compiled-code sabotage checks rejected; generated files restored.",
+        "docs/FULL_SYSTEM_PROGRESS.md records exact commands, limitations and per-story remaining work."
+      ],
+      "limitations": [
+        "Contract migration across all financial, ledger, Android and reconciliation readers is unfinished; do not enable payments.",
+        "No production provider proof; no actual emulator transaction races executed locally."
+      ],
+      "depends_on": [],
+      "verification_note": "IMPLEMENTING: canonical collection evidence is connected to confirmation/refund/push consumers, but cross-system contract audit remains open.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-002",
+      "phase": 25,
+      "title": "Collection initiation",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "Caller inputs must bind to the authoritative quote, owner and reservation.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Caller inputs must bind to the authoritative quote, owner and reservation.",
+      "files_likely_affected": [
+        "functions/src/momoCollection.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Collection initiation works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-001",
+        "FULL-021"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-003",
+      "phase": 25,
+      "title": "Collection reservation",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "Concurrent or uncertain attempts must not collect the same entitlement twice.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Concurrent or uncertain attempts must not collect the same entitlement twice.",
+      "files_likely_affected": [
+        "functions/src/collectionReservation.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Collection reservation works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-001"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-004",
+      "phase": 25,
+      "title": "Collection verification",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "Provider status must be pulled and evidence checked, never trusted from a callback.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Provider status must be pulled and evidence checked, never trusted from a callback.",
+      "files_likely_affected": [
+        "functions/src/momoConfirmation.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Collection verification works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-001",
+        "FULL-003"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-005",
+      "phase": 25,
+      "title": "Atomic collection escrow application",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "Verified provider success must not imply escrow was applied.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Verified provider success must not imply escrow was applied.",
+      "files_likely_affected": [
+        "functions/src/confirmationSuccess.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Atomic collection escrow application works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-004"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-006",
+      "phase": 25,
+      "title": "Collection failure recovery",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "Interrupted collection attempts need durable recovery without treating timeouts as failures.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Interrupted collection attempts need durable recovery without treating timeouts as failures.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Collection failure recovery works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-003",
+        "FULL-005"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-007",
+      "phase": 25,
+      "title": "Real MoMo verification",
+      "priority": "P0",
+      "status": "BLOCKED",
+      "problem": "Sandbox source tests do not verify an actual provider lifecycle.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Sandbox source tests do not verify an actual provider lifecycle.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Real MoMo verification works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No authorized provider credentials/project or permission to execute provider calls; obtain owner-approved environment and run a real collection/refund/payout matrix."
+      ],
+      "depends_on": [
+        "FULL-002",
+        "FULL-004",
+        "FULL-005",
+        "FULL-006"
+      ],
+      "verification_note": "No authorized provider credentials/project or permission to execute provider calls; obtain owner-approved environment and run a real collection/refund/payout matrix.",
+      "blocker": "No authorized provider credentials/project or permission to execute provider calls; obtain owner-approved environment and run a real collection/refund/payout matrix."
+    },
+    {
+      "id": "FULL-008",
+      "phase": 25,
+      "title": "Automatic reconciliation",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "The scheduled reconciliation handler does not implement a bounded recoverable scan.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; The scheduled reconciliation handler does not implement a bounded recoverable scan.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Automatic reconciliation works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-001",
+        "FULL-006"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-009",
+      "phase": 25,
+      "title": "Manual reconciliation",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "Operators need audited least-privilege recovery of uncertain operations.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Operators need audited least-privilege recovery of uncertain operations.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Manual reconciliation works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-008"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-010",
+      "phase": 25,
+      "title": "Refund eligibility",
+      "priority": "P0",
+      "status": "TESTING",
+      "problem": "Historical FAILED and provider success are not sufficient refund provenance.",
+      "root_cause": "Automatic refund selected status SUCCESS although collection confirmation writes SUCCESSFUL; the reservation trusted status without current verification or escrow binding.",
+      "files_likely_affected": [
+        "functions/src/refund.ts"
+      ],
+      "implementation": [
+        "Refund decision requires canonical SUCCESSFUL plus evidenceVersion 1 and a valid recorded escrow application.",
+        "Strict UGX currency and safe integer monetary inputs; no Number coercion from string/boolean values.",
+        "Automatic path resolves escrowLockedByTransactionId instead of arbitrary first successful collection.",
+        "Reservation verifies active collection, applied collection and payer/job identity in the same transaction."
+      ],
+      "acceptance_criteria": [
+        "Refund eligibility works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [
+        "refund.test.mjs and refundReservationRetry.test.mjs: all 17 pre-existing assertions/test cases preserved with evidence-shaped success fixtures.",
+        "collectionEvidence.test.mjs: 4 new financial trust-boundary cases."
+      ],
+      "integration_tests": [
+        "refundCollectionBinding.test.mjs: 3 tests call the real reservation helper with fake Firestore; passing.",
+        "Existing real-emulator refund/cancellation/concurrency fixtures upgraded to current writer evidence; NOT EXECUTED locally."
+      ],
+      "security_tests": [
+        "Legacy success, provider success without escrow, malformed timestamp, mismatched owner/job/collection, missing payer, non-UGX and coercible amounts all refused without reservation writes."
+      ],
+      "test_results": [
+        "2026-11-24: npm --prefix functions run build passed.",
+        "2026-11-24: npm --prefix functions test: 2510 passed, 0 failed, 0 skipped; separate callable subset 341/341 passed.",
+        "Pure-core coverage gate: lines 97.05%, branches 90.29%, functions 96.63%; not whole-system coverage.",
+        "247 CI-declared guard commands and secret scan pass. Four compiled-code sabotage checks rejected; generated files restored.",
+        "docs/FULL_SYSTEM_PROGRESS.md records exact commands, limitations and per-story remaining work."
+      ],
+      "limitations": [
+        "No real-emulator/MTN execution. Refund history provenance and post-release/partial-fee policy require remaining FULL-011–015 work; this story is not complete.",
+        "REFUNDS_ENABLED remains false."
+      ],
+      "depends_on": [
+        "FULL-001",
+        "FULL-005"
+      ],
+      "verification_note": "TESTING: canonical evidence/job binding eligibility fixes implemented; external integration and policy-dependent workflow completion are unverified.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-011",
+      "phase": 25,
+      "title": "Refund idempotency",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "Same amount and job claims must survive retries and uncertain provider effects.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Same amount and job claims must survive retries and uncertain provider effects.",
+      "files_likely_affected": [
+        "functions/src/refundReservation.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Refund idempotency works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-010"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-012",
+      "phase": 25,
+      "title": "Refund execution",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "External refund execution must be fenced by a durable reservation.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; External refund execution must be fenced by a durable reservation.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Refund execution works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-011"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-013",
+      "phase": 25,
+      "title": "Refund status verification",
+      "priority": "P0",
+      "status": "BLOCKED",
+      "problem": "Status polling must validate provider evidence and not fabricate completion.",
+      "root_cause": "Refund policy accepted success without amount/currency; the available adapter queries the original collection, not a verified refund-specific status endpoint.",
+      "files_likely_affected": [
+        "functions/src/refundStatus.ts"
+      ],
+      "implementation": [
+        "Refund success requires an exact positive safe stored amount and observed amount; no empty/boolean/exponent/hex numeric coercion.",
+        "Require explicit matching UGX currency; preserve harmless provider currency normalization and whole-UGX decimal strings.",
+        "Require internal refund-specific adapter provenance bound to the exact refund reference for terminal success or failure, so collection outcomes cannot certify a refund.",
+        "Feature gates remain false. No provider API response field, endpoint, success or verification is invented."
+      ],
+      "acceptance_criteria": [
+        "Refund status verification works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [
+        "refundStatus.test.mjs: 27 passing cases including 4 added in this continuation. The unsafe prior missing-money-success assertion was strengthened to require reconciliation."
+      ],
+      "integration_tests": [
+        "Complete backend suite executed with real compiled modules and fake-Firestore callable tests; real refund-provider integration remains unexecuted."
+      ],
+      "security_tests": [
+        "Missing, malformed, coercible, fractional or mismatched monetary evidence requires reconciliation.",
+        "Collection-status provenance, missing/wrong refund reference and missing adapter provenance cannot mark either refund success or failure."
+      ],
+      "test_results": [
+        "2026-11-24: npm --prefix functions run build passed.",
+        "Final restored-code npm --prefix functions test: 2524 passed / 0 failed / 0 skipped; includes 347 callable/fake-Firestore cases.",
+        "Pure-core coverage gate after all production edits: 97.06% lines / 90.33% branches / 96.63% functions.",
+        "Four continuation sabotage checks rejected mutual-block/radius/refund-provenance/currency regressions (2/2/1/2 failed cases respectively); compiled output restored exactly.",
+        "Real emulator and Android integration remain unexecuted; no provider calls or financial enablement.",
+        "Final rerun: all 247 CI guard commands, separate callable suite 347/347, secret scan, emulator-file syntax and diff whitespace checks pass."
+      ],
+      "limitations": [
+        "No authenticated refund-specific provider response contract or adapter has been verified.",
+        "Atomic refund effects/recovery remain FULL-014/015, and must not be inferred from status-policy hardening."
+      ],
+      "depends_on": [
+        "FULL-012"
+      ],
+      "verification_note": "BLOCKED: pure monetary/provenance policy is hardened and tested, but the required refund-specific adapter/provider evidence does not exist. Gates remain off.",
+      "blocker": "Verified refund-specific provider status API/adapter is unavailable; the existing collection query is not refund evidence. Obtain owner-authorized isolated provider environment and verified refund request/status reference contract, implement the adapter, and execute duplicate/timeout/delayed/interrupted verification before enabling this feature.",
+      "progress_log": [
+        {
+          "date": "2026-11-24",
+          "iteration": "4–5",
+          "summary": "Strict refund monetary and exact-operation provenance boundary; required real adapter remains blocked.",
+          "backend_test_result": "2524/2524; no skipped tests",
+          "readiness": "Not complete; external/connected-workflow evidence is not claimed."
+        }
+      ]
+    },
+    {
+      "id": "FULL-014",
+      "phase": 25,
+      "title": "Refund recovery",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "Interrupted status and escrow effects require recoverable processing.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Interrupted status and escrow effects require recoverable processing.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Refund recovery works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-013"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-015",
+      "phase": 25,
+      "title": "Atomic refund effects",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "Provider result, job balance and ledger must not diverge or reopen paid escrow.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Provider result, job balance and ledger must not diverge or reopen paid escrow.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Atomic refund effects works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-014"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-016",
+      "phase": 25,
+      "title": "Payout execution",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "Payout must respect authoritative entitlement and dispute locks at execution.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Payout must respect authoritative entitlement and dispute locks at execution.",
+      "files_likely_affected": [
+        "functions/src/payoutReservation.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Payout execution works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-001",
+        "FULL-020"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-017",
+      "phase": 25,
+      "title": "Payout recovery",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "Uncertain outbound attempts must not be retried as new transfers.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Uncertain outbound attempts must not be retried as new transfers.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Payout recovery works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-016"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-018",
+      "phase": 25,
+      "title": "Material advances",
+      "priority": "P0",
+      "status": "BLOCKED",
+      "problem": "Advance and final release currently overlap entitlement; approved offset policy is missing.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Advance and final release currently overlap entitlement; approved offset policy is missing.",
+      "files_likely_affected": [
+        "functions/src/advanceReservation.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Material advances works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "D-2026-11-24-51 requires owner decision on advance offset; do not invent repayment policy or enable payouts."
+      ],
+      "depends_on": [
+        "FULL-016",
+        "FULL-017"
+      ],
+      "verification_note": "D-2026-11-24-51 requires owner decision on advance offset; do not invent repayment policy or enable payouts.",
+      "blocker": "D-2026-11-24-51 requires owner decision on advance offset; do not invent repayment policy or enable payouts."
+    },
+    {
+      "id": "FULL-019",
+      "phase": 25,
+      "title": "Atomic dispute settlement",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "Dispute freeze and settlement must exclude concurrent money movement.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Dispute freeze and settlement must exclude concurrent money movement.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Atomic dispute settlement works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-010",
+        "FULL-016"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-020",
+      "phase": 25,
+      "title": "Financial ledger",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "Immutable integer ledger must reconcile all movements without inventing balances.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Immutable integer ledger must reconcile all movements without inventing balances.",
+      "files_likely_affected": [
+        "functions/src/feeLedger.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Financial ledger works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-001",
+        "FULL-005",
+        "FULL-015"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-021",
+      "phase": 25,
+      "title": "Authoritative quotes",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Android still displays locally calculated prices rather than authoritative pricing.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Android still displays locally calculated prices rather than authoritative pricing.",
+      "files_likely_affected": [
+        "app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Authoritative quotes works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-001"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-022",
+      "phase": 25,
+      "title": "Quote submission",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Quote submission is local Room state rather than an authorized server workflow.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Quote submission is local Room state rather than an authorized server workflow.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Quote submission works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-021"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-023",
+      "phase": 25,
+      "title": "Quote acceptance",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Client acceptance must atomically select the authoritative quote and reject stale terms.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Client acceptance must atomically select the authoritative quote and reject stale terms.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Quote acceptance works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-022"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-024",
+      "phase": 25,
+      "title": "Job synchronization",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Hydration omits server-owned lifecycle fields and leaves stale local state.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Hydration omits server-owned lifecycle fields and leaves stale local state.",
+      "files_likely_affected": [
+        "app/src/main/java/com/example/data/remote/JobSyncPolicy.kt"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Job synchronization works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-023"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-025",
+      "phase": 25,
+      "title": "Dispatch eligibility and pauses",
+      "priority": "P0",
+      "status": "TESTING",
+      "problem": "Acceptance trusts historical contact and does not recheck worker eligibility or job pause.",
+      "root_cause": "acceptDispatch decided from job + historical attempt only; no current provider gates and no pause fields were passed. The runner omitted pause fields too.",
+      "files_likely_affected": [
+        "functions/src/matching/acceptance.ts",
+        "functions/src/index.ts",
+        "functions/src/matching/contactEligibility.ts",
+        "functions/src/matching/dispatchRunner.ts",
+        "functions/src/messaging/queue.ts"
+      ],
+      "implementation": [
+        "Acceptance checks moneyMovementFrozen/timersSuspended before any new assignment while preserving read-only winner retries.",
+        "Current provider approval, activation, opt-in, both suspension fields and busy gates are read in the assignment transaction.",
+        "Reuse discovery eligibility for current skill, finite in-range coordinates, server-time location freshness and contacted radius.",
+        "Read both deterministic mutual block records, including absence, inside the same transaction; generic refusal hides the blocker. Lookup failure propagates without writes.",
+        "Refuse revoked dispatch opt-in, missing poster, self-assignment, invalid document paths and non-safe/coerced attempt numbers before assignment.",
+        "Dispatch runner skips paused jobs before loading/expiring attempts, discovering candidates or notifying workers.",
+        "Discovery queries both top-level block directions, deduplicates counterparties and fails closed on read errors, malformed relationships or either 500-row technical read ceiling.",
+        "Push, immediate SMS, queued-SMS insertion and queued-SMS delivery read current job/provider/attempt/user and both block records. Delivery requires a current active unexpired attempt, membership, no decline, eligibility, job-alert consent and channel permission.",
+        "External sends run only after the read transaction returns, never inside a retryable transaction body. Refused queued contacts are dropped with not_eligible."
+      ],
+      "acceptance_criteria": [
+        "Dispatch eligibility and pauses works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [
+        "matchingAcceptance.test.mjs and matchingDispatchRunner.test.mjs: prior 6 pause/retry cases pass.",
+        "acceptanceEligibility.test.mjs: 4 new shared-policy cases for skill/location/freshness/radius/blocks/provider gates.",
+        "dispatchContactEligibility.test.mjs: 14 passing cases covering mutual-query bounds, current contact gates, stale discovery, revoked consent, errors and transaction-retry revocation; delivery stays outside transaction retries."
+      ],
+      "integration_tests": [
+        "dispatchCurrentEligibility.test.mjs: 17 real compiled callable/fake-Firestore cases, including 6 added in iterations 4–5.",
+        "handlers.emulator.mjs: 4 cumulative FULL-025 real-emulator cases written; two added for block-after-contact and moved-outside-radius; NOT EXECUTED locally.",
+        "dispatchContactDelivery.test.mjs: 10 production scheduled-handler/fake-Firestore cases; real sweep and pending-SMS entry points with in-memory FCM/fetch transports. Includes FULL-052 canonical-status cases. No live/provider traffic."
+      ],
+      "security_tests": [
+        "Either block direction refuses without revealing blocker identity; database failure cannot become absence of a block.",
+        "Current skill, out-of-radius/missing/invalid/stale/future locations, revoked opt-in, missing poster and self-assignment refuse with no job/attempt mutation.",
+        "Malformed/multibyte-overlength/path/control identifiers and coerced/unsafe attempt numbers refuse before database access.",
+        "Reverse blocks discovered and blocks added after discovery/before immediate SMS suppress delivery; current channel opt-out and expired attempts drop queued contacts without a transport call."
+      ],
+      "test_results": [
+        "2026-11-24: npm --prefix functions run build passed.",
+        "Final restored-code npm --prefix functions test: 2524 passed / 0 failed / 0 skipped; includes 347 callable/fake-Firestore cases.",
+        "Pure-core coverage gate after all production edits: 97.06% lines / 90.33% branches / 96.63% functions.",
+        "Four continuation sabotage checks rejected mutual-block/radius/refund-provenance/currency regressions (2/2/1/2 failed cases respectively); compiled output restored exactly.",
+        "Real emulator and Android integration remain unexecuted; no provider calls or financial enablement.",
+        "Final rerun: all 247 CI guard commands, separate callable suite 347/347, secret scan, emulator-file syntax and diff whitespace checks pass.",
+        "Iteration 6, 2026-11-24: TypeScript build and complete backend suite 2549/2549 pass, 0 failures/skips; 2192 core and 357 callable/adapter cases.",
+        "Pure-core coverage: 97.10% lines, 90.38% branches, 96.85% functions. New contact module: 100% lines/functions, 91.55% branches.",
+        "Four iteration-6 compiled mutations rejected reverse discovery/final authorization/channel consent/canonical SMS statuses with 2/14/4/6 failures; exact bytes restored. Final repository guard results are recorded in docs/FULL_SYSTEM_PROGRESS.md.",
+        "Iteration6 final: restored complete suite2549/2549; separate callable/adapter subset357/357; all248 distinct current CI guard commands including required YAML differential pass. Secret scan, emulator-file syntax and temporary-index whitespace check pass; original342 story objects unchanged."
+      ],
+      "limitations": [
+        "Cross-job active assignment/exclusivity is unfinished; provider.busy alone is not an atomic cross-job reservation.",
+        "Real Firestore transaction races, actual Android acceptance and deployment remain unverified.",
+        "Contact permission is point-in-time; external FCM/SMS cannot be atomic with a subsequent block or preference write.",
+        "90-second SMS fallback versus default 25-second attempt and one-minute sweeps prevents timely delayed fallback; FULL-053 tracks redesign. Expired attempts must not be revived.",
+        "Broader notification preference/history/outbox and delivery recovery remain FULL-028; this gate rechecks master/channel switches, not every notification setting."
+      ],
+      "depends_on": [],
+      "verification_note": "TESTING: assignment and contact-boundary regressions pass, including production scheduled-handler wiring with fake transports. Cross-job exclusivity, real Firestore races, Android and connected notification timing remain unverified.",
+      "blocker": null,
+      "progress_log": [
+        {
+          "date": "2026-11-24",
+          "iteration": "4–5",
+          "summary": "Current eligibility/geography/block/input boundary regression expansion.",
+          "backend_test_result": "2524/2524; no skipped tests",
+          "readiness": "Not complete; external/connected-workflow evidence is not claimed."
+        },
+        {
+          "date": "2026-11-24",
+          "iteration": "6",
+          "summary": "Mutual discovery plus current push/SMS authorization and retry-safe external delivery; canonical SMS vocabulary defect separately registered as FULL-052 and timer mismatch as FULL-053.",
+          "backend_test_result": "2549/2549; no skipped tests",
+          "readiness": "NOT READY; no new completion/external-verification claim."
+        }
+      ]
+    },
+    {
+      "id": "FULL-026",
+      "phase": 25,
+      "title": "Real provider directory",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Live browsing still relies on seeded demo providers rather than real eligible workers.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Live browsing still relies on seeded demo providers rather than real eligible workers.",
+      "files_likely_affected": [
+        "app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Real provider directory works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-025"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-027",
+      "phase": 25,
+      "title": "Accurate location",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Unknown distance must not be invented and location must respect accuracy and permission.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Unknown distance must not be invented and location must respect accuracy and permission.",
+      "files_likely_affected": [
+        "app/src/main/java/com/example/data/remote/FirebaseService.kt"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Accurate location works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-026"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-028",
+      "phase": 25,
+      "title": "Durable notifications",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Fire-and-forget push needs retryable durable state and truthful delivery semantics.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Fire-and-forget push needs retryable durable state and truthful delivery semantics.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Durable notifications works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-024"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-029",
+      "phase": 25,
+      "title": "Reliable chat and pagination",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Local send can falsely succeed and the capped history omits older messages.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Local send can falsely succeed and the capped history omits older messages.",
+      "files_likely_affected": [
+        "app/src/main/java/com/example/data/remote/FirebaseService.kt"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Reliable chat and pagination works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-030",
+      "phase": 25,
+      "title": "Executed secure recovery",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "GRANTED recovery records do not actually restore credentials securely.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; GRANTED recovery records do not actually restore credentials securely.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Executed secure recovery works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-031",
+      "phase": 25,
+      "title": "Incapacity operator lifecycle",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Reported incapacity lacks a complete authorized operator workflow.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Reported incapacity lacks a complete authorized operator workflow.",
+      "files_likely_affected": [
+        "functions/src/workerIncapacity.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Incapacity operator lifecycle works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-019"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-032",
+      "phase": 25,
+      "title": "Incapacity reference recovery",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "People need durable human-readable case reference and recoverable follow-up.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; People need durable human-readable case reference and recoverable follow-up.",
+      "files_likely_affected": [
+        "functions/src/workerIncapacity.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Incapacity reference recovery works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-031"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-033",
+      "phase": 25,
+      "title": "Incapacity timer clocks",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Pause must freeze and safely resume authoritative clocks.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Pause must freeze and safely resume authoritative clocks.",
+      "files_likely_affected": [
+        "functions/src/workerIncapacity.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Incapacity timer clocks works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-031"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-034",
+      "phase": 25,
+      "title": "Operator backend",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Operator case mutations must enforce capability and durable audit.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Operator case mutations must enforce capability and durable audit.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Operator backend works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-009",
+        "FULL-031"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-035",
+      "phase": 25,
+      "title": "Operator Android workflow",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Reachable operator controls must reflect server capabilities and outcomes.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Reachable operator controls must reflect server capabilities and outcomes.",
+      "files_likely_affected": [
+        "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Operator Android workflow works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-034"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-036",
+      "phase": 25,
+      "title": "KYC payload compatibility",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Android DOB/adult-confirmation fields conflict with the KYC rules allowlist.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Android DOB/adult-confirmation fields conflict with the KYC rules allowlist.",
+      "files_likely_affected": [
+        "firestore.rules"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "KYC payload compatibility works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-037",
+      "phase": 25,
+      "title": "KYC changes-required resubmission",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Owner cannot reliably resubmit a changes-required application.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Owner cannot reliably resubmit a changes-required application.",
+      "files_likely_affected": [
+        "firestore.rules"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "KYC changes-required resubmission works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-036"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-038",
+      "phase": 25,
+      "title": "Authoritative training",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Room-only training cannot satisfy backend worker_training activation gate.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Room-only training cannot satisfy backend worker_training activation gate.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Authoritative training works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-037"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-039",
+      "phase": 25,
+      "title": "Client-write security audit",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "Audit all client writes against authoritative server ownership and payloads.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Audit all client writes against authoritative server ownership and payloads.",
+      "files_likely_affected": [
+        "firestore.rules"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Client-write security audit works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-036"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-040",
+      "phase": 25,
+      "title": "Dispute callable boundary",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "Direct dispute writes bypass transactional freeze and audit.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Direct dispute writes bypass transactional freeze and audit.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Dispute callable boundary works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-019",
+        "FULL-039"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-041",
+      "phase": 25,
+      "title": "Authentication audit",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "Recovery, claims and session mutations require actual security regression tests.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Recovery, claims and session mutations require actual security regression tests.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Authentication audit works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-030",
+        "FULL-039"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-042",
+      "phase": 25,
+      "title": "Complete data export",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Caps silently truncate records and modern payouts/nested chat are omitted.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Caps silently truncate records and modern payouts/nested chat are omitted.",
+      "files_likely_affected": [
+        "functions/src/dataRights.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Complete data export works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-029"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-043",
+      "phase": 25,
+      "title": "Recoverable export delivery",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Concurrent requests and pre-response DELIVERED marking lose reliable delivery.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Concurrent requests and pre-response DELIVERED marking lose reliable delivery.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Recoverable export delivery works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-042"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-044",
+      "phase": 25,
+      "title": "Deletion blockers",
+      "priority": "P0",
+      "status": "NOT_STARTED",
+      "problem": "Open jobs and modern financial/investigation states are missing blockers.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Open jobs and modern financial/investigation states are missing blockers.",
+      "files_likely_affected": [
+        "functions/src/accountDeletion.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Deletion blockers works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-019",
+        "FULL-039"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-045",
+      "phase": 25,
+      "title": "Server-discovered deletion",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Client-supplied capped job IDs cannot define erasure scope.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Client-supplied capped job IDs cannot define erasure scope.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Server-discovered deletion works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-044"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-046",
+      "phase": 25,
+      "title": "Retention starvation",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Repeated first-page processing leaves later old records untouched.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Repeated first-page processing leaves later old records untouched.",
+      "files_likely_affected": [
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Retention starvation works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-047",
+      "phase": 25,
+      "title": "Single retention policy",
+      "priority": "P1",
+      "status": "BLOCKED",
+      "problem": "Executable deletion and retention disagree; legal periods need approval.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Executable deletion and retention disagree; legal periods need approval.",
+      "files_likely_affected": [
+        "functions/src/retention.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Single retention policy works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "Legal retention periods and exceptions lack approval; unify implementation only after approved category policy."
+      ],
+      "depends_on": [
+        "FULL-045",
+        "FULL-046"
+      ],
+      "verification_note": "Legal retention periods and exceptions lack approval; unify implementation only after approved category policy.",
+      "blocker": "Legal retention periods and exceptions lack approval; unify implementation only after approved category policy."
+    },
+    {
+      "id": "FULL-048",
+      "phase": 25,
+      "title": "Meaningful Android instrumentation",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Generated package-name test provides no lifecycle or authority evidence.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Generated package-name test provides no lifecycle or authority evidence.",
+      "files_likely_affected": [
+        "app/src/androidTest/java/com/example/ExampleInstrumentedTest.kt"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Meaningful Android instrumentation works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-024",
+        "FULL-029",
+        "FULL-035",
+        "FULL-038"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-049",
+      "phase": 25,
+      "title": "Cross-system lifecycle integration",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Isolated tests miss disconnected Android/backend/rules financial and privacy flows.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Isolated tests miss disconnected Android/backend/rules financial and privacy flows.",
+      "files_likely_affected": [
+        "functions/test/handlers.emulator.mjs"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Cross-system lifecycle integration works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-007",
+        "FULL-018",
+        "FULL-028",
+        "FULL-040",
+        "FULL-043",
+        "FULL-045",
+        "FULL-048"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-050",
+      "phase": 25,
+      "title": "Final readiness verification",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Readiness must account for every acceptance criterion and external blocker.",
+      "root_cause": "Audit finding to verify against connected callers and persisted records; Readiness must account for every acceptance criterion and external blocker.",
+      "files_likely_affected": [
+        "AGENT_STATE.md"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Final readiness verification works through the authoritative connected workflow, including authorized Android callers where applicable.",
+        "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
+        "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
+      ],
+      "unit_tests": [],
+      "integration_tests": [],
+      "security_tests": [],
+      "test_results": [],
+      "limitations": [
+        "No external production verification; existing historical completion claims are not completion evidence for this story."
+      ],
+      "depends_on": [
+        "FULL-049",
+        "FULL-047",
+        "FULL-041"
+      ],
+      "verification_note": "Registered for implementation; no completion claimed.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-051",
+      "phase": 25,
+      "title": "Settlement push must not invent escrow application",
+      "priority": "P0",
+      "status": "TESTING",
+      "problem": "Collection push copy and Android adoption equate provider SUCCESSFUL with escrow held.",
+      "root_cause": "sendCollectionSettlementPush omitted outcome.escrowLocked; Android adopted SUCCESSFUL as escrowLocked=true.",
+      "files_likely_affected": [
+        "functions/src/collectionStatusPush.ts",
+        "functions/src/index.ts",
+        "app/src/main/java/com/example/data/remote/CollectionSettlementBus.kt",
+        "app/src/main/java/com/example/data/remote/SkillsExchangeMessagingService.kt",
+        "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt"
+      ],
+      "implementation": [
+        "Carry the server-confirmed escrow effect independently in both server push call paths and FCM payload.",
+        "Suppress SUCCESSFUL pushes without an applied escrow lock to protect older APKs that ignore the new field.",
+        "Android requires literal true plus SUCCESSFUL; legacy/malformed payloads default to unapplied. A push cannot adopt an initiating sheet with no matching transaction reference."
+      ],
+      "acceptance_criteria": [
+        "Provider success without escrow application never shows funded success via polling, push text or Android adoption.",
+        "Both callable and webhook carry the exact confirmation escrow result; old server/client combinations fail closed.",
+        "Regression tests and Android compilation pass, including missing, false and malformed flags."
+      ],
+      "unit_tests": [
+        "functions/test/collectionStatusPush.test.mjs: 12 passing, including 2 new financial regressions.",
+        "CollectionSettlementBusTest.kt: 2 new cases added, NOT EXECUTED locally."
+      ],
+      "integration_tests": [
+        "Callable and webhook adapter source wiring checked; real FCM/Android integration remains unexecuted."
+      ],
+      "security_tests": [
+        "Missing/non-boolean/contradictory escrow flags cannot create funded-success payloads; old APKs receive no unsafe success push."
+      ],
+      "test_results": [
+        "2026-11-24: npm --prefix functions run build passed.",
+        "2026-11-24: npm --prefix functions test: 2510 passed, 0 failed, 0 skipped; separate callable subset 341/341 passed.",
+        "Pure-core coverage gate: lines 97.05%, branches 90.29%, functions 96.63%; not whole-system coverage.",
+        "247 CI-declared guard commands and secret scan pass. Four compiled-code sabotage checks rejected; generated files restored.",
+        "docs/FULL_SYSTEM_PROGRESS.md records exact commands, limitations and per-story remaining work."
+      ],
+      "limitations": [
+        "Android compilation and the 2 new JVM tests require CI/JDK/SDK; device, actual FCM and provider verification remain absent.",
+        "Push delivery remains best-effort; durable notification history/outbox is FULL-028."
+      ],
+      "depends_on": [
+        "FULL-001"
+      ],
+      "verification_note": "Implementation and targeted tests pass; TESTING until Android build and cross-path integration evidence is available.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-052",
+      "phase": 25,
+      "title": "Canonical job statuses must reach SMS delivery",
+      "priority": "P1",
+      "status": "TESTING",
+      "problem": "SMS fallback rejects the REQUESTED and QUOTED statuses actually written by the app, even when dispatch and push accept the job.",
+      "root_cause": "messaging/notificationPolicy.jobStopReason maintained a separate POSTED/OPEN-only allowlist instead of the shared job-status vocabulary.",
+      "files_likely_affected": [
+        "functions/src/messaging/notificationPolicy.ts",
+        "functions/test/messaging.policy.test.mjs",
+        "functions/test/callables/dispatchContactDelivery.test.mjs"
+      ],
+      "implementation": [
+        "Use shared isOpenToWorkers for canonical and local pre-hire states while retaining legacy OPEN compatibility in the pure notification policy. Final authoritative dispatch gate still refuses OPEN.",
+        "Keep cancelled/expired/assigned/closed and later lifecycle states suppressed; no eligibility, money or timer relaxation."
+      ],
+      "acceptance_criteria": [
+        "Canonical REQUESTED/QUOTED jobs with eligible live attempts can reach immediate/queued SMS delivery; assigned, closed and unknown states cannot.",
+        "Regression tests exercise the production scheduled handlers, not only the policy helper.",
+        "Relevant build, security/integration checks and Android/emulator evidence pass; any missing external checks remain explicit."
+      ],
+      "unit_tests": [
+        "messaging.policy.test.mjs: added canonical/local/legacy open-state and later-state refusal regression."
+      ],
+      "integration_tests": [
+        "dispatchContactDelivery.test.mjs: two new production-handler/fake-transport regressions failed before the fix (zero sends), then passed for immediate REQUESTED and live queued QUOTED attempts."
+      ],
+      "security_tests": [
+        "Contact gate still requires opted-in unassigned job, active nonexpired attempt and current mutually unblocked/eligible/consenting worker; no broadening of client rules."
+      ],
+      "test_results": [
+        "2026-11-24: TypeScript build passes. Full backend 2549/2549; 2192 core + 357 callable/adapter cases, no failures/skips.",
+        "Reverting compiled canonical-status policy makes targeted suites fail six cases; exact compiled bytes restored.",
+        "Pure-core coverage gate 97.10/90.38/96.85 lines/branches/functions; not whole-system coverage.",
+        "Iteration6 final: restored complete suite2549/2549; separate callable/adapter subset357/357; all248 distinct current CI guard commands including required YAML differential pass. Secret scan, emulator-file syntax and temporary-index whitespace check pass; original342 story objects unchanged."
+      ],
+      "limitations": [
+        "Fake transports are not provider/handset delivery verification. Real Firestore emulator and Android integration unexecuted locally.",
+        "Default delayed fallback cannot arrive within a default attempt: independently tracked FULL-053. The queued-positive fixture deliberately uses a still-live attempt, not the default end-to-end timing."
+      ],
+      "depends_on": [
+        "FULL-025"
+      ],
+      "verification_note": "TESTING: reproduced production-wiring failure and repaired shared status policy with passing regressions. Actual emulator/Android/provider delivery remains unverified; timing gap separately open.",
+      "blocker": null
+    },
+    {
+      "id": "FULL-053",
+      "phase": 25,
+      "title": "SMS fallback must fit the authoritative dispatch window",
+      "priority": "P1",
+      "status": "NOT_STARTED",
+      "problem": "Default push-then-SMS fallback waits 90000 ms, while default dispatch attempt acceptance lasts 25000 ms and production sweep runs every minute. A current-contact gate must refuse the expired attempt, so nominal delayed fallback cannot notify in time.",
+      "root_cause": "Notification delay, sequential dispatch windows and scheduled delivery cadence were configured independently, without a connected timing acceptance test.",
+      "files_likely_affected": [
+        "functions/src/messaging/notificationPolicy.ts",
+        "functions/src/messaging/queue.ts",
+        "functions/src/matching/dispatch.ts",
+        "functions/src/index.ts"
+      ],
+      "implementation": [],
+      "acceptance_criteria": [
+        "Choose and document a coherent delivery/scheduling design so fallback is usable before its authoritative acceptance deadline. Do not silently extend expired offers or create overlapping acceptance windows.",
+        "A virtual-clock connected test proves default enqueue, push acknowledgment, scheduled send and accept/expire transitions, including races and retries.",
+        "Stale/expired/cancelled/blocked/declined offers remain suppressed; no duplicate SMS or acceptance is introduced."
+      ],
+      "unit_tests": [],
+      "integration_tests": [
+        "Investigation evidence only: dispatchContactDelivery.test.mjs proves an expired attempt cannot be revived by a due pending row. Positive queued fixtures use a deliberately still-live attempt."
+      ],
+      "security_tests": [
+        "Required: expired attempt never reopens; a longer fallback delay must not bypass fresh eligibility, mutual blocks or consent."
+      ],
+      "test_results": [
+        "2026-11-24 static trace confirms DEFAULT_FALLBACK_DELAY_MS=90000, default attempt window=25000 and every-1-minute schedules. No timing redesign implemented."
+      ],
+      "limitations": [
+        "No timing policy or scheduling architecture has been changed. Default delayed SMS remains unusable under the stated timings."
+      ],
+      "depends_on": [
+        "FULL-025",
+        "FULL-028"
+      ],
+      "verification_note": "NOT_STARTED: newly confirmed independent timing defect. Implement a coherent scheduling design and connected virtual-clock regression; do not remove the expired-attempt safety gate.",
+      "blocker": null
     }
   ],
   "current_story": "MSG-001",

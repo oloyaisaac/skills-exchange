@@ -136,11 +136,16 @@ object ServerWalletParser {
         val map = data.asMap() ?: return null
         val refundRef = map["refundRef"].asString()
         if (refundRef.isEmpty()) return null
+        // Older servers could report a stored historical SUCCESS as provider confirmation. Until
+        // there is a verified refund-evidence contract, the app must not relay that assertion or
+        // treat it as terminal, even when client and server versions differ.
+        val amount = map["amount"].safeWholeUgx()?.takeIf { it > 0L } ?: return null
+        if (map["currency"] != null && map["currency"] != "UGX") return null
         return ServerRefundStatus(
             refundRef = refundRef,
-            status = map["status"].asString("PENDING"),
-            amountUgx = map["amount"].asLong(),
-            message = map["message"].asString()
+            status = "NEEDS_RECONCILIATION",
+            amountUgx = amount,
+            message = "The refund record needs manual reconciliation; do not assume it succeeded or failed."
         )
     }
 }

@@ -181,11 +181,25 @@ export async function reserveRefundAgainstCollection(
         if (!payment || payment.jobId !== jobId) {
           return { ok: false as const, message: "No settled payment exists for this job." };
         }
+        // An escrow-effect timestamp on a collection is not sufficient if it belongs to a
+        // different job reservation. Bind the payment, payer and current job under this lock.
+        if (jobSnap.get("activeCollectionId") !== paymentId ||
+            jobSnap.get("escrowLockedByTransactionId") !== paymentId ||
+            !payment.clientUid || payment.clientUid !== jobSnap.get("postedByUid")) {
+          return { ok: false as const, message: "Collection settlement binding needs reconciliation before refunding." };
+        }
         if (rows.size >= 500) return { ok: false as const, message: "Refund history requires manual reconciliation." };
         const historyRows = rows.docs.map(doc => ({ amount: doc.get("amount"), status: doc.get("status") }));
         // An unreadable historical row cannot safely be counted as zero.
         if (historyRows.some(row => typeof row.amount !== "number" || !Number.isSafeInteger(row.amount) || row.amount <= 0)) {
           return { ok: false as const, message: "Refund history contains an invalid amount; reconcile manually." };
+        }
+        // Historical FAILED is not proof that a provider request did not move money. Older
+        // paths may have recorded transport or provider uncertainty as failure, and current
+        // provider outcome semantics are unverified. Even known pre-request failures are held
+        // here until an evidence-backed recovery mechanism exists; never silently reuse balance.
+        if (historyRows.some(row => String(row.status || "").trim().toUpperCase() === "FAILED")) {
+          return { ok: false as const, message: "A failed refund record needs reconciliation before another request." };
         }
         // Without a caller-supplied idempotency key, an in-flight request is indistinguishable
         // from a retry. Serialize ALL amounts until the earlier outcome is terminal.

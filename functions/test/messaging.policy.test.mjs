@@ -474,3 +474,12 @@ test("the documented freshness defaults are the ones the brief asks to be config
   assert.equal(DEFAULT_FRESHNESS.pushStaleMs, 72 * 60 * 60 * 1000);
   assert.equal(DEFAULT_FRESHNESS.locationMaxAgeMs, 24 * 60 * 60 * 1000);
 });
+
+test("FULL-052: SMS lifecycle shares canonical pre-hire statuses without opening later states", () => {
+  for (const status of ["REQUESTED", "QUOTED", "POSTED", "QUOTING", "OPEN"]) {
+    assert.equal(jobStopReason({ status, assigned: false }, NOW), undefined, status);
+  }
+  for (const status of ["ACCEPTED_FUNDED", "WORKER_SELECTED", "IN_PROGRESS", "UNKNOWN", "DRAFT"]) {
+    assert.equal(jobStopReason({ status, assigned: false }, NOW), "job_not_open", status);
+  }
+});
