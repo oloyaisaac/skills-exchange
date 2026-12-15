@@ -9552,34 +9552,39 @@ export const withdrawIncapacityReport = functions.runWith(callable()).https.onCa
     throw new functions.https.HttpsError("invalid-argument", "A valid report id is required.");
   }
   const ref = db.collection("worker_incapacity_reports").doc(reportId);
-  const doc = await ref.get();
-  if (!doc.exists) {
-    throw new functions.https.HttpsError("not-found", "That report does not exist.");
-  }
-  const report = doc.data() as unknown as IncapacityReport;
-  const result = withdrawIncapacityRecord(report, context.auth.uid, Date.now());
-  if (!result.ok) {
-    // TWO different refusals, and conflating them was a bug the tests caught.
-    //
-    // The FIRST check is `report.reportedByUid !== uid` -- the only case where masking as `not-found` is
-    // right, because a stranger probing a report id must not learn that it exists. Everything else is a
-    // party who simply may not do this (the resident, or a worker who already had it resolved), and they are
-    // entitled to the real reason: `not-found` about a report they can see on their own screen is worse
-    // than useless.
-    if (report.reportedByUid !== context.auth.uid) {
-      throw new functions.https.HttpsError("not-found", "That report does not exist.");
+  const actor = context.auth.uid;
+  const now = Date.now();
+  return db.runTransaction(async tx => {
+    const doc = await tx.get(ref);
+    if (!doc.exists) throw new functions.https.HttpsError("not-found", "That report does not exist.");
+    const report = doc.data() as unknown as IncapacityReport;
+    const result = withdrawIncapacityRecord(report, actor, now);
+    if (!result.ok) {
+      if (report.reportedByUid !== actor) throw new functions.https.HttpsError("not-found", "That report does not exist.");
+      throw new functions.https.HttpsError("failed-precondition", result.reason);
     }
-    throw new functions.https.HttpsError("failed-precondition", result.reason);
-  }
-  await ref.set({ ...result.report });
-  // The freeze is lifted with it: a report the worker withdrew is not a reason to hold the resident's money.
-  await db.collection("jobs").doc(report.jobId).update({
-    moneyMovementFrozen: false,
-    timersSuspended: false,
-    incapacityClearedAt: Date.now(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    if (typeof report.jobId !== "string" || !report.jobId || report.jobId.includes("/")) {
+      throw new functions.https.HttpsError("failed-precondition", "The report's job needs review before withdrawal.");
+    }
+    const jobRef = db.collection("jobs").doc(report.jobId);
+    const job = await tx.get(jobRef);
+    // Every new report writes this job in its own transaction. Reading it here serializes an
+    // unfreeze with a concurrently filed report, including one that was absent from this query.
+    const reports = await tx.get(db.collection("worker_incapacity_reports")
+      .where("jobId", "==", report.jobId).limit(100));
+    // A full page, a missing job/marker or any other unrecognised/open report keeps the freeze.
+    // No historical status is rewritten and this does not imply a recovery procedure exists.
+    const mayUnfreeze = job.exists && job.get("incapacityReportId") === reportId &&
+      job.get("moneyMovementFrozen") === true && reports.size < 100 &&
+      reports.docs.every(other => other.id === reportId || ["RESOLVED", "WITHDRAWN"].includes(other.get("status")));
+    tx.update(ref, { status: result.report.status, resolvedAt: result.report.resolvedAt,
+      resolvedBy: result.report.resolvedBy });
+    if (mayUnfreeze) {
+      tx.update(jobRef, { moneyMovementFrozen: false, timersSuspended: false,
+        incapacityClearedAt: now, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+    }
+    return { success: true, ...statusForReporter(result.report), freezeReleased: mayUnfreeze };
   });
-  return { success: true, ...statusForReporter(result.report) };
 });
 
 /** The support desk's queue. Capability-gated and audited, because it reads medical-adjacent reports. */

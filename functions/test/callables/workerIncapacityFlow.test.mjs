@@ -269,6 +269,27 @@ test("withdrawing a report lifts the freeze, so the money is not held indefinite
   assert.equal(jobWrite.value.timersSuspended, false);
 });
 
+test("withdrawing one report cannot clear another open report or uncertain history", async () => {
+  for (const [status, count, marker] of [["OPEN", 1, "worker-report"], ["ACKNOWLEDGED", 1, "worker-report"],
+    ["UNKNOWN", 1, "worker-report"], ["WITHDRAWN", 99, "worker-report"], ["WITHDRAWN", 1, "other-marker"]]) {
+    const reports = { "worker-report": { reportId: "worker-report", jobId: "job_1", status: "OPEN",
+      reporterRole: "WORKER", reportedByUid: "worker_1" } };
+    for (let i = 0; i < count; i++) reports[`other-${i}`] = { reportId: `other-${i}`, jobId: "job_1", status,
+      reporterRole: "RESIDENT", reportedByUid: "resident_1" };
+    const { fake, load } = withBackend(seeded({ jobs: { job_1: job({ moneyMovementFrozen: true,
+      timersSuspended: true, incapacityReportId: marker }) }, worker_incapacity_reports: reports }));
+    const { lib } = await load();
+    const result = await lib.withdrawIncapacityReport.run({ reportId: "worker-report" }, WORKER);
+    assert.equal(result.success, true);
+    assert.equal(result.freezeReleased, false, `${status}, ${count}, ${marker}`);
+    const after = await fake.collection("jobs").doc("job_1").get();
+    assert.equal(after.get("moneyMovementFrozen"), true);
+    assert.equal(after.get("timersSuspended"), true);
+    assert.equal((await fake.collection("worker_incapacity_reports").doc("worker-report").get()).get("status"), "WITHDRAWN");
+    assert.equal((await fake.collection("worker_incapacity_reports").doc("other-0").get()).get("status"), status);
+  }
+});
+
 test("the WORKER cannot withdraw a report the RESIDENT raised", async () => {
   // The worker is a party and can see this report, but it is not theirs to withdraw: a resident who tells us
   // someone collapsed must not have their account of it deleted by the person it is about.

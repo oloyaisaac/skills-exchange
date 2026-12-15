@@ -58,6 +58,8 @@ const {
   resolveDispute,
   appealDispute,
   fileDispute,
+  reportWorkerIncapacity,
+  withdrawIncapacityReport,
   proposeJobAgreement,
   acceptJobAgreement,
   getWorkerWhereabouts,
@@ -140,6 +142,8 @@ const callable = {
   dispute: ft.wrap(resolveDispute),
   appealDispute: ft.wrap(appealDispute),
   fileDispute: ft.wrap(fileDispute),
+  reportWorkerIncapacity: ft.wrap(reportWorkerIncapacity),
+  withdrawIncapacityReport: ft.wrap(withdrawIncapacityReport),
   proposeJobAgreement: ft.wrap(proposeJobAgreement),
   acceptJobAgreement: ft.wrap(acceptJobAgreement),
   getWorkerWhereabouts: ft.wrap(getWorkerWhereabouts),
@@ -312,6 +316,7 @@ const RESET_COLLECTIONS = [
   "reconciliation_cases",
   "disputes",
   "dispute_filing_locks",
+  "worker_incapacity_reports",
   "notifications",
   "reports",
   "ratings",
@@ -553,6 +558,25 @@ test("collection reservation refuses stale freezes and terminal escrow without c
     assert.equal((await jobRef.get()).get("activeCollectionId"), undefined);
     for (const [key, value] of Object.entries(patch)) assert.deepEqual((await jobRef.get()).get(key), value);
   }
+});
+
+test("an incapacity report concurrent with withdrawal keeps the job frozen", async () => {
+  await reset();
+  await seedJob({ status: "IN_PROGRESS", escrowStatus: "FUNDS_LOCKED_IN_ESCROW", moneyMovementFrozen: true,
+    timersSuspended: true, incapacityReportId: "worker-report" });
+  await db.collection("worker_incapacity_reports").doc("worker-report").set({ reportId: "worker-report",
+    jobId: "job_1", status: "OPEN", reporterRole: "WORKER", reportedByUid: "worker_1" });
+  const [withdrawn, filed] = await Promise.all([
+    callable.withdrawIncapacityReport({ reportId: "worker-report" }, WORKER),
+    callable.reportWorkerIncapacity({ jobId: "job_1", note: "The worker needs help" }, { auth: { uid: "owner_1" } }),
+  ]);
+  assert.equal([withdrawn, filed].filter(result => result.success).length, 2);
+  const job = await db.collection("jobs").doc("job_1").get();
+  assert.equal(job.get("moneyMovementFrozen"), true);
+  assert.equal(job.get("timersSuspended"), true);
+  assert.equal(job.get("incapacityReportId"), filed.reportId);
+  assert.equal((await db.collection("worker_incapacity_reports").doc(filed.reportId).get()).get("status"), "OPEN");
+  assert.equal((await db.collection("worker_incapacity_reports").doc("worker-report").get()).get("status"), "WITHDRAWN");
 });
 
 test("concurrent payout reservations serialize on the job and exactly one wins", async () => {

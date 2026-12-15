@@ -809,8 +809,7 @@ class FirebaseService(private val context: Context? = null) {
      * Scenario 3: undo a report the reporter raised by mistake.
      *
      * Only the reporter may withdraw -- the server decides that, and masks a stranger's attempt as
-     * not-found. Lifting the freeze is the point: a report raised in error must not hold a worker's pay
-     * indefinitely, so this is the path back.
+     * not-found. Other reports or uncertain history can keep the job frozen for review.
      */
     suspend fun withdrawIncapacityReport(reportId: String): Pair<Boolean, String> = try {
         val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()

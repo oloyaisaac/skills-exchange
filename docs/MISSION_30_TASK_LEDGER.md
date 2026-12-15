@@ -71,13 +71,21 @@ and create-time forgery; the static guard checks every field and both guard call
 selftests. Local static checks are run here; Firestore-emulator verification awaits CI because no
 local JDK/emulator is installed. No report, transfer, deploy or live change was performed.
 
-A separate callable-path gap remains: more than one party may file an incapacity report for a job,
-but `withdrawIncapacityReport` writes the report and then clears the job freeze in a separate write
-without checking other open reports. A worker withdrawing their own report can therefore clear a
-freeze while another report remains open, and a concurrent new report can race that clear. Source
-and callable tests confirm that different parties may file; no live occurrence or actual payout is
-proven. A safe fix needs serialized report/freeze transitions, bounded historical-report review,
-and honest client messaging; the prospective rules change above does not fix this callable path.
+A separate callable-path defect was reproduced against the in-process Firestore fake: after the
+worker and resident both filed reports, withdrawing the worker's report left the resident report
+`OPEN` but wrote `moneyMovementFrozen=false` and `timersSuspended=false`. This is not evidence of
+a real payout. Withdrawal now reads the report, job and bounded report history in one transaction,
+retains the freeze if another report is open/unknown, history reaches the cap, or the job marker does
+not identify the withdrawing report, and only clears it otherwise. Concurrent report filing writes
+the same job, so it conflicts with the withdrawal's job read. This remains conservative for legacy
+or malformed records, and a full operator recovery flow is not provided. Client confirmation text no
+longer promises the job will resume. Focused fake and emulator concurrency regressions are added.
+Local backend **2470/2470**, pure-core coverage **2152/2152** (97.05% lines, 90.25% branches,
+96.62% functions), transparency and static guards passed; an isolated mutation that forced unfreeze
+made the new callable regression fail. Emulator and Android verification are pending CI. Historic
+reports missing a job binding cannot be found by this query, and report filing's initial party check
+remains outside its write transaction.
+
 
 ## Continuation — operational rollback and recovery claims
 
@@ -106,7 +114,8 @@ The TypeScript build, backend tests **2469/2469**, coverage **2152/2152** (97.05
 FAILED-history refusal in an isolated mutation made the new focused test fail. CI
 [49489350290](https://github.com/oloyaisaac/skills-exchange/actions/runs/49489350290) on `0836d2c`
 passed all eight jobs, including **256 handler-emulator tests** and the new regression. Android run
-49489350009 was still in progress when recorded. No provider call or deployment is involved.
+[49489350009](https://github.com/oloyaisaac/skills-exchange/actions/runs/49489350009) passed both
+jobs on the same commit. No provider call or deployment is involved.
 
 ## Continuation — Android refund evidence under version skew (verification pending)
 

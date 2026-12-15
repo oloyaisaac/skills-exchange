@@ -1050,8 +1050,8 @@
     <string name="incapacity_filed_ref">Report reference</string>
     <string name="incapacity_filed_notice">Still call an ambulance if someone is hurt. This report did not do that.</string>
     <string name="incapacity_withdraw">Report raised by mistake — undo it</string>
-    <string name="incapacity_withdraw_confirm">Undo this report? The job will resume and the timer will start again.</string>
-    <string name="incapacity_withdrawn">The report is withdrawn. The job can carry on.</string>
+    <string name="incapacity_withdraw_confirm">Undo this report? The job may remain paused if another report or review is open.</string>
+    <string name="incapacity_withdrawn">The report is withdrawn. The job may remain paused pending review.</string>
     <string name="incapacity_failed">The report could not be filed. Please try again — and if anyone is hurt, call an ambulance now.</string>
     <string name="incapacity_note_only_worker">Only the worker can withdraw this report. The resident who raised it, or an administrator, has to undo it.</string>
     <string name="incapacity_withdraw_keep">Keep it reported</string>
