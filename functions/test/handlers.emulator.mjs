@@ -58,6 +58,7 @@ const {
   resolveDispute,
   appealDispute,
   fileDispute,
+  cancelJob,
   reportWorkerIncapacity,
   withdrawIncapacityReport,
   proposeJobAgreement,
@@ -631,6 +632,43 @@ test("concurrent different-party incapacity filings preserve both reports despit
     { auth: { uid: "owner_1" } }), error => error.code === "already-exists");
   assert.equal((await db.collection("worker_incapacity_reports").get()).size, 14);
   assert.equal((await db.collection("admin_audit").get()).size, 2);
+});
+
+test("a paused job cannot be cancelled by either party through the callable", async () => {
+  for (const patch of [{ moneyMovementFrozen: true }, { timersSuspended: true }]) {
+    for (const actor of [{ auth: { uid: "owner_1" } }, WORKER]) {
+      await reset();
+      await seedJob({ status: "IN_PROGRESS", assignedProviderUid: "worker_1", escrowLockedAt: 1234, ...patch });
+      const before = (await db.collection("jobs").doc("job_1").get()).data();
+      await assert.rejects(ft.wrap(cancelJob)({ jobId: "job_1" }, actor), error =>
+        error.code === "failed-precondition" && /paused/i.test(error.message));
+      assert.deepEqual((await db.collection("jobs").doc("job_1").get()).data(), before);
+      assert.equal((await db.collection("refunds").get()).size, 0);
+    }
+  }
+});
+
+test("concurrent cancellation and incapacity filing cannot both succeed", async () => {
+  await reset();
+  await seedJob({ status: "IN_PROGRESS", assignedProviderUid: "worker_1", escrowLockedAt: 1234 });
+  const owner = { auth: { uid: "owner_1" } };
+  const results = await Promise.allSettled([
+    ft.wrap(cancelJob)({ jobId: "job_1" }, owner),
+    callable.reportWorkerIncapacity({ jobId: "job_1", note: "The worker fell" }, owner),
+  ]);
+  assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+  assert.equal(results.filter(result => result.status === "rejected" && result.reason.code === "failed-precondition").length, 1);
+  const job = await db.collection("jobs").doc("job_1").get();
+  const reports = await db.collection("worker_incapacity_reports").get();
+  if (results[0].status === "fulfilled") {
+    assert.equal(job.get("status"), "CANCELLED");
+    assert.equal(reports.size, 0);
+  } else {
+    assert.equal(job.get("status"), "IN_PROGRESS");
+    assert.equal(job.get("moneyMovementFrozen"), true);
+    assert.equal(job.get("refundOwedUgx"), undefined);
+    assert.equal(reports.size, 1);
+  }
 });
 
 test("an incapacity report concurrent with withdrawal keeps the job frozen", async () => {

@@ -102,13 +102,13 @@ a Firestore emulator regression injects changes before the real transaction. Typ
 96.62% functions), documentation/static checks and an isolated guard-removal mutation all passed
 locally. CI [49497809078](https://github.com/oloyaisaac/skills-exchange/actions/runs/49497809078)
 passed all eight jobs on `260b49dc`, including **194 rules / 258 handler emulator tests**.
-Android run 49497809091 was still running at this entry. No actual incident, payout or deployment is asserted.
+Android run 49497809091 was superseded/cancelled by the next push, not a test failure. No actual incident, payout or deployment is asserted.
 
 A separate double-tap race was reproduced against the in-process fake before the following change:
 two concurrent filings by the same resident both succeeded and wrote two reports. This is not evidence
 of a live emergency or payout.
 
-## Continuation — serialize duplicate incapacity filing (CI verification pending)
+## Continuation — serialize duplicate incapacity filing
 
 **TASK 13 / 15 / 20: IN_PROGRESS.** Duplicate detection now runs in the same transaction as the
 report, job freeze and audit. The job's read/write serializes competing filings; every retry rechecks
@@ -124,9 +124,33 @@ Local backend **2477/2477**, focused incapacity **28/28**, pure-core coverage **
 (97.05% lines, 90.25% branches, 96.62% functions), coverage transparency and relevant static checks
 passed. Removing the transactional duplicate guard in an isolated copy made the interleaved-commit
 regression fail. Added real-Firestore races assert one report/audit for three same-party calls (both
-roles) and two reports/audits for different parties despite twelve older records. These emulator races
-are pending CI, not proven by fake Firestore. Payment switches remain disabled; no deployment,
+roles) and two reports/audits for different parties despite twelve older records. CI [49498439503](https://github.com/oloyaisaac/skills-exchange/actions/runs/49498439503)
+on `bee8afa2` passed all eight jobs, including **194 rules / 260 handler emulator tests** and these
+races. Android run 49498439447 was still running at this entry. Payment switches remain disabled; no deployment,
 provider call, live money movement, merge or historical record rewrite was performed.
+
+## Continuation — cancellation respects an active incapacity pause (CI verification pending)
+
+**TASK 13 / 15 / 20: IN_PROGRESS.** The real cancellation callable against the fake changed a
+paused job to `CANCELLED` / `REFUND_PENDING` while its money freeze remained true. No provider was
+called and no money moved. That still contradicts the report's promise not to cancel while paused.
+Cancellation now checks both pause flags inside its existing transaction. Concurrent filing and
+cancellation write the same job, so the loser must revalidate rather than recording both outcomes.
+Direct client/offline transitions to `CANCELLED` are likewise denied by rules while either flag is
+true. This does not disable dispute filing or ground-proof uploads, whose positive controls are
+included in the rules regression. Existing unfrozen cancellation remains permitted. No fee,
+refund entitlement or timer implementation is introduced by this change.
+
+Local backend **2479/2479**, focused incapacity **30/30**, pure-core coverage **2152/2152**
+(97.05% lines / 90.25% branches / 96.62% functions), coverage transparency and relevant rules/static
+guards passed. Removing the cancellation pause guard in an isolated copy made both new callable
+regressions fail. Added real-handler tests cover both parties and either pause flag, plus an actual
+concurrent filing/cancellation pair; expanded the existing rules cancellation test with paused denials
+and unfrozen, dispute and proof positive controls. Emulator execution of these changes is pending CI.
+The general `timersSuspended` field is a marker, not proof of a running no-show/SLA scheduler: no such
+consumer was found in the current functions source. Historical freeze provenance, provider-request
+races after reservations, operator resolution and client mirror integration remain unverified.
+
 
 ## Continuation — operational rollback and recovery claims
 

@@ -2998,6 +2998,12 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
       throw new functions.https.HttpsError("failed-precondition", "A payment reservation needs review before cancellation.");
     }
     const current = fresh.data() ?? {};
+    // Filing a report and cancelling both read/write this job: whichever commits first forces
+    // the other to revalidate. A frozen job is for review, not a new cancellation assessment.
+    if (current.moneyMovementFrozen === true || current.timersSuspended === true) {
+      throw new functions.https.HttpsError("failed-precondition",
+        "This job is paused for review and cannot be cancelled while the pause is active.");
+    }
     const currentStatus = String(current.status ?? "");
     // The decision above used these exact authorization and financial facts. If any changed,
     // recompute on a fresh invocation rather than writing a stale refund or actor.

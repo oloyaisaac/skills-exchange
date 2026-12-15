@@ -612,7 +612,7 @@ test("a client cannot create or change collection reservations or alter a reserv
   ]) await assertFails(updateDoc(doc(owner, "jobs", "reserved_job"), patch));
 });
 
-test("a client cannot write the cancellation money fields that decide what it is owed", async () => {
+test("a client cannot forge cancellation amounts or cancel a paused job", async () => {
   // REM-027: `cancelJob` computes `refundOwedUgx` and `providerOwedUgx` server-side. Those are amounts
   // an operator will pay out, so a client that could write them could ask to be refunded any figure it
   // liked -- the same class of forgery R07-P2-03 closed for `escrowStatus` and the priced amounts.
@@ -620,6 +620,22 @@ test("a client cannot write the cancellation money fields that decide what it is
   // The owner CAN still cancel their own job (Case 5), which is asserted here too: this test is about
   // the amounts travelling with the cancellation, not about taking the cancel button away.
   const owner = as(OWNER, freshAuth());
+  for (const [i, pause] of [{ moneyMovementFrozen: true }, { timersSuspended: true },
+    { moneyMovementFrozen: false, timersSuspended: false }].entries()) {
+    const id = `cancel_pause_${i}`;
+    await env.withSecurityRulesDisabled(async context => {
+      await setDoc(doc(context.firestore(), "jobs", id), baseJob({
+        status: "IN_PROGRESS", escrowStatus: "WORK_IN_PROGRESS", ...pause,
+      }));
+    });
+    if (i < 2) {
+      await assertFails(updateDoc(doc(owner, "jobs", id), { status: "CANCELLED" }));
+      await assertSucceeds(updateDoc(doc(owner, "jobs", id), { beforePhotoUrl: "https://example.com/before.jpg" }));
+      await assertSucceeds(updateDoc(doc(owner, "jobs", id), { status: "DISPUTED" }));
+    } else {
+      await assertSucceeds(updateDoc(doc(owner, "jobs", id), { status: "CANCELLED" }));
+    }
+  }
   await env.withSecurityRulesDisabled(async context => {
     await setDoc(doc(context.firestore(), "jobs", "cancellable_job"), baseJob({
       status: "ACCEPTED_FUNDED",

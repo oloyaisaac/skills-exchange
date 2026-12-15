@@ -526,3 +526,41 @@ test("every client contract names an export that actually exists", async () => {
     assert.ok(!name.endsWith("Callable"), `export "${name}" carries a suffix, so the deployed name is wrong`);
   }
 });
+
+
+test("an active incapacity pause prevents cancellation by either party without changing the job", async () => {
+  for (const patch of [{ moneyMovementFrozen: true }, { timersSuspended: true }]) {
+    for (const actor of [RESIDENT, WORKER]) {
+      const { fake, load } = withBackend(seeded({ jobs: { job_1: job({ escrowLockedAt: 1234, ...patch }) } }));
+      const { lib } = await load();
+      const before = (await fake.collection("jobs").doc("job_1").get()).data();
+      const result = await refusal(lib.cancelJob.run({ jobId: "job_1" }, actor));
+      assert.equal(result.code, "failed-precondition");
+      assert.match(result.message, /paused/i);
+      assert.deepEqual((await fake.collection("jobs").doc("job_1").get()).data(), before);
+      assert.equal((await fake.collection("refunds").get()).size, 0);
+    }
+  }
+});
+
+test("cancellation rechecks a pause committed after preliminary checks and allows an unfrozen control", async () => {
+  for (const freeze of [true, false]) {
+    const { fake, load } = withBackend(seeded({ jobs: { job_1: job({ escrowLockedAt: 1234 }) } }));
+    const { lib } = await load();
+    const original = fake.runTransaction.bind(fake);
+    fake.runTransaction = async fn => {
+      await fake.collection("jobs").doc("job_1").update({ moneyMovementFrozen: freeze });
+      return original(fn);
+    };
+    if (freeze) {
+      assert.equal((await refusal(lib.cancelJob.run({ jobId: "job_1" }, RESIDENT))).code, "failed-precondition");
+      const record = await fake.collection("jobs").doc("job_1").get();
+      assert.equal(record.get("status"), "IN_PROGRESS");
+      assert.equal(record.get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
+      assert.equal(record.get("refundOwedUgx"), undefined);
+    } else {
+      assert.equal((await lib.cancelJob.run({ jobId: "job_1" }, RESIDENT)).success, true);
+      assert.equal((await fake.collection("jobs").doc("job_1").get()).get("status"), "CANCELLED");
+    }
+  }
+});

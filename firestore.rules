@@ -1613,6 +1613,11 @@ service cloud.firestore {
         // R07-P2-03: server-owned fields, escrow state and priced amounts are pinned here so a
         // client cannot forge a payout outcome alongside a legal status transition.
         !serverOwnedJobFieldsTouched() &&
+        // Keep direct/offline cancellation consistent with the callable's emergency pause guard.
+        // Disputes and evidence are not cancellation and retain their existing authorizations.
+        (request.resource.data.status != 'CANCELLED' ||
+         (resource.data.get('moneyMovementFrozen', false) != true &&
+          resource.data.get('timersSuspended', false) != true)) &&
         (resource.data.get('activeCollectionId', '') == '' ||
          (!request.resource.data.diff(resource.data).affectedKeys().hasAny([
            'grandTotal', 'budget', 'escrowAmount', 'laborTotal', 'materialsSubtotal', 'platformFee',
