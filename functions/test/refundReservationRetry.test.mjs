@@ -4,7 +4,7 @@ import { reserveRefundAgainstCollection } from "../lib/refundReservation.js";
 
 const invalidTransaction = () => Object.assign(new Error("3 INVALID_ARGUMENT: Transaction is invalid or closed."), { code: 3 });
 
-function fakeDb({ queryFailures = 0, otherFailure, commitFailure } = {}) {
+function fakeDb({ queryFailures = 0, otherFailure, commitFailure, historyRows = [] } = {}) {
   const calls = { transactions: 0, writes: 0, queryReads: 0 };
   const query = { type: "query", where() { return this; }, limit() { return this; } };
   const collection = name => ({ doc: id => ({ path: `${name}/${id}` }), where: () => query });
@@ -15,7 +15,7 @@ function fakeDb({ queryFailures = 0, otherFailure, commitFailure } = {}) {
         if (ref.type === "query") {
           calls.queryReads++;
           if (calls.queryReads <= queryFailures) throw invalidTransaction();
-          return { size: 0, docs: [] };
+          return { size: historyRows.length, docs: historyRows.map(row => ({ get: field => row[field] })) };
         }
         if (otherFailure && ref.path === "jobs/job") throw otherFailure;
         if (ref.path === "jobs/job") return { exists: true, get: () => undefined };
@@ -53,4 +53,23 @@ test("refund never retries an error from another read or a potentially ambiguous
     await assert.rejects(reserve(db), error => error.code === 3);
     assert.equal(calls.transactions, 1);
   }
+});
+
+
+test("refund reservation refuses unverified failed history without writing", async () => {
+  for (const row of [
+    { amount: 20000, status: "FAILED" },
+    { amount: 20000, status: " failed ", statusReason: "token_request_failed_before_refund" },
+  ]) {
+    const { db, calls } = fakeDb({ historyRows: [row] });
+    const result = await reserve(db);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /failed refund record needs reconciliation/i);
+    assert.equal(calls.transactions, 1);
+    assert.equal(calls.writes, 0);
+  }
+  // A counted success still consumes balance; this guard does not reclassify or delete it.
+  const { db, calls } = fakeDb({ historyRows: [{ amount: 10000, status: "SUCCESS" }] });
+  assert.equal((await reserve(db)).ok, true);
+  assert.equal(calls.writes, 2);
 });

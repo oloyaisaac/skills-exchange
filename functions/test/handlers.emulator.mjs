@@ -944,6 +944,25 @@ test("a terminal partial refund permits only the remaining balance, and malforme
   assert.equal((await attempt(1)).ok, false);
 });
 
+test("historical failed refunds require reconciliation before a new reservation", async () => {
+  for (const statusReason of [null, "provider_outcome_unverified", "token_request_failed_before_refund"]) {
+    await reset();
+    await db.collection("jobs").doc("refund-job").set({ postedByUid: "owner" });
+    await db.collection("momo_transactions").doc("payment").set({ jobId: "refund-job", status: "SUCCESS",
+      amount: 100000, currency: "UGX", providerReferenceId: "collection-ref" });
+    const prior = { jobId: "refund-job", status: "FAILED", statusReason, amount: 60000 };
+    const ref = db.collection("refunds").doc("historical-failure");
+    await ref.set(prior);
+    const result = await reserveRefundAgainstCollection(db, "refund-job", "payment",
+      { amount: 100000, reason: "reviewed", actor: "admin" }, () => 1234);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /failed refund record needs reconciliation/i);
+    assert.deepEqual((await ref.get()).data(), prior);
+    assert.equal((await db.collection("refunds").where("jobId", "==", "refund-job").get()).size, 1);
+    assert.equal((await db.collection("refund_reservation_locks").doc("refund-job").get()).exists, false);
+  }
+});
+
 test("concurrent refund and canonical release reservations cannot both win", async () => {
   await reset();
   await seedPayoutJob();

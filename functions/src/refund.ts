@@ -16,11 +16,11 @@ export type RefundDecision =
 
 /** What has already been committed against one settled collection. */
 export interface RefundHistory {
-  /** Sum of refunds whose money has actually moved: RESERVED, PENDING and SUCCESS. */
+  /** Conservatively committed amount; RESERVED and PENDING do not prove money moved. */
   settledOrInFlightUgx?: unknown;
   /**
-   * Sum of refunds the provider explicitly rejected. They moved no money and their amount is
-   * available to claim again, so they are NOT part of the remaining refundable balance.
+   * Amounts independently established as not paid. Historical FAILED alone is not evidence;
+   * the production reservation blocks such rows before using this helper.
    */
   failedUgx?: unknown;
 }
@@ -81,7 +81,7 @@ export function decideRefund(
   };
 }
 
-/** Every terminal or in-flight state a refund can hold. Only `FAILED` moved no money. */
+/** Refund states; none alone establishes a verified provider outcome. */
 export type RefundStateKind =
   | "RESERVED"
   | "PENDING"
@@ -107,8 +107,9 @@ export interface RefundRecordView {
  *  * `NEEDS_RECONCILIATION` -- the provider's answer could not be verified, so money may or may not
  *    have moved. Refusing is the safe answer; refunding on top of it risks paying twice.
  *
- * `FAILED` is excluded because the provider explicitly rejected it: no money moved, and the amount
- * must stay claimable or a rejected retry would permanently strand that part of the escrow.
+ * `FAILED` is excluded by this arithmetic helper only if its caller has established non-payment.
+ * A historical FAILED status alone is not that evidence: the production reservation refuses it
+ * for reconciliation before calling this helper.
  *
  * An unrecognised status counts as committed for the same reason -- an unknown row is not evidence
  * that money did not move.

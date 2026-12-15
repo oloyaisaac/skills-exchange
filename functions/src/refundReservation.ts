@@ -187,6 +187,13 @@ export async function reserveRefundAgainstCollection(
         if (historyRows.some(row => typeof row.amount !== "number" || !Number.isSafeInteger(row.amount) || row.amount <= 0)) {
           return { ok: false as const, message: "Refund history contains an invalid amount; reconcile manually." };
         }
+        // Historical FAILED is not proof that a provider request did not move money. Older
+        // paths may have recorded transport or provider uncertainty as failure, and current
+        // provider outcome semantics are unverified. Even known pre-request failures are held
+        // here until an evidence-backed recovery mechanism exists; never silently reuse balance.
+        if (historyRows.some(row => String(row.status || "").trim().toUpperCase() === "FAILED")) {
+          return { ok: false as const, message: "A failed refund record needs reconciliation before another request." };
+        }
         // Without a caller-supplied idempotency key, an in-flight request is indistinguishable
         // from a retry. Serialize ALL amounts until the earlier outcome is terminal.
         if (historyRows.some(row => !["SUCCESS", "FAILED"].includes(String(row.status || "").trim().toUpperCase()))) {

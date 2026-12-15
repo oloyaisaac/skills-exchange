@@ -56,6 +56,33 @@ supersede earlier risk descriptions and counts; a historical statement is not th
 | 15 | Edge cases: zero amounts, rounding, concurrency | **IN_PROGRESS** | Whole-safe-UGX refund validation and mismatched/malformed provider response tests added; unlike-amount refund reservations serialize; successful-retry idempotency and interrupted success application remain unsafe. |
 
 
+## Continuation — operational rollback and recovery claims
+
+**TASK 27 / 28 (inferred ops scope): IN_PROGRESS.** The rollback runbook incorrectly claimed that
+`refundEscrow` reverses a worker payout, and the restore section recommended `refreshRefundStatus`
+as a money-recovery procedure. The reliability SLO table also cited an inert `reconcilePayments`
+report as a measurement source. Those are documentation claims, not evidence that a payout was
+actually reversed or an operator executed either path. The runbooks now state the no-clawback
+boundary, preserve uncertain money records for authorized review, identify the scheduled sweep as
+inert, and describe case intake and fingerprints as non-settling assertions rather than recovery.
+The deploy-runbook guard checks these warnings with negative selftests. No real recovery workflow,
+backup, deployment, operator decision, or provider verification is claimed.
+
+## Continuation — historical failed refunds are not proof of non-payment (verification pending)
+
+**TASK 12 / 15: IN_PROGRESS.** The production refund reservation previously excluded all historical
+`FAILED` rows from committed amounts and allowed another request, even though earlier provider/transport
+failures may be ambiguous. The pure arithmetic helper remains available for callers with proven
+non-payment, but the production transaction now refuses any `FAILED` history before writes; even a
+current token-before-provider failure needs reconciliation until an evidence-backed recovery flow
+exists. This may strand valid retries, deliberately, and does not establish that any real double
+refund occurred. `SUCCESS` rows are still counted, not erased or reclassified; historical provenance,
+collection matching, post-release accounting and retry idempotency remain open. Refunds remain disabled.
+The TypeScript build, backend tests **2469/2469**, coverage **2152/2152** (97.05% lines,
+90.25% branches, 96.62% functions), transparency and static guards passed locally. Removing the
+FAILED-history refusal in an isolated mutation made the new focused test fail. The new emulator
+regression is written but awaits CI. No provider call or deployment is involved.
+
 ## Continuation — Android refund evidence under version skew (verification pending)
 
 **TASK 12 / 15: IN_PROGRESS.** An updated Android client can still reach an older server whose
@@ -64,7 +91,11 @@ now treats every read-only response as requiring reconciliation, refuses an abse
 unsafe amount and rejects a non-UGX currency, without trusting the server's outcome sentence. This
 is intentionally conservative until an evidence contract exists. A regression covers legacy server
 success, failure and other statuses. Local Kotlin execution is unavailable because no JDK is
-installed; Android CI is required. Successful cancellation display also uses a neutral message
+installed; Android CI is required. CI run 49488196442 at `19c1d3b` failed the onboarding-doc guard
+because the newly added test file changed the Android test-file count from 116 to 117; this count is
+corrected in this continuation; the other seven CI jobs passed, including the 255 handler-emulator
+tests and backend build/tests. Android is still running on that commit. Successful cancellation
+display also uses a neutral message
 instead of relaying an older server's refund promise; failed attempts keep their reason or use a
 neutral fallback. The tradeoff is that the client does not display the server's assessed amount or
 split until a versioned, verified messaging contract exists. A prior cancellation message is cleared
@@ -930,7 +961,8 @@ CI evidence are above. No completion is claimed for TASKS 25–26. No instrument
 
 ## Phase 7 — Ops, observability, recovery (27–28)
 
-Not started.
+TASKS 27–28 (inferred ops scope): **IN_PROGRESS**. The continuation above corrects unsafe rollback
+and monitoring claims; provider verification, operator recovery and measured telemetry remain open.
 
 ## Phase 8 — Final regression & consolidated report (29–30)
 
