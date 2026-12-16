@@ -1,6 +1,7 @@
 package com.example.ui
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
@@ -297,7 +298,9 @@ class CriticalFlowComposeTest {
                 onSaveDraft = { writes++ }
             )
         }
-        compose.onNode(hasSetTextAction()).assertIsNotEnabled()
+        // Disabled TextFields remove SetText semantics; assert the unavailable action AND disabled Send.
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
         assertEquals(0, writes)
         compose.onNodeWithText("Retry refresh").performClick()
         compose.waitForIdle()

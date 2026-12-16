@@ -1,3 +1,14 @@
+### f201436 actual CI: Android selector failure, corrected without changing production
+
+PR CI49872766367 SUCCESS (backend2760,285handlers,215rules/Auth/SOS/docs/secrets/supply-chain).
+Android49872766334 compiled debug and releaseR8 passed, but one of12CriticalFlowComposeTest cases
+failed: disabled TextField has no SetText action, so querying that action to assert disabled found0.
+The uncertain-send/save-failure/reopen test passed. Corrected the failed test to assert zero editable
+actions AND disabled Send, retaining the positive restore/retry controls. No assertion was removed
+without stronger replacement and no production logic changed. Updated-head Android CI still required.
+Two isolated source-copy mutations removing draft/purge and ack/purge serialization are both rejected
+by the actual23-scenario pure runner; production source was not mutated. No completion/readiness claim.
+
 ## 2026-11-24 — FULL-029 durable composer recovery (CI pending)
 
 Continued the user six-risk request with the independent chat recovery slice (FULL-029, no dependencies;
