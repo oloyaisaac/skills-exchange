@@ -194,7 +194,7 @@ class ChatPerspectiveContractTest {
         assertTrue(page.contains("Source.SERVER"))
         assertTrue(page.contains("Query.Direction.DESCENDING"))
         assertTrue(page.contains("FieldPath.documentId()"))
-        assertTrue(page.contains("startAfter(before.timestamp, messages.document(before.id))"))
+        assertTrue(page.contains("startAfter(before.timestamp, before.id)"))
         assertTrue(page.contains("query.limit(101)"))
         assertTrue(page.contains("snapshot.documents.take(100).reversed()"))
         assertTrue(page.contains("hasMore = snapshot.size() > 100"))

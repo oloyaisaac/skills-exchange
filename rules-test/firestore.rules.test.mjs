@@ -338,7 +338,7 @@ test("chat messages are readable only by a job participant or the author", async
   assert.equal(tail.docs.at(-1).id, "history_204");
   const before = { id: tail.docs[0].id, timestamp: tail.docs[0].get("timestamp") };
   const olderQuery = query(messages, orderBy("timestamp", "desc"), orderBy(documentId(), "desc"),
-    startAfter(before.timestamp, doc(reader, "jobs", JOB, "messages", before.id)), limit(101));
+    startAfter(before.timestamp, before.id), limit(101));
   const older = await assertSucceeds(getDocsFromServer(olderQuery));
   assert.deepEqual(older.docs.map(row => row.id),
     ["history_004", "history_003", "history_002", "history_001", "history_000", "m1"]);

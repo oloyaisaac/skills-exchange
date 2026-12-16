@@ -1812,3 +1812,27 @@ files intentionally changed; the3preexisting tracked deletions are unchanged. Cu
 MainScreen.kt:67, docs/DOCUMENT_MAP.md:38, functions/src/pricing.ts:336 and
 verification/reports/VERIFICATION_04.md:1161 are recorded, not hidden or attributed to this slice.
 No new Android/Room/Firestore execution or production acceptance claim. NOT READY.
+
+## 2026-11-24 — PR #238 CI follow-up (FULL-029 IMPLEMENTING; NOT READY)
+
+Retrieved the actual failing emulator assertions from the CI diagnostic branches (CI run
+49752926338 handlers; 49752867779 rules). Rules: 214 pass, 1 fail, 13 skipped; the paging
+query rejected a DocumentReference value bound before reaching rule evaluation. Android's
+Query.boundFromFields also requires a String for a document-ID value cursor. Production Android
+and the rules fixture now pass the plain document ID alongside timestamp, preserving the full
+stable value cursor. Added a real Android SDK query-construction regression (no network request);
+updated the existing source contract. The rules case retains its equal-time, deleted-cursor,
+exact-results and authorization assertions. No security rules changed.
+
+Handlers: 281 pass, 1 fail. The rollback fixture's preexisting canonical collision is now correctly
+rejected before create, so assert.rejects no longer exercises commit failure. Retained collision,
+non-disclosure and foreign-row checks; then route the fresh-ID staged create to the existing row
+through a transaction wrapper, leaving reads and both staged writes on real Firestore. Assert
+ALREADY_EXISTS, both writes reached, exact unchanged job/foreign row, no new payment or marker.
+No production financial code or enablement changed; test counts/pins unchanged.
+
+Local checks: TypeScript build and backend 2715/2715 pass, 0 fail/skip. Actual installed Web SDK
+query construction rejects the old reference bound and accepts timestamp/plain-ID (no remote
+query). JavaScript syntax checks and changed-file whitespace pass. New Android regression and
+modified emulator cases await CI execution; these fixes are not a green-CI or readiness claim.
+Previous Android compile/unit/lint and R8 jobs passed on e848a67. No merge or deployment.

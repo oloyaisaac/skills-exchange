@@ -293,4 +293,32 @@ class ChatSenderIdentityF5SecurityTest {
         assertEquals(fresh, store.getOrCreate(fresh))
     }
 
+    @Test
+    fun `history value cursor uses the actual Firebase SDK document ID contract`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val options = com.google.firebase.FirebaseOptions.Builder()
+            .setProjectId("demo-skills-exchange")
+            .setApplicationId("1:1234567890:android:0000000000000000")
+            .setApiKey("test-api-key")
+            .build()
+        val app = com.google.firebase.FirebaseApp.initializeApp(context, options, "chat-cursor-sdk-test")
+        try {
+            val firestore = com.google.firebase.firestore.FirebaseFirestore.getInstance(app)
+            val messages = firestore.collection("jobs").document("job_1").collection("messages")
+            val query = messages.orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .orderBy(com.google.firebase.firestore.FieldPath.documentId(), com.google.firebase.firestore.Query.Direction.DESCENDING)
+            // Construction only: no .get(), listener, emulator or production query is executed.
+            var rejectedReference = false
+            try { query.startAfter(10L, messages.document("cursor-id")) }
+            catch (error: IllegalArgumentException) {
+                rejectedReference = true
+                assertTrue(error.message.orEmpty().contains("Expected a string for document ID"))
+            }
+            assertTrue("DocumentReference is NOT a valid document-ID value cursor", rejectedReference)
+            assertNotNull(query.startAfter(10L, "cursor-id").limit(101))
+        } finally {
+            app.delete()
+        }
+    }
+
 }

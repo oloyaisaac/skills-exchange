@@ -1325,9 +1325,47 @@ test("reservation rolls back the job marker if creating its record fails", async
   await db.collection("momo_transactions").doc("same-id").set({ jobId: "other", status: "FAILED" });
   const input = { jobId: "job_1", callerUid: "owner_1", env: {} };
   const expected = (await db.collection("jobs").doc("job_1").get()).data();
-  await assert.rejects(reserveCollectionTransaction(db, input, "same-id", "provider", 1234, expected));
+  // The reservation now detects this collision before attempting create(). Preserve that control,
+  // but it no longer reaches the commit failure this test is intended to exercise.
+  const collision = await reserveCollectionTransaction(db, input, "same-id", "provider", 1234, expected);
+  assert.equal(collision.ok, false);
+  assert.equal(collision.error.code, "invalid_job_state");
+  assert.equal(collision.error.transactionId, undefined);
+  const foreign = { jobId: "other", status: "FAILED" };
+  assert.deepEqual((await db.collection("momo_transactions").doc("same-id").get()).data(), foreign);
+
+  // Exercise REAL Firestore atomic commit failure, not a fake throw and not an erased assertion.
+  // Let all production reads/validation run against a fresh canonical ID, then route only the
+  // staged create to an existing document. Firestore's exists=false precondition rejects the
+  // ENTIRE commit after production also stages the job-marker update.
+  const staged = { create: 0, marker: 0 };
+  const commitConflictDb = {
+    collection: name => db.collection(name),
+    runTransaction: body => db.runTransaction(transaction => body({
+      get: ref => transaction.get(ref),
+      create(ref, fields) {
+        assert.equal(ref.path, "momo_transactions/new-reservation");
+        staged.create++;
+        return transaction.create(db.collection("momo_transactions").doc("same-id"), fields);
+      },
+      update(ref, fields) {
+        assert.equal(ref.path, "jobs/job_1");
+        assert.equal(fields.activeCollectionId, "new-reservation");
+        staged.marker++;
+        return transaction.update(ref, fields);
+      },
+    })),
+  };
+  await assert.rejects(
+    reserveCollectionTransaction(commitConflictDb, input, "new-reservation", "provider-new", 1234, expected),
+    error => error.code === 6 // ALREADY_EXISTS from the real staged create precondition
+  );
+  assert.ok(staged.create > 0, "must reach the actual create, not exit through a read guard");
+  assert.equal(staged.marker, staged.create, "each attempt must stage BOTH writes before commit failure");
+  assert.deepEqual((await db.collection("jobs").doc("job_1").get()).data(), expected);
   assert.equal((await db.collection("jobs").doc("job_1").get()).get("activeCollectionId"), undefined);
-  assert.equal((await db.collection("momo_transactions").doc("same-id").get()).get("jobId"), "other");
+  assert.equal((await db.collection("momo_transactions").doc("new-reservation").get()).exists, false);
+  assert.deepEqual((await db.collection("momo_transactions").doc("same-id").get()).data(), foreign);
 });
 
 test("any legacy collection blocks reservation and a wrong owner learns no reference", async () => {

@@ -3500,7 +3500,8 @@ class FirebaseService(private val context: Context? = null) {
             .orderBy(com.google.firebase.firestore.FieldPath.documentId(), Query.Direction.DESCENDING)
         if (before != null) {
             chatTimestamp(before.timestamp)
-            query = query.startAfter(before.timestamp, messages.document(before.id))
+            // A document-ID VALUE bound takes a plain ID string, not a DocumentReference.
+            query = query.startAfter(before.timestamp, before.id)
         }
         check(auth?.currentUser?.uid == viewerUid) { "Chat account changed" }
         val snapshot = query.limit(101).get(com.google.firebase.firestore.Source.SERVER).await()

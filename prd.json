@@ -13215,7 +13215,8 @@
         "Unchanged backend2715/2715pass0fail/skip; real-rules syntax and chat-create contract guard pass. Android/Firestore execution acceptance pending.",
         "Final253/253guard invocations pass after real Swahili/count corrections, no relaxed guard.9pure scenarios and6source contracts pass;2mutations rejected. Android/Firestore execution remains pending.",
         "Iteration28 TypeScript build2715/2715backendpass0fail/skip;21pure Kotlin scenarios and10source-contract checks pass. Three Room regressions and expanded real Firestore query/rules assertions written, NOT RUN locally.",
-        "Iteration28 final253/253documentation guard invocations pass after removing retired uncalled ViewModel wrapper; secret/XML/rules-syntax checks pass.21pure Kotlin scenarios,10source contracts,3mutations rejected. Cumulative diff has5preexisting whitespace findings; actual Android/Room/Firestore execution pending."
+        "Iteration28 final253/253documentation guard invocations pass after removing retired uncalled ViewModel wrapper; secret/XML/rules-syntax checks pass.21pure Kotlin scenarios,10source contracts,3mutations rejected. Cumulative diff has5preexisting whitespace findings; actual Android/Room/Firestore execution pending.",
+    "PR238 CI found rules paging reference-bound rejection (214pass/1fail/13skip) and obsolete reservation rollback fixture (281pass/1fail). Production and rules cursor now use plain document ID; real Android SDK construction regression added. Collision control retained; rollback test stages both writes and injects real create precondition failure. Local build2715pass0fail/skip and installed Web SDK cursor construction pass; updated Android/emulator CI pending. IMPLEMENTING, NOT READY."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
