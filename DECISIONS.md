@@ -1,3 +1,14 @@
+### PR240 typed-boundary test correction (2026-11-24; final CI pending)
+
+Final bac2515 push CI49853139528 passes, including real284handlers and all rules/docs/backend gates.
+Android49853139219 compiles debug and runs1048JVM tests:1047pass,1fail. All six new decoder tests
+and strengthened Compose tests pass. The remaining CallableContractTest explicitly forbids the
+literal .call(payload) form; the three adapters used that spelling despite constructing the value
+with the typed helper. Preserve the test unchanged: build CallableContracts.payload directly inside
+the three call expressions (including the optional-job branch), rather than adding an allowlist or
+loosening the raw-map assertion. Android unit/lint/R8 success still requires the corrected-head run.
+No money logic/flags/retention/deployment change; quote stories remain IMPLEMENTING, NOT READY.
+
 ### Quote money-marker review (2026-11-24; CI rerun required)
 
 Before final validation, extended the quote workflow's conservative no-money guard to refuse a
