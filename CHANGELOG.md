@@ -1,3 +1,12 @@
+### Queue uncertainty copy follow-up
+
+At9598798 actual Android49878547384 passed debug compile/APK and JVM tests (including8new queue
+regressions); lint/release completion still pending at this note. Backend PR CI49878547385 passed.
+Replaced the failed-queue banner in both locales: it now says delivery is unconfirmed and asks users
+to check job status before trying again, rather than asserting nothing was sent and telling them to
+make another change. No format arguments/keys/counts changed. Require updated-head CI for this copy
+follow-up as well; no readiness/provider claim.
+
 ## 2026-11-24 — FULL-024 reconnect queue acknowledgement recovery (CI pending)
 
 Continuing the user six-risk request. Found and repaired job retry dedup using only first100PENDING
