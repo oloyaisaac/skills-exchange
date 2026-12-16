@@ -897,3 +897,18 @@ files intentionally changed; the3preexisting tracked deletions are unchanged. Cu
 MainScreen.kt:67, docs/DOCUMENT_MAP.md:38, functions/src/pricing.ts:336 and
 verification/reports/VERIFICATION_04.md:1161 are recorded, not hidden or attributed to this slice.
 No new Android/Room/Firestore execution or production acceptance claim. NOT READY.
+
+## 2026-11-24 — iteration29 CI evidence and exact coverage-tolerance boundary
+
+Published export slice as3f4f6e7; discovered PR238 was already merged by the repository owner, so
+opened follow-up PR239 on the same branch. Push CI49793627625 passes including real282-handler
+suite (expanded export paging/receipt assertions), rules, backend and docs. PR CI49793728624 also
+passes handlers/rules/docs but its coverage-document comparator rejects80.21vs80.26: the intended
+±0.05 boundary becomes0.05000000000001137 in binary subtraction. This is a comparator defect,
+not an assertion that a partial export or test failure is acceptable. Scale only the floating-point
+subtraction allowance to the operands for percentage claims; exact counts remain exact and the0.05
+policy is unchanged. Thirteen pure selftest controls accept both exact boundaries and reject0.0501,
+0.06, count drift and missing claims; selftest is now wired as a blocking documentation step.
+Previous local253guards passed; new selftest makes254. No production code/fee/rule/retention flag
+change in this correction. Updated head CI and Android still pending; overall NOT READY. PR239
+is OPEN; no merge/deployment by this agent. Same75preexisting generated coverage deletions unstaged.

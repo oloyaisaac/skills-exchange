@@ -816,6 +816,7 @@ jobs:
       - run: node scripts/check_capability_enforcement.mjs
       # AUDIT-R25: the exact pass counts pinned by the emulator jobs must match the tests present.
       - run: node scripts/check_suite_counts.mjs
+      - run: node scripts/report_coverage_transparency.mjs --selftest
       # A document that quotes how many guards pass must quote the number that do. The matrix said
       # "111 of 112" twice while the battery was 113, because the count is DERIVED from a glob and the
       # sentence is hand-written -- so it had drifted twice with nothing to notice.

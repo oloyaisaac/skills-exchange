@@ -77,6 +77,37 @@ const pct = (value) => (value === null ? "n/a" : `${value.toFixed(2)}%`);
  */
 const share = compiledLineShare(functionsDir);
 
+// Run the pure document comparator without coverage subprocesses. The threshold remains 0.05;
+// these controls reject even 0.0501 drift as well as any test-count difference.
+if (process.argv.includes("--selftest")) {
+  const { strict: assert } = await import("node:assert");
+  const document = `
+2. **\`lib/index.js\` is the largest unmeasured surface.** It sits at 54.06 % lines;
+   the whole-codebase figure is 80.21 % against a 96.68 % pure-core gate.
+   282 handler tests, 490 callable tests, 125 \`onCall\` exports.
+3. **Next gap.**
+`;
+  const actual = { indexLine: 54.06, wholeLine: 80.21, coreLine: 96.68,
+    handlerTests: 282, callableTests: 490, onCallExports: 125 };
+  const check = (changes, expected) => assert.equal(
+    auditScopeClaims({ fixture: document }, { ...actual, ...changes }).length, expected);
+  check({}, 0);
+  check({ wholeLine: 80.26 }, 0); // exact upper boundary: failed in PR239 run49793728624
+  check({ wholeLine: 80.16 }, 0); // exact lower boundary
+  check({ wholeLine: 80.2601 }, 1);
+  check({ wholeLine: 80.1599 }, 1);
+  check({ wholeLine: 80.27 }, 1);
+  check({ wholeLine: 80.15 }, 1);
+  check({ indexLine: 54.1101 }, 1);
+  check({ coreLine: 96.7301 }, 1);
+  check({ callableTests: 491 }, 1);
+  check({ handlerTests: 283 }, 1);
+  check({ onCallExports: 126 }, 1);
+  assert.equal(auditScopeClaims({ fixture: document.replace("490 callable tests", "unknown callable tests") }, actual).length, 1);
+  console.log("coverage comparator selftest: 13 controls pass; exact ±0.05 boundaries accepted, larger drift and count/missing-claim changes rejected");
+  process.exit(0);
+}
+
 const core = measure(["test/*.test.mjs"], "lib/**/*.js");
 const all = measure(["test/*.test.mjs", "test/callables/*.test.mjs"], "lib/**/*.js");
 const indexOnly = measure(["test/callables/*.test.mjs"], "lib/index.js");
@@ -221,7 +252,12 @@ export function auditScopeClaims(documents, actual) {
       const tolerance = label.includes("coverage") ? 0.05 : 0;
       const quoted = Number(match[1]);
       const actual = Number(expected);
-      if (Math.abs(quoted - actual) > tolerance + Number.EPSILON) {
+      // A fixed EPSILON is only one ULP at 1, not at a percentage near 80. At the
+      // documented 0.05 boundary, 80.26 - 80.21 is 0.05000000000001137. Allow only
+      // subtraction's representation error, scaled to the operands. Exact counts stay exact.
+      const subtractionError = tolerance > 0
+        ? Number.EPSILON * Math.max(1, Math.abs(quoted), Math.abs(actual)) * 2 : 0;
+      if (Math.abs(quoted - actual) > tolerance + subtractionError) {
         const note = tolerance
           ? ` (a coverage percentage is accepted within ±${tolerance} because the runner and a local` +
             ` machine measure slightly different executed-line counts; anything larger is a real drift)`
