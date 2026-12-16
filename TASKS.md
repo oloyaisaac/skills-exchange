@@ -1,3 +1,55 @@
+## 2026-11-24 — FULL-029 durable composer recovery (CI pending)
+
+Continued the user six-risk request with the independent chat recovery slice (FULL-029, no dependencies;
+current_story now FULL-029, status remains IMPLEMENTING). RoomChatDraftStore uses existing private
+pending_actions rows keyed by hashed account+job, DRAFT not PENDING: no generic replay/dead-letter or
+schema change. Composer loads saved text, explicitly reports disk read/save failure, blocks editing
+until a successful read and flushes the exact draft before transport. No rememberSaveable resurrection
+of acknowledged text. Exact intent acknowledgement and matching draft removal commit in one Room
+transaction, preserving newer edits; draft operations and ack now serialize with private-cache purge.
+Logout/deletion already purge the same table. No rules/money/provider/retention changes.
+
+Verification: actual production coordinator compiles with isolated Kotlin2.2.10/JRE25 installed outside
+Git;23shared pure scenarios pass (including two new identity/purge races). Added4Room and2Compose
+regressions (eight added Android tests including the two pure wrappers); Android execution pending CI.
+Full local documentation run initially found stale Compose count37->39 and resource counts972/983->
+974/985; corrected factual tracker/audit figures, not guards. Final full255documentation commands and TypeScript build+2760backend tests pass (0fail/skip).
+Prior exact-head0e2fae7 CI success is NOT evidence for this source. PR241 currently OPEN; continue on
+same active branch. All403stories retained. Existing75generated coverage deletions remain untouched.
+
+Remaining: current draft recovery is not a full manager for older uncertain intents, and uncommitted
+keystrokes can still be lost if killed before local save completes (saving/error UI explicit). Actual
+Android/Room/Compose/reconnect/device acceptance required. Other six-risk gaps persist: durable job
+cache/lifecycle actions and mixed-version replay, full privacy inventory/deletion/legal retention, live
+provider/reconciliation evidence. Payment gates stay closed; overall NOT READY. Next: require exact-head
+Android/backend/rules/docs CI, fix actual failures, and record evidence without declaring all six fixed.
+
+## 2026-11-24 — FULL-024 lifecycle slice verified at0e2fae7
+
+Published implementation0e2fae724614b2431e650d86596a98bb88ed2a97 on the active branch; PR241 OPEN,
+not merged/deployed by this agent. Exact-head PR CI49869265035 and Android49869264900 SUCCESS;
+push CI49869250282 and Android49869250365 SUCCESS. All reported PR checks pass. Backend2760
+(2255core+505callable),285real-Firestore handlers,215rules,Auth/SOS,supply-chain,secret/docs gates
+pass. Android compile,unit tests,lint,JaCoCo and releaseR8 pass on this head, including the four new
+decoder regressions (ten decoder tests total). No physical-device/provider/production verification.
+Local full255documentation commands pass again after the withdrawal follow-up; coverage-document
+consistency also passes. Core95.78/90.68/95.34;entry54.14/68.44/60.66;whole80.37/86.14/87.69;
+compiled15420of39155lines; all floors and scopes unchanged.403IDs retained,onlyFULL021–024story
+objects differ from4ae2203(the first three changes are saved prior-head CI evidence);statuses unchanged.
+
+Implemented: legacy owned/assigned jobs included in bounded global shared readback; participant-only
+arrival verification without exposing PIN/phone/location; stale metadata/arrival flags refreshed;
+confirmed absence withdraws stale worker assignments from the view without deleting Room history;
+unconfirmed/offline reads preserve cached work and owned drafts/open feed remain. No legacy quote
+upgrade, optimistic funding, outbound mirror, permission relaxation or financial gate enablement.
+
+All six risks remain PARTIAL, not fixed end-to-end. Next safe work: durable read-only cache/lifecycle
+action reconciliation and mixed-APK/reconnect/device acceptance, then chat draft recovery and remaining
+data-rights inventory/deletion. Actual provider/reconciliation evidence and legal retention approval
+remain external gates. FULL-024 remains IMPLEMENTING and overall NOT READY. Keep75preexisting
+generated coverage deletions out of commits. This final evidence-only handoff is saved locally so the
+published implementation head remains the exact tested head; PR241 has the same evidence in a comment.
+
 ### Follow-up before final validation: withdraw stale cached worker assignments
 
 Global inventory reconciliation now omits a cached worker-assigned row when a CONFIRMED complete
@@ -1707,7 +1759,7 @@ NOT CLAIMED. The Storage rules themselves remain unexecutable in this repo - the
 | REM-052 | MEDIUM | R05 | Scope integration coroutines | REM-001 | DONE |
 | REM-053 | MEDIUM | R05 | Add provider contract tests and a real Maps key | REM-005 | IN_PROGRESS — **the build half was broken and is now fixed; the key is still not provisioned.** `manifestPlaceholders["MAPS_API_KEY"]` was assigned the literal `DEFAULT_MAPS_API_KEY` unconditionally, while the comment above it described reading `.env` — nothing read `.env`, so a provisioned key was silently ignored and the map stayed a fallback card forever. It now resolves env → Gradle property → `.env` via `mapsApiKey()`, and a `bundleRelease` without a key fails at configuration time (keyed on the bundle, not on "any Release task", because CI's `assembleRelease` is an R8 shrink check with no key and a gate that reddens every run gets deleted). Client side was already complete: `MapsApiKeyGuard` refuses placeholders and renders a fallback instead of crashing, with its own test. **Still open:** a provisioned key — an owner action. |
 | REM-057 | MEDIUM | R12 | Standardise money and error presentation | REM-056 | IN_PROGRESS — **money: done. errors: half.** Every displayed amount goes through `CurrencyRegion`/`Money` (one `legacyMajorUnitsText` hit in `JobPipelineKanban.kt:736` still reads a legacy field by name, but formats through the helper). For errors, `ErrorState` + `InlineErrorBanner` exist and are **used** — `JobPipelineKanban` renders a rejected transition through them (`:75-78`), which is the TASK-005 fix — with the Retryable/Terminal distinction and a deliberate contrast pair (5.24:1 / 5.74:1). Against that, **10 view-model properties still carry raw `String?`** (`authError`, `phoneError`, `otpError`, `quickRequestError`, `profilePhotoError`, `backupContactError`, `workerSkillsError`, `audioTranscriptionError`, `_adminSosError`, `_workerKycError`), so most failures still cannot say whether a retry is safe. `FullScreenErrorState` is **unused**, and correctly so — no screen presents a whole-surface failure, so there is nothing to adopt it. |
-| REM-058 | MEDIUM | R12 | Add UI test hooks and screenshot tests | REM-001; REM-005 | IN_PROGRESS — **the note was wrong and is replaced with the measured state.** It read "essentially absent ... exactly one instrumented test and one screenshot test", which was true when written and is not now. Measured: **37 composable tests across 10 files** declared for Robolectric with `createComposeRule`, asserting on rendered nodes — `CriticalFlowComposeTest` (10: the post-a-job flow, button enablement across validation states, an error sentence a person reads), `AccessibilitySemanticsTest` (8), `EscrowGatingComposeTest` (5), `MapsApiKeyFallbackTest` (3), `AppIntroTest` (3), `OnboardingComposeTest` (2), `MapEmptyProvidersOverlayTest` (1), `GreetingScreenshotTest` (1), plus `TrainingAuthorityComposeTest` (2 WRITTEN NOT EXECUTED locally) and `ActivationOutcomeComposeTest` (2 WRITTEN NOT EXECUTED locally). The first33 have prior rendered-UI coverage; these new four are source-only here. That is real rendered-UI coverage, and the difference matters: the previous note told the next person the strategy's largest gap was untested screens, when the gap is narrower. **What remains genuinely open:** zero `testTag` in `app/src/main`, so every assertion matches on visible text — which breaks when copy is localised to Swahili, and is exactly why `AccessibilitySemanticsTest` cannot assert on content descriptions a screen reader announces. `androidTest/` still holds only the Compose template. |
+| REM-058 | MEDIUM | R12 | Add UI test hooks and screenshot tests | REM-001; REM-005 | IN_PROGRESS — **the note was wrong and is replaced with the measured state.** It read "essentially absent ... exactly one instrumented test and one screenshot test", which was true when written and is not now. Measured: **39 composable tests across 10 files** declared for Robolectric with `createComposeRule`, asserting on rendered nodes — `CriticalFlowComposeTest` (12: two draft-recovery cases newly written, Android execution pending; the post-a-job flow, button enablement across validation states, an error sentence a person reads), `AccessibilitySemanticsTest` (8), `EscrowGatingComposeTest` (5), `MapsApiKeyFallbackTest` (3), `AppIntroTest` (3), `OnboardingComposeTest` (2), `MapEmptyProvidersOverlayTest` (1), `GreetingScreenshotTest` (1), plus `TrainingAuthorityComposeTest` (2 WRITTEN NOT EXECUTED locally) and `ActivationOutcomeComposeTest` (2 WRITTEN NOT EXECUTED locally). The first33 have prior rendered-UI coverage; these new four are source-only here. That is real rendered-UI coverage, and the difference matters: the previous note told the next person the strategy's largest gap was untested screens, when the gap is narrower. **What remains genuinely open:** zero `testTag` in `app/src/main`, so every assertion matches on visible text — which breaks when copy is localised to Swahili, and is exactly why `AccessibilitySemanticsTest` cannot assert on content descriptions a screen reader announces. `androidTest/` still holds only the Compose template. |
 | REM-061 | MEDIUM | R13 | Replace polling with push where possible | REM-035 | VERIFICATION_PENDING — settlement push from both the callable and the MTN webhook; poll stays as a bounded fallback (8×5s, clamped) and stops on a push; 5/5 mutants killed, 652 backend tests; the Kotlin is uncompiled (no JDK) and latency/battery is unmeasured |
 | REM-062 | MEDIUM | R13 | Reduce APK and asset size | REM-020 | DONE — enforced by `check_asset_budget.mjs`: **839 KB of 1024 KB** across 25 resources; largest is the offline launch video at 629 KB (own 800 KB cap), every other resource under 150 KB. The guard fails the build on regression. Measured 2026-11-24. |
 | REM-063 | MEDIUM | R13 | Add retries, circuit breaking and SLOs | REM-059 | IN_PROGRESS — **retries done; no circuit breaker, no SLOs.** `CallableRetry.kt` retries only transient codes (`UNAVAILABLE`, `DEADLINE_EXCEEDED`, `INTERNAL`, `ABORTED`), at most 3 attempts, with linear backoff, and deliberately **does not** wrap money callables (`createMoMoCollection`, `releaseEscrowToWorker`, `resolveDispute`) because the server already treats a repeat as an error and silently repeating a payment request is worse than showing the failure. There is no circuit breaker anywhere, and no SLO is defined, measured or alerted on. |

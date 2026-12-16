@@ -1,3 +1,55 @@
+## 2026-11-24 — FULL-029 durable composer recovery (CI pending)
+
+Continued the user six-risk request with the independent chat recovery slice (FULL-029, no dependencies;
+current_story now FULL-029, status remains IMPLEMENTING). RoomChatDraftStore uses existing private
+pending_actions rows keyed by hashed account+job, DRAFT not PENDING: no generic replay/dead-letter or
+schema change. Composer loads saved text, explicitly reports disk read/save failure, blocks editing
+until a successful read and flushes the exact draft before transport. No rememberSaveable resurrection
+of acknowledged text. Exact intent acknowledgement and matching draft removal commit in one Room
+transaction, preserving newer edits; draft operations and ack now serialize with private-cache purge.
+Logout/deletion already purge the same table. No rules/money/provider/retention changes.
+
+Verification: actual production coordinator compiles with isolated Kotlin2.2.10/JRE25 installed outside
+Git;23shared pure scenarios pass (including two new identity/purge races). Added4Room and2Compose
+regressions (eight added Android tests including the two pure wrappers); Android execution pending CI.
+Full local documentation run initially found stale Compose count37->39 and resource counts972/983->
+974/985; corrected factual tracker/audit figures, not guards. Final full255documentation commands and TypeScript build+2760backend tests pass (0fail/skip).
+Prior exact-head0e2fae7 CI success is NOT evidence for this source. PR241 currently OPEN; continue on
+same active branch. All403stories retained. Existing75generated coverage deletions remain untouched.
+
+Remaining: current draft recovery is not a full manager for older uncertain intents, and uncommitted
+keystrokes can still be lost if killed before local save completes (saving/error UI explicit). Actual
+Android/Room/Compose/reconnect/device acceptance required. Other six-risk gaps persist: durable job
+cache/lifecycle actions and mixed-version replay, full privacy inventory/deletion/legal retention, live
+provider/reconciliation evidence. Payment gates stay closed; overall NOT READY. Next: require exact-head
+Android/backend/rules/docs CI, fix actual failures, and record evidence without declaring all six fixed.
+
+## 2026-11-24 — FULL-024 lifecycle slice verified at0e2fae7
+
+Published implementation0e2fae724614b2431e650d86596a98bb88ed2a97 on the active branch; PR241 OPEN,
+not merged/deployed by this agent. Exact-head PR CI49869265035 and Android49869264900 SUCCESS;
+push CI49869250282 and Android49869250365 SUCCESS. All reported PR checks pass. Backend2760
+(2255core+505callable),285real-Firestore handlers,215rules,Auth/SOS,supply-chain,secret/docs gates
+pass. Android compile,unit tests,lint,JaCoCo and releaseR8 pass on this head, including the four new
+decoder regressions (ten decoder tests total). No physical-device/provider/production verification.
+Local full255documentation commands pass again after the withdrawal follow-up; coverage-document
+consistency also passes. Core95.78/90.68/95.34;entry54.14/68.44/60.66;whole80.37/86.14/87.69;
+compiled15420of39155lines; all floors and scopes unchanged.403IDs retained,onlyFULL021–024story
+objects differ from4ae2203(the first three changes are saved prior-head CI evidence);statuses unchanged.
+
+Implemented: legacy owned/assigned jobs included in bounded global shared readback; participant-only
+arrival verification without exposing PIN/phone/location; stale metadata/arrival flags refreshed;
+confirmed absence withdraws stale worker assignments from the view without deleting Room history;
+unconfirmed/offline reads preserve cached work and owned drafts/open feed remain. No legacy quote
+upgrade, optimistic funding, outbound mirror, permission relaxation or financial gate enablement.
+
+All six risks remain PARTIAL, not fixed end-to-end. Next safe work: durable read-only cache/lifecycle
+action reconciliation and mixed-APK/reconnect/device acceptance, then chat draft recovery and remaining
+data-rights inventory/deletion. Actual provider/reconciliation evidence and legal retention approval
+remain external gates. FULL-024 remains IMPLEMENTING and overall NOT READY. Keep75preexisting
+generated coverage deletions out of commits. This final evidence-only handoff is saved locally so the
+published implementation head remains the exact tested head; PR241 has the same evidence in a comment.
+
 ### Follow-up before final validation: withdraw stale cached worker assignments
 
 Global inventory reconciliation now omits a cached worker-assigned row when a CONFIRMED complete

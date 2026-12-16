@@ -1306,6 +1306,8 @@ fun MainScreen(
                         check(viewModel.currentAuthenticatedUid() == viewerUid)
                     }
                 },
+                onLoadDraft = { viewModel.loadChatDraft(chatJob.id, checkNotNull(viewerUid)) },
+                onSaveDraft = { text -> viewModel.saveChatDraft(chatJob.id, checkNotNull(viewerUid), text) },
                 onSendMessage = { msg ->
                     if (viewerUid == null || viewModel.currentAuthenticatedUid() != viewerUid) false
                     else viewModel.sendChatMessage(chatJob.id, msg)

@@ -1187,6 +1187,11 @@ class SkillsExchangeRepository(
         store = RoomChatIntentStore(db)
     )
 
+    suspend fun loadChatDraft(jobId: String, uid: String): String =
+        chatSender.withPrivateState(uid) { RoomChatDraftStore(db).load(uid, jobId) }
+    suspend fun saveChatDraft(jobId: String, uid: String, text: String) =
+        chatSender.withPrivateState(uid) { RoomChatDraftStore(db).save(uid, jobId, text) }
+
     /** FULL-029: do not cache a successful-looking bubble before server acknowledgement. */
     suspend fun sendChatMessage(jobId: String, text: String): Boolean =
         chatSender.send(jobId, text)

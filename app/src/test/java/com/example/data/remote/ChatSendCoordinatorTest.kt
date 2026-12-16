@@ -20,4 +20,6 @@ class ChatSendCoordinatorTest {
 
     @Test fun privateCachePurgeInvalidatesOlderFlights() = runBlocking { ChatSendScenarios.privateCachePurgeInvalidatesOlderFlights() }
 
+    @Test fun draftAccessIsAccountBoundAndSerializedWithPurge() = runBlocking { ChatSendScenarios.draftAccessIsAccountBoundAndSerializedWithPurge() }
+    @Test fun acknowledgementCannotRacePrivateCachePurge() = runBlocking { ChatSendScenarios.acknowledgementCannotRacePrivateCachePurge() }
 }

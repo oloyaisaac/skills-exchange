@@ -48,6 +48,15 @@ class ChatSendCoordinator(
         clearStore()
     }
 
+    /** Serialize draft recovery with logout/cache purge; queued work from an earlier session fails closed. */
+    suspend fun <T> withPrivateState(expectedUid: String, action: suspend () -> T): T {
+        val expectedGeneration = generation
+        return mutex.withLock {
+            check(expectedUid.isNotBlank() && currentUid() == expectedUid && generation == expectedGeneration)
+            action().also { check(currentUid() == expectedUid && generation == expectedGeneration) }
+        }
+    }
+
     suspend fun send(jobId: String, text: String): Boolean = try {
         withTimeoutOrNull(timeoutMs) { sendIntent(jobId, text) } == true
     } catch (cancelled: CancellationException) {
@@ -84,8 +93,13 @@ class ChatSendCoordinator(
             val acknowledged = intent.generation == generation && currentUid() == uid &&
                 send(intent.request) && currentUid() == uid && intent.generation == generation
             if (acknowledged) {
-                store.acknowledge(intent.request)
-                confirmed = currentUid() == uid && intent.generation == generation
+                confirmed = mutex.withLock {
+                    if (currentUid() != uid || intent.generation != generation) false
+                    else {
+                        store.acknowledge(intent.request)
+                        currentUid() == uid && intent.generation == generation
+                    }
+                }
             }
             return confirmed
         } catch (cancelled: CancellationException) {

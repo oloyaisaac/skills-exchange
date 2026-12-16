@@ -1119,4 +1119,6 @@
     <string name="quote_labour_only_terms">Labour only — materials are not included. Rate times hours must be a whole-UGX total.</string>
     <string name="quote_selection_unfunded_terms">Labour-only proposals. Materials are not included. Selecting a worker does not fund the job.</string>
     <string name="quote_retry_same_terms">Retry same terms</string>
+    <string name="chat_draft_failed">Draft recovery or saving failed. Keep this chat open and retry before leaving.</string>
+    <string name="chat_draft_saving">Loading or saving your private draft…</string>
 </resources>

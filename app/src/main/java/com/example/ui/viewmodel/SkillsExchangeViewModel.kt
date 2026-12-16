@@ -1995,6 +1995,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     /** FULL-029: the composer awaits an acknowledgement instead of fire-and-forget success. */
+    suspend fun loadChatDraft(jobId: String, uid: String) = repository.loadChatDraft(jobId, uid)
+    suspend fun saveChatDraft(jobId: String, uid: String, text: String) = repository.saveChatDraft(jobId, uid, text)
+
     suspend fun sendChatMessage(jobId: String, messageText: String): Boolean =
         repository.sendChatMessage(jobId = jobId, text = messageText)
 

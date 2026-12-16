@@ -20,6 +20,8 @@ fun ChatThreadPanel(
     onRetryLive: () -> Unit,
     onLoadOlder: suspend (ChatHistoryCursor?) -> ChatHistoryPage<ChatHistoryItem<ChatMessageEntity>>,
     onSendMessage: suspend (String) -> Boolean,
+    onLoadDraft: suspend () -> String,
+    onSaveDraft: suspend (String) -> Unit,
     onDismiss: () -> Unit,
     onReportMessage: (ChatMessageEntity, String) -> Unit,
     messageReportIsFiling: Boolean,
@@ -40,6 +42,8 @@ fun ChatThreadPanel(
             job = job,
             messages = history.map { it.value },
             onSendMessage = onSendMessage,
+            onLoadDraft = onLoadDraft,
+            onSaveDraft = onSaveDraft,
             onDismiss = onDismiss,
             onReportMessage = { id, reason ->
                 // Resolve from ALL displayed pages, not just the newest live tail.

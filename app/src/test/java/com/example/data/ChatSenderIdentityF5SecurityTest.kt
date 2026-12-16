@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.db.AppDatabase
 import com.example.data.db.ChatMessageEntity
@@ -319,6 +320,67 @@ class ChatSenderIdentityF5SecurityTest {
         } finally {
             app.delete()
         }
+    }
+
+    @Test
+    fun `composer drafts survive recreation and are isolated from other accounts jobs and the drain`() = runBlocking {
+        val drafts = com.example.data.repository.RoomChatDraftStore(db)
+        drafts.save("uid_A", "job_1", "not sent yet")
+        val recreated = com.example.data.repository.RoomChatDraftStore(db)
+        assertEquals("not sent yet", recreated.load("uid_A", "job_1"))
+        assertEquals("", recreated.load("uid_B", "job_1"))
+        assertEquals("", recreated.load("uid_A", "job_2"))
+        assertTrue(db.pendingActionDao().getPendingActionsList().isEmpty())
+        assertEquals(0, db.pendingActionDao().countFailedActions())
+        drafts.save("uid_B", "job_1", "another account")
+        drafts.save("uid_A", "job_2", "another conversation")
+        drafts.save("uid_A", "job_1", "")
+        assertEquals("", drafts.load("uid_A", "job_1"))
+        assertEquals("another account", drafts.load("uid_B", "job_1"))
+        assertEquals("another conversation", drafts.load("uid_A", "job_2"))
+    }
+
+    @Test
+    fun `exact acknowledgement atomically removes draft and intent so restart does not resend`() = runBlocking {
+        val drafts = com.example.data.repository.RoomChatDraftStore(db)
+        val intents = com.example.data.repository.RoomChatIntentStore(db)
+        val request = com.example.data.remote.ChatSendRequest("ack-id", "job_1", "uid_A", "hello", 1000)
+        drafts.save("uid_A", "job_1", request.text)
+        intents.getOrCreate(request)
+        intents.acknowledge(request)
+        assertEquals("", com.example.data.repository.RoomChatDraftStore(db).load("uid_A", "job_1"))
+        val fresh = request.copy(messageId = "deliberately-new", timestamp = 2000)
+        assertEquals(fresh, intents.getOrCreate(fresh))
+    }
+
+    @Test
+    fun `acknowledgement rollback preserves both private draft and exact uncertain retry identity`() = runBlocking {
+        val drafts = com.example.data.repository.RoomChatDraftStore(db)
+        val intents = com.example.data.repository.RoomChatIntentStore(db)
+        val request = com.example.data.remote.ChatSendRequest("ack-id", "job_1", "uid_A", "hello", 1000)
+        drafts.save("uid_A", "job_1", request.text)
+        intents.getOrCreate(request)
+        var rolledBack = false
+        try {
+            db.withTransaction { intents.acknowledge(request); error("injected commit failure") }
+        } catch (_: IllegalStateException) { rolledBack = true }
+        assertTrue(rolledBack)
+        assertEquals(request.text, drafts.load("uid_A", "job_1"))
+        assertEquals(request, intents.getOrCreate(request.copy(messageId = "must-not-replace")))
+    }
+
+    @Test
+    fun `an older acknowledgement preserves a newer composer edit and logout purges all drafts`() = runBlocking {
+        val drafts = com.example.data.repository.RoomChatDraftStore(db)
+        val intents = com.example.data.repository.RoomChatIntentStore(db)
+        val request = com.example.data.remote.ChatSendRequest("ack-id", "job_1", "uid_A", "hello", 1000)
+        drafts.save("uid_A", "job_1", request.text)
+        intents.getOrCreate(request)
+        drafts.save("uid_A", "job_1", "newer edit")
+        intents.acknowledge(request)
+        assertEquals("newer edit", drafts.load("uid_A", "job_1"))
+        db.pendingActionDao().clearAll()
+        assertEquals("", drafts.load("uid_A", "job_1"))
     }
 
 }
