@@ -4637,12 +4637,17 @@ test("FULL-039: nested verification keeps owner and identity-reviewer reads with
   const target = db => doc(db, "users", OWNER, "verification", "existing");
   await assertSucceeds(getDoc(target(as(OWNER, freshAuth()))));
   await assertSucceeds(getDoc(target(as(ADMIN, adminAuth()))));
+  // Empty roles is the documented legacy full-admin shape, identical to an absent claim.
+  // This is read compatibility only: the preceding test denies every SDK mutation for both.
+  await assertSucceeds(getDoc(target(as(ADMIN, roleAuth()))));
   for (const role of ["super_admin", "verification_officer"]) {
     await assertSucceeds(getDoc(target(as(ADMIN, roleAuth(role)))));
   }
-  for (const db of [anon(), as(STRANGER, freshAuth()), as(ADMIN, roleAuth()), ...[
+  for (const db of [anon(), as(STRANGER, freshAuth()), ...[
     "dispute_investigator", "payment_administrator", "safety_officer", "support_officer", "read_only_auditor",
-  ].map(role => as(ADMIN, roleAuth(role)))]) await assertFails(getDoc(target(db)));
+  ].map(role => as(ADMIN, roleAuth(role))), ...[
+    "verification_officer", 42, {}, ["unknown_role"],
+  ].map(adminRoles => as(ADMIN, { ...adminAuth(), adminRoles }))]) await assertFails(getDoc(target(db)));
   // Bypass control only: not proof of an implemented nested verification workflow or legal erasure.
   await env.withSecurityRulesDisabled(async context => {
     const ref = target(context.firestore());

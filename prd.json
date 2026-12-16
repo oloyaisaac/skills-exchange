@@ -13563,7 +13563,8 @@
         "Rules-source mutation probes reintroduced admin update and fresh-author deletion separately:1 failure each, exact original bytes restored. Query/create/read and every other collection rule preserved byte-for-byte; source tests are not emulator evidence.",
         "Iteration17 six separate rules-SOURCE mutations (unwire schema, remove PENDING, remove id binding, loosen integral minor total, allow authority field, allow response time) each fail1; exact bytes restored. Rules syntax check only, not compilation/emulator proof.",
         "Iteration18 six source mutations separately reinstate reviewer create/update/delete: KYC1/2/2 failing tests, training1/1/1; original bytes exactly restored. No rules evaluation claimed.",
-        "Iteration19 four separate SOURCE probes (reviewer write grant, legacy fabricated success, legacy consent effect, repository retired-overload wiring) each fail1; exact original bytes restored."
+        "Iteration19 four separate SOURCE probes (reviewer write grant, legacy fabricated success, legacy consent effect, repository retired-overload wiring) each fail1; exact original bytes restored.",
+        "PR237 corrects nested verification read expectation: empty adminRoles is legacy full-admin per existing server/rules policy and must succeed; malformed non-list/unknown-role claims denied. No rules or SDK write-grant change."
       ],
       "test_results": [
         "Iteration13 full2627/2627 backend tests pass=2208 core (including6 source-contract tests)+419 callable; no failures/skips. Rules test file syntax passes; actual emulator/JVM unavailable.",
@@ -13571,7 +13572,8 @@
         "Iteration16 TypeScript build PASS,2658/2658 backend=2212core+446callables,446/446 separate subset,0fail/skip. Core96.68/90.46/96.48 and90/80/90 floor unchanged. New quote4/4 SOURCE cases pass. Real rules and connected Android/deployed checks still unverified for this patch.",
         "Iteration17 TypeScript build PASS;2663/2663 backend=2217core+446callable,0fail/skip;446/446 separate callable subset; unchanged96.68/90.46/96.48 core and90/80/90 floor. New quote source suite9/9 (5 added); real rules/Android/deployed acceptance unrun locally for this patch.",
         "Iteration18 TypeScript build and2669/2669 backend=2223core+446callable pass0fail/skip; core floor unchanged96.68/90.46/96.48. Six identity SOURCE cases pass. Real rules/Kotlin/operator/deployed checks unrun locally; no readiness upgrade.",
-        "Iteration19 TypeScript build and2673/2673 backend=2227core+446callable pass0fail/skip; unchanged core96.68/90.46/96.48 and90/80/90 floor. Four new SOURCE cases pass. Real rules/Kotlin/operator/deployed acceptance unrun locally."
+        "Iteration19 TypeScript build and2673/2673 backend=2227core+446callable pass0fail/skip; unchanged core96.68/90.46/96.48 and90/80/90 floor. Four new SOURCE cases pass. Real rules/Kotlin/operator/deployed acceptance unrun locally.",
+        "PR237 initial pull_request CI49728001917:214runnable rules pass1contradictory empty-role read expectation fails;13Storage gated. Corrected expectation plus malformed-claim denials syntax checked; actual rerun pending before merge."
       ],
       "limitations": [
         "IMPLEMENTING: provider and quote create/update/delete boundaries narrowed; quote read-role policy, authoritative creation/selection/block-consent/provenance, historical records and other direct-write/dynamic/Storage/job/dispute/admin/identity/recovery/cache sinks remain unfinished.",
@@ -13825,7 +13827,8 @@
         "Checkpoint only after completed page; transaction compares the exact prior checkpoint version so stale writers cannot regress a newer checkpoint. Interrupted/error pages do not advance.",
         "Fully blanked marked records preserve their first redactedAt without repeat writes, counted separately; marker alone does not exempt unblanked contents. Existing dispute hold and deletion-log-before-delete behavior retained.",
         "Size job in chunks using30/live-status-count; add required messages collection-group timestamp index configuration. No deployment.",
-        "Expose scanned/alreadyAnonymised/cycleComplete/checkpointSaved per-category fields; document reset, metadata sensitivity, throughput and race limits."
+        "Expose scanned/alreadyAnonymised/cycleComplete/checkpointSaved per-category fields; document reset, metadata sensitivity, throughput and race limits.",
+        "PR237 CI correction: omit absent error from typed retention category entries; real SDK rejects explicit undefined in nested report arrays. Scrubbed failure errors remain persisted. No global ignoreUndefinedProperties or policy change."
       ],
       "acceptance_criteria": [
         "Retention starvation works through the authoritative connected workflow, including authorized Android callers where applicable.",
@@ -13836,14 +13839,16 @@
         "14 compiled-schedule/fake-Firestore cases: held/already-minimised prefixes, wrap/released hold, timestamp/path ties, missing purged boundary, interrupted write/checkpoint outage, malformed state, stale absent/existing versions, backdated inserts, failed hold lookup and combined disjunction bound. Initial9-case baseline0pass9fail; final14pass."
       ],
       "integration_tests": [
-        "2 real-Firestore handler cases and1 checkpoint client-denial rules case written, syntax checked, NOT RUN locally. New collection-group/dispute indexes are configuration only; deployment/index readiness unverified."
+        "2 real-Firestore handler cases and1 checkpoint client-denial rules case written, syntax checked, NOT RUN locally. New collection-group/dispute indexes are configuration only; deployment/index readiness unverified.",
+        "PR237: all14 assembled retention regression cases now apply installed Firestore SDK document validation at the report add boundary. Baseline0pass14fail ->fixed14pass; success must omit error and interruption/checkpoint failures retain error strings."
       ],
       "security_tests": [
         "Server-only checkpoint collection remains denied by existing default rules; test covers anonymous/owner/worker/admin read/create/update/delete (written, unrun). Invalid schema/policy/cross-category cursor refuses before changes; no contents copied to progress or reports.",
         "Compiled probes: no cursor8fail, no checkpointCAS2fail, ignore blank-field check1fail, ignore disjunction bound1fail. Exact bytes restored."
       ],
       "test_results": [
-        "TypeScript build PASS;2654/2654 backend tests,446/446 separate callable subset,0fail/skip. Core coverage unchanged96.68/90.46/96.48 (line/branch/function), floor90/80/90 unchanged. New14 schedule/fake cases pass; mutation probes restored."
+        "TypeScript build PASS;2654/2654 backend tests,446/446 separate callable subset,0fail/skip. Core coverage unchanged96.68/90.46/96.48 (line/branch/function), floor90/80/90 unchanged. New14 schedule/fake cases pass; mutation probes restored.",
+        "PR237 initial pull_request CI49728001917:279handler pass2retention failures, caused by categories.0.error undefined. Fixed locally14/14; real emulator rerun pending before authorized merge."
       ],
       "limitations": [
         "IMPLEMENTING, not complete/external: no local JVM/emulator execution or deployed index/scheduler/throughput proof.",

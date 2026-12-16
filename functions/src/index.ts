@@ -4284,7 +4284,7 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
   const purgeLog: Array<{ path: string; categoryId: string; retentionDays: number }> = [];
 
   for (const category of RETENTION_POLICY) {
-    const entry = {
+    const entry: (typeof categories)[number] = {
       id: category.id,
       action: category.action,
       retentionDays: category.retentionDays,
@@ -4296,7 +4296,7 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
       alreadyAnonymised: 0,
       cycleComplete: false,
       checkpointSaved: false,
-      error: undefined as string | undefined,
+      // Successful entries omit error: Firestore rejects explicit undefined even in nested arrays.
     };
     try {
       const page = await readRetentionCandidates(category.id, now);

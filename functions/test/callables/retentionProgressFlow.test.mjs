@@ -1,7 +1,30 @@
 // FULL-046: execute the compiled scheduled function; FakeFirestore is not a real isolation/index test.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+// Initialize the SDK entry point before its internal validator (avoids its circular imports).
+require("@google-cloud/firestore");
+const { validateDocumentData } = require("@google-cloud/firestore/build/src/write-batch.js");
 import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFirestore.mjs";
+
+// Match the real add() serialization boundary: the fake used to accept undefined report fields.
+// This is the installed SDK's validator, with default strict undefined handling, not a new sanitizer.
+async function loadRetentionBackend(fake) {
+  const collection = fake.collection.bind(fake);
+  fake.collection = path => {
+    const ref = collection(path);
+    if (path === "retention_reports") {
+      const add = ref.add.bind(ref);
+      ref.add = data => {
+        validateDocumentData("data", data, false, false);
+        return add(data);
+      };
+    }
+    return ref;
+  };
+  return loadBackendWithFakeFirestore(fake);
+}
 
 const old = Date.now() - 500 * 86_400_000;
 const incident = (extra = {}) => ({ raisedAt: old, status: "CLEARED", notes: "private", ...extra });
@@ -17,10 +40,11 @@ test("a held first page does not starve later incidents, and released holds are 
     sosIncidents: many(401, i => incident(i < 200 ? { jobId: "held" } : {})),
     disputes: { live: { jobId: "held", status: "UNDER_INVESTIGATION" } },
   });
-  const { lib } = await loadBackendWithFakeFirestore(fake);
+  const { lib } = await loadRetentionBackend(fake);
   await lib.applyRetentionPolicy.run({});
   assert.equal(reportFor(fake, "sos_incidents").retained, 200);
   assert.equal(reportFor(fake, "sos_incidents").scanned, 200);
+  assert.equal(Object.hasOwn(reportFor(fake, "sos_incidents"), "error"), false);
   assert.equal(reportFor(fake, "sos_incidents").cycleComplete, false);
   assert.equal(cursorFor(fake).afterPath, "sosIncidents/r0199");
   await lib.applyRetentionPolicy.run({});
@@ -42,7 +66,7 @@ test("a held first page does not starve later incidents, and released holds are 
 test("already minimised records retain original provenance and do not starve the tail", async () => {
   const blank = { latitude: "", longitude: "", address: "", landmark: "", notes: "", redactedBy: "retention_policy", redactedAt: old + 1 };
   const fake = new FakeFirestore({ sosIncidents: many(201, i => incident(i < 200 ? blank : {})) });
-  const { lib } = await loadBackendWithFakeFirestore(fake);
+  const { lib } = await loadRetentionBackend(fake);
   await lib.applyRetentionPolicy.run({});
   assert.equal(reportFor(fake, "sos_incidents").alreadyAnonymised, 200);
   assert.equal(reportFor(fake, "sos_incidents").anonymised, 0);
@@ -54,7 +78,7 @@ test("already minimised records retain original provenance and do not starve the
 
 test("a provenance marker alone cannot exempt unblanked fields", async () => {
   const fake = new FakeFirestore({ sosIncidents: { one: incident({ redactedBy: "retention_policy", redactedAt: old }) } });
-  const { lib } = await loadBackendWithFakeFirestore(fake);
+  const { lib } = await loadRetentionBackend(fake);
   await lib.applyRetentionPolicy.run({});
   assert.equal(fake.rows("sosIncidents").get("one").notes, "");
   assert.equal(reportFor(fake, "sos_incidents").anonymised, 1);
@@ -66,7 +90,7 @@ test("collection group cursors use the full path for equal timestamps and duplic
     `jobs/j${String(i).padStart(4, "0")}/messages`, { same: { timestamp: old, body: "private" } },
   ]));
   const fake = new FakeFirestore(seed);
-  const { lib } = await loadBackendWithFakeFirestore(fake);
+  const { lib } = await loadRetentionBackend(fake);
   await lib.applyRetentionPolicy.run({});
   assert.equal(reportFor(fake, "chat_messages").anonymised, 200);
   assert.equal(fake.rows("retention_sweep_cursors").get("chat_messages").afterPath, "jobs/j0199/messages/same");
@@ -77,7 +101,7 @@ test("collection group cursors use the full path for equal timestamps and duplic
 
 test("purge resumes even when the boundary document was deleted in the previous run", async () => {
   const fake = new FakeFirestore({ notifications: many(201, () => ({ createdAt: old })) });
-  const { lib } = await loadBackendWithFakeFirestore(fake);
+  const { lib } = await loadRetentionBackend(fake);
   await lib.applyRetentionPolicy.run({});
   assert.equal(fake.rows("notifications").size, 1);
   assert.equal(fake.rows("retention_sweep_cursors").get("notifications").afterPath, "notifications/r0199");
@@ -96,7 +120,7 @@ test("an interrupted page does not checkpoint past unprocessed candidates", asyn
     if (fail && id === "r0001") throw new Error("injected redaction interruption");
     return set(id, value);
   };
-  const { lib } = await loadBackendWithFakeFirestore(fake);
+  const { lib } = await loadRetentionBackend(fake);
   await lib.applyRetentionPolicy.run({});
   assert.match(reportFor(fake, "sos_incidents").error, /redaction interruption/);
   assert.equal(cursorFor(fake), undefined);
@@ -119,7 +143,7 @@ test("checkpoint persistence failure is reported, and a retry keeps prior redact
     if (id === "sos_incidents") throw new Error("injected checkpoint outage");
     return set(id, value);
   };
-  const { lib } = await loadBackendWithFakeFirestore(fake);
+  const { lib } = await loadRetentionBackend(fake);
   await lib.applyRetentionPolicy.run({});
   assert.match(reportFor(fake, "sos_incidents").error, /checkpoint outage/);
   assert.equal(reportFor(fake, "sos_incidents").anonymised, 200);
@@ -142,7 +166,7 @@ test("malformed or cross-category cursor state stops only its category before an
       notifications: { one: { createdAt: old } },
       sosIncidents: { one: incident() },
     });
-    const { lib } = await loadBackendWithFakeFirestore(fake);
+    const { lib } = await loadRetentionBackend(fake);
     await lib.applyRetentionPolicy.run({});
     assert.match(reportFor(fake, "notifications").error, /cursor/i);
     assert.equal(fake.rows("notifications").has("one"), true);
@@ -164,7 +188,7 @@ test("stale checkpoint writers do not overwrite a competing run's progress", asy
     }
     return set(id, value);
   };
-  const { lib } = await loadBackendWithFakeFirestore(fake);
+  const { lib } = await loadRetentionBackend(fake);
   await lib.applyRetentionPolicy.run({});
   assert.match(reportFor(fake, "sos_incidents").error, /checkpoint.*changed/i);
   assert.deepEqual(cursorFor(fake), { competing: true });
@@ -172,7 +196,7 @@ test("stale checkpoint writers do not overwrite a competing run's progress", asy
 
 test("backdated inserts behind the cursor are reached on the next cycle", async () => {
   const fake = new FakeFirestore({ sosIncidents: many(200, () => incident()) });
-  const { lib } = await loadBackendWithFakeFirestore(fake);
+  const { lib } = await loadRetentionBackend(fake);
   await lib.applyRetentionPolicy.run({});
   assert.equal(reportFor(fake, "sos_incidents").cycleComplete, false);
   await fake.doc("sosIncidents/backdated").set(incident({ raisedAt: old - 1 }));
@@ -186,7 +210,7 @@ test("backdated inserts behind the cursor are reached on the next cycle", async 
 
 test("cursor path and numeric type are validated even when the policy fingerprint is correct", async () => {
   const fake = new FakeFirestore({ sosIncidents: many(200, () => incident()) });
-  const { lib } = await loadBackendWithFakeFirestore(fake);
+  const { lib } = await loadRetentionBackend(fake);
   await lib.applyRetentionPolicy.run({});
   const valid = { ...cursorFor(fake) };
   await fake.doc("sosIncidents/tail").set(incident({ notes: "untouched" }));
@@ -212,7 +236,7 @@ test("failed dispute lookup still holds evidence while bounded scan progress rea
     }
   }
   const fake = new DisputeReadFails({ sosIncidents: many(201, i => incident(i < 200 ? { jobId: "held" } : {})) });
-  const { lib } = await loadBackendWithFakeFirestore(fake);
+  const { lib } = await loadRetentionBackend(fake);
   await lib.applyRetentionPolicy.run({});
   assert.equal(reportFor(fake, "sos_incidents").retained, 200);
   assert.equal(fake.rows("sosIncidents").get("r0000").notes, "private");
@@ -222,7 +246,7 @@ test("failed dispute lookup still holds evidence while bounded scan progress rea
 
 test("a stale reader of an existing checkpoint cannot replace its newer version", async () => {
   const fake = new FakeFirestore({ sosIncidents: many(401, () => incident()) });
-  const { lib } = await loadBackendWithFakeFirestore(fake);
+  const { lib } = await loadRetentionBackend(fake);
   await lib.applyRetentionPolicy.run({});
   const rows = fake.rows("sosIncidents");
   const set = rows.set.bind(rows);
@@ -246,7 +270,7 @@ test("live-dispute lookup respects Firestore's combined disjunction bound across
     sosIncidents: many(31, i => incident({ jobId: `job${i}` })),
     disputes: { live: { jobId: "job0", status: "UNDER_INVESTIGATION" } },
   });
-  const { lib } = await loadBackendWithFakeFirestore(fake);
+  const { lib } = await loadRetentionBackend(fake);
   await lib.applyRetentionPolicy.run({});
   const lookups = fake.reads.filter(r => r.collection === "disputes");
   assert.ok(lookups.length > 1, "multi-job evidence is not one invalid compound in query");
