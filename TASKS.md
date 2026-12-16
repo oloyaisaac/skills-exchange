@@ -1,3 +1,64 @@
+## 2026-11-24 — iteration29 CI evidence and exact coverage-tolerance boundary
+
+Published export slice as3f4f6e7; discovered PR238 was already merged by the repository owner, so
+opened follow-up PR239 on the same branch. Push CI49793627625 passes including real282-handler
+suite (expanded export paging/receipt assertions), rules, backend and docs. PR CI49793728624 also
+passes handlers/rules/docs but its coverage-document comparator rejects80.21vs80.26: the intended
+±0.05 boundary becomes0.05000000000001137 in binary subtraction. This is a comparator defect,
+not an assertion that a partial export or test failure is acceptable. Scale only the floating-point
+subtraction allowance to the operands for percentage claims; exact counts remain exact and the0.05
+policy is unchanged. Thirteen pure selftest controls accept both exact boundaries and reject0.0501,
+0.06, count drift and missing claims; selftest is now wired as a blocking documentation step.
+Previous local253guards passed; new selftest makes254. No production code/fee/rule/retention flag
+change in this correction. Updated head CI and Android still pending; overall NOT READY. PR239
+is OPEN; no merge/deployment by this agent. Same75preexisting generated coverage deletions unstaged.
+
+## 2026-11-24 — iteration29: bounded governed exports and explicit receipt acknowledgement
+
+User requested fixes for all six risks. This is an independent privacy/export safety slice, not
+completion of that request or of FULL-029/FULL-042 dependencies. FULL-042/FULL-043 are IMPLEMENTING;
+all403story IDs and342historical story objects retained. NOT READY; no financial gate enablement,
+provider contact, rule expansion, retention-period change, merge or deployment.
+
+Connected exportMyData now exhausts listed queries in100-row document-name cursor pages. Includes
+modern payouts and legacy payouts, own collections/quotes, refunds from SERVER-discovered owned
+jobs and participant nested chat. Projections omit provider payloads/phones; third-party guarantor
+sanitisers retained. At5000rows/256queries/4MiB the entire synchronous export fails explicitly,
+never returns a capped prefix; final response size is checked before writes. Manifest identifies
+coverage as LISTED_QUERIES_ONLY, requiresOperatorReview=true, snapshotConsistent=false and names
+omitted record types. Full inventory/async large exports remain unfinished, not papered over.
+
+Preparation is no longer delivery. Transaction rechecks current verification and parent-job roles,
+writes only content-bound receipt metadata plus mandatory admin audit, leaves VERIFIED. Identical
+lost-response retry reuses receipt/time read-only; changed content produces a newly audited receipt.
+Owner getMyDataAccessRequest action ACKNOWLEDGE_EXPORT with exact deliveryRef marks DELIVERED;
+foreign/stale/cancelled/refused receipts fail, identical acknowledgement retries are read-only.
+Cancellation/operator verify/refuse and same-day duplicate creation now transact on the request;
+duplicates preserve decisions/deadlines. No copied export blob stored or new retention obligation.
+Android typed registry/request adapter supports explicit acknowledgement but does not auto-ack or
+restore the retired self-service export UI. An acknowledgement is not proof of saved/read contents
+or legal fulfilment of the manifest's omitted categories.
+
+Executed locally: build;2741/2741backend=2251core+490callable,0fail/skip;26new cases including missing
+pages, role/cancellation races, limits, malformed projections, unchanged/concurrent retry, stale and
+foreign receipts, and injected mandatory-audit commit failures with rollback/recovery. Reviewed the
+two new transactional audit sites and increased audit-site gate27->29. Core96.68/90.65/96.45;
+entry54.06/67.95/60.05; whole80.21/86.03/87.33 line/branch/function. Existing real-handler case expanded
+with205messages/current+foreign payouts/refund and receipt controls; syntax checked, CI pending.
+Android source changed; compile/runtime acceptance pending. Previous a36494f PR238 CI21/21 green
+covered prior chat/reservation changes, not these new edits. Existing75missing generated coverage
+artifacts remain excluded from publication. No tests, count pins or assertions removed/weakened.
+
+Six-risk status: (1) live funding/outbound/refund evidence+contracts still externally gated; (2)
+server-authoritative quote submission/acceptance/assignment/readback remains unfinished, next major
+implementation; (3) uncertain payment/provider reconciliation still unfinished, no second charge;
+(4) mixed-APK/offline replay acceptance unfinished, restrictive rules kept; (5) chat acknowledgement,
+durable exact-retry identity and cursor-history code have prior green CI, device/draft-recovery gaps
+remain; (6) silent export caps/current finance/chat omissions and premature DELIVERED addressed in
+this slice, but full inventory/deletion/retention approvals and delivery workflow acceptance remain.
+Next: run changed real-emulator/Android CI, then continue quote authority and remaining privacy
+inventory/deletion work. Do not label all six risks fixed or production ready.
+
 ## 2026-11-24 — PR #238 CI follow-up (FULL-029 IMPLEMENTING; NOT READY)
 
 Retrieved the actual failing emulator assertions from the CI diagnostic branches (CI run
@@ -1527,8 +1588,8 @@ PRD is authoritative; detail/results/blockers are per story.
 | FULL-039 | Client-write security audit | FULL-036 | IMPLEMENTING |
 | FULL-040 | Dispute callable boundary | FULL-019, FULL-039 | IMPLEMENTING |
 | FULL-041 | Authentication audit | FULL-030, FULL-039 | NOT_STARTED |
-| FULL-042 | Complete data export | FULL-029 | NOT_STARTED |
-| FULL-043 | Recoverable export delivery | FULL-042 | NOT_STARTED |
+| FULL-042 | Complete data export | FULL-029 | IMPLEMENTING |
+| FULL-043 | Recoverable export delivery | FULL-042 | IMPLEMENTING |
 | FULL-044 | Deletion blockers | FULL-019, FULL-039 | NOT_STARTED |
 | FULL-045 | Server-discovered deletion | FULL-044 | NOT_STARTED |
 | FULL-046 | Retention starvation | Independent | IMPLEMENTING |

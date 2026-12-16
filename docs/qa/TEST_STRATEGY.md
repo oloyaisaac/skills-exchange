@@ -11,11 +11,11 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
-| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **2241** | local + CI; the `npm test` suite pins 2715 including the 474 callables | yes |
-| Backend coverage floor | same 135 pure-core files | `npm run test:coverage` | **2241** | CI, same job; thresholds 90/80/90 | yes |
-| Backend callables (guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **474** | local + CI; count pinned to 474 | yes |
+| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **2251** | local + CI; the `npm test` suite pins 2741 including the 490 callables | yes |
+| Backend coverage floor | same 136 pure-core files | `npm run test:coverage` | **2251** | CI, same job; thresholds 90/80/90 | yes |
+| Backend callables (guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **490** | local + CI; count pinned to 490 | yes |
 | Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **282** | CI (`Backend handler tests`), count pinned to 282 in CI; prior281-handler suite passed PR237 CI on2c4ee89; new FULL-003 case written/unrun locally | yes |
-| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **228** (215 executable + 13 gated Storage; new checkpoint+6 quote+5 identity actor/control cases and updated provider/quote denial expectations unrun locally; prior CI had2 stale provider-test failures) | **YES — CI run 48855966614 at `4fdcb70`** ran the whole suite green, and un-gating it (run 48860487842) produced `pass 174 / fail 13 / skipped 0`, which proves all 174 Firestore assertions execute. The 175th is the must-succeed regression test for the jobs-update evaluation error (run 48865474301). The 181st-182nd are GAP-009: a job the content moderator marked REFUSED, and one merely hidden, are both refused a quote while the SAME request against an ordinary open job is accepted in the same test — without that control, a rule that denied every quote would pass. The 176th-180th are SEC-003's denial-assertion self-test, which needs no emulator: it proves a "denied" assertion can distinguish a rule denial from `storage/unknown`, the error the gated Storage tests would otherwise report as a PASS. | **YES** |
+| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **228** (215 executable + 13 gated Storage; new checkpoint+6 quote+5 identity actor/control cases and updated provider/quote denial expectations unrun locally; prior CI had2 stale provider-test failures) | **YES — CI run 48855966614 at `4fdcb70`** ran the whole suite green, and un-gating it (run 48860487842) produced `pass 174 / fail 13 / skipped 0`, which proves all 174 Firestore assertions execute. The 175th is the must-succeed regression test for the jobs-update evaluation error (run 48865490301). The 181st-182nd are GAP-009: a job the content moderator marked REFUSED, and one merely hidden, are both refused a quote while the SAME request against an ordinary open job is accepted in the same test — without that control, a rule that denied every quote would pass. The 176th-180th are SEC-003's denial-assertion self-test, which needs no emulator: it proves a "denied" assertion can distinguish a rule denial from `storage/unknown`, the error the gated Storage tests would otherwise report as a PASS. | **YES** |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
 | Storage rules — structure | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
 | Storage rules — **execution** | `rules-test/storage.rules.test.mjs` | gated behind `SKIP_STORAGE_RULES_TESTS=0` | **13** | **NO — 13/13 fail with `storage/unknown`.** Re-measured this milestone (run 48860487842): uploads are refused by the emulator before any rule is consulted, so REM-014's two acceptance criteria remain unverified. | **NO** |
@@ -32,7 +32,7 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 | Story status and coverage | `scripts/check_story_status.mjs`, `scripts/check_story_coverage.mjs` | part of the documentation job | 185 stories, one vocabulary, 27 areas | CI (`Documentation checks`) | yes |
 | Money representation | `scripts/check_money_representation.mjs` | part of the documentation job | newest exported Room schema | CI (`Documentation checks`) | yes |
 | Onboarding docs | `scripts/check_onboarding_docs.mjs` | part of the documentation job | 3 documents | CI | yes |
-| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 150 guards (114 with `--selftest`) | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
+| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 150 guards (115 with `--selftest`) | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
 | Instrumented (device) tests | `app/src/androidTest` | — | 1 template | nowhere | **no** — see §7 |
 
 The supply-chain count reads **238** from a clean `functions/` install (MIT 177, Apache-2.0 35,
@@ -184,8 +184,8 @@ follow-up, and it should be raised only against a measured number.
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
-   ({PERCENT} %) and sits at 52.82 % lines, which is why the whole-codebase figure is 79.67 % against a
-   96.66 % pure-core gate. The 282 handler tests and 474 callable tests exercise the safety and money
+   ({PERCENT} %) and sits at 54.06 % lines, which is why the whole-codebase figure is 80.21 % against a
+   96.68 % pure-core gate. The 282 handler tests and 490 callable tests exercise the safety and money
    callables; of the 124 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
    test. (Figures remeasured in continuation iteration14 after PR #234 by running all three coverage scopes with
    --experimental-test-coverage; prior PR #234 figures agreed with its CI annotation; the iteration7 code is locally verified only. The
@@ -897,3 +897,21 @@ files intentionally changed; the3preexisting tracked deletions are unchanged. Cu
 MainScreen.kt:67, docs/DOCUMENT_MAP.md:38, functions/src/pricing.ts:336 and
 verification/reports/VERIFICATION_04.md:1161 are recorded, not hidden or attributed to this slice.
 No new Android/Room/Firestore execution or production acceptance claim. NOT READY.
+
+## 2026-11-24 — iteration29 CI evidence and exact coverage-tolerance boundary
+
+Published export slice as3f4f6e7; discovered PR238 was already merged by the repository owner, so
+opened follow-up PR239 on the same branch. Push CI49793627625 passes including real282-handler
+suite (expanded export paging/receipt assertions), rules, backend and docs. PR CI49793728624 also
+passes handlers/rules/docs but its coverage-document comparator rejects80.21vs80.26: the intended
+±0.05 boundary becomes0.05000000000001137 in binary subtraction. This is a comparator defect,
+not an assertion that a partial export or test failure is acceptable. Scale only the floating-point
+subtraction allowance to the operands for percentage claims; exact counts remain exact and the0.05
+policy is unchanged. Thirteen pure selftest controls accept both exact boundaries and reject0.0501,
+0.06, count drift and missing claims; selftest is now wired as a blocking documentation step.
+Previous local253guards passed; new selftest makes254. No production code/fee/rule/retention flag
+change in this correction. Updated head CI and Android still pending; overall NOT READY. PR239
+is OPEN; no merge/deployment by this agent. Same75preexisting generated coverage deletions unstaged.
+
+CI follow-up: the new comparator selftest raises the derived selftest count114->115; corrected
+the onboarding count without changing its guard. Full documentation suite rerun before publication.

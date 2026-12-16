@@ -1,3 +1,4 @@
+import { collectSubjectExport, assertExportResponseFits } from "./subjectExport";
 import { hasNoJobLevelMoneyMovementEvidence } from "./pricingSafety";
 import { reserveMaterialAdvanceSlot } from "./advanceReservation";
 import { holdCashoutForReconciliation } from "./cashoutReconciliation";
@@ -14746,9 +14747,8 @@ export const getSavedWorkers = functions.runWith(callable()).https.onCall(async 
  * Signed-in only, and the request belongs to the caller -- `uid` is taken from the token, never from the
  * request body, so this cannot open a request against somebody else's account.
  *
- * A duplicate within the same day replaces the earlier one rather than queueing behind it: the later
- * request is the person's current view, and an operator acting on the stale one wastes the deadline on
- * an answer nobody is waiting for.
+ * A duplicate within the same day returns the existing request. It cannot erase an officer decision,
+ * cancellation or delivery receipt, restart the deadline, or silently replace the request purpose.
  */
 export const requestDataAccess = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
@@ -14764,10 +14764,19 @@ export const requestDataAccess = functions.runWith(callable()).https.onCall(asyn
       problems: built.problems,
     });
   }
-  const request = built.request;
-  await db.collection("data_access_requests").doc(request.requestId).set({
-    ...request,
-    updatedAt: Date.now(),
+  const ref = db.collection("data_access_requests").doc(built.request.requestId);
+  const request = await db.runTransaction(async tx => {
+    const prior = await tx.get(ref);
+    if (prior.exists) {
+      const saved = prior.data() as AccessRequest;
+      if (saved.uid !== context.auth!.uid || saved.reason !== built.request.reason) {
+        throw new functions.https.HttpsError("failed-precondition", "A request already uses this reference. Check the existing request or contact support.");
+      }
+      // A duplicate cannot erase verification, an acknowledgement, cancellation or its audit binding.
+      return saved;
+    }
+    tx.create(ref, { ...built.request, updatedAt: Date.now() });
+    return built.request;
   });
 
   // The requester is told the deadline in plain words. A statutory right with an unstated deadline is one
@@ -14795,33 +14804,51 @@ export const getMyDataAccessRequest = functions.runWith(callable()).https.onCall
   if (!requestId) {
     throw new functions.https.HttpsError("invalid-argument", "Which request?");
   }
+  if (requestId.length > 128 || /[\s/\x00-\x1f\x7f]/.test(requestId) || requestId === "." || requestId === "..") {
+    throw new functions.https.HttpsError("invalid-argument", "A valid request reference is required.");
+  }
   const ref = db.collection("data_access_requests").doc(requestId);
-  const snap = await ref.get();
-  if (!snap.exists) throw new functions.https.HttpsError("not-found", "That request does not exist.");
-  const request = { ...(snap.data() as AccessRequest) };
-  if (request.uid !== context.auth.uid) {
-    throw new functions.https.HttpsError("not-found", "That request does not exist.");
-  }
-
-  if (String(data?.action || "").toUpperCase() === "CANCEL") {
-    const cancelled = cancelAccessRequest(request, Date.now());
-    if (!cancelled.ok) throw new functions.https.HttpsError("failed-precondition", cancelled.reason);
-    await ref.set({ ...cancelled.request, updatedAt: Date.now() }, { merge: true });
+  return db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists || snap.get("uid") !== context.auth!.uid) {
+      throw new functions.https.HttpsError("not-found", "That request does not exist.");
+    }
+    const request = { ...(snap.data() as AccessRequest) };
+    const action = data?.action ?? "READ";
+    if (!["READ", "CANCEL", "ACKNOWLEDGE_EXPORT"].includes(action)) {
+      throw new functions.https.HttpsError("invalid-argument", "Choose read, cancel or acknowledge the export receipt.");
+    }
+    if (action === "ACKNOWLEDGE_EXPORT") {
+      const deliveryRef = data?.deliveryRef;
+      if (typeof deliveryRef !== "string" || !/^export_[0-9a-f]{64}$/.test(deliveryRef)) {
+        throw new functions.https.HttpsError("invalid-argument", "The export receipt is required.");
+      }
+      if (request.status === "DELIVERED" && request.deliveryRef === deliveryRef) {
+        return { requestId, status: "DELIVERED", statusLabel: ACCESS_STATUS_LABELS.DELIVERED };
+      }
+      if (request.status !== "VERIFIED" || snap.get("preparedExport")?.deliveryRef !== deliveryRef) {
+        throw new functions.https.HttpsError("failed-precondition", "That export receipt is not current. Check the request before retrying.");
+      }
+      const now = Date.now();
+      tx.update(ref, { status: "DELIVERED", deliveryRef, deliveredAt: now, updatedAt: now });
+      await recordAdminDecision({
+        action: "DATA_ACCESS", targetUid: request.uid, actor: context.auth!.uid,
+        reason: "Requester explicitly acknowledged the prepared export receipt; not proof of file storage or full account coverage.",
+        after: { requestId, phase: "EXPORT_ACKNOWLEDGED", deliveryRef, deliveredAt: now }, transaction: tx,
+      });
+      return { requestId, status: "DELIVERED", statusLabel: ACCESS_STATUS_LABELS.DELIVERED };
+    }
+    if (action === "CANCEL") {
+      const cancelled = cancelAccessRequest(request, Date.now());
+      if (!cancelled.ok) throw new functions.https.HttpsError("failed-precondition", cancelled.reason);
+      tx.update(ref, { ...cancelled.request, updatedAt: Date.now() });
+      return { requestId, status: cancelled.request.status, statusLabel: ACCESS_STATUS_LABELS[cancelled.request.status] };
+    }
     return {
-      requestId,
-      status: cancelled.request.status,
-      statusLabel: ACCESS_STATUS_LABELS[cancelled.request.status],
+      requestId, status: request.status, statusLabel: ACCESS_STATUS_LABELS[request.status],
+      dueAt: request.dueAt, overdue: isAccessOverdue(request, Date.now()), refusalReason: request.refusalReason ?? "",
     };
-  }
-
-  return {
-    requestId,
-    status: request.status,
-    statusLabel: ACCESS_STATUS_LABELS[request.status],
-    dueAt: request.dueAt,
-    overdue: isAccessOverdue(request, Date.now()),
-    refusalReason: request.refusalReason ?? "",
-  };
+  });
 });
 
 /**
@@ -14908,6 +14935,7 @@ export const decideDataAccessRequest = functions.runWith(callable()).https.onCal
     throw new functions.https.HttpsError("unauthenticated", "Admin access required.");
   }
   await requireCapability(context, "privacy.request.read");
+  const operatorUid = context.auth.uid;
 
   const requestId = typeof data?.requestId === "string" ? data.requestId.trim() : "";
   const action = String(data?.action || "").trim().toUpperCase();
@@ -14919,85 +14947,86 @@ export const decideDataAccessRequest = functions.runWith(callable()).https.onCal
   }
 
   const ref = db.collection("data_access_requests").doc(requestId);
-  const snap = await ref.get();
-  if (!snap.exists) throw new functions.https.HttpsError("not-found", "That request does not exist.");
-  const request = { ...(snap.data() as AccessRequest) };
-  const now = Date.now();
+  return db.runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new functions.https.HttpsError("not-found", "That request does not exist.");
+    const request = { ...(snap.data() as AccessRequest) };
+    const now = Date.now();
 
-  if (action === "VERIFY") {
-    const permitted = canVerifyAccessRequest(request, {
-      verifiedBy: context.auth.uid,
-      method: String(data?.method ?? "").trim().toUpperCase() as AccessVerificationMethod,
-      now,
-    });
-    if (!permitted.ok) throw new functions.https.HttpsError("failed-precondition", permitted.reason);
-    await ref.set(
-      {
-        status: "VERIFIED",
-        verifiedBy: context.auth.uid,
-        verificationMethod: String(data?.method),
-        verifiedAt: now,
-        updatedAt: now,
-      },
-      { merge: true }
-    );
-    // GAP-005: the audit write is mandatory, not best-effort -- a release that cannot be attributed must
-    // not happen, so a failure here fails the call rather than being logged and swallowed.
-    // The disclosure ledger and the decision move together: verifying is what authorises a full copy of
-    // this account to leave, so the fact that someone looked at the request is part of the same act.
+    if (action === "VERIFY") {
+      const permitted = canVerifyAccessRequest(request, {
+        verifiedBy: operatorUid,
+        method: String(data?.method ?? "").trim().toUpperCase() as AccessVerificationMethod,
+        now,
+      });
+      if (!permitted.ok) throw new functions.https.HttpsError("failed-precondition", permitted.reason);
+      tx.update(ref,
+        {
+          status: "VERIFIED",
+          verifiedBy: operatorUid,
+          verificationMethod: String(data?.method),
+          verifiedAt: now,
+          updatedAt: now,
+        }
+      );
+      // GAP-005: the audit write is mandatory, not best-effort -- a release that cannot be attributed must
+      // not happen, so a failure here fails the call rather than being logged and swallowed.
+      // The decision and mandatory admin audit commit together. The existing best-effort read ledger
+      // separately records the attempt, including when this request transaction later conflicts.
+      await recordSensitiveRead({
+        actorUid: operatorUid,
+        recordType: "data_access_request",
+        outcome: "GRANTED",
+        purposeRef: `data_access:${requestId}`,
+        resultCount: 1,
+      });
+      await recordAdminDecision({
+        action: "DATA_ACCESS",
+        targetUid: request.uid,
+        actor: operatorUid,
+        reason: `verify method=${String(data?.method)}`,
+        after: { requestId, status: "VERIFIED" }, transaction: tx,
+      });
+      return { requestId, status: "VERIFIED", statusLabel: ACCESS_STATUS_LABELS.VERIFIED };
+    }
+
+    const refused = refuseAccessRequest(request, String(data?.reason ?? ""), now);
+    if (!refused.ok) throw new functions.https.HttpsError("failed-precondition", refused.reason);
+    tx.update(ref, { ...refused.request, updatedAt: now });
+    // A refusal still touched the record, so it is recorded as a DENIED disclosure rather than omitted.
+    // An auditor asking "who looked at this person's access request" must get the refusals too.
     await recordSensitiveRead({
-      actorUid: context.auth.uid,
+      actorUid: operatorUid,
       recordType: "data_access_request",
-      outcome: "GRANTED",
+      outcome: "DENIED",
       purposeRef: `data_access:${requestId}`,
+      denialReason: refused.request.refusalReason,
       resultCount: 1,
     });
     await recordAdminDecision({
       action: "DATA_ACCESS",
       targetUid: request.uid,
-      actor: context.auth?.uid,
-      reason: `verify method=${String(data?.method)}`,
-      after: { requestId, status: "VERIFIED" },
+      actor: operatorUid,
+      reason: refused.request.refusalReason,
+      after: { requestId, status: "REFUSED" }, transaction: tx,
     });
-    return { requestId, status: "VERIFIED", statusLabel: ACCESS_STATUS_LABELS.VERIFIED };
-  }
-
-  const refused = refuseAccessRequest(request, String(data?.reason ?? ""), now);
-  if (!refused.ok) throw new functions.https.HttpsError("failed-precondition", refused.reason);
-  await ref.set({ ...refused.request, updatedAt: now }, { merge: true });
-  // A refusal still touched the record, so it is recorded as a DENIED disclosure rather than omitted.
-  // An auditor asking "who looked at this person's access request" must get the refusals too.
-  await recordSensitiveRead({
-    actorUid: context.auth.uid,
-    recordType: "data_access_request",
-    outcome: "DENIED",
-    purposeRef: `data_access:${requestId}`,
-    denialReason: refused.request.refusalReason,
-    resultCount: 1,
+    return { requestId, status: "REFUSED", statusLabel: ACCESS_STATUS_LABELS.REFUSED };
   });
-  await recordAdminDecision({
-    action: "DATA_ACCESS",
-    targetUid: request.uid,
-    actor: context.auth?.uid,
-    reason: refused.request.refusalReason,
-    after: { requestId, status: "REFUSED" },
-  });
-  return { requestId, status: "REFUSED", statusLabel: ACCESS_STATUS_LABELS.REFUSED };
 });
 
 /**
  * Requirement 50: the subject export now answers a VERIFIED access request, not a button press.
  *
- * The export itself was already correct -- retention basis attached, third-party NINs redacted. What it
- * lacked was a control on WHEN it may be produced. It was self-service to the holder of a session, and the
+ * The legacy export attached a retention basis and redacted third-party NINs, but capped queries and
+ * incomplete record coverage still required correction. Identity verification controls WHEN it may be produced. It was self-service to the holder of a session, and the
  * credential on this platform is a phone number, so "signed in" is precisely the property whoever holds
  * the SIM also has. A copy of everything the platform knows about a person is the single most valuable
  * thing an attacker with a borrowed phone can take, and it was one tap.
  *
  * So the callable now requires `requestId`, and the request must be VERIFIED -- an officer having
  * confirmed the requester's identity by a named method. The requester may be any signed-in account, but
- * only their OWN request can be honoured, and only once: producing a copy moves the request to DELIVERED,
- * which is what makes a second silent copy impossible and what records that one left.
+ * only their OWN verified request can be honoured. Preparing is distinct from delivery: unchanged
+ * lost-response retries reuse an audited receipt, and only explicit acknowledgement marks DELIVERED.
  *
  * The export is NOT disabled. It is gated, audited and deliberate, which is what the brief asks for and
  * what a statutory access right actually requires.
@@ -15013,6 +15042,9 @@ export const exportMyData = functions.runWith(callable()).https.onCall(async (da
       "failed-precondition",
       "Ask for your information first. We confirm it is you, then send a copy."
     );
+  }
+  if (requestId.length > 128 || /[\s/\x00-\x1f\x7f]/.test(requestId) || requestId === "." || requestId === "..") {
+    throw new functions.https.HttpsError("invalid-argument", "A valid request reference is required.");
   }
   const requestRef = db.collection("data_access_requests").doc(requestId);
   const requestSnap = await requestRef.get();
@@ -15033,76 +15065,71 @@ export const exportMyData = functions.runWith(callable()).https.onCall(async (da
   if (!mayProduce.ok) {
     throw new functions.https.HttpsError("failed-precondition", mayProduce.reason);
   }
-  const LIMIT = 500;
-
-  const [profile, postedJobs, assignedJobs, disputes, reports, notifications, payouts, submissions, guarantors] =
-    await Promise.all([
-      db.collection("users").doc(uid).get(),
-      db.collection("jobs").where("postedByUid", "==", uid).limit(LIMIT).get(),
-      db.collection("jobs").where("assignedProviderUid", "==", uid).limit(LIMIT).get(),
-      db.collection("disputes").where("reportedBy", "==", uid).limit(LIMIT).get(),
-      db.collection("reports").where("reportedBy", "==", uid).limit(LIMIT).get(),
-      db.collection("notifications").where("userId", "==", uid).limit(LIMIT).get(),
-      db.collection("momo_payouts").where("workerId", "==", uid).limit(LIMIT).get(),
-      db.collection("guarantor_submissions").doc(uid).get(),
-      db.collection("guarantors").where("workerKycId", "==", uid).limit(20).get(),
-    ]);
-
-  const toRows = (snapshot: admin.firestore.QuerySnapshot): Array<Record<string, unknown>> =>
-    snapshot.docs.map((doc) => ({ id: doc.id, ...(doc.data() as Record<string, unknown>) }));
-
-  // Named `exportBody` rather than `data`: the callable parameter is already `data`, and shadowing it
-  // silently rebinds the request body to the response being built.
+  if (typeof accessRequest.verifiedBy !== "string" || !accessRequest.verifiedBy.trim() ||
+      accessRequest.verifiedBy === uid || !Number.isSafeInteger(accessRequest.verifiedAt) || accessRequest.verifiedAt <= 0) {
+    throw new functions.https.HttpsError("failed-precondition", "An independent identity verification must be recorded before preparing an export.");
+  }
+  // Every listed query is exhausted, or the WHOLE call fails. No capped prefix is delivered.
   const exportBody = {
-    profile: profile.exists ? profile.data() : null,
-    jobsPosted: toRows(postedJobs),
-    jobsAssigned: toRows(assignedJobs),
-    disputes: toRows(disputes),
-    reports: toRows(reports),
-    notifications: toRows(notifications),
-    payouts: toRows(payouts),
-    // R09-P2-03: the submission document holds two other people's NINs and photo paths; it is
-    // redacted before it leaves the server.
-    guarantorSubmission: submissions.exists
-      ? sanitiseGuarantorSubmissionForExport({ id: submissions.id, ...(submissions.data() as Record<string, unknown>) })
-      : null,
-    // Third-party identifiers are stripped here, not in the client.
-    guarantors: guarantors.docs.map((doc) => sanitiseGuarantorForExport(doc.data() as Record<string, unknown>)),
-    consents: (
-      await db.collection("users").doc(uid).collection("consents").limit(50).get()
-    ).docs.map((doc) => ({ version: doc.id, ...(doc.data() as Record<string, unknown>) })),
-    guarantorConsents: (
-      await db.collection("users").doc(uid).collection("guarantor_consents").limit(50).get()
-    ).docs.map((doc) => ({ version: doc.id, ...(doc.data() as Record<string, unknown>) })),
-    // R09-P2-04: the export states how long each category is kept, so a subject is not told
-    // "we delete everything" while the payment books are held for seven years.
+    ...await collectSubjectExport(db, uid),
     retention: {
+      approvalStatus: "REQUIRES_LEGAL_REVIEW",
       policy: RETENTION_POLICY.map((category) => ({
-        category: category.id,
-        collection: category.collection,
-        retentionDays: category.retentionDays,
-        action: category.action,
-        basis: category.basis,
+        category: category.id, collection: category.collection, retentionDays: category.retentionDays,
+        action: category.action, basis: category.basis,
       })),
       legalHolds: retainedRecords(),
     },
   };
-
-  const envelope = buildDsarEnvelope(exportBody, Date.now());
-
-  // Producing a copy is a delivery, so it is written down: who it was for, which request authorised it,
-  // and when. A second call against the same request finds it DELIVERED and is refused by
-  // `mayProduceExport`, so the record and the control cannot disagree.
-  await requestRef.set(
-    {
-      status: "DELIVERED",
-      deliveryRef: `export_${requestId}_${Date.now()}`,
-      deliveredAt: Date.now(),
-    },
-    { merge: true }
-  );
-
-  return envelope;
+  const contentSha256 = crypto.createHash("sha256").update(JSON.stringify(exportBody)).digest("hex");
+  const deliveryRef = `export_${crypto.createHash("sha256").update(`${requestId}\0${uid}\0${contentSha256}`).digest("hex")}`;
+  const now = Date.now();
+  // The final response (including metadata) must fit BEFORE any preparation/acknowledgement write.
+  assertExportResponseFits({ ...buildDsarEnvelope(exportBody, now),
+    receipt: { requestId, deliveryRef, contentSha256, acknowledgementRequired: true } });
+  const prepared = await db.runTransaction(async tx => {
+    const latest = await tx.get(requestRef);
+    const current = latest.data() as AccessRequest | undefined;
+    if (!current || current.uid !== uid) {
+      throw new functions.https.HttpsError("not-found", "That request does not exist.");
+    }
+    const permission = mayProduceExport(current);
+    if (!permission.ok || current.verifiedBy !== accessRequest.verifiedBy ||
+        current.verifiedAt !== accessRequest.verifiedAt || current.requestedAt !== accessRequest.requestedAt) {
+      throw new functions.https.HttpsError("failed-precondition", "The access request changed. Check its status before retrying.");
+    }
+    // Membership may have changed while a multi-page thread was being read. Recheck the exact
+    // server-selected parent jobs in the final transaction; a revoked role cannot release the copy.
+    for (const [field, rows] of [["postedByUid", exportBody.jobsPosted], ["assignedProviderUid", exportBody.jobsAssigned]] as const) {
+      for (const job of rows as Array<Record<string, unknown>>) {
+        const currentJob = await tx.get(db.collection("jobs").doc(String(job.id)));
+        if (!currentJob.exists || currentJob.get(field) !== uid) {
+          throw new functions.https.HttpsError("failed-precondition", "Job access changed during export. Retry from the current request.");
+        }
+      }
+    }
+    const previous = latest.get("preparedExport");
+    if (previous?.deliveryRef === deliveryRef && previous?.contentSha256 === contentSha256 &&
+        typeof previous.preparedAt === "number" && Number.isSafeInteger(previous.preparedAt) && previous.preparedAt > 0) {
+      return previous as { deliveryRef: string; contentSha256: string; preparedAt: number };
+    }
+    const receipt = { deliveryRef, contentSha256, preparedAt: now };
+    tx.update(requestRef, { preparedExport: receipt, updatedAt: now });
+    await recordAdminDecision({
+      action: "DATA_ACCESS", targetUid: uid, actor: uid,
+      reason: "Export prepared, not delivery-confirmed; explicit receipt acknowledgement required.",
+      after: { requestId, phase: "EXPORT_PREPARED", ...receipt }, transaction: tx,
+    });
+    return receipt;
+  });
+  // Returning a response is not proof it reached the requester. A lost response leaves VERIFIED,
+  // so the same verified request can retry; unchanged content reuses its audited receipt.
+  return {
+    ...buildDsarEnvelope(exportBody, prepared.preparedAt),
+    slaDueAt: accessRequest.dueAt,
+    receipt: { requestId, deliveryRef: prepared.deliveryRef, contentSha256: prepared.contentSha256,
+      acknowledgementRequired: true },
+  };
 });
 
 // =====================================================================================
