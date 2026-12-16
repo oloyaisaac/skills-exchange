@@ -80,7 +80,7 @@
     <string name="offline_banner_failed">%1$d change(s) could not be sent and will not be retried. Please make them again when you are online.</string>
 
     <!-- R04: the quote sheet must refuse a total it cannot store exactly, in the user's language. -->
-    <string name="quote_reach_local_only">Saved on this device only. The customer will not receive this quote until quote sync is available.</string>
+    <string name="quote_reach_local_only">Server confirmed submission. The customer can refresh shared quotes. This is a labour-only proposal; rate times hours must be a whole-UGX total.</string>
     <string name="quote_total_unrepresentable">This rate and hours give a total that cannot be stored exactly. Adjust either field before submitting.</string>
 
     <string name="onboarding_role_question">What describes you?</string>
@@ -1116,4 +1116,7 @@
     <string name="chat_older_failed">Older messages could not load. Try again; your loaded history is kept.</string>
     <string name="chat_loading_older">Loading older messages…</string>
     <string name="chat_load_older">Load older messages</string>
+    <string name="quote_labour_only_terms">Labour only — materials are not included. Rate times hours must be a whole-UGX total.</string>
+    <string name="quote_selection_unfunded_terms">Labour-only proposals. Materials are not included. Selecting a worker does not fund the job.</string>
+    <string name="quote_retry_same_terms">Retry same terms</string>
 </resources>

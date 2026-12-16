@@ -1,3 +1,128 @@
+### Quote private readback validation (2026-11-24)
+
+Updated private-readback source rebuild and all coverage suites pass:2758=2255core+503callable,
+0fail/skip. Core95.79/90.68/95.34; entry54.14/68.44/60.66; whole80.37/86.14/87.69 line/branch/function.
+Compiled entry15420of39152lines across127modules. Floors unchanged. Typed-adapter head050b774
+PR CI49854312535 passes; Android49854312397 has passed debug compile/APK,1048JVM tests, lint and
+release R8, with JaCoCo/final workflow completion still pending at this note. New losing-bidder
+projection controls have not yet run on real Firestore; publish this backend-only privacy correction
+and require updated-head CI, not a completion or financial-readiness claim.33scoped files remain
+separate from75preexisting generated coverage deletions. PR240 remains OPEN; no merge/deployment.
+
+### Quote readback privacy review (2026-11-24; final CI pending)
+
+Restricted candidate readback after another worker is selected: a bidder still reads their own quote,
+but receives neither the winning worker identity nor their accepted job-price snapshot. Job-specific
+and global reads omit that job; an exact lost-submission retry returns only its job ID/status alongside
+the bidder's own original receipt. Owner and assigned-worker readback stay full. This closes a new
+projection leak found during review before merge/deployment. Existing callable and real-handler
+cases now assert losing-bidder isolation plus the winning-worker positive control.17focused backend
+cases pass after a clean build; full coverage and changed-head CI pending. No financial enablement,
+no story completion and no all-six/readiness claim. All changes remain on the same active branch.
+
+### PR240 typed-boundary test correction (2026-11-24; final CI pending)
+
+Final bac2515 push CI49853139528 passes, including real284handlers and all rules/docs/backend gates.
+Android49853139219 compiles debug and runs1048JVM tests:1047pass,1fail. All six new decoder tests
+and strengthened Compose tests pass. The remaining CallableContractTest explicitly forbids the
+literal .call(payload) form; the three adapters used that spelling despite constructing the value
+with the typed helper. Preserve the test unchanged: build CallableContracts.payload directly inside
+the three call expressions (including the optional-job branch), rather than adding an allowlist or
+loosening the raw-map assertion. Android unit/lint/R8 success still requires the corrected-head run.
+No money logic/flags/retention/deployment change; quote stories remain IMPLEMENTING, NOT READY.
+
+### Quote money-marker review (2026-11-24; CI rerun required)
+
+Before final validation, extended the quote workflow's conservative no-money guard to refuse a
+positive/malformed legacy escrowAmount even when status incorrectly still says QUOTE_PENDING and
+modern collection markers are absent. The shared helper explicitly supplies necessary, not sufficient,
+evidence; this workflow now checks the known legacy amount as well as historical finance queries.
+Added no-write controls for both submission and acceptance without changing test discovery/counts.
+This is not permission to reconcile or spend that escrow. Rebuild/focused verification and updated
+CI next; financial gates unchanged, all quote stories IMPLEMENTING, NOT READY.
+
+### PR240 CI correction (2026-11-24; rerun pending)
+
+Published quote slice15d23c1 as PR240. PR CI49851680859 passes all backend/repeated/coverage,
+real284-handler,215rules, Auth/SOS, supply-chain, documentation and secret jobs. Android49851680899
+failed debug+release compilation at exactly three new adapters: CallableContracts.payload takes
+vararg field pairs, not Map objects. Retrieved real compile.log from ci-logs-android through gh API
+(normal Actions log download redirects to a blocked host). Corrected call shapes; no tests or compiler
+checks weakened. Android success is not claimed before the rerun. Also reviewed historical agreement
+lookup: accept refuses both arbitrary-ID job-linked agreements and the canonical AGREEMENT-job
+record (including records lacking a jobId). Extended existing regression fixture to arbitrary ID.
+Rebuild/focused tests and changed-head CI next. No merge/deployment, no financial enablement;
+all403stories preserved and quote stories remain IMPLEMENTING. Overall NOT READY.
+
+### Quote slice: local validation complete, CI next (2026-11-24)
+
+All255Documentation-job commands (npm install plus254guard invocations) pass sequentially;
+five-document live coverage consistency and scoped whitespace/secret scans pass. Initial guard
+failures corrected without weakened budgets: move new copy into English+Swahili resources,
+synchronize972stringResource/983resource/126Android-test-file inventories, and remove two unnecessary
+all-equality composite indexes (Firestore merges its automatic indexes). Quote UI now permits an
+identical retry with uncertain terms held locked; comparison Compose tests explicitly prove the
+unconfirmed-read disabled gate before the same control succeeds when confirmed. Existing invalid
+amount control supplies confirmed read state so it cannot pass for the wrong reason. Six new decoder
+JUnit cases and two real-handler cases still require changed-head CI; local JDK remains absent.
+Only FULL-021/022/023/024 story objects changed,403retained and342historical objects unchanged.
+Publish only this scoped quote slice; exclude75preexisting generated coverage deletions. No merge,
+deploy, provider call or financial/retention enablement. Overall NOT READY; all six are not fixed.
+
+### Quote validation update (2026-11-24)
+
+Final-source coverage suites pass:2255core+503callable=2758,0fail/skip. Core95.82/90.68/95.53;
+entry54.14/68.44/60.66; whole80.36/86.12/87.67 line/branch/function. Entry15420of39144compiledlines,
+127modules. Full2758regression passed with corrected fake commit serialization. Exact pins now
+2758backend/503callable/284real-handler declarations (the latter not locally executed). No floor,
+test discovery or denial weakened. New authority-field create/update controls extend existing rules
+tests. Documentation guards and changed-head CI remain pending; Android/emulator/device still
+unverified for these edits. No merge, deploy, provider contact or financial enablement.
+
+## 2026-11-24 — iteration30: connected authoritative labour quotes (validation in progress)
+
+User repeated the six-risk fix request. FULL-021/022/023/024 are now IMPLEMENTING, not complete;
+dependencies remain unfinished. All403story IDs and342historical story objects retained. Current
+new-story counts:29NOT_STARTED/4BLOCKED/13IMPLEMENTING/15TESTING,0complete/external. Overall NOT READY.
+PR239 was merged by someone else after final-head CI49795600994 and Android49795600911 passed;
+remaining push Android49795592633 also passed. That is export-head evidence, not this quote slice.
+
+New submitQuote/respondToQuote/getQuoteState callables: derive worker identity and stored name;
+exact decimal rate*hours must produce whole UGX and safe minor units; labour-only with explicit UI
+copy (no materials guessing/rounding). Hash-derived proposal ID survives retries/devices. Transaction
+rechecks current age/activation/KYC, moderation, expiry, mutual blocks, trade licence and NEW_WORK
+pause. Parent serialization and pending lookup prevent competing proposals/assignments. Acceptance
+compares every displayed term, checks historic collection/payout/refund/dispute/material-advance/
+escrow-ledger and agreement evidence, and refuses existing pricing/materials conflicts. Quote decision,
+worker Auth UID and approved fee snapshot commit together. QUOTE_ACCEPTED means WORKER_SELECTED,
+escrow stays QUOTE_PENDING: no invented funding, provider call, payment flag or fee-policy change.
+Exact decision retries are read-only and verify the original committed pricing receipt.
+
+Android public production mutations now call the server and validate receipts; legacy internal Room
+helpers remain isolated for compatibility tests, not called by the public path. No optimistic Room
+quote/assignment mutation or local notification masquerades as remote delivery. Foreground shared
+reads poll every15seconds while collected, scoped to current Auth UID. Comparison only enables
+accept/reject after confirmed open-job readback, shows read/decision uncertainty and prevents duplicate
+taps. Read-only job overlays provide server price/assignment, including jobs not in this device's Room;
+no catalog-ID=Auth-UID assumption, synthetic PIN, phone or precise-location projection. Invalid rows
+or >200quotes/jobs per view or >2MiB payload fail the read explicitly, not capped-success. This is not
+full lifecycle hydration, durable offline availability or realtime push notification delivery.
+
+Local evidence: TypeScript build;2758backend regression pass (2255core+503callable),0fail/skip before
+final hardening;17focused final-source quote cases pass. Six new Android decoder tests and two real
+Firestore handler tests written; existing rules create/update denials extended for new authority fields.
+Fake transaction commits now serialize version-check+apply, fixing a harness race that previously
+allowed two concurrent winners; full regression passed with this correction. Android compile attempted
+and blocked by absent JDK/JAVA_HOME. Coverage/docs checks and changed-head CI pending; do not claim
+Android/emulator/device execution until actual evidence exists. Same75preexisting generated coverage
+deletions remain excluded. No merge/deploy or secret/retention/financial enablement.
+
+Remaining six-risk gates: real collections/outbound/refund provider contracts and evidence; uncertain
+provider reconciliation and no-second-charge controls; full quote/materials/legacy/lifecycle hydration
+and device/offline/mixed-APK tests; chat device/draft recovery; full privacy inventory, deletion and legal
+retention approval. Next: finish quote validation, correct any CI failures, then continue these safe
+implementation slices without declaring all six fixed.
+
 ### D-2026-12-11-47 - A green emulator run counts only for the commit it tested
 
 **Context.** This milestone's own evidence claimed the SEC-010 role rules had executed in CI. CI run

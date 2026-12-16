@@ -12857,29 +12857,45 @@
       "phase": 25,
       "title": "Authoritative quotes",
       "priority": "P1",
-      "status": "NOT_STARTED",
+      "status": "IMPLEMENTING",
       "problem": "Android still displays locally calculated prices rather than authoritative pricing.",
       "root_cause": "Audit finding to verify against connected callers and persisted records; Android still displays locally calculated prices rather than authoritative pricing.",
       "files_likely_affected": [
         "app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt"
       ],
-      "implementation": [],
+      "implementation": [
+        "Server quote lifecycle commits approved pricing snapshot at selection, not through client arithmetic.",
+        "Connected Android submission/decision receipts and bounded shared foreground readback implemented; integration validation pending."
+      ],
       "acceptance_criteria": [
         "Authoritative quotes works through the authoritative connected workflow, including authorized Android callers where applicable.",
         "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
         "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
       ],
-      "unit_tests": [],
-      "integration_tests": [],
-      "security_tests": [],
-      "test_results": [],
+      "unit_tests": [
+        "functions/test/quoteWorkflow.test.mjs",
+        "app/src/test/java/com/example/data/remote/QuoteWorkflowDecoderTest.kt"
+      ],
+      "integration_tests": [
+        "functions/test/callables/quoteWorkflowFlow.test.mjs",
+        "functions/test/handlers/quoteWorkflow.emulator.mjs"
+      ],
+      "security_tests": [
+        "Owner/identity, stale terms, blocks, KYC/activation, licence, money evidence, concurrent decision and atomic rollback controls."
+      ],
+      "test_results": [
+        "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
+        "CI on 050b774 passed backend/real-handler/rules/docs gates and Android debug/APK, 1048 JVM tests including six new decoder tests and strengthened Compose gating, lint and release R8 steps; final JaCoCo/workflow completion pending. Backend-only losing-bidder privacy correction requires updated-head CI. Local JDK absent; no physical-device or deployment claim."
+      ],
       "limitations": [
-        "No external production verification; existing historical completion claims are not completion evidence for this story."
+        "No external production verification; existing historical completion claims are not completion evidence for this story.",
+        "Dependencies remain unfinished. Labour-only whole-UGX proposals only; legacy direct-write quotes require review and cannot be accepted by this workflow.",
+        "Foreground polling is read-only and not complete lifecycle Room hydration. Historical mixed-APK/offline replay and real-device acceptance remain open."
       ],
       "depends_on": [
         "FULL-001"
       ],
-      "verification_note": "Registered for implementation; no completion claimed.",
+      "verification_note": "Bounded safety implementation under the user six-risk request; not eligible/complete and no financial gate enablement.",
       "blocker": null
     },
     {
@@ -12887,29 +12903,45 @@
       "phase": 25,
       "title": "Quote submission",
       "priority": "P1",
-      "status": "NOT_STARTED",
+      "status": "IMPLEMENTING",
       "problem": "Quote submission is local Room state rather than an authorized server workflow.",
       "root_cause": "Audit finding to verify against connected callers and persisted records; Quote submission is local Room state rather than an authorized server workflow.",
       "files_likely_affected": [
         "functions/src/index.ts"
       ],
-      "implementation": [],
+      "implementation": [
+        "submitQuote callable derives worker identity/name, exact whole-UGX labour total and deterministic cross-device retry identity.",
+        "Transaction checks current eligibility, moderation, blocks, licensing, expiry and pending duplication; serializes on parent job."
+      ],
       "acceptance_criteria": [
         "Quote submission works through the authoritative connected workflow, including authorized Android callers where applicable.",
         "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
         "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
       ],
-      "unit_tests": [],
-      "integration_tests": [],
-      "security_tests": [],
-      "test_results": [],
+      "unit_tests": [
+        "functions/test/quoteWorkflow.test.mjs",
+        "app/src/test/java/com/example/data/remote/QuoteWorkflowDecoderTest.kt"
+      ],
+      "integration_tests": [
+        "functions/test/callables/quoteWorkflowFlow.test.mjs",
+        "functions/test/handlers/quoteWorkflow.emulator.mjs"
+      ],
+      "security_tests": [
+        "Owner/identity, stale terms, blocks, KYC/activation, licence, money evidence, concurrent decision and atomic rollback controls."
+      ],
+      "test_results": [
+        "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
+        "CI on 050b774 passed backend/real-handler/rules/docs gates and Android debug/APK, 1048 JVM tests including six new decoder tests and strengthened Compose gating, lint and release R8 steps; final JaCoCo/workflow completion pending. Backend-only losing-bidder privacy correction requires updated-head CI. Local JDK absent; no physical-device or deployment claim."
+      ],
       "limitations": [
-        "No external production verification; existing historical completion claims are not completion evidence for this story."
+        "No external production verification; existing historical completion claims are not completion evidence for this story.",
+        "Dependencies remain unfinished. Labour-only whole-UGX proposals only; legacy direct-write quotes require review and cannot be accepted by this workflow.",
+        "Foreground polling is read-only and not complete lifecycle Room hydration. Historical mixed-APK/offline replay and real-device acceptance remain open."
       ],
       "depends_on": [
         "FULL-021"
       ],
-      "verification_note": "Registered for implementation; no completion claimed.",
+      "verification_note": "Bounded safety implementation under the user six-risk request; not eligible/complete and no financial gate enablement.",
       "blocker": null
     },
     {
@@ -12917,29 +12949,45 @@
       "phase": 25,
       "title": "Quote acceptance",
       "priority": "P1",
-      "status": "NOT_STARTED",
+      "status": "IMPLEMENTING",
       "problem": "Client acceptance must atomically select the authoritative quote and reject stale terms.",
       "root_cause": "Audit finding to verify against connected callers and persisted records; Client acceptance must atomically select the authoritative quote and reject stale terms.",
       "files_likely_affected": [
         "functions/src/index.ts"
       ],
-      "implementation": [],
+      "implementation": [
+        "respondToQuote transaction verifies the complete displayed terms and owner, current eligibility and historic money/dispute/agreement evidence.",
+        "Selected worker UID, immutable fee snapshot and decision commit together; exact retries preserve the original receipt and never imply funding."
+      ],
       "acceptance_criteria": [
         "Quote acceptance works through the authoritative connected workflow, including authorized Android callers where applicable.",
         "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
         "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
       ],
-      "unit_tests": [],
-      "integration_tests": [],
-      "security_tests": [],
-      "test_results": [],
+      "unit_tests": [
+        "functions/test/quoteWorkflow.test.mjs",
+        "app/src/test/java/com/example/data/remote/QuoteWorkflowDecoderTest.kt"
+      ],
+      "integration_tests": [
+        "functions/test/callables/quoteWorkflowFlow.test.mjs",
+        "functions/test/handlers/quoteWorkflow.emulator.mjs"
+      ],
+      "security_tests": [
+        "Owner/identity, stale terms, blocks, KYC/activation, licence, money evidence, concurrent decision and atomic rollback controls."
+      ],
+      "test_results": [
+        "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
+        "CI on 050b774 passed backend/real-handler/rules/docs gates and Android debug/APK, 1048 JVM tests including six new decoder tests and strengthened Compose gating, lint and release R8 steps; final JaCoCo/workflow completion pending. Backend-only losing-bidder privacy correction requires updated-head CI. Local JDK absent; no physical-device or deployment claim."
+      ],
       "limitations": [
-        "No external production verification; existing historical completion claims are not completion evidence for this story."
+        "No external production verification; existing historical completion claims are not completion evidence for this story.",
+        "Dependencies remain unfinished. Labour-only whole-UGX proposals only; legacy direct-write quotes require review and cannot be accepted by this workflow.",
+        "Foreground polling is read-only and not complete lifecycle Room hydration. Historical mixed-APK/offline replay and real-device acceptance remain open."
       ],
       "depends_on": [
         "FULL-022"
       ],
-      "verification_note": "Registered for implementation; no completion claimed.",
+      "verification_note": "Bounded safety implementation under the user six-risk request; not eligible/complete and no financial gate enablement.",
       "blocker": null
     },
     {
@@ -12947,29 +12995,45 @@
       "phase": 25,
       "title": "Job synchronization",
       "priority": "P1",
-      "status": "NOT_STARTED",
+      "status": "IMPLEMENTING",
       "problem": "Hydration omits server-owned lifecycle fields and leaves stale local state.",
       "root_cause": "Audit finding to verify against connected callers and persisted records; Hydration omits server-owned lifecycle fields and leaves stale local state.",
       "files_likely_affected": [
         "app/src/main/java/com/example/data/remote/JobSyncPolicy.kt"
       ],
-      "implementation": [],
+      "implementation": [
+        "Read-only Android quote job overlay supplies shared price/assignment across authenticated devices, including an absent local catalog row.",
+        "Bounded quote readback fails explicitly rather than returning truncated or empty success; full lifecycle hydration/recovery remains unfinished."
+      ],
       "acceptance_criteria": [
         "Job synchronization works through the authoritative connected workflow, including authorized Android callers where applicable.",
         "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
         "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
       ],
-      "unit_tests": [],
-      "integration_tests": [],
-      "security_tests": [],
-      "test_results": [],
+      "unit_tests": [
+        "functions/test/quoteWorkflow.test.mjs",
+        "app/src/test/java/com/example/data/remote/QuoteWorkflowDecoderTest.kt"
+      ],
+      "integration_tests": [
+        "functions/test/callables/quoteWorkflowFlow.test.mjs",
+        "functions/test/handlers/quoteWorkflow.emulator.mjs"
+      ],
+      "security_tests": [
+        "Owner/identity, stale terms, blocks, KYC/activation, licence, money evidence, concurrent decision and atomic rollback controls."
+      ],
+      "test_results": [
+        "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
+        "CI on 050b774 passed backend/real-handler/rules/docs gates and Android debug/APK, 1048 JVM tests including six new decoder tests and strengthened Compose gating, lint and release R8 steps; final JaCoCo/workflow completion pending. Backend-only losing-bidder privacy correction requires updated-head CI. Local JDK absent; no physical-device or deployment claim."
+      ],
       "limitations": [
-        "No external production verification; existing historical completion claims are not completion evidence for this story."
+        "No external production verification; existing historical completion claims are not completion evidence for this story.",
+        "Dependencies remain unfinished. Labour-only whole-UGX proposals only; legacy direct-write quotes require review and cannot be accepted by this workflow.",
+        "Foreground polling is read-only and not complete lifecycle Room hydration. Historical mixed-APK/offline replay and real-device acceptance remain open."
       ],
       "depends_on": [
         "FULL-023"
       ],
-      "verification_note": "Registered for implementation; no completion claimed.",
+      "verification_note": "Bounded safety implementation under the user six-risk request; not eligible/complete and no financial gate enablement.",
       "blocker": null
     },
     {
@@ -14706,7 +14770,7 @@
       "blocker": null
     }
   ],
-  "current_story": "FULL-042",
+  "current_story": "FULL-021",
   "review_cycle_status": "all_15_reviews_complete_0_pass_15_fail",
   "review_cycle_completed_at": "2026-11-19T18:00:00+03:00",
   "completed_stories": [

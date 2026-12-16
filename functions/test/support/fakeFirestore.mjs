@@ -648,6 +648,14 @@ export class FakeFirestore {
 
         const result = await fn(snapshot());
 
+        // Version comparison AND staged writes form one commit. Without this mutex two bodies
+        // could both pass the conflict check, yield at an async write, and both commit a winner.
+        // Production Firestore serializes commits; the stand-in must not invent a double success.
+        const previousCommit = store.commitTail ?? Promise.resolve();
+        let releaseCommit;
+        store.commitTail = new Promise(resolve => { releaseCommit = resolve; });
+        await previousCommit;
+        try {
         // Conflict check: any document read inside the transaction that has changed since is a conflict.
         let conflict = false;
         for (const [key, seen] of versionsSeen) {
@@ -712,6 +720,7 @@ export class FakeFirestore {
             throw writeError;
           }
         return result;
+        } finally { releaseCommit(); }
       }
     }
 

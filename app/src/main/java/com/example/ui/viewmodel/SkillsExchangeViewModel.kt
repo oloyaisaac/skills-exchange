@@ -4480,11 +4480,19 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    val isRespondingToQuote = MutableStateFlow(false)
+    fun observeConnectedQuoteState(jobId: String) = repository.observeConnectedQuoteState(jobId)
+
     fun respondToQuote(quoteId: String, jobId: String, accept: Boolean, shownTerms: com.example.data.repository.QuoteApproval? = null) {
+        if (isRespondingToQuote.value) return
+        isRespondingToQuote.value = true
         quoteResponseState.value = null
         viewModelScope.launch {
-            val result = repository.respondToQuote(quoteId, jobId, accept, shownTerms)
-            quoteResponseState.value = result
+            try {
+                quoteResponseState.value = repository.respondToQuote(quoteId, jobId, accept, shownTerms)
+            } finally {
+                isRespondingToQuote.value = false
+            }
         }
     }
 

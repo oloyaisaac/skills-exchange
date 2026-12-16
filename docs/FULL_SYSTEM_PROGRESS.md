@@ -4,7 +4,7 @@ Date: **2026-11-24**. Branch: `arena/15535ed2-skills-exchange`.
 
 ## Readiness verdict: NOT READY
 
-**The mission is not finished.** Twenty-nine bounded implementation iterations have landed in the working
+**The mission is not finished.** Thirty bounded implementation iterations have landed in the working
 tree. None of the 61 new stories is claimed complete or externally verified. This report does not
 re-verify or erase the 342 historical stories; their objects are unchanged.
 
@@ -12,10 +12,10 @@ re-verify or erase the 342 historical stories; their objects are unchanged.
 
 | Lifecycle | Count |
 |---|---:|
-| NOT_STARTED | 33 |
+| NOT_STARTED | 29 |
 | INVESTIGATING | 0 |
 | BLOCKED | 4 |
-| IMPLEMENTING | 9 |
+| IMPLEMENTING | 13 |
 | TESTING | 15 |
 | COMPLETED | 0 |
 | VERIFIED_EXTERNALLY | 0 |
@@ -23,6 +23,50 @@ re-verify or erase the 342 historical stories; their objects are unchanged.
 403 total PRD stories:342 preserved+FULL-001–050 requested+eleven independently confirmed defects.
 New phase **25** is separate from existing UgaText phase 24. PRD status, TASKS rows, requirements,
 change log, state and decisions are synchronized; legacy evidence rules are preserved.
+
+## 2026-11-24 — iteration30: connected authoritative labour quotes (validation in progress)
+
+User repeated the six-risk fix request. FULL-021/022/023/024 are now IMPLEMENTING, not complete;
+dependencies remain unfinished. All403story IDs and342historical story objects retained. Current
+new-story counts:29NOT_STARTED/4BLOCKED/13IMPLEMENTING/15TESTING,0complete/external. Overall NOT READY.
+PR239 was merged by someone else after final-head CI49795600994 and Android49795600911 passed;
+remaining push Android49795592633 also passed. That is export-head evidence, not this quote slice.
+
+New submitQuote/respondToQuote/getQuoteState callables: derive worker identity and stored name;
+exact decimal rate*hours must produce whole UGX and safe minor units; labour-only with explicit UI
+copy (no materials guessing/rounding). Hash-derived proposal ID survives retries/devices. Transaction
+rechecks current age/activation/KYC, moderation, expiry, mutual blocks, trade licence and NEW_WORK
+pause. Parent serialization and pending lookup prevent competing proposals/assignments. Acceptance
+compares every displayed term, checks historic collection/payout/refund/dispute/material-advance/
+escrow-ledger and agreement evidence, and refuses existing pricing/materials conflicts. Quote decision,
+worker Auth UID and approved fee snapshot commit together. QUOTE_ACCEPTED means WORKER_SELECTED,
+escrow stays QUOTE_PENDING: no invented funding, provider call, payment flag or fee-policy change.
+Exact decision retries are read-only and verify the original committed pricing receipt.
+
+Android public production mutations now call the server and validate receipts; legacy internal Room
+helpers remain isolated for compatibility tests, not called by the public path. No optimistic Room
+quote/assignment mutation or local notification masquerades as remote delivery. Foreground shared
+reads poll every15seconds while collected, scoped to current Auth UID. Comparison only enables
+accept/reject after confirmed open-job readback, shows read/decision uncertainty and prevents duplicate
+taps. Read-only job overlays provide server price/assignment, including jobs not in this device's Room;
+no catalog-ID=Auth-UID assumption, synthetic PIN, phone or precise-location projection. Invalid rows
+or >200quotes/jobs per view or >2MiB payload fail the read explicitly, not capped-success. This is not
+full lifecycle hydration, durable offline availability or realtime push notification delivery.
+
+Local evidence: TypeScript build;2758backend regression pass (2255core+503callable),0fail/skip before
+final hardening;17focused final-source quote cases pass. Six new Android decoder tests and two real
+Firestore handler tests written; existing rules create/update denials extended for new authority fields.
+Fake transaction commits now serialize version-check+apply, fixing a harness race that previously
+allowed two concurrent winners; full regression passed with this correction. Android compile attempted
+and blocked by absent JDK/JAVA_HOME. Coverage/docs checks and changed-head CI pending; do not claim
+Android/emulator/device execution until actual evidence exists. Same75preexisting generated coverage
+deletions remain excluded. No merge/deploy or secret/retention/financial enablement.
+
+Remaining six-risk gates: real collections/outbound/refund provider contracts and evidence; uncertain
+provider reconciliation and no-second-charge controls; full quote/materials/legacy/lifecycle hydration
+and device/offline/mixed-APK tests; chat device/draft recovery; full privacy inventory, deletion and legal
+retention approval. Next: finish quote validation, correct any CI failures, then continue these safe
+implementation slices without declaring all six fixed.
 
 ## 2026-11-24 — iteration29: bounded governed exports and explicit receipt acknowledgement
 
@@ -818,10 +862,10 @@ All rows remain launch gates for the requested full-system completion scope.
 | FULL-018 — BLOCKED | D-2026-11-24-51 requires owner decision on advance offset; do not invent repayment policy or enable payouts. | FULL-016, FULL-017 | Owner approves explicit advance-offset/recovery policy; implement and prove combined advance/release entitlement. Payout launch blocked. |
 | FULL-019 — NOT_STARTED | Dispute freeze and settlement must exclude concurrent money movement. | FULL-010, FULL-016 | Implement/finish atomic dispute settlement, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-020 — NOT_STARTED | Immutable integer ledger must reconcile all movements without inventing balances. | FULL-001, FULL-005, FULL-015 | Implement/finish financial ledger, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
-| FULL-021 — NOT_STARTED | Android still displays locally calculated prices rather than authoritative pricing. | FULL-001 | Implement/finish authoritative quotes, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
-| FULL-022 — NOT_STARTED | Quote submission is local Room state rather than an authorized server workflow. | FULL-021 | Implement/finish quote submission, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
-| FULL-023 — NOT_STARTED | Client acceptance must atomically select the authoritative quote and reject stale terms. | FULL-022 | Implement/finish quote acceptance, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
-| FULL-024 — NOT_STARTED | Hydration omits server-owned lifecycle fields and leaves stale local state. | FULL-023 | Implement/finish job synchronization, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
+| FULL-021 — IMPLEMENTING | Android still displays locally calculated prices rather than authoritative pricing. | FULL-001 | Implement/finish authoritative quotes, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
+| FULL-022 — IMPLEMENTING | Quote submission is local Room state rather than an authorized server workflow. | FULL-021 | Implement/finish quote submission, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
+| FULL-023 — IMPLEMENTING | Client acceptance must atomically select the authoritative quote and reject stale terms. | FULL-022 | Implement/finish quote acceptance, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
+| FULL-024 — IMPLEMENTING | Hydration omits server-owned lifecycle fields and leaves stale local state. | FULL-023 | Implement/finish job synchronization, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-025 — TESTING | Cross-job worker exclusivity and owner-hire consistency, broader notification preferences, real transaction races and Android workflow remain open. Current assignment/contact gates and mutual discovery now have passing fake-handler evidence. | Independent | Implement complete reservation/release/recovery lifecycle and verify real races/device paths; point-in-time contact cannot make external delivery atomic. Matching launch gated. |
 | FULL-026 — NOT_STARTED | Live browsing still relies on seeded demo providers rather than real eligible workers. | FULL-025 | Implement/finish real provider directory, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-027 — NOT_STARTED | Unknown distance must not be invented and location must respect accuracy and permission. | FULL-026 | Implement/finish accurate location, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |

@@ -3152,6 +3152,35 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
+    /** Server-authoritative quote workflow. Exceptions mean unconfirmed, never local success. */
+    suspend fun submitConnectedQuote(jobId: String, proposedRate: Double, proposedHours: Double, notes: String): Any? {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        return functions.getHttpsCallable("submitQuote").call(CallableContracts.payload("submitQuote",
+            "jobId" to jobId, "proposedRate" to proposedRate, "proposedHours" to proposedHours, "notes" to notes
+        )).await().data
+    }
+
+    suspend fun respondToConnectedQuote(quoteId: String, jobId: String, accept: Boolean,
+        shownTerms: com.example.data.repository.QuoteApproval): Any? {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        return functions.getHttpsCallable("respondToQuote").call(CallableContracts.payload("respondToQuote",
+            "jobId" to jobId, "quoteId" to quoteId, "accept" to accept, "shownTerms" to mapOf(
+                "id" to shownTerms.quoteId, "jobId" to shownTerms.jobId, "workerId" to shownTerms.workerId,
+                "workerName" to shownTerms.workerName, "proposedRate" to shownTerms.rate,
+                "proposedHours" to shownTerms.hours, "totalQuoteMinor" to shownTerms.totalMinor,
+                "notes" to shownTerms.notes, "submittedAt" to shownTerms.submittedAt
+            )
+        )).await().data
+    }
+
+    suspend fun fetchConnectedQuoteState(jobId: String? = null): QuoteWorkflowState {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        return QuoteWorkflowDecoder.read(functions.getHttpsCallable("getQuoteState").call(
+            if (jobId == null) CallableContracts.payload("getQuoteState")
+            else CallableContracts.payload("getQuoteState", "jobId" to jobId)
+        ).await().data)
+    }
+
     suspend fun submitWorkerKycApplication(
         photoPaths: List<String>,
         dateOfBirth: String,

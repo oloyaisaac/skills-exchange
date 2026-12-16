@@ -27,6 +27,8 @@ test("T5: both vocabularies normalise into the same graph", () => {
   // rows written in the other.
   assert.equal(toLocal("REQUESTED"), "POSTED");
   assert.equal(toLocal("QUOTED"), "QUOTING");
+  assert.equal(toLocal("QUOTE_ACCEPTED"), "WORKER_SELECTED");
+  assert.equal(canTransition("QUOTE_ACCEPTED", "IN_PROGRESS"), false, "selection is not funding/work-start authority");
   assert.equal(toLocal("ACCEPTED_FUNDED"), "ACCEPTED");
   assert.equal(toLocal("RELEASED"), "PAYMENT_RELEASED");
   assert.equal(toLocal("WORK_COMPLETED"), "COMPLETED");
