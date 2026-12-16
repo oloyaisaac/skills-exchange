@@ -1951,3 +1951,25 @@ FULL-045 or all six risks. Remaining collection/escrow and worker/split-settleme
 investigations/aliases, missing-parent historical subjects, concurrent-write/deletion fencing,
 reconciliation clearance and resumable erasure need implementation. Do not change legal periods,
 remove financial records/locks as a bypass, enable payment paths or claim provider/production proof.
+
+
+## FULL-044 continuation — job lifecycle deletion eligibility
+
+A known-active status list cannot define deletion eligibility: current Android emits REQUESTED,
+QUOTED and ACCEPTED_FUNDED, and the quote server writes QUOTE_ACCEPTED. Inspect all canonical
+postedByUid/assignedProviderUid participation rows and require an exact recognized terminal string
+for the lifecycle-only check. Keep the terminal vocabulary shared; no unknown/missing/malformed/
+future state or coerced display value may silently clear deletion. Terminal lifecycle status does
+not settle finance/refund/dispute/investigation obligations. Financial and legal gates stay unchanged.
+
+Use50-row document-name/snapshot-cursor pages, maximum200rows per role for synchronous eligibility.
+A full last page is not EOF; deleted cursor records retain their bounds. Read failures and oversized
+inventories require review before any purge; never return a successful scanned prefix. Generic
+review copy must not assert a real active job solely from a technical failure. Actual erasure scope
+still needs FULL-045; these budgets are not permission to skip data, extend retention or miss a deadline.
+
+Regression acceptance: both canonical participants; current Android enum and emitted Firestore
+vocabulary; active/missing/malformed/future states; terminal/unrelated controls; active tail after100
+terminal jobs; exact200/201overflow per role; first/later-page outages; deleted cursor; concurrent
+refusals and auth-before-discovery. Preserve account/job/chat evidence on refusal. Real Firestore
+handler regression required. Historical/former assignments and a deletion/write fence remain open.

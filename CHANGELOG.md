@@ -1,3 +1,73 @@
+## FULL-044 continuation — current job lifecycle deletion eligibility (local pass; CI pending)
+
+PR242 OPEN at46ce4aa before this continuation; preserved previous local evidence and75generated
+coverage deletions. Active branch unchanged, FULL-044 IMPLEMENTING,403story IDs/history intact.
+Connected deletion now scans canonical postedByUid/assignedProviderUid participation rows, without
+an active-status filter. Shared vocabulary predicate accepts only exact terminal strings(COMPLETED,
+PAYMENT_RELEASED,RELEASED,CANCELLED,CANCELED,EXPIRED) for the lifecycle-only check. Current cloud/
+quote states and unknown/missing/malformed values remain visible and block; no coercion/normalizing
+corrupt values into terminal evidence. Terminal lifecycle labels do not settle finance/disputes.
+
+50-row snapshot-cursor pages,200rows per role; exact boundaries probed to EOF, deleted cursor bounds
+retained. Overflow/read failure blocks OPEN_JOB before any purge. Generic review guidance avoids
+asserting an active job from an outage/limit. No client scope override, mutation or write fence.
+
+Fresh build+2787/2787backend tests pass(0fail/skip),3new core +8callable/helper cases,6isolated
+lifecycle mutations rejected and restored11target cases pass. Core source-parity test initially
+expected14enum/10mapping arms; inspected actual13/9 and corrected exact full-source assertions,
+not an existing test weakened. Core95.78/90.68/95.35;entry54.73/68.35/60.30;whole80.70/86.16/87.48
+line/branch/function. Added real-Firestore lifecycle case(both roles,current+unknown/missing states,
+101st-job worker tail,preserved identity/job/chat,no deletion audit); syntax checked, CI pending.
+
+Remaining: historical/former assignments and aliases, collection/escrow and worker/split obligations,
+missing-parent refunds, investigations, missing wallet aggregates, authoritative clearance and
+concurrent-write/deletion fence. Actual erasure still trusts capped client jobs; FULL-045 discovery/
+resumable purge/hold/audit recovery unfinished; FULL-047 legal approval blocked. Technical budgets
+are eligibility-only, not lawful indefinite retention or permission to miss a rights deadline.
+All six risks PARTIAL, NOT READY. No financial gate/rule/retention-period change or deployment.
+Next: run all guards and actual CI before publishing any green-head/completion claim.
+
+Pre-publication verification: all255documentation/safety commands pass, core coverage gate stays
+unchanged/passing, coverage transparency --check-docs passes; build fresh, suite/query/index/story/
+secrets/whitespace guards pass.11new backend cases(3core+8callable) and1real-handler case added;
+count pins increased only, no prior tests/assertions/floors removed or weakened. Exact current tree
+has138pure-core test files. Real emulator/remote CI for the new lifecycle code still pending.
+
+## FULL-044 — customer refund discovery verified at46ce4aa
+
+Published46ce4aa7550eb5a13e94416c05d8a5dea2decf70 on the unchanged active branch; PR242 OPEN.
+Exact-head PR CI49888110382 and Android49888110297 SUCCESS. Push CI49888091667 and
+Android49888091708 SUCCESS. All reported PR checks pass:2776backend tests,287real-Firestore
+handlers(new101-job customer refund/lock regression included),215executable rules,Auth/SOS,
+Android debug/APK/JVM/lint/JaCoCo/releaseR8,documentation/supply-chain/secrets. No local emulator,
+physical-device/provider or production acceptance claim. No merge or deployment performed.
+
+Implemented pre-purge customer refund discovery via server-owned postedByUid jobs in50-row ordered
+snapshot-cursor pages, independent of caller jobIds. Up to200jobs,10checked concurrently: any
+job-bound refund/status or reservation lock requires review. Direct requestedBy legacy guard kept
+without status exclusion. Read failures/overflow block, exact full pages are not EOF, deleted cursor
+bounds retained. Generic review guidance does not equate technical failure with an actual refund.
+No financial-record mutation, automatic clearance, new retention/legal approval or financial enablement.
+
+Local fresh build+2776backend tests(0fail/skip),9refund target cases,6rejected refund mutations,
+255documentation/safety commands, unchanged core coverage gate and coverage transparency checks
+pass. Coverage core95.78/90.68/95.34;entry54.75/68.24/60.30;whole80.67/86.11/87.46 line/branch/function.
+All403stories/dependencies/history and earlier evidence preserved. FULL-044 IMPLEMENTING, all six
+risks PARTIAL, overall NOT READY. FULL-019/FULL-039 dependencies unfinished; FULL-045 still NOT_STARTED.
+
+Remaining/next: server job-status deletion gate still uses a narrow legacy status list (REQUESTED/
+QUOTED/ACCEPTED_FUNDED and other current lifecycle states need connected coverage); collection/
+escrow and worker/split obligations; missing-parent historical refunds; aliases/investigations;
+missing wallet aggregates; authoritative clearance and concurrent-write/deletion fence. Actual
+purge still uses capped caller job IDs; resumable discovery/purge/hold/audit recovery remain work.
+Beyond200customer jobs the eligibility guard fails closed; assisted clearance is not implemented.
+Track rights-request deadlines; no indefinite retention or deleting evidence/locks as bypass.
+Provider outcome evidence and approved unified retention policy remain external gates.
+
+Final evidence-only handoff updates saved locally and posted on PR242 so exact tested/published
+46ce4aa remains the source head.75preexisting generated coverage deletions untouched/excluded.
+Earlier pending notes below record their point in time and are superseded by this verification.
+
 ## FULL-044 continuation — customer refund subject discovery (local tests pass; CI pending)
 
 PR242 remains OPEN at68e2835 before publication of this continuation. Preserved previous final

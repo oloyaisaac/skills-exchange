@@ -2045,6 +2045,35 @@ test("an open job blocks deletion; a finished one does not", async () => {
   );
 });
 
+test("FULL-044 current cloud and unknown job states block both participants before erasure", async () => {
+  await reset();
+  const uid = "job_deletion_subject";
+  const profile = db.collection("users").doc(uid);await profile.set({ fullName: "Keep participant" });
+  const job = db.collection("jobs").doc("deletion_active_job");
+  const message = job.collection("messages").doc("evidence");await message.set({ senderId: uid, text: "Keep conversation" });
+  const refuse = () => assert.rejects(callable.deleteAccount({ jobIds: [], uid: "other", blockers: [] }, freshCaller(uid)), e => {
+    assert.equal(e.code, "failed-precondition");assert.equal(e.details?.code, "DELETION_BLOCKED");
+    assert.deepEqual(e.details?.blockers, ["OPEN_JOB"]);return true;
+  });
+  for (const field of ["postedByUid", "assignedProviderUid"]) {
+    for (const status of ["REQUESTED", "QUOTED", "QUOTE_ACCEPTED", "ACCEPTED_FUNDED", "DISPUTED", "FUTURE_STATE", null, undefined]) {
+      const row = { [field]: uid, ...(status === undefined ? {} : { status }) };
+      await job.set(row);await refuse();assert.deepEqual((await job.get()).data(), row);
+      assert.equal((await profile.get()).get("fullName"), "Keep participant");
+      assert.equal((await message.get()).get("text"), "Keep conversation");
+    }
+  }
+  await job.delete(); // fixture cleanup; the message is deliberately retained
+  const batch = db.batch();
+  for (let i = 0; i < 101; i++) batch.set(db.collection("jobs").doc(`active-tail-${String(i).padStart(3, "0")}`), {
+    assignedProviderUid: uid, status: i === 100 ? "QUOTE_ACCEPTED" : "COMPLETED",
+  });
+  await batch.commit();await refuse();
+  assert.equal((await db.collection("jobs").doc("active-tail-100").get()).get("status"), "QUOTE_ACCEPTED");
+  assert.equal((await profile.get()).exists, true);assert.equal((await message.get()).exists, true);
+  assert.equal((await db.collection("account_deletions").where("uid", "==", uid).get()).empty, true);
+});
+
 test("money still owed blocks deletion", async () => {
   await reset();
   await db.collection("users").doc("worker_1").set({ fullName: "Worker" });

@@ -434,6 +434,7 @@ import {
 import type { DeletionProgress } from "./accountDeletion";
 import { hasDeletionPaymentBlocker } from "./accountDeletionPayments";
 import { hasDeletionRefundBlocker } from "./accountDeletionRefunds";
+import { hasDeletionJobBlocker } from "./accountDeletionJobs";
 import {
   buildTranscriptionPrompt,
   buildGeminiTranscriptionRequest,
@@ -15823,25 +15824,15 @@ async function purgeStoragePrefix(
  * The §8 blockers standing between this account and deletion.
  *
  * Separate scoped probes rather than one join, because these are different questions and a single "is there
- * anything?" would tell the person nothing about what to resolve. Jobs/disputes use live states;
- * terminal jobs/disputes do not block. Financial records require reconciliation, not status aliases.
+ * anything?" would tell the person nothing about what to resolve. Job lifecycle checks require
+ * recognized terminal states; disputes use live states. Financial clearance is independent.
  *
  * Query failures are treated as a blocker rather than as "nothing found": deleting an account because
  * a read errored is irreversible.
  */
 async function accountDeletionBlockers(uid: string): Promise<DeletionBlocker[]> {
   const blockers: DeletionBlocker[] = [];
-  const jobs = db.collection("jobs");
-  const openJobStatuses = ["POSTED", "QUOTING", "WORKER_SELECTED", "ACCEPTED", "WORKER_EN_ROUTE", "ARRIVED", "IN_PROGRESS"];
-  try {
-    const [posted, working] = await Promise.all([
-      jobs.where("postedByUid", "==", uid).where("status", "in", openJobStatuses).limit(1).get(),
-      jobs.where("assignedProviderUid", "==", uid).where("status", "in", openJobStatuses).limit(1).get(),
-    ]);
-    if (!posted.empty || !working.empty) blockers.push("OPEN_JOB");
-  } catch {
-    blockers.push("OPEN_JOB");
-  }
+  if (await hasDeletionJobBlocker(db, uid)) blockers.push("OPEN_JOB");
 
   try {
     const [reported, reportedAgainst] = await Promise.all([
@@ -15867,7 +15858,7 @@ async function accountDeletionBlockers(uid: string): Promise<DeletionBlocker[]> 
 /** What to tell the person, per blocker. §8 requires that the user is told what must be resolved. */
 function deletionBlockerSentence(blockers: readonly DeletionBlocker[]): string {
   const sentences: Record<DeletionBlocker, string> = {
-    OPEN_JOB: "You have a job in progress. Finish or cancel it first.",
+    OPEN_JOB: "Job eligibility needs review before deletion. Finish or cancel active jobs, or contact support.",
     PENDING_PAYMENT: "You have payment records or a balance requiring review. Resolve them with support first.",
     OPEN_DISPUTE: "You are part of a dispute that has not been decided. It must be resolved first.",
     ACTIVE_INVESTIGATION: "There is an investigation involving this account.",

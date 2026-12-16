@@ -100,6 +100,29 @@ this order:
    says deletion did not finish. A deleted identity cannot finish removing its own data, so this
    ordering is the point: the identity is the last thing to go.
 
+### Job lifecycle eligibility (FULL-044 continuation, partial)
+
+Before erasure, deletion inspects jobs scoped to the authenticated subject's `postedByUid` and
+`assignedProviderUid`. It does **not** filter on a list of known active statuses. Each role is paged in
+50-job document-name/snapshot-cursor pages, supporting up to200rows **per role**. Beyond that budget,
+an unavailable first/later page, or any nonterminal/missing/malformed/future status blocks with
+`DELETION_BLOCKED` / `OPEN_JOB`. Exact full pages require a further EOF probe; deleting a cursor
+record does not reset its returned bounds. No caller-supplied UID/job list can narrow this gate.
+
+Only exact recognized terminal strings clear this lifecycle check: `COMPLETED`, `PAYMENT_RELEASED`,
+`RELEASED`, `CANCELLED`, `CANCELED`, `EXPIRED`, defined in the shared backend job vocabulary. No
+coercion/case/whitespace normalization turns corrupt data into terminal evidence. Current cloud
+`REQUESTED`, `QUOTED`, `QUOTE_ACCEPTED`, `ACCEPTED_FUNDED`, local active states and any new state
+remain blocked. Persisted `DRAFT` and unknown states need review rather than silent erasure.
+Generic guidance does not assert that an unreadable/oversized account necessarily has an active job.
+
+These are synchronous **eligibility**, not erasure/retention limits. A terminal lifecycle label does
+not clear payment/refund/dispute/investigation obligations. Historical assignment aliases, former
+participants, concurrent inserts/reassignment and a transactional deletion/write fence remain
+unfinished. The checks are read-only, not an atomic snapshot; assisted clearance remains unimplemented.
+Track rights-request deadlines and escalate; do not force terminal statuses or delete records to bypass
+a gate. FULL-044 remains IMPLEMENTING; FULL-045 actual resumable/discovered erasure is not completed.
+
 ### Financial eligibility guard (FULL-044, partial)
 
 After fresh authentication and **before any purge**, the server checks scoped job/dispute/payment/
