@@ -710,7 +710,7 @@ test("doorstep PIN material is unreachable from every client, admin included", a
 
 // ---------------------------------------------------------------- R07-P2-02 erasure
 
-test("the account owner can erase their own data only with a fresh sign-in", async () => {
+test("unverified profile deletion requires fresh auth while decision records require server erasure", async () => {
   // REM-122: the erase path is about an UNVERIFIED account leaving under its own steam. OWNER is seeded
   // as KYC-APPROVED, and a verified identity is deliberately NOT self-erasable (otherwise deleting the
   // profile and recreating it sheds the approved legal name). Account erasure for a verified worker runs
@@ -731,8 +731,9 @@ test("the account owner can erase their own data only with a fresh sign-in", asy
   await assertFails(deleteDoc(doc(as(STRANGER, freshAuth()), "users", ERASER)));
 
   await assertSucceeds(deleteDoc(doc(as(ERASER, freshAuth()), "users", ERASER)));
-  await assertSucceeds(deleteDoc(doc(as(ERASER, freshAuth()), "worker_kyc", ERASER)));
-  await assertSucceeds(deleteDoc(doc(as(ERASER, freshAuth()), "worker_training", ERASER)));
+  // FULL-039: direct decision-record erasure bypasses the server's evidence/hold checks.
+  await assertFails(deleteDoc(doc(as(ERASER, freshAuth()), "worker_kyc", ERASER)));
+  await assertFails(deleteDoc(doc(as(ERASER, freshAuth()), "worker_training", ERASER)));
   // FULL-039: a provider row can carry safety/trust state even for an unverified account.
   // Direct deletion is not erasure; use the server erasure workflow for that decision-bearing row.
   await assertFails(deleteDoc(doc(as(ERASER, freshAuth()), "providers", ERASER)));
@@ -1205,8 +1206,8 @@ test("N8: a client cannot edit the priced terms of a pending quote", async () =>
 });
 
 test("N8: a client cannot decide their own quote", async () => {
-  // Accepting or rejecting is the resident's decision, and it is made through the repository
-  // (server-side). A worker must not be able to mark their quote ACCEPTED.
+  // A worker must not mark their quote ACCEPTED. The repository's Room-only response is not
+  // a server acceptance endpoint; the connected decision workflow is still unfinished.
   await assertFails(
     updateDoc(doc(as(WORKER), "job_quotes", QUOTE), { status: "ACCEPTED" })
   );
@@ -1232,15 +1233,15 @@ test("N8: an unrelated account cannot touch the quote at all", async () => {
   );
 });
 
-test("N8: an admin may still resolve a quote", async () => {
-  // Admins genuinely resolve disputes and abuse reports, so the override is kept and pinned.
-  await assertSucceeds(
+test("N8: an admin client cannot resolve a quote through an unaudited direct update", async () => {
+  // Oversight capability is not an audited quote decision. Admin SDK writers are unaffected.
+  await assertFails(
     updateDoc(doc(as(ADMIN, adminAuth()), "job_quotes", QUOTE), { status: "REJECTED" })
   );
 });
 
-test("N8: a worker may still delete their own quote with fresh auth", async () => {
-  await assertSucceeds(
+test("N8: a worker cannot erase a stored quote even with fresh auth", async () => {
+  await assertFails(
     deleteDoc(doc(as(WORKER, freshAuth()), "job_quotes", QUOTE))
   );
 });
@@ -1277,17 +1278,16 @@ test("F-4.2: another account cannot touch a worker's training record", async () 
   );
 });
 
-test("F-4.2: an admin may still correct a training record", async () => {
-  await assertSucceeds(
+test("F-4.2: an admin client cannot certify training outside an authoritative workflow", async () => {
+  await assertFails(
     updateDoc(doc(as(ADMIN, adminAuth()), "worker_training", OWNER), { status: "COMPLETED" })
   );
 });
 
-test("F-4.2: the worker can still read their own record, and erasure still works", async () => {
-  // R07-P2-02 requires the account holder to be able to erase their own data; the lock-down must
-  // not undo that.
+test("F-4.2: the owner reads training but cannot reset a decision by direct erasure", async () => {
+  // Account erasure is the separately gated server workflow, not deletion of individual grants.
   await assertSucceeds(getDoc(doc(as(OWNER), "worker_training", OWNER)));
-  await assertSucceeds(deleteDoc(doc(as(OWNER, freshAuth()), "worker_training", OWNER)));
+  await assertFails(deleteDoc(doc(as(OWNER, freshAuth()), "worker_training", OWNER)));
 });
 
 test("users/{uid}/verification is not a client-writable forgery bucket", async () => {
@@ -1431,8 +1431,9 @@ test("one provider cannot edit another provider's row", async () => {
   );
 });
 
-test("an admin may still suspend a worker", async () => {
-  await assertSucceeds(
+test("an admin client must suspend through the authoritative callable, not a provider write", async () => {
+  // FULL-039: client privilege is not an audited Admin SDK decision. No override is restored here.
+  await assertFails(
     updateDoc(doc(as(ADMIN, adminAuth()), "providers", OWNER), { isActivated: false })
   );
 });
@@ -1454,7 +1455,7 @@ test("a merged catalogue sync leaves the server-owned fields untouched", async (
       // in the allowlist and in the mirror, which is exactly how a worker could set their own
       // reputation; the client no longer sends them and this rule no longer accepts them. This
       // fixture has to describe the payload the app sends TODAY or it tests a sync that cannot run.
-      isVerifiedResident: true,
+      // FULL-039 likewise removed the self-issued isVerifiedResident badge from the catalogue map.
       bio: "Fifteen years",
       skillsCsv: "Plumbing",
     }, { merge: true })
@@ -4430,4 +4431,222 @@ test("FULL-040: respondent stranger and anonymous clients cannot mutate dispute 
     await assertFails(updateDoc(doc(db, "disputes", "d1"), { reportedBy: STRANGER }));
     await assertFails(deleteDoc(doc(db, "disputes", "d1")));
   }
+});
+
+// FULL-046: progress can name a phone-keyed OTP document; no browser/Android actor may see or forge it.
+// This relies on the existing default deny, not an admin-readable catch-all.
+test("retention sweep checkpoints are unreadable and unwritable by every client actor", async () => {
+  await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), "retention_sweep_cursors", "rate_limits"), {
+    version: 1, afterAt: 1, afterPath: "otp_challenges/private-boundary", policy: "test",
+  }));
+  for (const db of [
+    env.unauthenticatedContext().firestore(),
+    env.authenticatedContext(OWNER).firestore(),
+    env.authenticatedContext(WORKER).firestore(),
+    env.authenticatedContext(ADMIN, adminAuth()).firestore(),
+  ]) {
+    const ref = doc(db, "retention_sweep_cursors", "rate_limits");
+    await assertFails(getDoc(ref));
+    await assertFails(setDoc(ref, { afterPath: "otp_challenges/forged" }));
+    await assertFails(updateDoc(ref, { afterAt: 999 }));
+    await assertFails(deleteDoc(ref));
+    await assertFails(setDoc(doc(db, "retention_sweep_cursors", "new"), { afterAt: 999 }));
+  }
+});
+
+// FULL-039: job oversight and authentication freshness must not create an unaudited quote writer.
+test("quote updates are denied to legacy and every role-scoped administrator", async () => {
+  const claims = [adminAuth(), roleAuth(), ...[
+    "super_admin", "verification_officer", "dispute_investigator", "payment_administrator",
+    "safety_officer", "support_officer", "read_only_auditor",
+  ].map(role => roleAuth(role))];
+  for (const token of claims) {
+    const ref = doc(as(ADMIN, token), "job_quotes", QUOTE);
+    for (const patch of [
+      { status: "ACCEPTED" }, { status: "REJECTED" }, { totalQuoteMinor: 1 },
+      { workerId: STRANGER }, { jobId: JOB_REQUEST },
+      { platformFeePolicyVersion: "worker-deducted-v1", platformFeeBps: 1000 },
+    ]) await assertFails(updateDoc(ref, patch));
+  }
+});
+
+test("pending and accepted quotes cannot be deleted by any client actor", async () => {
+  const clients = [anon(), as(STRANGER, freshAuth()), as(OWNER, freshAuth()), as(WORKER, freshAuth()),
+    as(ADMIN, adminAuth()), as(ADMIN, roleAuth()), ...[
+      "super_admin", "verification_officer", "dispute_investigator", "payment_administrator",
+      "safety_officer", "support_officer", "read_only_auditor",
+    ].map(role => as(ADMIN, roleAuth(role)))];
+  for (const status of ["PENDING", "ACCEPTED"]) {
+    await env.withSecurityRulesDisabled(ctx => updateDoc(doc(ctx.firestore(), "job_quotes", QUOTE), { status }));
+    for (const db of clients) await assertFails(deleteDoc(doc(db, "job_quotes", QUOTE)));
+    await env.withSecurityRulesDisabled(async ctx => {
+      const snap = await getDoc(doc(ctx.firestore(), "job_quotes", QUOTE));
+      assert.equal(snap.exists(), true, "the stored quote must survive denied deletions");
+      assert.equal(snap.data().status, status);
+    });
+  }
+});
+
+test("quote mutation denial retains the legacy pending-create and party-read controls", async () => {
+  const id = "full039_quote_control";
+  await assertSucceeds(setDoc(doc(as(WORKER), "job_quotes", id), {
+    jobId: JOB_REQUEST, workerId: WORKER, workerName: "Worker",
+    proposedRate: 20000, proposedHours: 2, totalQuoteMinor: 4000000, status: "PENDING",
+  }));
+  for (const db of [as(WORKER), as(OWNER), as(ADMIN, adminAuth())]) {
+    await assertSucceeds(getDoc(doc(db, "job_quotes", id)));
+  }
+  await assertFails(getDoc(doc(as(STRANGER), "job_quotes", id)));
+  await assertFails(getDoc(doc(anon(), "job_quotes", id)));
+});
+
+const pendingQuoteSubmission = (extra = {}) => ({
+  jobId: JOB_REQUEST, workerId: WORKER, proposedRate: 20000,
+  proposedHours: 2, totalQuoteMinor: 4000000, status: "PENDING", ...extra,
+});
+
+test("quote creation is an explicit pending proposal, never a pre-decided case", async () => {
+  const db = as(WORKER);
+  await assertSucceeds(setDoc(doc(db, "job_quotes", "q17_pending_control"), pendingQuoteSubmission()));
+  let counter = 0;
+  for (const status of ["ACCEPTED", "REJECTED", "WITHDRAWN", "PENDING ", "pending", "", null, 1, { value: "PENDING" }]) {
+    await assertFails(setDoc(doc(db, "job_quotes", `q17_status_${counter++}`), pendingQuoteSubmission({ status })));
+  }
+  const missing = pendingQuoteSubmission();
+  delete missing.status;
+  await assertFails(setDoc(doc(db, "job_quotes", "q17_status_missing"), missing));
+  for (const respondedAt of [1, Date.now(), -1, "0", null, { seconds: 0 }]) {
+    await assertFails(setDoc(doc(db, "job_quotes", `q17_response_${counter++}`), pendingQuoteSubmission({ respondedAt })));
+  }
+});
+
+test("quote creation cannot smuggle authority fields or a different payload id, even for privileged clients", async () => {
+  // Own-worker positive controls matter: a missing KYC or worker-id mismatch must not mask the gate.
+  await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), "worker_kyc", ADMIN), { status: "APPROVED" }));
+  let counter = 0;
+  for (const [uid, db] of [
+    [WORKER, as(WORKER)], [ADMIN, as(ADMIN, adminAuth())],
+    [ADMIN, as(ADMIN, roleAuth("super_admin"))], [ADMIN, as(ADMIN, roleAuth("dispute_investigator"))],
+  ]) {
+    const goodId = `q17_actor_control_${counter++}`;
+    await assertSucceeds(setDoc(doc(db, "job_quotes", goodId), pendingQuoteSubmission({ workerId: uid, id: goodId })));
+    for (const injected of [
+      { acceptedBy: OWNER }, { status: "ACCEPTED" }, { respondedAt: 1 },
+      { assignedProviderUid: uid }, { pricingSnapshot: { customerTotalUgx: 1 } },
+      { acceptedQuoteId: "other" }, { auditId: "fake" }, { serverDecision: { status: "ACCEPTED" } },
+      { arbitraryFutureField: true }, { id: "other-document" },
+    ]) await assertFails(setDoc(doc(db, "job_quotes", `q17_injection_${counter++}`), pendingQuoteSubmission({ workerId: uid, ...injected })));
+  }
+});
+
+test("quote creation admits optional proposal metadata but rejects malformed or unsafe numeric values", async () => {
+  const db = as(WORKER);
+  await assertSucceeds(setDoc(doc(db, "job_quotes", "q17_metadata_control"), pendingQuoteSubmission({
+    id: "q17_metadata_control", workerName: "Worker", notes: "Two hours", submittedAt: Date.now(), respondedAt: 0,
+    platformFeePolicyVersion: "worker-deducted-v1", platformFeeBps: 1000,
+  })));
+  await assertSucceeds(setDoc(doc(db, "job_quotes", "q17_fractional_terms_control"), pendingQuoteSubmission({
+    proposedRate: 10000.5, proposedHours: 2, totalQuoteMinor: 2000100,
+  })));
+  let counter = 0;
+  const bad = [
+    ...[0, -1, 0.5, Number.NaN, Number.POSITIVE_INFINITY, 9007199254740992, "4000000", null]
+      .map(totalQuoteMinor => ({ totalQuoteMinor })),
+    ...["proposedRate", "proposedHours"].flatMap(field =>
+      [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 9007199254740992, "2", null].map(value => ({ [field]: value }))),
+    { workerName: {} }, { notes: [] }, { submittedAt: -1 }, { submittedAt: 0.5 },
+    { submittedAt: "now" }, { submittedAt: 9007199254740992 }, { submittedAt: null },
+  ];
+  for (const patch of bad) await assertFails(setDoc(doc(db, "job_quotes", `q17_shape_${counter++}`), pendingQuoteSubmission(patch)));
+});
+
+// FULL-039: all SDK actors, including document reviewers, must use authoritative workflows.
+// Real rules cases, not the SOURCE contracts in functions/test. SDK-disabled controls do not
+// prove a callable's authorization, legal erasure, training programme or audit atomicity.
+test("FULL-039: KYC and training creation cannot bypass server intake or certify a prerequisite", async () => {
+  await env.withSecurityRulesDisabled(async context => {
+    for (const uid of [OWNER, STRANGER, ADMIN]) for (const name of ["worker_kyc", "worker_training"]) {
+      await deleteDoc(doc(context.firestore(), name, uid));
+    }
+  });
+  for (const [uid, claims] of [[OWNER, freshAuth()], [STRANGER, freshAuth()], ...providerRoleClaims.map(claims => [ADMIN, { ...freshAuth(), ...claims }])]) {
+    for (const name of ["worker_kyc", "worker_training"]) {
+      for (const payload of name === "worker_kyc"
+        ? [{ workerId: uid, kycStatus: "PENDING", submissionTimestamp: 1, photos: [] }, { workerId: uid, status: "APPROVED" }]
+        : [{ userId: uid, status: "IN_PROGRESS" }, { userId: uid, status: "COMPLETED" }]) {
+        await assertFails(setDoc(doc(as(uid, claims), name, uid), payload));
+      }
+    }
+  }
+});
+
+test("FULL-039: fresh owners, strangers and admin clients cannot rewrite or erase identity decisions", async () => {
+  for (const name of ["worker_kyc", "worker_training"]) {
+    const target = doc(as(OWNER, freshAuth()), name, OWNER);
+    await assertSucceeds(getDoc(target));
+    await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), name, OWNER)));
+    await assertFails(getDoc(doc(as(STRANGER, freshAuth()), name, OWNER)));
+    for (const [uid, claims] of [[OWNER, freshAuth()], [STRANGER, freshAuth()], ...providerRoleClaims.map(claims => [ADMIN, { ...freshAuth(), ...claims }])]) {
+      const ref = doc(as(uid, claims), name, OWNER);
+      await assertFails(updateDoc(ref, { status: name === "worker_kyc" ? "APPROVED" : "COMPLETED", reviewedBy: uid }));
+      await assertFails(updateDoc(ref, { status: "PENDING", photos: {} }));
+      await assertFails(setDoc(ref, { status: "PENDING" }));
+      await assertFails(deleteDoc(ref));
+    }
+  }
+});
+
+test("FULL-039: rules narrowing preserves server SDK creation, correction, review and erasure", async () => {
+  await env.withSecurityRulesDisabled(async context => {
+    for (const name of ["worker_kyc", "worker_training"]) {
+      const ref = doc(context.firestore(), name, "server_identity_control");
+      await assertSucceeds(setDoc(ref, { status: "PENDING" }));
+      await assertSucceeds(updateDoc(ref, { status: "NEEDS_CORRECTION" }));
+      await assertSucceeds(updateDoc(ref, { status: name === "worker_kyc" ? "APPROVED" : "COMPLETED" }));
+      await assertSucceeds(deleteDoc(ref));
+    }
+  });
+});
+
+// FULL-039: an unused nested verification bucket is not an unaudited admin decision store.
+test("FULL-039: no SDK actor can create, replace, rewrite or erase nested verification claims", async () => {
+  const clients = [anon(), as(OWNER, freshAuth()), as(STRANGER, freshAuth()),
+    ...providerRoleClaims.map(claims => as(ADMIN, { ...freshAuth(), ...claims }))];
+  await env.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), "users", OWNER, "verification", "existing"), {
+      status: "PENDING", nationalIdNumber: "synthetic-identity", reviewedBy: "server_control",
+    });
+  });
+  for (const db of clients) {
+    await assertFails(setDoc(doc(db, "users", OWNER, "verification", "new"), { status: "APPROVED" }));
+    const ref = doc(db, "users", OWNER, "verification", "existing");
+    await assertFails(updateDoc(ref, { status: "APPROVED", reviewedBy: "client" }));
+    await assertFails(setDoc(ref, { status: "REJECTED" }));
+    await assertFails(deleteDoc(ref));
+  }
+  await env.withSecurityRulesDisabled(async context => {
+    const snap = await getDoc(doc(context.firestore(), "users", OWNER, "verification", "existing"));
+    assert.deepEqual(snap.data(), { status: "PENDING", nationalIdNumber: "synthetic-identity", reviewedBy: "server_control" });
+  });
+});
+
+test("FULL-039: nested verification keeps owner and identity-reviewer reads without a client writer", async () => {
+  await env.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(), "users", OWNER, "verification", "existing"), { status: "PENDING" });
+  });
+  const target = db => doc(db, "users", OWNER, "verification", "existing");
+  await assertSucceeds(getDoc(target(as(OWNER, freshAuth()))));
+  await assertSucceeds(getDoc(target(as(ADMIN, adminAuth()))));
+  for (const role of ["super_admin", "verification_officer"]) {
+    await assertSucceeds(getDoc(target(as(ADMIN, roleAuth(role)))));
+  }
+  for (const db of [anon(), as(STRANGER, freshAuth()), as(ADMIN, roleAuth()), ...[
+    "dispute_investigator", "payment_administrator", "safety_officer", "support_officer", "read_only_auditor",
+  ].map(role => as(ADMIN, roleAuth(role)))]) await assertFails(getDoc(target(db)));
+  // Bypass control only: not proof of an implemented nested verification workflow or legal erasure.
+  await env.withSecurityRulesDisabled(async context => {
+    const ref = target(context.firestore());
+    await assertSucceeds(updateDoc(ref, { status: "APPROVED" }));
+    await assertSucceeds(deleteDoc(ref));
+  });
 });

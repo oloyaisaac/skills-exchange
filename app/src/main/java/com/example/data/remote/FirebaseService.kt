@@ -3098,28 +3098,7 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
-     * Submit a worker's identity documents for review.
-     *
-     * This is the write the whole worker journey was missing: `firestore.rules` has permitted a
-     * worker to `create` their own `worker_kyc` document since N5, the admin queue queries
-     * `worker_kyc` by `status`, and NOTHING IN THE APP EVER WROTE THAT DOCUMENT. A worker could open
-     * the identity sheet, see "not started", and had no control that changed it. The server's own
-     * source calls this a blocked synchronisation, so this closes it on the client side.
-     *
-     * Initial submission uses submitWorkerKyc, which validates age evidence and private paths, then
-     * writes server-owned status and queue timestamps. The client supplies no review/status fields.
-     *
-     * `kycStatus` is deliberately not `APPROVED`: the creation rule forbids that value, because a
-     * client that could write it would be approving itself. The admin callable moves the document to
-     * `status: APPROVED` on review, and the approval predicate reads both vocabularies. (Named
-     * without its parentheses on purpose: the reachability guard scans comments as call sites, and a
-     * bare mention here marked a genuinely uncalled view-model function as called.)
-     *
-     * The callable checks the private users/uid/guarantors prefix; a path from the older
-     * uploadKycDocument helper is not an accepted submission path.
-     */
-    /**
-     * Upload one identity photo to the prefix the submission rule accepts.
+     * Upload one identity photo to the prefix the submission callable accepts.
      *
      * `users/{uid}/guarantors/` and not `users/{uid}/kyc/`, even though the latter is what
      * [uploadKycDocument] writes: the submission callable validates that private path prefix,
@@ -3216,10 +3195,10 @@ class FirebaseService(private val context: Context? = null) {
     /**
      * SUPERSEDED — retained only because deleting it is a separate change. Do not wire this up.
      *
-     * This writes to `users/{uid}/kyc/`. The `worker_kyc` creation rule does not allow that prefix: it
-     * checks the stored path against `users/{uid}/guarantors/`, which is what
+     * This writes to `users/{uid}/kyc/`. The server submission callable does not accept that prefix: it
+     * validates the supplied path against `users/{uid}/guarantors/`, which is what
      * [uploadKycVerificationPhoto] writes. Wiring this method to a screen would therefore put bytes in a
-     * place the reviewer cannot legitimately read, and produce a submission the creation rule rejects.
+     * place the reviewer cannot legitimately read, and produce a submission the callable rejects.
      *
      * Its zero callers are the correct state, not a gap. AUDIT-KYC-UPLOAD was recorded as "Completed"
      * with the note "uploadKycDocument has zero callers ... wire the capture UI to a real Storage
@@ -3409,40 +3388,6 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
-     * REG-002: delete + re-create so a re-submission always lands back in PENDING_REVIEW
-     * through the Firestore create rule (a client is never allowed to write a status).
-     */
-    private suspend fun fileGuarantorSubmission(
-        db: FirebaseFirestore,
-        workerId: String,
-        guarantors: List<GuarantorEntity>,
-        groupPhotoStoragePath: String,
-        consentRecordedAt: Long
-    ) {
-        val ref = db.collection("guarantor_submissions").document(workerId)
-        if (ref.get().await().exists()) {
-            ref.delete().await()
-        }
-        ref.set(
-            mapOf(
-                "workerId" to workerId,
-                "guarantorIds" to guarantors.map { it.id },
-                "guarantorCount" to guarantors.size,
-                "groupPhotoStoragePath" to groupPhotoStoragePath,
-                "consentConfirmed" to true,
-                // R09-P2-02: the submission names the version and the receipt it was filed under;
-                // the create rule rejects a submission without them.
-                "consentVersion" to ConsentVersions.GUARANTOR_VERSION,
-                "consentRecordedAt" to consentRecordedAt,
-                "submittedAt" to System.currentTimeMillis(),
-                // Initial review state only — the create rule rejects any other value, and
-                // every later change is admin-only.
-                "status" to "PENDING_REVIEW"
-            )
-        ).await()
-    }
-
-    /**
      * REG-002: Uploads one guarantor-verification photograph into the private verification
      * prefix `users/{workerId}/guarantors/{slot}_{timestamp}.jpg`.
      *
@@ -3484,86 +3429,19 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
-     * REG-002: Files the worker's two guarantors plus the group photograph for admin
-     * review. Must be called with the authenticated uid as [workerId] — the repository
-     * refuses to call it for anyone else, and `firestore.rules` independently rejects any
-     * document whose `workerKycId` is not the caller's uid.
-     *
-     * Each guarantor document is created when new and refreshed in place when it already
-     * exists; refreshes never touch `ninVerificationStatus`, so a worker cannot clear an
-     * admin's NIN decision. The submission document is re-created (delete + create) so a
-     * re-submission always returns the review state to PENDING_REVIEW through the create
-     * rule rather than by letting the client write a status.
-     *
-     * Client-side validation is not trusted here: exactly two consented guarantors with the
-     * full field set and a group photograph are required before anything is written.
-     * Returns false on any failure (fail closed) without logging identifiers.
+     * FULL-039: retired direct-write overload. It cannot meet the authoritative intake/consent/
+     * uniqueness contract and the Firestore rules already deny these writes. Fail without SDK or
+     * consent side effects; never fall back here after an unconfirmed callable response. The live
+     * repository uses the typed overload with consentVersion, not this workerId signature.
      */
+    @Deprecated("Use the server-callable overload with consentVersion; direct filing is retired")
+    @Suppress("UNUSED_PARAMETER")
     suspend fun submitGuarantorVerification(
         workerId: String,
         guarantors: List<GuarantorEntity>,
         groupPhotoStoragePath: String
     ): Boolean {
-        val db = firestore ?: return false
-        if (workerId.isBlank()) return false
-        if (guarantors.size != GuarantorValidators.REQUIRED_GUARANTOR_COUNT) return false
-        if (groupPhotoStoragePath.isBlank()) return false
-        if (guarantors.any {
-                it.fullName.isBlank() || it.nationalIdNumber.isBlank() ||
-                    it.phoneNumber.isBlank() || !it.consentProvided ||
-                    it.guarantorPhotoStoragePath.isBlank() ||
-                    it.workerWithGuarantorPhotoStoragePath.isBlank()
-            }
-        ) return false
-        return try {
-            // R09-P2-02: the third-party receipt comes first. Filing without a recorded grant would
-            // put two other people's identity documents on the server on the worker's word alone.
-            val consentRecordedAt = recordGuarantorConsent(
-                ConsentVersions.GUARANTOR_VERSION,
-                guarantors.size
-            ) ?: return false
-            val submittedAt = System.currentTimeMillis()
-            guarantors.forEach { guarantor ->
-                val ref = db.collection("guarantors").document(guarantor.id)
-                val payload = mutableMapOf<String, Any>(
-                    "workerKycId" to workerId,
-                    "fullName" to guarantor.fullName.trim(),
-                    "nationalIdNumber" to guarantor.nationalIdNumber.trim(),
-                    "phoneNumber" to guarantor.phoneNumber.trim(),
-                    "relationship" to guarantor.relationship.trim(),
-                    "district" to guarantor.district.trim(),
-                    "guarantorPhotoStoragePath" to guarantor.guarantorPhotoStoragePath,
-                    "workerWithGuarantorPhotoStoragePath" to guarantor.workerWithGuarantorPhotoStoragePath,
-                    "consentProvided" to true,
-                    // R09-P2-02: the dated receipt this row was filed under, not just a boolean.
-                    "consentVersion" to ConsentVersions.GUARANTOR_VERSION,
-                    "consentRecordedAt" to consentRecordedAt,
-                    "submittedAt" to submittedAt,
-                    "updatedAt" to submittedAt
-                )
-                if (ref.get().await().exists()) {
-                    ref.update(payload).await()
-                } else {
-                    payload["createdAt"] = guarantor.createdAt
-                    // Admin-owned: the client may only ever file the un-reviewed value.
-                    payload["ninVerificationStatus"] = "PENDING"
-                    ref.set(payload).await()
-                }
-            }
-            fileGuarantorSubmission(
-                db,
-                workerId,
-                guarantors,
-                groupPhotoStoragePath,
-                consentRecordedAt
-            )
-            true
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            Log.d("FirebaseService", "Guarantor submission failed: ${CrashSafeReporting.message(e)}")
-            false
-        }
+        return false
     }
 
     fun streamChatMessages(jobId: String): Flow<List<Map<String, Any>>> = callbackFlow {

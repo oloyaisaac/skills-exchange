@@ -27,7 +27,8 @@
  *  1. The stored `momo_transactions` record is authoritative for jobId, clientUid,
  *     amount and currency. Nothing a client or a callback supplies can override it.
  *  2. Only a provider 200 with status SUCCESSFUL — with an amount/currency consistent
- *     with the stored record — may decide that escrow may be locked.
+ *     with the stored record and an exact externalId/jobId match — may decide that escrow may
+ *     be locked. Missing reference evidence is unknown, not permission to waive the binding.
  *  3. Provider timeouts, network errors, 5xx and malformed bodies NEVER become
  *     SUCCESSFUL. A malformed body becomes UNKNOWN (needs attention); an unreachable
  *     provider produces UNKNOWN with the check error.
@@ -55,6 +56,14 @@ export const TERMINAL_CONFIRMATION_STATUSES: readonly string[] = [
   "FAILED",
   "NEEDS_RECONCILIATION",
 ];
+
+/** Only known collection states may enter automatic confirmation. Never coerce durable state. */
+function readStoredConfirmationStatus(value: unknown): ConfirmationStatus | null {
+  if (typeof value !== "string") return null;
+  const status = value.trim().toUpperCase();
+  return ["PENDING", "UNKNOWN", ...TERMINAL_CONFIRMATION_STATUSES].includes(status)
+    ? status as ConfirmationStatus : null;
+}
 
 /** Escrow states that mean funds are already (or were) locked — locking again is refused. */
 export const FUNDED_ESCROW_STATUSES: readonly string[] = [
@@ -122,11 +131,13 @@ export function parseProviderStatusResponse(statusCode: number, body: unknown): 
   }
   // Optional verification fields: only surface them when well-formed; a present but
   // unparseable amount makes the whole body malformed (we refuse to verify what we
-  // cannot read).
+  // cannot read). Check decimal digits BEFORE Number conversion: binary64 can round a nonzero
+  // fraction (e.g. 50000.000000000001) to a whole shilling. UGX evidence permits only whole units;
+  // zero-only fractional digits preserve the provider's whole-UGX decimal-string format.
   let amount: string | number | null = null;
   if (b.amount !== undefined && b.amount !== null && b.amount !== "") {
     if (typeof b.amount !== "number" &&
-        (typeof b.amount !== "string" || !/^\d+(?:\.\d+)?$/.test(b.amount))) {
+        (typeof b.amount !== "string" || !/^\d+(?:\.0+)?$/.test(b.amount))) {
       return { kind: "malformed", statusCode };
     }
     const n = Number(b.amount);
@@ -166,7 +177,10 @@ export function decideConfirmation(input: {
   stored: StoredCollectionRecord;
   provider: ProviderStatusQueryResult;
 }): ConfirmationDecision {
-  const storedStatus = (input.stored.status || "").trim().toUpperCase();
+  const storedStatus = readStoredConfirmationStatus(input.stored.status);
+  if (!storedStatus) {
+    return { newStatus: "NEEDS_RECONCILIATION", action: "none", reason: "invalid_stored_status" };
+  }
 
   if (TERMINAL_CONFIRMATION_STATUSES.includes(storedStatus)) {
     // Immutable final states. A repeated confirmation is a no-op; a contradicting
@@ -206,15 +220,27 @@ export function decideConfirmation(input: {
   if (p.amount == null || !p.currency) {
     return { newStatus: "UNKNOWN", action: "update_status", reason: "incomplete_provider_evidence" };
   }
+  // Repeat the lexical check here: injected/alternative adapters must not bypass the HTTP parser.
+  // No rounding is allowed to manufacture a match against the stored integer amount.
   if ((typeof p.amount !== "number" &&
-       (typeof p.amount !== "string" || !/^\d+(?:\.\d+)?$/.test(p.amount))) ||
+       (typeof p.amount !== "string" || !/^\d+(?:\.0+)?$/.test(p.amount))) ||
       !Number.isSafeInteger(Number(p.amount)) || Number(p.amount) <= 0) {
     return { newStatus: "UNKNOWN", action: "update_status", reason: "invalid_provider_amount" };
   }
   if (!Number.isSafeInteger(input.stored.amount) || input.stored.amount <= 0 || input.stored.currency !== "UGX") {
     return { newStatus: "NEEDS_RECONCILIATION", action: "update_status", reason: "invalid_stored_amount_or_currency" };
   }
-  if (p.externalId != null && p.externalId !== input.stored.jobId) {
+  // RequestToPay sends this job id as externalId. A query by provider reference alone must not
+  // silently waive the echoed job binding. Missing/unusable evidence stays recoverably unknown;
+  // a contradictory reference or malformed stored binding requires explicit reconciliation.
+  const jobId = input.stored.jobId;
+  if (typeof jobId !== "string" || !jobId.trim() || jobId.includes("/")) {
+    return { newStatus: "NEEDS_RECONCILIATION", action: "update_status", reason: "invalid_stored_job_reference" };
+  }
+  if (typeof p.externalId !== "string" || !p.externalId.trim()) {
+    return { newStatus: "UNKNOWN", action: "update_status", reason: "incomplete_provider_reference" };
+  }
+  if (p.externalId !== jobId) {
     return { newStatus: "NEEDS_RECONCILIATION", action: "update_status", reason: "external_id_mismatch" };
   }
   // p.status === "SUCCESSFUL": verify against the STORED record before believing it.
@@ -377,7 +403,15 @@ export async function verifyAndConfirmCollection(
     };
   }
 
-  const storedStatus = (stored.status || "").trim().toUpperCase();
+  const storedStatus = readStoredConfirmationStatus(stored.status);
+  if (!storedStatus) {
+    // FULL-060: no automatic transition is defined from an unknown or malformed state. Preserve
+    // the original evidence rather than manufacture a terminal success or rewrite it as pending.
+    // This is a read-only reconciliation response, not a persisted hold or history migration.
+    return { ok: true, transactionRef: stored.transactionId, status: "NEEDS_RECONCILIATION",
+      escrowLocked: false, escrowLockReason: "invalid_stored_status",
+      message: "The recorded collection state needs reconciliation. Do not retry payment." };
+  }
   if (TERMINAL_CONFIRMATION_STATUSES.includes(storedStatus)) {
     // Before initiation was hardened, transport errors were written as FAILED. A historical
     // FAILED record alone is not proof of non-payment; preserve it and request reconciliation.
@@ -408,6 +442,22 @@ export async function verifyAndConfirmCollection(
     };
   }
 
+  // FULL-058: malformed durable identity is not a provider outcome. Hold the exact snapshot
+  // before credentials or provider contact; only explicit reconciliation may repair this binding.
+  // Keep the terminal fast-path above unchanged: historical evidence is not silently upgraded.
+  const reference = stored.providerReferenceId;
+  if (typeof reference !== "string" || !reference.trim() || reference !== reference.trim()) {
+    const applied = await deps.updateTransaction(stored, {
+      status: "NEEDS_RECONCILIATION", lastStatusCheckAt: deps.now(),
+      lastStatusCheckReason: "invalid_stored_provider_reference",
+    });
+    if (!applied) return { ok: false, error: { code: "internal_error",
+      message: "Payment changed during verification; check its status again. Do not retry payment." } };
+    return { ok: true, transactionRef: stored.transactionId, status: "NEEDS_RECONCILIATION",
+      escrowLocked: false, escrowLockReason: "invalid_stored_provider_reference",
+      message: "The stored collection reference needs reconciliation. Do not retry payment." };
+  }
+
   // Fail-closed sandbox configuration, exactly like the initiation path.
   const config = deps.loadConfig(input.env);
   if ("error" in config) {
@@ -431,7 +481,13 @@ export async function verifyAndConfirmCollection(
     };
     // Persist this version only with the successful decision, in the same Firestore transaction
     // as the success and any lock; it identifies checks performed, not proof of settlement.
-    if (decision.action === "update_status_and_lock_escrow") patch.successEvidenceVersion = 1;
+    if (decision.action === "update_status_and_lock_escrow") {
+      patch.successEvidenceVersion = 1;
+      // Additive provenance for this stronger writer; version1 monetary evidence on old records
+      // is not retroactively a job-reference check. Persist in the same success/escrow transaction.
+      patch.jobReferenceEvidenceVersion = 1;
+      if (provider.kind === "ok") patch.providerExternalId = provider.externalId;
+    }
     if (provider.kind === "ok" && provider.financialTransactionId) {
       patch.providerFinancialTransactionId = provider.financialTransactionId;
     }

@@ -117,41 +117,27 @@ class SecurityRulesInvariantsTest {
     }
 
     @Test
-    fun `account erasure stays possible for the owner, with a fresh sign-in`() {
+    fun `profile erasure stays fresh-auth while decision records require server erasure`() {
         val users = block(firestore, "match /users/{userId}")
         assertTrue(users.contains("allow delete: if isDocOwner(userId) && hasFreshAuth()"))
-        val kyc = block(firestore, "match /worker_kyc/{userId}")
-        // GAP-006/SEC-010: the admin half of erasure is `canReadKyc()` now, not the flat claim.
-        assertTrue(
-            kyc.contains("allow delete: if canReadKyc() || (isDocOwner(userId) && hasFreshAuth())")
-        )
-        val training = block(firestore, "match /worker_training/{userId}")
-        assertTrue(training.contains("allow delete:"))
-        assertTrue(training.contains("hasFreshAuth()"))
+        for (name in listOf("worker_kyc", "worker_training")) {
+            val record = block(firestore, "match /$name/{userId}")
+            assertTrue("$name erasure is a server workflow", record.contains("allow delete: if false;"))
+            assertFalse("fresh auth is not decision-erasure authority", record.contains("hasFreshAuth()"))
+        }
     }
 
     @Test
     fun `a worker cannot certify their own training or verification`() {
-        // F-4.2: `setWorkerActivationStatus` refuses to activate anyone whose training status is not
-        // COMPLETED, so an owner-writable `worker_training` was a direct path to an activated,
-        // paid account without the mandatory training. There is no legitimate client write: the
-        // client keeps training in Room and no code syncs it, so the only writer is the callable.
-        val training = block(firestore, "match /worker_training/{userId}")
-        assertFalse(
-            "worker_training must not be owner-writable",
-            training.contains("allow update: if isDocOwner(userId) || isAdmin()")
-        )
-        assertFalse(
-            "worker_training create must not be owner-writable",
-            training.contains("allow create: if isDocOwner(userId);")
-        )
-        // GAP-006/SEC-010: "only an admin" is now "only the identity-review capability", which is a
-        // subset of admin. Asserting the positive shape is what stops a later edit from loosening it
-        // back to an owner write while the two assertFalse checks above still pass vacuously.
-        assertTrue(
-            "only the identity-review capability may write a training record directly",
-            training.contains("allow create, update: if canReadKyc()")
-        )
+        // FULL-039: document-read capability is not audited decision authority. All clients,
+        // including admins, are denied mutations; KYC uses the existing server callables. The
+        // approved training completion programme/writer remains unfinished, not an implied callable.
+        for (name in listOf("worker_kyc", "worker_training")) {
+            val record = block(firestore, "match /$name/{userId}")
+            for (action in listOf("create", "update", "delete")) {
+                assertTrue("no client $action for $name", record.contains("allow $action: if false;"))
+            }
+        }
 
         // The sibling `users/{uid}/verification` bucket had no consumer at all and no field guard;
         // it is closed rather than left as a forgery surface for the next feature to trust.
@@ -161,8 +147,8 @@ class SecurityRulesInvariantsTest {
             verification.contains("allow create, update: if isDocOwner(userId) || isAdmin()")
         )
         assertTrue(
-            "verification writes are identity-review-only (a subset of admin since GAP-006)",
-            verification.contains("allow write: if canReadKyc()")
+            "unused verification bucket has no client writer, including identity reviewers",
+            verification.contains("allow write: if false;")
         )
     }
 
