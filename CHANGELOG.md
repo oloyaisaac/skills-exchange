@@ -1,3 +1,12 @@
+### Follow-up before final validation: withdraw stale cached worker assignments
+
+Global inventory reconciliation now omits a cached worker-assigned row when a CONFIRMED complete
+server read no longer includes it. An unavailable/loading read never withdraws cached work, and local
+owned drafts/open feed rows remain. The helper returns overlays only; it does not delete Room history
+or issue writes. Two additional decoder regressions cover confirmed-vs-unconfirmed absence and a
+second device without a catalog row (four added Android tests total; CI execution pending). PR241
+opened atffc090d; new-head CI is required after this follow-up. Backend source/coverage unchanged.
+
 ## 2026-11-24 — FULL-024 legacy participant lifecycle readback (validation in progress)
 
 Continued the six-risk request with a bounded, read-only lifecycle slice. getQuoteState global reads

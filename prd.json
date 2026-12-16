@@ -13004,7 +13004,7 @@
       "implementation": [
         "Read-only Android quote job overlay supplies shared price/assignment across authenticated devices, including an absent local catalog row.",
         "Bounded quote readback fails explicitly rather than returning truncated or empty success; full lifecycle hydration/recovery remains unfinished.",
-        "Global participant readback includes legacy jobs without quote migration; read-only Android overlay refreshes public metadata and strict participant arrival verification, clearing missing legacy arrival evidence instead of retaining cached verification."
+        "Global participant readback includes legacy jobs without quote migration; read-only Android overlay refreshes public metadata and strict participant arrival verification, clearing missing legacy arrival evidence. Confirmed global absence withdraws stale cached worker assignments from the view; unavailable reads preserve them, owned drafts/open feed remain, and Room history is untouched."
       ],
       "acceptance_criteria": [
         "Job synchronization works through the authoritative connected workflow, including authorized Android callers where applicable.",
@@ -13014,7 +13014,7 @@
       "unit_tests": [
         "functions/test/quoteWorkflow.test.mjs",
         "app/src/test/java/com/example/data/remote/QuoteWorkflowDecoderTest.kt",
-        "Two additional QuoteWorkflowDecoderTest cases: immutable cached-row refresh and strict arrival boolean/whole-response rejection; Android execution pending CI."
+        "Four additional QuoteWorkflowDecoderTest cases: immutable cached-row refresh, strict arrival boolean/whole-response rejection, confirmed inventory withdrawal versus offline preservation, and second-device hydration without a catalog row; Android execution pending CI."
       ],
       "integration_tests": [
         "functions/test/callables/quoteWorkflowFlow.test.mjs",

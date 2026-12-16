@@ -56,6 +56,21 @@ object QuoteWorkflowDecoder {
         return decodedQuote to decodedJob
     }
 
+    /** Only for a GLOBAL read: confirmed absence withdraws a cached worker assignment, not a local posting. */
+    fun mergeParticipantJobs(cached: List<JobPostEntity>, state: QuoteWorkflowState, viewerUid: String): List<JobPostEntity> {
+        require(viewerUid.isNotBlank())
+        val remoteIds = state.jobs.map { it.text("id") }.toSet()
+        val merged = cached.filterNot { local ->
+            state.confirmed && local.assignedProviderUid == viewerUid && local.postedByUid != viewerUid && local.id !in remoteIds
+        }.associateBy { it.id }.toMutableMap()
+        state.jobs.forEach { remote ->
+            val id = remote.text("id")
+            val local = merged[id]?.takeIf { it.postedByUid == remote["postedByUid"] }
+            merged[id] = job(remote, local)
+        }
+        return merged.values.toList()
+    }
+
     private fun Map<String, Any?>.numberOrZero(key: String): Double = if (this[key] == null) 0.0 else number(key)
 
     private fun Map<String, Any?>.optionalBoolean(key: String): Boolean =

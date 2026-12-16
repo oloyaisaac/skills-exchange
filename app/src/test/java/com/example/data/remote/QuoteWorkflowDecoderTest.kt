@@ -95,4 +95,27 @@ class QuoteWorkflowDecoderTest {
         assertTrue(QuoteWorkflowDecoder.job(job(mapOf("isDoorstepVerified" to true)), null).isDoorstepVerified)
         assertFalse(QuoteWorkflowDecoder.job(job(mapOf("isDoorstepVerified" to false)), null).isDoorstepVerified)
     }
+    @Test fun `confirmed global absence withdraws stale worker assignment but preserves owned drafts and open feed`() {
+        val stale = QuoteWorkflowDecoder.job(job(mapOf("assignedProviderUid" to "worker", "status" to "IN_PROGRESS")), null)
+        val own = stale.copy(id = "draft", postedByUid = "worker")
+        val open = stale.copy(id = "open", assignedProviderUid = null, status = "REQUESTED")
+        val local = listOf(stale, own, open)
+        val confirmedEmpty = QuoteWorkflowState(confirmed = true)
+        assertEquals(listOf("draft", "open"), QuoteWorkflowDecoder.mergeParticipantJobs(local, confirmedEmpty, "worker").map { it.id })
+        assertEquals(local, QuoteWorkflowDecoder.mergeParticipantJobs(local, confirmedEmpty.copy(confirmed = false), "worker"))
+        assertEquals(3, local.size)
+        assertEquals("worker", stale.assignedProviderUid)
+    }
+    @Test fun `global merge keeps a confirmed assignment and hydrates a second device without a catalog row`() {
+        val remote = job(mapOf("assignedProviderUid" to "worker", "status" to "IN_PROGRESS", "isDoorstepVerified" to true))
+        val state = QuoteWorkflowDecoder.read(mapOf("success" to true, "jobs" to listOf(remote), "quotes" to emptyList<Any>()))
+        val firstDevice = QuoteWorkflowDecoder.job(job(mapOf("assignedProviderUid" to "worker")), null)
+        val refreshed = QuoteWorkflowDecoder.mergeParticipantJobs(listOf(firstDevice), state, "worker").single()
+        val secondDevice = QuoteWorkflowDecoder.mergeParticipantJobs(emptyList(), state, "worker").single()
+        assertEquals("IN_PROGRESS", refreshed.status)
+        assertTrue(refreshed.isDoorstepVerified)
+        assertEquals(refreshed, secondDevice)
+        assertNull(secondDevice.assignedProviderId)
+        assertEquals("", secondDevice.doorstepPin)
+    }
 }

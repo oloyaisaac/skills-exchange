@@ -91,15 +91,7 @@ class SkillsExchangeRepository(
     val providers: Flow<List<ServiceProviderEntity>> = db.serviceProviderDao().getApprovedProviders()
     val jobs: Flow<List<JobPostEntity>> = firebaseService.currentUserState.flatMapLatest { user ->
         combine(db.jobPostDao().getJobsVisibleTo(user?.uid.orEmpty()), observeConnectedQuoteState()) { local, read ->
-            if (user == null) local else {
-                val merged = local.associateBy { it.id }.toMutableMap()
-                read.jobs.forEach { row ->
-                    val id = row["id"] as? String ?: return@forEach
-                    val cached = merged[id]?.takeIf { it.postedByUid == row["postedByUid"] }
-                    merged[id] = QuoteWorkflowDecoder.job(row, cached)
-                }
-                merged.values.toList()
-            }
+            if (user == null) local else QuoteWorkflowDecoder.mergeParticipantJobs(local, read, user.uid)
         }
     }
     /**
