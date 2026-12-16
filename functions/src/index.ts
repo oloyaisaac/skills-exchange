@@ -433,6 +433,7 @@ import {
 } from "./accountDeletion";
 import type { DeletionProgress } from "./accountDeletion";
 import { hasDeletionPaymentBlocker } from "./accountDeletionPayments";
+import { hasDeletionRefundBlocker } from "./accountDeletionRefunds";
 import {
   buildTranscriptionPrompt,
   buildGeminiTranscriptionRequest,
@@ -15856,17 +15857,9 @@ async function accountDeletionBlockers(uid: string): Promise<DeletionBlocker[]> 
   // provider outcome AND internal settlement can be authoritatively reconciled. No client override.
   if (await hasDeletionPaymentBlocker(db, uid)) blockers.push("PENDING_PAYMENT");
 
-  try {
-    const refunds = await db
-      .collection("refunds")
-      .where("requestedBy", "==", uid)
-      .where("status", "in", ["PENDING", "PROCESSING"])
-      .limit(1)
-      .get();
-    if (!refunds.empty) blockers.push("OUTSTANDING_REFUND");
-  } catch {
-    blockers.push("OUTSTANDING_REFUND");
-  }
+  // Refund requestedBy is an operator on admin-initiated refunds, not necessarily the customer.
+  // Discover customer jobs server-side and fail closed if the bounded inventory is unavailable.
+  if (await hasDeletionRefundBlocker(db, uid)) blockers.push("OUTSTANDING_REFUND");
 
   return blockers;
 }
@@ -15878,7 +15871,7 @@ function deletionBlockerSentence(blockers: readonly DeletionBlocker[]): string {
     PENDING_PAYMENT: "You have payment records or a balance requiring review. Resolve them with support first.",
     OPEN_DISPUTE: "You are part of a dispute that has not been decided. It must be resolved first.",
     ACTIVE_INVESTIGATION: "There is an investigation involving this account.",
-    OUTSTANDING_REFUND: "You have a refund in progress. It must complete first.",
+    OUTSTANDING_REFUND: "Refund eligibility needs review before deletion. Contact support.",
   };
   return blockers.map((b) => sentences[b]).join(" ");
 }

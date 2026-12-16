@@ -1926,3 +1926,28 @@ provider reconciliation and no-second-charge controls; full quote/materials/lega
 and device/offline/mixed-APK tests; chat device/draft recovery; full privacy inventory, deletion and legal
 retention approval. Next: finish quote validation, correct any CI failures, then continue these safe
 implementation slices without declaring all six fixed.
+
+
+## FULL-044 continuation — customer refund deletion eligibility
+
+Refund requester identity may be an operator, not the customer. Before destructive deletion, derive
+customer jobs from server-owned postedByUid, not the Android offline/capped job list. Ordered50-job
+snapshot-cursor pages, up to200jobs;10jobs checked concurrently. Probe refunds by jobId and the
+per-job refund_reservation_locks document. Any row/status or orphaned lock requires review while
+refund outcomes and internal escrow settlement cannot be authoritatively cleared. Keep the direct
+requestedBy subject guard for legacy records, without a status exclusion that hides malformed rows.
+A failed page/query/lock read or inventory overflow must block before any purge. An exact full last
+page is not EOF. A technical limit/outage must not be described as proof of a refund or success.
+
+Regression acceptance: operator/actor-only and missing-status refunds; reserved/unknown/failed/
+successful-looking labels; lock without refund; refund after100customer jobs despite empty client
+job list; exact200clear versus201blocked; missing/unrelated customer records; deleted cursor with
+later refund/lock; async probe failures; concurrent blocked deletion; stale/unauthenticated request
+before financial reads. Preserve all account/job/message/payment evidence on every refusal. Add a
+real-Firestore assembled-handler regression; do not substitute fake isolation for emulator evidence.
+
+This is independent harm reduction, not completion of FULL-019/FULL-039 dependencies, FULL-044,
+FULL-045 or all six risks. Remaining collection/escrow and worker/split-settlement inventory,
+investigations/aliases, missing-parent historical subjects, concurrent-write/deletion fencing,
+reconciliation clearance and resumable erasure need implementation. Do not change legal periods,
+remove financial records/locks as a bypass, enable payment paths or claim provider/production proof.

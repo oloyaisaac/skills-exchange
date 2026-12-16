@@ -116,7 +116,7 @@ The UID is from authenticated context, never a client override; no private payme
 This is an interim fail-closed guard, **not a complete deletion workflow or a new retention period**.
 An authorised reconciliation/clearance mechanism is still unimplemented; contacting support does
 not itself clear this gate. Do not delete/overwrite financial evidence to bypass it or claim a
-payment succeeded/failed. Subject/job-linked collections/refunds/escrow, historical assignment
+payment succeeded/failed. Subject/job-linked collections/escrow, historical assignment
 aliases, investigation coverage, missing wallet aggregates with surviving ledger entries and a
 concurrent-write/deletion fence remain unfinished. FULL-044 depends on unfinished FULL-019/FULL-039;
 this independent safety patch does not complete those dependencies. FULL-045 still needs server-
@@ -124,6 +124,33 @@ discovered resumable deletion: the client-supplied 200-job scope and other purge
 Full inventory, held-evidence recovery, mandatory durable deletion audit and legal retention approval
 remain required. A blocked request is not fulfilment of an erasure request or permission to retain
 records indefinitely; operators must track the request/deadline and obtain approved handling.
+
+### Customer refund eligibility (FULL-044 continuation, partial)
+
+`requestedBy` on a refund can be an operator, not the customer. Deletion therefore also discovers
+`jobs` where `postedByUid` equals the authenticated subject, in document-name ordered **50-job**
+pages. The caller's `jobIds`, `uid` or `blockers` never choose the eligibility scope. For each discovered
+job, an equality-only `refunds.jobId` existence probe and the exact `refund_reservation_locks/{jobId}`
+document are checked. A refund of any status, a missing-status legacy row, or a reservation lock
+without a surviving refund row blocks with `DELETION_BLOCKED` / `OUTSTANDING_REFUND` before erasure.
+The legacy directly attributed `refunds.requestedBy == uid` check remains, now without a status
+filter. An operator's label or terminal-looking provider status does not clear escrow obligations.
+
+The synchronous guard supports at most **200 discovered customer jobs**. It probes beyond an exact
+page boundary, retains snapshot cursor bounds when a cursor document is deleted, and checks at most
+10 jobs concurrently. More than 200 jobs, a failed discovery page, an unavailable refund query or
+unreadable lock all block rather than treating a scanned prefix as clear. The generic refusal says
+refund eligibility needs review: a technical limit/outage is not proof a refund exists. These are
+technical eligibility limits, **not an erasure scope, retention period or fulfilment claim**. Support-
+assisted clearance/delivery is not implemented; maintain the rights-request deadline and escalate.
+Never delete a lock/refund to bypass the gate or fabricate a payment outcome.
+
+This inventory is customer-job scoped, not all historical financial subjects. Missing/deleted parent
+jobs without direct subject attribution, worker/split-settlement obligations, collection and escrow
+coverage, historical identity aliases, investigations and concurrent inserts/reassignment before
+purge remain unfinished. Discovery is not an atomic snapshot or a deletion/write fence. The actual
+purge still uses caller-provided capped job IDs (FULL-045); **do not describe it as complete erasure**.
+No payment execution, account authorization, retention period or legal-policy approval is changed.
 
 ### What is retained, and why
 

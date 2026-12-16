@@ -1,3 +1,64 @@
+## FULL-044 continuation — customer refund subject discovery (local tests pass; CI pending)
+
+PR242 remains OPEN at68e2835 before publication of this continuation. Preserved previous final
+verification notes and75preexisting generated coverage deletions; active branch unchanged.
+Refund requestedBy is often the operator. Connected deletion now discovers authenticated customer
+jobs via postedByUid, ordered50-job snapshot-cursor pages; for up to200jobs checks refunds.jobId and
+exact per-job refund_reservation_locks,10jobs concurrently. Any refund/status/lock, overflow or
+unavailable page/query/lock blocks OUTSTANDING_REFUND BEFORE erasure; no client job/uid override.
+Direct legacy requestedBy query remains without status filter. Generic copy says eligibility needs
+review, not that a timeout/limit proves a refund exists. No terminal-outcome or escrow-settlement
+inference, financial mutation, payment enablement, legal-period change or complete-erasure claim.
+
+Local fresh build and2776/2776backend tests pass(0fail/skip);9new target cases exercise operator/
+actor-only+direct rows across11statuses, orphan/corrupt locks,101st-job tail, exact200/201overflow,
+foreign controls, per-stage read failures,8concurrent refusals,auth-before-probe and deleted cursor
+with later refund/lock.6isolated refund-helper mutations rejected; restored9target cases pass.
+Core95.78/90.68/95.34;entry54.75/68.24/60.30;whole80.67/86.11/87.46 line/branch/function.
+New real-Firestore handler case covers101customer jobs,5refund states and orphaned lock preserving
+account/job/message/refund/lock and no deletion audit. Syntax checked; execution/remote CI pending.
+
+FULL-044 remains IMPLEMENTING;403IDs/history and FULL-019/FULL-039 dependencies preserved. Still
+unfinished: collection/escrow and worker/split-settlement inventory, missing-parent historical refund
+subjects, aliases/investigations, missing wallet aggregates, authoritative clearance, concurrent-write/
+deletion fence, actual server-discovered/resumable erasure(FULL-045),purge/hold caps and durable audit.
+Beyond200customer jobs this synchronous guard fails closed; assisted clearance is not implemented.
+Operators must track rights-request deadlines, not retain indefinitely or delete evidence as bypass.
+All six risks PARTIAL, overall NOT READY. Next: complete guards and run real PR CI before any claim.
+
+Local pre-publication verification: all255documentation/safety commands passed, core coverage gate
+passed unchanged and coverage transparency --check-docs passed. Suite-count/query/index/story/
+secrets/CI-integrity/whitespace guards pass; all prior assertions retained.9new backend tests and
+1real-handler case added, count pins increased only. Fresh2776backend tests pass; no local emulator
+or new remote result is claimed yet. Financial execution and legal retention gates remain closed.
+
+## FULL-044 — published financial deletion guard verified at68e2835
+
+PR242 OPEN: https://github.com/oloyaisaac/skills-exchange/pull/242
+Exact published head68e283554c794b5ec8045b4f93920ca40c8cd8ef has green PR CI49884157170 and
+Android49884157039; push CI49884094331 and Android49884094420 also SUCCESS. All reported checks
+pass:2767backend tests,286real-Firestore handlers(including the new financial deletion table),
+215executable rules,Auth/SOS,Android debug/APK/JVM/lint/JaCoCo/releaseR8,documentation/supply-chain/
+secrets. No local emulator/device/provider claim. Local255documentation commands, unchanged core
+coverage gate, coverage transparency,6mutation rejections and7restored target cases passed.
+
+FULL-044 remains IMPLEMENTING with unfinished FULL-019/FULL-039 dependencies. This is independent
+pre-purge harm reduction only: outbound records across modern/legacy worker/payer/releaser/cashout
+bindings, invalid wallet balances and financial read failures block deletion read-only. Even terminal-
+looking outbound labels are not a clearance. No reconciliation/clearance bypass, financial-record
+mutation, deployment, payment enablement, legal-period approval or all-six completion claim.
+
+Next safe work: complete authoritative blocker inventory for job-linked collections/refunds/escrow,
+investigation subjects and historical aliases; design a transactionally enforced deletion/write fence
+and explicit reconciliation clearance before claiming FULL-044 acceptance. FULL-045 still needs
+server-discovered resumable erasure; client-job/purge/hold caps and deletion-audit recovery are not
+fixed here. FULL-047 legal approval and actual provider evidence remain external gates. All six
+risks PARTIAL, overall NOT READY.403story IDs/history preserved; no story newly marked DONE.
+
+Final evidence-only updates saved locally without changing the exact green source head; PR comment
+and body carry the same verification.75preexisting generated coverage deletions remain untouched
+and excluded. Earlier CI-pending notes below describe their point in time, superseded by this entry.
+
 ## FULL-044 — outbound financial deletion guard (local verification; CI pending)
 
 Current focus FULL-044 IMPLEMENTING: independent fail-closed harm reduction under the repeated
