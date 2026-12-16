@@ -2059,6 +2059,43 @@ test("money still owed blocks deletion", async () => {
   );
 });
 
+test("FULL-044 deletion gate preserves financial evidence for modern, legacy and cashout ambiguity", async () => {
+  await reset();
+  const uid = "deletion_financial_subject";
+  const profile = { fullName: "Keep profile until review" };
+  await db.collection("users").doc(uid).set(profile);
+  await db.collection("jobs").doc("deletion_financial_job").set({ postedByUid: uid, status: "COMPLETED" });
+  const messageRef = db.collection("jobs").doc("deletion_financial_job").collection("messages").doc("evidence");
+  await messageRef.set({ senderId: uid, text: "Keep evidence" });
+  const bindings = [
+    ["payouts", "workerId"], ["payouts", "clientUid"],
+    ["momo_payouts", "workerId"], ["momo_payouts", "clientUid"], ["momo_payouts", "releasedBy"],
+    ["wallet_withdrawals", "uid"],
+  ];
+  const refuse = () => assert.rejects(callable.deleteAccount({ uid: "someone_else", jobIds: [] }, freshCaller(uid)), e => {
+    assert.equal(e.code, "failed-precondition");assert.equal(e.details?.code, "DELETION_BLOCKED");
+    assert.deepEqual(e.details?.blockers, ["PENDING_PAYMENT"]);return true;
+  });
+  for (const [collection, field] of bindings) {
+    const ref = db.collection(collection).doc("deletion_financial_record");
+    for (const status of [undefined, "PAYOUT_RESERVED", "PAYOUT_UNKNOWN", "PROCESSING", "PAYOUT_FAILED", "PAYOUT_SUCCESSFUL"]) {
+      const row = { [field]: uid, ...(status === undefined ? {} : { status }) };
+      await ref.set(row);
+      await refuse();
+      assert.deepEqual((await ref.get()).data(), row, "financial record is never cleared or rewritten");
+      assert.deepEqual((await db.collection("users").doc(uid).get()).data(), profile);
+      assert.equal((await messageRef.get()).get("text"), "Keep evidence");
+    }
+    await ref.delete(); // test fixture cleanup, NOT a supported production clearance mechanism
+  }
+  const wallet = db.collection("wallets").doc(uid);
+  for (const balanceUgx of [null, "0", -1, 0.5, 1]) {
+    await wallet.set({ balanceUgx });await refuse();
+    assert.equal((await wallet.get()).get("balanceUgx"), balanceUgx);
+  }
+  assert.equal((await db.collection("account_deletions").where("uid", "==", uid).get()).empty, true);
+});
+
 test("several blockers are all reported, not just the first", async () => {
   // §8 step 4 requires the person be told what to resolve. Reporting one at a time would make them
   // attempt deletion repeatedly to discover the list.

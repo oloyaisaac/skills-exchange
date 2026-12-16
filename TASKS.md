@@ -1,3 +1,73 @@
+## FULL-044 — outbound financial deletion guard (local verification; CI pending)
+
+Current focus FULL-044 IMPLEMENTING: independent fail-closed harm reduction under the repeated
+six-risk request; FULL-019/FULL-039 dependencies remain unfinished. No completion/readiness claim.
+PR241 was externally merged (merge e9268b8de1630c490ff95d95b8a1da8f4be832cf; GitHub reports
+2026-12-16T19:12:48Z); prior OPEN notes below are historical. Active branch remains unchanged.
+
+Connected deleteMyAccount now checks modern payouts(workerId/clientUid), legacy
+momo_payouts(workerId/clientUid/releasedBy) and wallet_withdrawals(uid), equality-only limit1.
+Any bound outbound row blocks before purge, regardless of status, consistently with historical
+payment quarantine. No provider-success/internal-settlement inference or client override.
+Existing wallet requires a numeric safe-integer zero; malformed/negative/fractional/nonzero balances
+and any unavailable financial probe block read-only. Missing wallet alone does not block.
+Refusal asks for support review without exposing record IDs. Support clearance is NOT implemented:
+never delete or overwrite financial evidence to bypass the guard, claim an outcome or indefinite
+retention authority. No financial gate, legal period, rule or Android contract changed.
+
+Local TypeScript build +2767/2767backend tests pass(0fail/skip), including7new assembled callable
+regressions across6binding fields x17status values, malformed wallet/control cases, every asynchronous
+probe failure, concurrent/repeated blocked requests and auth-before-probe.6isolated compiled-helper
+mutations rejected; restored7target cases pass. Added real-Firestore table regression(syntax checked),
+not executed locally: no installed emulator jar. CI/emulator/Android evidence pending for this patch.
+Core95.78/90.68/95.34;entry54.76/68.16/60.30;whole80.64/86.06/87.44 line/branch/function. Coverage doc
+scope/count drift exposed by the unchanged guard is corrected; floors/assertions preserved.
+
+All403IDs and historical stories preserved. FULL-044 partial; all six risks remain PARTIAL, overall
+NOT READY. Remaining: job-linked collections/refunds/escrow, historical identity aliases, investigation
+subjects, missing wallet aggregates with surviving entries, authoritative reconciliation clearance,
+concurrent-write/deletion fencing, server-discovered/resumable erasure, purge/hold caps, mandatory
+durable deletion audit and approved retention policy. FULL-045 not started, FULL-047 still blocked.
+Next: finish local guards, publish patch for real CI; inspect failures before any completion claim.
+Preserve preexisting75generated coverage deletions. Saved previous queue evidence is included intact.
+No deployment or financial enablement.
+
+Local verification follow-up: all255documentation/safety commands passed, core coverage gate
+passed unchanged, coverage transparency --check-docs passed after correcting current count/scope
+figures. Full source build is fresh; query/index/suite-count/story/secrets guards pass. Real emulator
+execution still requires CI. Six financial-guard regression mutations were rejected, not skipped.
+
+## 2026-11-24 — FULL-024 offline queue recovery verified at8589ca8
+
+Published implementation8589ca8ba7f05b6eaa7e340cbea31b8b2c4e697d on the active branch. PR241 OPEN,
+no merge/deploy. Exact-head PR CI49879601926 and Android49879601918 SUCCESS; push CI49879587770
+and Android49879587448 SUCCESS. All reported checks pass. Android debug/APK, full JVM unit suite,
+lint, JaCoCo and releaseR8 pass, including8new Room/coordinator job-retry regressions. Backend2760,
+real285handlers/215rules/Auth/SOS, documentation/supply-chain/secrets pass. Local TypeScript build+
+2760tests(0fail/skip) and all255documentation commands pass, rerun on final copy/source. No local
+Android SDK or physical-device/network/provider verification claim. Backend source/floors unchanged.
+
+Implemented transactional known-key job retry enqueue (no first-page blind spot or FAILED-row budget
+reset), serialized per-instance bounded job drain and exact local action+job comparison before queue
+acknowledgement. Newer edits during transport stay pending without budget reset; cancellation retains
+the original action, purge/replacement cannot claim completion, and exceptions stay unconfirmed.
+Existing SOS adoption, deprecated quote/dispute restrictions and server permission rules unchanged.
+Final banner in both locales says delivery is unconfirmed and asks users to check job status before
+retrying. It makes NO generic claim about automatic retry policy, because this banner covers mixed
+action types. Keys/arguments/resource counts unchanged; all existing assertions retained.
+
+All403story IDs and342historical story objects retained; currentFULL-024 remains IMPLEMENTING with
+unfinished dependencies. OnlyFULL-024implementation and saved priorFULL-029evidence changed from
+f9316eb; no story marked complete. All six risks remain PARTIAL, overall NOT READY. Financial gates
+remain closed; no provider/fee/retention approval or credential changes. Remaining: authoritative
+lifecycle actions and durable read-only cache, mixed-APK/reconnect/device acceptance, historical
+uncertain-chat-intent management and device history acceptance, full privacy inventory/deletion/legal
+retention approval, actual live provider contracts and reconciliation evidence. Next: continue safe
+lifecycle/offline and privacy implementation, never substitute permissive replay or invented evidence.
+
+Final evidence-only handoff is saved locally to retain exact tested/published8589ca8; same evidence
+posted on PR241. Keep75preexisting generated coverage deletions untouched and excluded from commits.
+
 ### Queue uncertainty copy follow-up
 
 At9598798 actual Android49878547384 passed debug compile/APK and JVM tests (including8new queue
@@ -1909,7 +1979,7 @@ PRD is authoritative; detail/results/blockers are per story.
 | FULL-041 | Authentication audit | FULL-030, FULL-039 | NOT_STARTED |
 | FULL-042 | Complete data export | FULL-029 | IMPLEMENTING |
 | FULL-043 | Recoverable export delivery | FULL-042 | IMPLEMENTING |
-| FULL-044 | Deletion blockers | FULL-019, FULL-039 | NOT_STARTED |
+| FULL-044 | Deletion blockers | FULL-019, FULL-039 | IMPLEMENTING |
 | FULL-045 | Server-discovered deletion | FULL-044 | NOT_STARTED |
 | FULL-046 | Retention starvation | Independent | IMPLEMENTING |
 | FULL-047 | Single retention policy | FULL-045, FULL-046 | BLOCKED |

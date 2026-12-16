@@ -13032,7 +13032,7 @@
         "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
         "Implementation head 4ae2203: PR CI49855718634 and Android49855718633 SUCCESS, push CI49855699788 and Android49855699731 SUCCESS. Real284-handler/215-rule/Auth/SOS suites and backend2758 pass; Android1048 JVM tests, debug/APK, lint, JaCoCo and R8 pass. Six new decoder tests and strengthened Compose gate executed. Local JDK absent; no physical-device/provider/deployment claim; full story acceptance remains unfinished.",
         "2026-11-24 lifecycle slice at0e2fae7: build,19focused and2760backend pass (2255core+505callable,0fail/skip); all255local documentation commands pass. PR CI49869265035 and Android49869264900 SUCCESS, push CI49869250282 and Android49869250365 SUCCESS. Real285handlers/215rules/Auth/SOS and Android compile/unit/lint/JaCoCo/R8 pass, including four new decoder regressions. Core95.78/90.68/95.34, whole80.37/86.14/87.69; floors unchanged. No physical-device/provider/deployment claim; full acceptance remains unfinished.",
-        "2026-11-24 reconnect slice: source inspection identified paged dedup resetting job retries and stale acknowledgements dropping newer edits. Implementation and8Room regressions written; Android/build/full regression execution pending. No financial/rules/provider enablement."
+        "2026-11-24 reconnect slice at8589ca8: PR CI49879601926 and Android49879601918 SUCCESS; push CI49879587770 and Android49879587448 SUCCESS. Android debug/APK/JVM/lint/JaCoCo/R8 pass including8new Room/coordinator regressions. Local build+2760backend tests (0fail/skip) and255documentation commands pass; real285handlers/215rules/Auth/SOS/supply-chain/secrets/docs pass. Queue copy describes unconfirmed delivery without inviting blind duplicates. No physical-device/provider/deployment claim; IMPLEMENTING, NOT READY."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
@@ -13956,30 +13956,52 @@
       "phase": 25,
       "title": "Deletion blockers",
       "priority": "P0",
-      "status": "NOT_STARTED",
+      "status": "IMPLEMENTING",
       "problem": "Open jobs and modern financial/investigation states are missing blockers.",
-      "root_cause": "Audit finding to verify against connected callers and persisted records; Open jobs and modern financial/investigation states are missing blockers.",
+      "root_cause": "Connected deletion queried only legacy momo_payouts PENDING/PROCESSING by worker and coerced corrupt balances. Modern payouts, cashouts and payer/releaser bindings could pass the pre-purge gate. FULL-019/FULL-039 remain unfinished; this is independent fail-closed harm reduction, not dependency completion.",
       "files_likely_affected": [
-        "functions/src/accountDeletion.ts"
+        "functions/src/accountDeletion.ts",
+        "functions/src/accountDeletionPayments.ts",
+        "functions/src/index.ts",
+        "functions/test/callables/accountDeletionPayments.test.mjs",
+        "functions/test/handlers.emulator.mjs"
       ],
-      "implementation": [],
+      "implementation": [
+        "Server-derived subject probes modern payouts workerId/clientUid, legacy momo_payouts workerId/clientUid/releasedBy and wallet_withdrawals uid using equality-only limit(1) existence queries before purge.",
+        "Any bound outbound record remains blocked regardless of status while historical payouts are quarantined; provider terminal-looking labels do not prove internal settlement. No client-supplied bypass or financial-record mutation.",
+        "Existing wallet must have a numeric safe-integer zero balance; malformed/negative/fractional/nonzero balances and financial read failures block. Missing wallet alone does not block.",
+        "Interim guard does not grant indefinite retention or legal-policy approval; support review cannot yet clear the financial gate."
+      ],
       "acceptance_criteria": [
         "Deletion blockers works through the authoritative connected workflow, including authorized Android callers where applicable.",
         "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
         "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
       ],
-      "unit_tests": [],
-      "integration_tests": [],
-      "security_tests": [],
-      "test_results": [],
+      "unit_tests": [
+        "Seven compiled-callable/fake-Firestore tests: six binding fields x17 statuses;10 malformed/nonzero wallets; unrelated/missing/zero controls; synchronous and asynchronous per-probe failures;8 concurrent blocked requests; auth-before-probe.",
+        "Six isolated compiled-helper mutations rejected: omit modern payouts, omit cashouts, omit legacy payer aliases, coerce wallet, fail open on read error, filter only PENDING/PROCESSING."
+      ],
+      "integration_tests": [
+        "Real Firestore handler table regression added: six binding fields x6 statuses, malformed wallets, exact preserved profile/payment/message evidence, no deletion audit. Syntax checked; emulator execution pending CI."
+      ],
+      "security_tests": [
+        "Authenticated UID only despite supplied uid/blockers; no payment IDs in refusal, no writes before blocked response, unauthenticated/stale auth cannot probe financial records."
+      ],
+      "test_results": [
+        "Local TypeScript build and2767/2767backend tests pass;0fail/skip. Core95.78/90.68/95.34, entry54.76/68.16/60.30, whole80.64/86.06/87.44 line/branch/function. Six mutations rejected; seven target cases pass restored.",
+        "Query-limit, Firestore index and CI integrity checks pass; existing test pins increased by7unit/callable and1emulator case, no assertions or floors weakened. Real emulator/remote CI pending."
+      ],
       "limitations": [
-        "No external production verification; existing historical completion claims are not completion evidence for this story."
+        "No external production verification; existing historical completion claims are not completion evidence for this story.",
+        "Job-linked collections/refunds/escrow, historical assignment aliases, investigation subjects and missing wallet aggregates with surviving ledger entries still require discovery/eligibility coverage.",
+        "No authoritative outbound reconciliation/clearance workflow exists yet; historical successful-looking/failed-looking rows are not safe to clear automatically or delete as a bypass.",
+        "No concurrent-write/deletion fence, full inventory, resumable erasure or mandatory durable deletion audit added. Client job-list/purge caps and moderation-hold gaps remain FULL-045 work. FULL-019/FULL-039 dependencies not completed."
       ],
       "depends_on": [
         "FULL-019",
         "FULL-039"
       ],
-      "verification_note": "Registered for implementation; no completion claimed.",
+      "verification_note": "IMPLEMENTING: bounded outbound-payment/wallet eligibility guard connected before purge;2767backend tests pass and6mutations rejected. Real emulator CI pending. Full financial/investigation inventory, concurrent deletion fence, reconciliation clearance and dependency acceptance remain open. NOT READY.",
       "blocker": null
     },
     {
@@ -14785,7 +14807,7 @@
       "blocker": null
     }
   ],
-  "current_story": "FULL-024",
+  "current_story": "FULL-044",
   "review_cycle_status": "all_15_reviews_complete_0_pass_15_fail",
   "review_cycle_completed_at": "2026-11-19T18:00:00+03:00",
   "completed_stories": [
