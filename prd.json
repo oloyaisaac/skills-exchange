@@ -12999,12 +12999,15 @@
       "problem": "Hydration omits server-owned lifecycle fields and leaves stale local state.",
       "root_cause": "Audit finding to verify against connected callers and persisted records; Hydration omits server-owned lifecycle fields and leaves stale local state.",
       "files_likely_affected": [
-        "app/src/main/java/com/example/data/remote/JobSyncPolicy.kt"
+        "app/src/main/java/com/example/data/remote/JobSyncPolicy.kt",
+        "app/src/main/java/com/example/data/repository/JobMirrorRetryQueue.kt",
+        "app/src/test/java/com/example/data/PendingActionDrainTest.kt"
       ],
       "implementation": [
         "Read-only Android quote job overlay supplies shared price/assignment across authenticated devices, including an absent local catalog row.",
         "Bounded quote readback fails explicitly rather than returning truncated or empty success; full lifecycle hydration/recovery remains unfinished.",
-        "Global participant readback includes legacy jobs without quote migration; read-only Android overlay refreshes public metadata and strict participant arrival verification, clearing missing legacy arrival evidence. Confirmed global absence withdraws stale cached worker assignments from the view; unavailable reads preserve them, owned drafts/open feed remain, and Room history is untouched."
+        "Global participant readback includes legacy jobs without quote migration; read-only Android overlay refreshes public metadata and strict participant arrival verification, clearing missing legacy arrival evidence. Confirmed global absence withdraws stale cached worker assignments from the view; unavailable reads preserve them, owned drafts/open feed remain, and Room history is untouched.",
+        "Known-key transactional job-retry enqueue preserves existing retry identity, budget and FAILED evidence beyond the first100-row page. Serialized bounded job drains acknowledge only unchanged queued action+job snapshots; edits during transport remain pending without resetting budget, and purge/cancellation cannot manufacture completion. Existing SOS adoption and retired quote/dispute replay restrictions remain unchanged."
       ],
       "acceptance_criteria": [
         "Job synchronization works through the authoritative connected workflow, including authorized Android callers where applicable.",
@@ -13014,7 +13017,8 @@
       "unit_tests": [
         "functions/test/quoteWorkflow.test.mjs",
         "app/src/test/java/com/example/data/remote/QuoteWorkflowDecoderTest.kt",
-        "Four additional QuoteWorkflowDecoderTest cases: immutable cached-row refresh, strict arrival boolean/whole-response rejection, confirmed inventory withdrawal versus offline preservation, and second-device hydration without a catalog row; Android execution pending CI."
+        "Four additional QuoteWorkflowDecoderTest cases: immutable cached-row refresh, strict arrival boolean/whole-response rejection, confirmed inventory withdrawal versus offline preservation, and second-device hydration without a catalog row; Android execution pending CI.",
+        "Eight added Room/coordinator regressions for late-page enqueue, failed-row preservation, concurrent producers and drains, binding conflicts, newer edits during transport, cancellation, purge and uncertain exceptions. Written; actual Android CI required."
       ],
       "integration_tests": [
         "functions/test/callables/quoteWorkflowFlow.test.mjs",
@@ -13027,12 +13031,14 @@
       "test_results": [
         "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
         "Implementation head 4ae2203: PR CI49855718634 and Android49855718633 SUCCESS, push CI49855699788 and Android49855699731 SUCCESS. Real284-handler/215-rule/Auth/SOS suites and backend2758 pass; Android1048 JVM tests, debug/APK, lint, JaCoCo and R8 pass. Six new decoder tests and strengthened Compose gate executed. Local JDK absent; no physical-device/provider/deployment claim; full story acceptance remains unfinished.",
-        "2026-11-24 lifecycle slice at0e2fae7: build,19focused and2760backend pass (2255core+505callable,0fail/skip); all255local documentation commands pass. PR CI49869265035 and Android49869264900 SUCCESS, push CI49869250282 and Android49869250365 SUCCESS. Real285handlers/215rules/Auth/SOS and Android compile/unit/lint/JaCoCo/R8 pass, including four new decoder regressions. Core95.78/90.68/95.34, whole80.37/86.14/87.69; floors unchanged. No physical-device/provider/deployment claim; full acceptance remains unfinished."
+        "2026-11-24 lifecycle slice at0e2fae7: build,19focused and2760backend pass (2255core+505callable,0fail/skip); all255local documentation commands pass. PR CI49869265035 and Android49869264900 SUCCESS, push CI49869250282 and Android49869250365 SUCCESS. Real285handlers/215rules/Auth/SOS and Android compile/unit/lint/JaCoCo/R8 pass, including four new decoder regressions. Core95.78/90.68/95.34, whole80.37/86.14/87.69; floors unchanged. No physical-device/provider/deployment claim; full acceptance remains unfinished.",
+        "2026-11-24 reconnect slice: source inspection identified paged dedup resetting job retries and stale acknowledgements dropping newer edits. Implementation and8Room regressions written; Android/build/full regression execution pending. No financial/rules/provider enablement."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
         "Dependencies remain unfinished. Labour-only whole-UGX proposals only; legacy direct-write quotes require review and cannot be accepted by this workflow.",
-        "Foreground polling is read-only and not complete lifecycle Room hydration. Historical mixed-APK/offline replay and real-device acceptance remain open."
+        "Foreground polling is read-only and not complete lifecycle Room hydration. Historical mixed-APK/offline replay and real-device acceptance remain open.",
+        "This is existing job-mirror queue recovery, not authoritative migration of retired writes or complete lifecycle/offline cache. Serialization is per repository queue instance; real device/reconnect/mixed-APK acceptance remains required."
       ],
       "depends_on": [
         "FULL-023"
@@ -13288,7 +13294,7 @@
         "Iteration28 TypeScript build2715/2715backendpass0fail/skip;21pure Kotlin scenarios and10source-contract checks pass. Three Room regressions and expanded real Firestore query/rules assertions written, NOT RUN locally.",
         "Iteration28 final253/253documentation guard invocations pass after removing retired uncalled ViewModel wrapper; secret/XML/rules-syntax checks pass.21pure Kotlin scenarios,10source contracts,3mutations rejected. Cumulative diff has5preexisting whitespace findings; actual Android/Room/Firestore execution pending.",
     "PR238 CI found rules paging reference-bound rejection (214pass/1fail/13skip) and obsolete reservation rollback fixture (281pass/1fail). Production and rules cursor now use plain document ID; real Android SDK construction regression added. Collision control retained; rollback test stages both writes and injects real create precondition failure. Local build2715pass0fail/skip and installed Web SDK cursor construction pass; updated Android/emulator CI pending. IMPLEMENTING, NOT READY.",
-        "2026-11-24 draft-recovery slice: actual coordinator compiles using isolated Kotlin2.2.10/JRE25 tools;23pure scenarios pass. No Android/Room/Compose compilation or execution claimed locally. Documentation guards found stale Compose/localization counts; measured counts corrected without weakening assertions. Changed-head CI required."
+        "2026-11-24 draft recovery atf9316eb: PR CI49874048705 and Android49874048577 SUCCESS, push CI49874036056 and Android49874036486 SUCCESS. Android compile/APK/unit/lint/JaCoCo/R8 pass, including8new tests (4Room,2pure wrappers,2Compose); real285handlers/215rules/Auth/SOS and backend2760 pass. Local23pure scenarios,2lock-removal mutations rejected,255documentation commands pass. Prior disabled-field selector failure corrected with zero-edit-actions AND disabled-Send assertions, not weakened. No physical-device/provider/deployment claim; IMPLEMENTING, NOT READY."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
@@ -14779,7 +14785,7 @@
       "blocker": null
     }
   ],
-  "current_story": "FULL-029",
+  "current_story": "FULL-024",
   "review_cycle_status": "all_15_reviews_complete_0_pass_15_fail",
   "review_cycle_completed_at": "2026-11-19T18:00:00+03:00",
   "completed_stories": [

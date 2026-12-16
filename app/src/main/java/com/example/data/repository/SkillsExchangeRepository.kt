@@ -3794,21 +3794,8 @@ class SkillsExchangeRepository(
         val abandoned: Int = 0
     )
 
-    /** Queue one job re-mirror, idempotently: the id is derived so a second failure cannot double-queue. */
-    private suspend fun enqueueJobMirrorRetry(jobId: String) {
-        val actionId = "sync_job_$jobId"
-        val existing = db.pendingActionDao().getPendingActionsList()
-            .any { it.id == actionId || (it.actionType == ACTION_SYNC_JOB && it.payloadJson == jobId) }
-        if (existing) return
-        db.pendingActionDao().insertAction(
-            PendingActionEntity(
-                id = actionId,
-                actionType = ACTION_SYNC_JOB,
-                payloadJson = jobId,
-                status = "PENDING"
-            )
-        )
-    }
+    private val jobMirrorRetries = JobMirrorRetryQueue(db)
+    private suspend fun enqueueJobMirrorRetry(jobId: String) { jobMirrorRetries.enqueue(jobId) }
 
     /**
      * Mirrors a job and, when the server refuses it, queues the retry it promised.
@@ -3931,18 +3918,11 @@ class SkillsExchangeRepository(
         var abandoned = mirror.abandoned
         var unsupported = 0
 
-        for (action in db.pendingActionDao().getPendingActionsList().filter { it.actionType == ACTION_SYNC_JOB }) {
-            val job = db.jobPostDao().getJobById(action.payloadJson)
-            attempted++
-            if (job != null && syncJob(job)) {
-                db.pendingActionDao().deleteAction(action.id)
-                succeeded++
-            } else if (advanceOrDeadLetter(action)) {
-                abandoned++
-            } else {
-                retryScheduled++
-            }
-        }
+        val jobs = jobMirrorRetries.drain(syncJob)
+        attempted += jobs.attempted
+        succeeded += jobs.succeeded
+        retryScheduled += jobs.retryScheduled
+        abandoned += jobs.abandoned
 
         // FULL-040: a legacy mirror is not an idempotent server filing request. Preserve its row
         // and payload for manual reconciliation; never replay, delete, reset its cap or claim sent.

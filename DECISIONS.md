@@ -1,3 +1,61 @@
+## 2026-11-24 — FULL-024 reconnect queue acknowledgement recovery (CI pending)
+
+Continuing the user six-risk request. Found and repaired job retry dedup using only first100PENDING
+rows: it could overwrite a later-page row or reset a FAILED row to a fresh budget. JobMirrorRetryQueue
+enqueue now uses transactional known-key lookup, preserves any existing matching row and refuses
+binding conflicts without overwriting evidence. Extracted existing job drain into this bounded helper:
+per-instance serialization, transport outside Room transaction, exact action+job comparison before
+acknowledgement. An edit during transport stays pending without resetting its budget; cancellation
+leaves the durable row unchanged, and purge/replacement cannot create false completion. Unconfirmed
+exceptions consume the existing cap but never certify that the server did nothing. This is not a
+financial-command queue. Existing SOS re-adoption behavior and retired dispute/quote rules unchanged.
+
+Eight new Room/coordinator regressions written in existing PendingActionDrainTest; actual Android CI
+execution pending. No local Android SDK. Current story FULL-024 stays IMPLEMENTING; dependencies
+remain unfinished, not promoted complete. Local TypeScript build and2760backend tests pass (0fail/skip); all255documentation commands pass. All403IDs/history kept;
+prior f9316eb green does not verify this new code. PR241 OPEN at startup, same active branch. No
+schema/rules/payment/provider/retention policy changes;75generated coverage deletions remain excluded.
+
+Remaining six-risk work includes full durable read-only lifecycle cache and server actions, historical
+mixed-version/reconnect/device acceptance, full uncertain-intent management and chat device acceptance,
+data inventory/deletion/approved retention and actual live provider/reconciliation proof. This slice
+only makes existing job mirror recovery bounded and truthful; financial gates stay closed, NOT READY.
+Next: run full available verification, publish on active branch, require exact-head Android/handler/
+rules/docs CI and correct actual failures without weakening tests or manufacturing completion.
+
+## 2026-11-24 — FULL-029 composer recovery verified atf9316eb
+
+Published implementationf9316eb2e9680cb0313f76a9297642634987832c on the same active branch; PR241
+OPEN, no merge/deploy. PR CI49874048705 and Android49874048577 SUCCESS; push CI49874036056 and
+Android49874036486 SUCCESS. All reported checks pass. Android debug compile/APK, JVM unit suite,
+lint, JaCoCo and releaseR8 pass. Eight new tests executed (4Room,2pure wrappers,2Compose) including
+save/read failures, reopen-without-auto-send, account/job isolation, exact atomic cleanup, rollback,
+newer-edit preservation and purge ordering. Earlier f201436 failed one disabled-field test selector;
+f9316eb asserts zero text-edit actions AND disabled Send, retaining positive retry/restoration controls.
+Actual prior-run XML confirmed ChatSenderIdentityF5SecurityTest16/16 and ChatSendCoordinatorTest16/16;
+final whole Android suite green. No local Android SDK or physical-device acceptance claim.
+
+Local23pure Kotlin scenarios pass; two isolated lock-removal mutations are rejected. TypeScript build
+and2760backend tests pass (2255core+505callable,0fail/skip);255local docs/architecture commands pass.
+Real285handlers/215rules/Auth/SOS/supply-chain/secret/docs gates pass on exact published head. Backend
+source/coverage scope/floors unchanged. Factual Compose39tests/10files and974stringResource/985resources
+updated, no guard weakening. All403story IDs and342historical story objects retained; onlyFULL-024
+(prior evidence) andFULL-029story objects differ from0e2fae7. CurrentFULL-029 stays IMPLEMENTING.
+
+Implemented account/job-scoped disk-backed composer restoration with explicit loading/save/error
+states and exact pre-transport flush; matching draft+intent ack cleanup is one Room transaction.
+Draft access/ack serialize with logout/private-cache purge. No optimistic sent bubble, automatic
+background transport, Room schema change, rule relaxation, credentials, fee/payout/refund enablement.
+
+Remaining six-risk work: durable job cache and remaining authoritative lifecycle actions; mixed-APK/
+reconnect/device acceptance; management of all historical uncertain chat intents and physical-device
+chat/history acceptance; full data-rights inventory/deletion and approved legal retention; actual live
+provider contracts and reconciliation evidence. Uncommitted keystrokes can be lost if killed before
+local save completes (saving/error UI explicit). All six risks remain PARTIAL, overall NOT READY.
+Keep75preexisting generated coverage deletions out of commits. Final evidence-only handoff saved
+locally to retain the exact published/tested implementation head; same evidence posted on PR241.
+Next: continue safe lifecycle/offline recovery, without manufacturing external provider/legal evidence.
+
 ### f201436 actual CI: Android selector failure, corrected without changing production
 
 PR CI49872766367 SUCCESS (backend2760,285handlers,215rules/Auth/SOS/docs/secrets/supply-chain).
