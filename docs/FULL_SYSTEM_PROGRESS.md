@@ -4,7 +4,7 @@ Date: **2026-11-24**. Branch: `arena/15535ed2-skills-exchange`.
 
 ## Readiness verdict: NOT READY
 
-**The mission is not finished.** Twenty-five bounded implementation iterations have landed in the working
+**The mission is not finished.** Twenty-eight bounded implementation iterations have landed in the working
 tree. None of the 61 new stories is claimed complete or externally verified. This report does not
 re-verify or erase the 342 historical stories; their objects are unchanged.
 
@@ -12,10 +12,10 @@ re-verify or erase the 342 historical stories; their objects are unchanged.
 
 | Lifecycle | Count |
 |---|---:|
-| NOT_STARTED | 37 |
+| NOT_STARTED | 35 |
 | INVESTIGATING | 0 |
 | BLOCKED | 4 |
-| IMPLEMENTING | 5 |
+| IMPLEMENTING | 7 |
 | TESTING | 15 |
 | COMPLETED | 0 |
 | VERIFIED_EXTERNALLY | 0 |
@@ -24,7 +24,180 @@ re-verify or erase the 342 historical stories; their objects are unchanged.
 New phase **25** is separate from existing UgaText phase 24. PRD status, TASKS rows, requirements,
 change log, state and decisions are synchronized; legacy evidence rules are preserved.
 
-## Latest slice — iteration25 stored collection currency type (FULL-061 TESTING)
+## Latest slice — iteration28 durable chat retries/history (FULL-029 IMPLEMENTING)
+
+FULL-029 remains IMPLEMENTING, not complete. The live chat now has explicit server-only older-history
+pagination: last200 live messages,100 older rows per user request plus one lookahead, ordered by numeric
+timestamp and document name. A full timestamp/document-reference value cursor avoids equal-millisecond
+skips and survives cursor-document retention. Failed/offline/unauthorized queries are errors, never
+fabricated EOF. A shared mapper preserves uid-derived authorship/perspective for live and older pages;
+malformed/missing timestamps now produce an error rather than invented current-time evidence. Numeric
+millisecond timestamps are the existing wire contract; unsupported historical formats need review.
+
+The conversation/viewer-keyed panel merges/deduplicates loaded pages and live-tail displacement in
+server numeric-time/UTF-8-document-name order, including late/backdated messages. Older pages remain
+reportable using their actual selected author. The listener surfaces cached/pending-write metadata,
+terminates on real read failures, and removes its registration. ViewModel turns failure into explicit
+UI state, not a silent empty thread; refresh retry and older-page retry remain separate. A remembered,
+viewer/job/attempt-keyed flow avoids resubscribing on every draft recomposition, and keying the WHOLE
+collector by viewer prevents a previous account's last collected value entering a new account's panel.
+Loaded history is transient, user-paged memory, not an immutable or snapshot-consistent archive.
+
+Retry identity is now disk-backed in production: RoomChatIntentStore atomically persists/reuses exact
+account/job/text intents in existing pending_actions before transport. AWAITING_ACK rows are deliberately
+NOT PENDING/FAILED: no automatic queue replay, retry cap, false sync count or dead-letter discard.
+Exact acknowledged intent removal cannot erase a replacement. Persistence failure prevents transport;
+cleanup failure remains unconfirmed/retryable with the same ID. No Room schema, rules or indexes changed.
+Logout closes Firebase authentication after token/push cleanup but BEFORE local erasure; the coordinator
+serializes restoration/cache purge and invalidates older-session flights, including same-UID re-login.
+Private intent text remains covered by the existing logout/deletion cache purge, not retained forever.
+
+Verification: production pure Kotlin send/store-port/history logic compiles;21 executable shared pure
+scenarios pass (prior9send+5persistence/session+7history). JUnit wrappers and3real Room regressions are
+written; the Room adapter/Android JUnit/Compose/Firebase SDK were NOT compiled/executed locally.10
+source-contract methods compile/execute with minimal JUnit declarations, NOT a real JUnit run. Three
+independent mutated copies (ignore persisted identity, drop loaded history, remove timestamp ordering)
+fail the actual scenario runner; production files not mutated. Backend build and2715tests pass,0fail/
+skip. Existing real rules read test expanded with205equal-time fixtures, bounded200live query, exact
+older-page boundary/no duplicates, cursor deletion and worker/stranger controls; syntax checked NOT RUN
+locally. Existing send/rules checks remain intact; declaration/pins215executable+13gated Storage unchanged.
+No new CI/deployed-provider/device evidence is inferred from older PR237 runs.
+
+Remaining: actual Room/Android/Firestore/Compose/runtime lifecycle acceptance and offline reconnect/load
+behavior; visible restoration/management of unconfirmed drafts (exact-text retry is durable, not an
+automatic background outbox); deduplication after logout/cache purge is NOT promised. A crash after
+confirmed intent cleanup but before UI draft acknowledgement has no durable UI receipt yet. Unsupported
+legacy timestamps, history changes during paging and real query/index behavior remain explicit gates.
+No payment flags, financial arithmetic, credentials or server authority were weakened. Quotes remain
+Room-only in important production paths; payments/reconciliation, older-client rollout and privacy work
+remain unfinished. FULL-007/FULL-013 provider contracts, FULL-018 advance-offset and FULL-047 retention
+approval are external blockers, not permission to invent evidence or policy. No commit/push/deployment.
+NOT READY. All403storyIDs and342historical objects preserved; no story promoted complete.
+
+
+Final iteration28 evidence:253/253 sequential documentation-job guard invocations PASS, plus secret
+scan, resource XML parsing and expanded rules-test syntax checks PASS. The first guard run252/253
+correctly found the replaced ViewModel read method had no caller; removed that retired wrapper rather
+than hiding it in an unreachable allowlist. Derived UI metrics now125Android test-source files,
+969stringResource sites/980resource declarations/152composables; no baseline/assertion relaxed.
+21pure Kotlin scenarios and10source-contract methods pass;3copied-source mutations are rejected.
+Three actual Room regressions and the expanded Firestore paging assertions remain WRITTEN NOT RUN.
+Backend build2715/2715pass0fail/skip. All403IDs preserved; only FULL-029 story object changed this turn;
+342historical story objects unchanged. Of1154baseline files,1126remain byte-identical and28existing
+files intentionally changed; the3preexisting tracked deletions are unchanged. Cumulative git diff
+--check is NOT clean: five preexisting whitespace findings in AfricaTalkingService.kt:41,
+MainScreen.kt:67, docs/DOCUMENT_MAP.md:38, functions/src/pricing.ts:336 and
+verification/reports/VERIFICATION_04.md:1161 are recorded, not hidden or attributed to this slice.
+No new Android/Room/Firestore execution or production acceptance claim. NOT READY.
+
+## Prior slice — iteration27 acknowledged chat send (FULL-029 IMPLEMENTING)
+
+FULL-029 is IMPLEMENTING, not complete. Inspection confirmed the live repository inserted a Room
+message before calling a Firestore adapter that swallowed failures; the ViewModel ignored the result
+and ChatDrawer immediately erased the draft. Quotes remain Room-only: investigation did not repair
+FULL-021–024 or make them eligible/complete. This independent no-dependency chat slice proceeds while
+canonical entitlement/provider/legal blockers remain open, without loosening rules or financial gates.
+
+The connected send path now awaits a Boolean acknowledgement end to end. No pre-ack Room human-message
+insert. A repository-lifetime coordinator retains immutable uid/job/text/message-ID/timestamp intents
+on refusal, exception, timeout or cancellation; concurrent callers share a flight. Acknowledged sends
+retire the intent, so a deliberately recomposed identical sentence can be a new message. The adapter
+checks the current Firebase identity, uses a Firestore read-before-create transaction at the stable ID,
+and acknowledges an existing row only when all four wire fields match. Conflicts are not overwritten;
+no append-only update fallback. Sender perspective remains derived at read time, phone masking remains,
+and errors log only the exception class, not message text, customer IDs or full exceptions. A 20-second
+wait bounds the composer, but a timeout is UNCONFIRMED, never proof that nothing committed.
+
+ChatDrawer awaits the outcome, disables input/send/quick actions during submission, shows a progress
+indicator, clears only the acknowledged unchanged draft, and keeps failed drafts with an explicit
+unconfirmed/retry message. Quick actions cannot overwrite an existing draft. The host captures the
+conversation job instead of reading a mutable selected job when the callback eventually runs.
+
+Verification: installed throwaway JRE via PyPI and Kotlin2.2.10 compiler/coroutines via npm outside the
+repository. Production coordinator compiles; all9 shared executable pure Kotlin scenarios pass: invalid
+identity/draft, stable uncertain retry/new acknowledged intent, exception, cancellation, timeout,
+concurrent single-flight, account switch, job/draft isolation and cancelled waiter. Nine JUnit wrappers
+are written, NOT run as JUnit locally. Six existing/extended source-contract methods compiled/executed
+with minimal JUnit declarations; this is not a real JUnit, Android, Compose or Firebase SDK build.
+Independent mutations forgetting uncertain IDs and trusting changed accounts each fail the actual
+scenario runner. Production source was not mutated. Full backend2715/2715pass,0fail/skip (unchanged
+2241core+474callable). Existing real-rules payload test expanded with missing-document transactional
+create, read-only replay, conflicting terms, concurrent same-ID requests and stranger/forged-author
+controls; syntax checked, NOT RUN locally. Rules declarations/pins remain215executable+13gated Storage;
+no assertions removed, no rule grants changed. Prior PR237 CI does not verify this new Android slice.
+
+Limitations: coordinator intent storage is in memory for the repository lifetime, NOT a durable outbox.
+Compose saved draft state does not promise persistence through dismissal/logout/process death; a fresh
+repository cannot guarantee retry deduplication across restarts. The capped200-message listener and
+suppressed listener errors still require real pagination/error UI. Transaction/read-rule compatibility,
+Firebase/Compose typing, cancellation after commit, phone masking, device lifecycle and cross-device
+acceptance need actual emulator/Android CI and authorized device checks. A JRE is now locally available
+under /tmp/chat-jre, but Android SDK/Gradle dependencies and emulator binaries are not available from
+the allowed download hosts; no toolchain or emulator execution success is inferred. No deployment,
+provider request, new payment enablement, commit or push. NOT READY; none of the six production-risk
+areas is claimed fully fixed.
+
+Next: execute the expanded Firestore transaction assertions and Android compile/unit/lint/R8 gates;
+finish durable user/account-bound chat outbox/draft recovery, cursor-based history and error reporting.
+Then continue server-authoritative quote submission/decision/assignment/readback with stale-term and
+financial-evidence gates; recovery, older-client rollout and privacy export/deletion remain unfinished.
+External FULL-007provider/FULL-013refund contract/FULL-018advance-offset/FULL-047legal approval blockers
+remain explicit; do not invent policy, credentials or success evidence to bypass them.
+
+
+Final iteration27 verification:253/253 sequential existing guard invocations PASS after correcting
+three genuine guard failures: add Swahili error copy (not a translation exemption), update the live
+Android-source count121->123 and audit row12 to965 stringResource/974 string-resource declarations.
+No guard baseline/assertion was relaxed. Final9pure Kotlin scenarios and6source-contract checks pass;
+backend2715pass0fail/skip. Two load-bearing mutations fail. New transaction assertions remain unrun,
+and no new Android build/CI success is claimed.403stories remain342historical+61mission with
+35NOT_STARTED/4BLOCKED/7IMPLEMENTING/15TESTING,0COMPLETED/VERIFIED_EXTERNALLY. Current FULL-029 is partial.
+
+## Prior slice — iteration26 reservation reference collisions (FULL-003 IMPLEMENTING)
+
+FULL-003 collection reservation is now IMPLEMENTING, not complete. Prior lookup hardening refused
+ambiguous collection references, but the reservation writer checked only prior collections for the
+same job. Legacy/imported rows can use arbitrary document IDs/provider aliases; a new reservation
+could collide with another job's reference, creating records the shared status loader must refuse.
+Normal UUID-derived new IDs already protect against same-UUID create collisions; this slice addresses
+legacy/cross-namespace collisions rather than claiming UUID collisions are common.
+
+Before database access, reject malformed/blank/padded/nested server-minted IDs. After existing job,
+price/ownership/pinned-field and duplicate-job gates, read both candidate document IDs and one bounded
+providerReferenceId-in-two-identifiers query in the same reservation transaction, before any writes.
+Reject collisions with generic invalid_job_state/reconciliation, no other-payer reference disclosed,
+no payment/job mutation and no RequestToPay. Same-row dual identifiers remain supported. All original
+reservation/uncertain-outcome blockers and fee/payer/job-validation logic remain intact. Existing token
+acquisition can precede collision discovery; no new collection request is submitted. Query outages
+propagate, never bypass checks. No automatic UUID regeneration, history repair, alias registry, new
+collection/rules/index, credential/flag/policy change or dependent payment enablement.
+
+Fresh2709baseline. Six compiled helper/orchestration regressions red0pass6fail ->green6pass; existing8
+reservation cases plus new6=14pass. Cases cover both reference namespaces, foreign-history preservation,
+malformed minted inputs, valid/same-row IDs, duplicate replay, RequestToPay suppression, lookup outage
+and explicitly serialized competing fake reservations. No assembled-callable or real-provider claim.
+Alias/document-check compiled mutations fail3/1 respectively; exact restored and rebuilt before full
+suite. One actual Firestore transaction contention case written/syntax checked NOT RUN locally (no
+Java). Different canonical IDs deliberately test query contention rather than merely create on the
+same doc; real isolation/phantom-read correctness remains an explicit acceptance gate. The fake does
+not provide commit isolation, so its concurrency test serializes complete transactions explicitly.
+
+Final build2715/2715backend=2241core+474callable0fail/skip. Core96.66/90.51/96.48;
+entry52.82/67.33/58.49; whole79.67/85.96/86.90 (line/branch/function). Entry15344of38643lines39.7%.
+Handler declarations/pin282 (newcase unrun); SOS6/runnable rules215 unchanged.403stories=342historical+
+61mission:36NOT_STARTED/4BLOCKED/6IMPLEMENTING/15TESTING,0COMPLETED/VERIFIED_EXTERNALLY. FULL-001 remains
+unfinished; this independent fail-closed reservation boundary may precede canonical migration but does
+not fulfill dependencies or authorize collections/payouts. D-2026-11-24-76 / requirement§20.23.
+
+PR237 is actually merged as cdcf442, after all21checks passed on2c4ee89: pushCI49730064156,
+pull_requestCI49730072374, Androidpush49730064047 and AndroidPR49730072362. This supplies real CI
+handler/rules and Android build/unit/R8 evidence for the prior implementation, NOT this uncommitted
+slice, device acceptance, actual provider evidence or full-system readiness. Previous pending-rerun
+entries are historical and superseded by these run IDs. No new merge/deploy/publication authorization
+inferred. No commit/push/deployment/provider request this iteration. NOT READY — critical implementation
+or security gaps remain; canonical/history/privileged-write audit and independent backlog remain open.
+
+## Prior slice — iteration25 stored collection currency type (FULL-061 TESTING)
 
 FULL-061 — preserve stored collection currency type (TESTING). The live mapper String-coerced a
 stored singleton UGX array into valid currency. A matching stubbed provider success then wrote
@@ -581,7 +754,7 @@ All rows remain launch gates for the requested full-system completion scope.
 |---|---|---|---|
 | FULL-001 — IMPLEMENTING | Finish canonical state/evidence migration across every financial/Android/reconciliation/ledger consumer; shared confirmation/refund predicates are only the first slice. | Independent | Implement/finish canonical payment contracts, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-002 — NOT_STARTED | Caller inputs must bind to the authoritative quote, owner and reservation. | FULL-001, FULL-021 | Implement/finish collection initiation, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
-| FULL-003 — NOT_STARTED | Concurrent or uncertain attempts must not collect the same entitlement twice. | FULL-001 | Implement/finish collection reservation, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
+| FULL-003 — IMPLEMENTING | Concurrent or uncertain attempts must not collect the same entitlement twice. | FULL-001 | Implement/finish collection reservation, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-004 — NOT_STARTED | Provider status must be pulled and evidence checked, never trusted from a callback. | FULL-001, FULL-003 | Implement/finish collection verification, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-005 — NOT_STARTED | Verified provider success must not imply escrow was applied. | FULL-004 | Implement/finish atomic collection escrow application, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-006 — NOT_STARTED | Interrupted collection attempts need durable recovery without treating timeouts as failures. | FULL-003, FULL-005 | Implement/finish collection failure recovery, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
@@ -607,7 +780,7 @@ All rows remain launch gates for the requested full-system completion scope.
 | FULL-026 — NOT_STARTED | Live browsing still relies on seeded demo providers rather than real eligible workers. | FULL-025 | Implement/finish real provider directory, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-027 — NOT_STARTED | Unknown distance must not be invented and location must respect accuracy and permission. | FULL-026 | Implement/finish accurate location, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-028 — NOT_STARTED | Fire-and-forget push needs retryable durable state and truthful delivery semantics. | FULL-024 | Implement/finish durable notifications, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
-| FULL-029 — NOT_STARTED | Local send can falsely succeed and the capped history omits older messages. | Independent | Implement/finish reliable chat and pagination, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
+| FULL-029 — IMPLEMENTING | Acknowledged send, disk-backed retry identity, cursor history and error UI implemented; draft-restoration management, UI receipts and real Android/Firestore/Room acceptance remain open. | Independent | Execute CI/device checks and finish visible draft recovery/receipts; no complete chat readiness claim. |
 | FULL-030 — NOT_STARTED | GRANTED recovery records do not actually restore credentials securely. | Independent | Implement/finish executed secure recovery, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-031 — NOT_STARTED | Reported incapacity lacks a complete authorized operator workflow. | FULL-019 | Implement/finish incapacity operator lifecycle, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-032 — NOT_STARTED | People need durable human-readable case reference and recoverable follow-up. | FULL-031 | Implement/finish incapacity reference recovery, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
@@ -1036,3 +1209,7 @@ FULL-046 root cause: every successful retention category explicitly included err
 FULL-039 test correction: nested verification read test incorrectly denied adminRoles:[] even though server/rules deliberately treat it as the legacy all-role admin shape. Assert that read succeeds, keep absent-claim legacy and scoped-reviewer controls, retain every SDK mutation denial, and add malformed/non-list/unknown-role read denials. No firestore.rules change or broader permissions. This corrects a contradictory expectation rather than removing security coverage. Rules syntax checked locally; no JVM means real emulator rerun remains a CI gate before merge.
 
 No new story/status/count claim:403existing stories, FULL-046/FULL-039 stay IMPLEMENTING; all61 mission stories remain incomplete, no external provider verification. Missing75preexisting generated coverage artifacts remain untouched/unstaged. Production readiness remains NOT READY; merging this bounded PR is not production acceptance.
+
+Final iteration26 evidence:2715/2715 full backend,474/474 separate callable subset,14/14 targeted reservation tests,253/253 sequential CI-declared simple guard command invocations, five-document coverage consistency,125-module isolated compiler parity, secret scan and scoped whitespace checks PASS. Current guard extraction excludes the Android lint-report artifact gate, which is not run locally without generated XML/JVM.403story IDs and342historical story objects retained;400of403 prior story objects unchanged, only FULL-003 implementation and FULL-039/FULL-046 prior CI evidence extended.11 existing paths plus2new tests changed; no baseline file missing, ordinary index bytes unchanged;75preexisting missing coverage artifacts untouched/unstaged.
+
+Next work: execute the new actual Firestore contention case before claiming reservation uniqueness for concurrent query inserts; audit every privileged collection writer/importer and immutable reference updates under FULL-001/FULL-039. Normal initiation's UUID-derived platform ID already serializes same-reference new writers, but arbitrary historical/import writes and later alias retargeting are not constrained by this helper. Continue canonical entitlement/quote/assignment, uncertain reservation recovery and independent marketplace/chat/data-rights/Android work. No second provider request or reservation expiry/clear may be inferred from an unknown outcome. Do not reopen or claim another merge from fulfilled PR237 authorization. Production readiness remains NOT READY.

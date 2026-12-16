@@ -12233,29 +12233,52 @@
       "phase": 25,
       "title": "Collection reservation",
       "priority": "P0",
-      "status": "NOT_STARTED",
+      "status": "IMPLEMENTING",
       "problem": "Concurrent or uncertain attempts must not collect the same entitlement twice.",
-      "root_cause": "Audit finding to verify against connected callers and persisted records; Concurrent or uncertain attempts must not collect the same entitlement twice.",
+      "root_cause": "Reservation serialized/priced each job but did not check foreign legacy/imported document/provider-alias collisions across the public reference namespaces. Canonical/global writer/history and recovery verification remain open.",
       "files_likely_affected": [
-        "functions/src/collectionReservation.ts"
+        "functions/src/collectionReservation.ts",
+        "functions/test/callables/collectionReferenceReservation.test.mjs",
+        "functions/test/handlers/collectionReferenceReservation.emulator.mjs"
       ],
-      "implementation": [],
+      "implementation": [
+        "Retain existing transactional job validation, pinned price/assignment snapshot, duplicate/history reservation gates and create-before-RequestToPay ordering.",
+        "Reject malformed minted IDs before database access. Read both candidate document IDs and bounded alias-in-two query within the same transaction before creating a payment/job marker.",
+        "Collision returns generic reconciliation error without exposing another payer reference; no payment request or mutation. Query errors propagate; valid and same-row dual IDs remain supported."
+      ],
       "acceptance_criteria": [
         "Collection reservation works through the authoritative connected workflow, including authorized Android callers where applicable.",
         "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
         "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
       ],
-      "unit_tests": [],
-      "integration_tests": [],
-      "security_tests": [],
-      "test_results": [],
+      "unit_tests": [
+        "Existing8 collectionReservation.test.mjs cases pass unchanged; full2241core pass."
+      ],
+      "integration_tests": [
+        "Six compiled initiation/reservation helper cases with FakeFirestore: new regression0pass6fail ->6pass, existing+new14pass. Not an assembled callable or provider test.",
+        "One actual Firestore transaction contention/legacy-collision case written/syntax checked NOT RUN locally; different canonical IDs test query contention. Fake concurrency explicitly serialized and not isolation proof."
+      ],
+      "security_tests": [
+        "Malformed IDs never touch database; cross-namespace collisions never mutate payment/job or disclose foreign reference; initiation acquires token but cannot issue RequestToPay after collision.",
+        "Duplicate replay and lookup-error fail-closed cases; independent alias/document-check mutations fail3/1tests and exact compiled bytes restored."
+      ],
+      "test_results": [
+        "Fresh2709baseline; final TypeScript build2715/2715backend=2241core+474callable0fail/skip.",
+        "Core96.66/90.51/96.48; entry52.82/67.33/58.49; whole79.67/85.96/86.90. Handler pin282includes one unrun case; prior mergedPR237 had281handlers/215runnable rules green.",
+        "Final253/253 sequential CI-declared simple guard command invocations,474/474 separate callable subset,14/14 targeted reservation cases,5-document coverage consistency,125-module compiler parity, secret/whitespace and scoped preservation checks pass. No real emulator/provider acceptance for this new slice."
+      ],
       "limitations": [
-        "No external production verification; existing historical completion claims are not completion evidence for this story."
+        "No external production verification; existing historical completion claims are not completion evidence for this story.",
+        "Independent fail-closed slice before FULL-001 migration, not completed dependency or collection enablement.",
+        "No registry/history migration; arbitrary privileged writers can still introduce/retarget aliases. Audit immutable bindings, all writers/importers and historical duplicates before global uniqueness claims.",
+        "Real Firestore query/phantom contention, operator recovery/Android/authorized provider acceptance remain unverified for this new slice.",
+        "Normal live initiation derives canonical ID from provider UUID; distinct canonical IDs in contention tests stress the helper beyond that normal writer contract.",
+        "Canonical entitlement, accepted quote/assignment provenance, durable interrupted/outcome recovery and full connected financial workflow remain unfinished."
       ],
       "depends_on": [
         "FULL-001"
       ],
-      "verification_note": "Registered for implementation; no completion claimed.",
+      "verification_note": "IMPLEMENTING: reference collision prevention connected to existing transaction/initiation path and local helper regressions pass; canonical/history/writer, real Firestore contention and provider/Android acceptance remain open. NOT READY.",
       "blocker": null
     },
     {
@@ -13130,27 +13153,79 @@
       "phase": 25,
       "title": "Reliable chat and pagination",
       "priority": "P1",
-      "status": "NOT_STARTED",
+      "status": "IMPLEMENTING",
       "problem": "Local send can falsely succeed and the capped history omits older messages.",
-      "root_cause": "Audit finding to verify against connected callers and persisted records; Local send can falsely succeed and the capped history omits older messages.",
+      "root_cause": "Live Room preinsert, swallowed Firestore send failures, ignored Boolean and immediate draft clearing manufactured success; history is capped and intent recovery is not durable.",
       "files_likely_affected": [
-        "app/src/main/java/com/example/data/remote/FirebaseService.kt"
+        "app/src/main/java/com/example/data/remote/FirebaseService.kt",
+        "app/src/main/java/com/example/data/remote/ChatSendCoordinator.kt",
+        "app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt",
+        "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt",
+        "app/src/main/java/com/example/ui/components/ChatDrawer.kt",
+        "app/src/main/java/com/example/ui/screens/MainScreen.kt",
+        "app/src/main/res/values/strings.xml",
+        "app/src/test/java/com/example/data/remote/ChatSendScenarios.kt",
+        "app/src/test/java/com/example/data/remote/ChatSendCoordinatorTest.kt",
+        "app/src/test/java/com/example/data/remote/ChatPerspectiveContractTest.kt",
+        "rules-test/firestore.rules.test.mjs",
+        "verification/kotlin-check/run-chat-tests.sh",
+        "verification/kotlin-check/runner/ChatSendAssertions.kt",
+        "app/src/main/res/values-sw/strings.xml",
+        "verification/kotlin-check/README.md",
+        "app/src/main/java/com/example/data/remote/ChatHistory.kt",
+        "app/src/main/java/com/example/data/remote/ChatIntentStore.kt",
+        "app/src/main/java/com/example/data/repository/RoomChatIntentStore.kt",
+        "app/src/main/java/com/example/ui/components/ChatThreadPanel.kt",
+        "app/src/test/java/com/example/data/remote/ChatHistoryScenarios.kt",
+        "app/src/test/java/com/example/data/remote/ChatHistoryTest.kt",
+        "app/src/test/java/com/example/data/ChatSenderIdentityF5SecurityTest.kt"
       ],
-      "implementation": [],
+      "implementation": [
+        "Await acknowledgement end-to-end; no local human-message success insert. Preserve uid/job/text-scoped immutable retry intents in repository memory and share concurrent flights.",
+        "Firestore get-before-create at stable ID; exact four-field replay readback, no update fallback, authenticated uid checked before transaction and acknowledgement.",
+        "Composer awaits response, disables duplicate taps/quick actions/input, shows progress and unconfirmed outcome, and clears only acknowledged unchanged draft; capture conversation job in host.",
+        "Server-only100row history pages+lookahead, full timestamp/document-name cursor, bounded200live tail, shared uid-derived mapper, UTF-8/timestamp merge and explicit cached/error/retry UI.",
+        "Viewer/job-scoped collection resets, stable remembered read flow, moderation of actual selected older-page messages and malformed-timestamp errors rather than invented now.",
+        "Production atomic Room intent persistence at AWAITING_ACK before transport, exact acknowledged cleanup, no generic queue replay; cache purge invalidates earlier-session flights and authentication closes before local logout erasure."
+      ],
       "acceptance_criteria": [
         "Reliable chat and pagination works through the authoritative connected workflow, including authorized Android callers where applicable.",
         "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
         "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
       ],
-      "unit_tests": [],
-      "integration_tests": [],
-      "security_tests": [],
-      "test_results": [],
+      "unit_tests": [
+        "Nine shared executable Kotlin scenarios; JUnit wrappers written. Local pure runner executes actual coordinator using compiler/coroutines with no Firebase/Android stubs.",
+        "Six source-contract methods executed with minimal JUnit declarations, NOT a JUnit or Android SDK run.",
+        "21shared executable pure Kotlin scenarios pass (prior9+5persistence/session+7history); store port substituted, NOT a Room execution test.",
+        "Three Room regressions written in ChatSenderIdentityF5SecurityTest; Android JUnit not run locally.10source-contract methods executed using minimal JUnit declarations, not real JUnit."
+      ],
+      "integration_tests": [
+        "Existing rules-test real-payload case expanded with missing-doc transactional create, exact read-only replay, conflict/concurrent-ID checks and unauthorized controls. Syntax checked, NOT RUN locally.",
+        "Full Android compile/unit/lint/R8 and Firebase SDK/Compose runtime/device workflow remain unverified for this slice.",
+        "Existing real rules read case expanded:205equal-time fixtures,200live boundary, exact older-page results, deleted cursor, participant controls and stranger denial. Syntax checked, NOT RUN locally."
+      ],
+      "security_tests": [
+        "No unauthenticated send, no account-crossing success or shared intents; retained sender perspective/phone masking and append-only rules.",
+        "Two independent coordinator mutations forgetting retry ID/trusting changed account fail scenario runner; source restored by construction (mutated copies only).",
+        "Three independent copied-source mutations ignoring durable identity/dropping prior history/removing time order fail actual scenario runner; real Room and Firebase authority/lifecycle acceptance still required.",
+        "Signed-out/account-switch/private-cache generation checks prevent prior-session acknowledgement; no rule or monetary gate widened."
+      ],
+      "test_results": [
+        "Production coordinator compiles under Kotlin2.2.10;9/9pure scenarios pass. Six source-contract checks pass with minimal JUnit declarations, no JUnit execution claim.",
+        "Unchanged backend2715/2715pass0fail/skip; real-rules syntax and chat-create contract guard pass. Android/Firestore execution acceptance pending.",
+        "Final253/253guard invocations pass after real Swahili/count corrections, no relaxed guard.9pure scenarios and6source contracts pass;2mutations rejected. Android/Firestore execution remains pending.",
+        "Iteration28 TypeScript build2715/2715backendpass0fail/skip;21pure Kotlin scenarios and10source-contract checks pass. Three Room regressions and expanded real Firestore query/rules assertions written, NOT RUN locally.",
+        "Iteration28 final253/253documentation guard invocations pass after removing retired uncalled ViewModel wrapper; secret/XML/rules-syntax checks pass.21pure Kotlin scenarios,10source contracts,3mutations rejected. Cumulative diff has5preexisting whitespace findings; actual Android/Room/Firestore execution pending."
+      ],
       "limitations": [
-        "No external production verification; existing historical completion claims are not completion evidence for this story."
+        "No external production verification; existing historical completion claims are not completion evidence for this story.",
+        "Local JRE installed from PyPI enables pure Kotlin checks only; Android SDK/dependencies and emulator binaries unavailable through allowed download hosts. Real Android/Firestore/Compose/device checks remain required.",
+        "Disk-backed exact-text intent retry is not a background outbox or visible draft-recovery manager. Logout/cache purge removes private recovery rows; no post-purge deduplication guarantee.",
+        "Crash after successful intent cleanup but before UI consumes acknowledgement has no durable UI receipt. Real Room/Android/Firestore/Compose/device/offline/query/index behavior remains unverified.",
+        "Legacy nonnumeric/malformed timestamps now surface errors and require review; concurrent archival changes during paging are not a snapshot-consistent export."
       ],
       "depends_on": [],
-      "verification_note": "Registered for implementation; no completion claimed.",
+      "verification_note": "IMPLEMENTING: acknowledged send, disk-backed explicit-retry identity, cursor history and read/error UI connected.21pure Kotlin scenarios and10source contracts pass; real Room/Android/Firestore/Compose acceptance, visible draft recovery and UI receipt durability remain open. NOT READY.",
       "blocker": null
     },
     {
@@ -13573,7 +13648,8 @@
         "Iteration17 TypeScript build PASS;2663/2663 backend=2217core+446callable,0fail/skip;446/446 separate callable subset; unchanged96.68/90.46/96.48 core and90/80/90 floor. New quote source suite9/9 (5 added); real rules/Android/deployed acceptance unrun locally for this patch.",
         "Iteration18 TypeScript build and2669/2669 backend=2223core+446callable pass0fail/skip; core floor unchanged96.68/90.46/96.48. Six identity SOURCE cases pass. Real rules/Kotlin/operator/deployed checks unrun locally; no readiness upgrade.",
         "Iteration19 TypeScript build and2673/2673 backend=2227core+446callable pass0fail/skip; unchanged core96.68/90.46/96.48 and90/80/90 floor. Four new SOURCE cases pass. Real rules/Kotlin/operator/deployed acceptance unrun locally.",
-        "PR237 initial pull_request CI49728001917:214runnable rules pass1contradictory empty-role read expectation fails;13Storage gated. Corrected expectation plus malformed-claim denials syntax checked; actual rerun pending before merge."
+        "PR237 initial pull_request CI49728001917:214runnable rules pass1contradictory empty-role read expectation fails;13Storage gated. Corrected expectation plus malformed-claim denials syntax checked; actual rerun pending before merge.",
+        "PR237 final2c4ee89: all21checks green, pushCI49730064156/PRCI49730072374 plus Android49730064047/49730072362; mergedcdcf442. Prior correction rerun-pending note superseded. No device/provider acceptance or overall completion inferred."
       ],
       "limitations": [
         "IMPLEMENTING: provider and quote create/update/delete boundaries narrowed; quote read-role policy, authoritative creation/selection/block-consent/provenance, historical records and other direct-write/dynamic/Storage/job/dispute/admin/identity/recovery/cache sinks remain unfinished.",
@@ -13848,7 +13924,8 @@
       ],
       "test_results": [
         "TypeScript build PASS;2654/2654 backend tests,446/446 separate callable subset,0fail/skip. Core coverage unchanged96.68/90.46/96.48 (line/branch/function), floor90/80/90 unchanged. New14 schedule/fake cases pass; mutation probes restored.",
-        "PR237 initial pull_request CI49728001917:279handler pass2retention failures, caused by categories.0.error undefined. Fixed locally14/14; real emulator rerun pending before authorized merge."
+        "PR237 initial pull_request CI49728001917:279handler pass2retention failures, caused by categories.0.error undefined. Fixed locally14/14; real emulator rerun pending before authorized merge.",
+        "PR237 final2c4ee89: all21checks green, pushCI49730064156/PRCI49730072374 plus Android49730064047/49730072362; mergedcdcf442. Prior correction rerun-pending note superseded. No device/provider acceptance or overall completion inferred."
       ],
       "limitations": [
         "IMPLEMENTING, not complete/external: no local JVM/emulator execution or deployed index/scheduler/throughput proof.",
@@ -14577,7 +14654,7 @@
       "blocker": null
     }
   ],
-  "current_story": "FULL-061",
+  "current_story": "FULL-029",
   "review_cycle_status": "all_15_reviews_complete_0_pass_15_fail",
   "review_cycle_completed_at": "2026-11-19T18:00:00+03:00",
   "completed_stories": [

@@ -1,0 +1,90 @@
+// FULL-003: compiled initiation + reservation helper with fake Firestore and injected provider.
+// Not an assembled callable, real provider, or real Firestore isolation claim.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { reserveCollectionTransaction } from "../../lib/collectionReservation.js";
+import { initiateCollection } from "../../lib/momoCollection.js";
+import { FakeFirestore } from "../support/fakeFirestore.mjs";
+const job = () => ({ postedByUid: "owner", status: "QUOTE_ACCEPTED", escrowStatus: "QUOTE_PENDING",
+  grandTotal: 60000, budget: 60000, currency: "UGX", momoPhoneNumber: "+256772000111",
+  laborTotal: 50000, materialsSubtotal: 10000, platformFee: 0 });
+const input = { jobId: "job", callerUid: "owner", clientPhone: "+256772000111" };
+const env = { MOMO_ENVIRONMENT: "sandbox", MOMO_BASE_URL: "https://sandbox.momodeveloper.mtn.com",
+  MTN_SUBSCRIPTION_KEY: "test-subscription", MTN_API_USER: "test-user", MTN_API_KEY: "test-key" };
+const prior = extra => ({ jobId: "other-job", clientUid: "other-payer", providerReferenceId: "other-reference", status: "UNKNOWN", ...extra });
+const storeFor = (rows = {}) => new FakeFirestore({ jobs: { job: job(), second: job() }, momo_transactions: rows });
+const reserve = (db, id = "new-payment", reference = "new-reference", request = input) => reserveCollectionTransaction(db, request, id, reference, 1700000000000, job());
+
+test("FULL-003: reservation rejects every existing document/provider-alias collision without disclosing the other payer", async () => {
+  for (const rows of [
+    { legacy: prior({ providerReferenceId: "new-reference" }) },
+    { legacy: prior({ providerReferenceId: "new-payment" }) },
+    { "new-reference": prior() },
+    { "new-payment": prior() },
+  ]) {
+    const db = storeFor(rows);const before = structuredClone([...db.rows("momo_transactions")]);
+    const out = await reserve(db);
+    assert.equal(out.ok, false);assert.equal(out.error.code, "invalid_job_state");
+    assert.equal(out.error.transactionId, undefined, "do not expose a different job's private reference");
+    assert.match(out.error.message, /reconciliation/i);
+    assert.deepEqual([...db.rows("momo_transactions")], before);assert.deepEqual(db.writes, []);
+    assert.equal(db.rows("jobs").get("job").activeCollectionId, undefined);
+  }
+});
+
+test("FULL-003: malformed minted reference identifiers fail before any Firestore read or mutation", async () => {
+  for (const invalid of [null, undefined, 42, false, ["ref"], "", " ", " ref", "ref ", "a/b"]) for (const field of ["id", "reference"]) {
+    const db = storeFor();const out = await reserveCollectionTransaction(db, input,
+      field === "id" ? invalid : "new-payment", field === "reference" ? invalid : "new-reference", 1700000000000, job());
+    assert.equal(out.ok, false);assert.equal(out.error.code, "invalid_job_state");
+    assert.deepEqual(db.reads, []);assert.deepEqual(db.writes, []);
+  }
+});
+
+test("FULL-003: unambiguous identifiers and same-row dual reference remain valid, with read-only duplicate refusal", async () => {
+  for (const [id, reference] of [["new-payment", "new-reference"], ["same", "same"]]) {
+    const db = storeFor({ legacy: prior() });const out = await reserve(db, id, reference);
+    assert.equal(out.ok, true, JSON.stringify(out));assert.equal(out.amountUgx, 60000);
+    assert.equal(db.rows("jobs").get("job").activeCollectionId, id);
+    assert.equal(db.rows("momo_transactions").get(id).providerReferenceId, reference);
+    const writes = db.writes.length;const again = await reserve(db, id, reference);
+    assert.equal(again.ok, false);assert.equal(again.error.code, "duplicate_request");assert.equal(db.writes.length, writes);
+    const aliasReads = db.reads.filter(r => r.filters?.some(f => f.field === "providerReferenceId"));
+    assert.ok(aliasReads.length > 0);assert.ok(aliasReads.every(r => r.limit === 1));
+  }
+});
+
+test("FULL-003: a collision discovered by the real reservation stops initiation before RequestToPay", async () => {
+  const db = storeFor({ legacy: prior({ providerReferenceId: "generated-reference" }) });let requests = 0;let tokens = 0;
+  const out = await initiateCollection({ ...input, env }, {
+    randomUuid: () => "generated-reference", now: () => 1700000000000,
+    getJob: async () => job(), findPendingCollection: async () => null,
+    acquireToken: async () => { tokens++;return { ok: true, token: "test-token" }; },
+    reserveCollection: (...args) => reserveCollectionTransaction(db, ...args),
+    requestToPay: async () => { requests++;return { statusCode: 202 }; },
+  });
+  assert.equal(out.ok, false);assert.equal(out.error.code, "invalid_job_state");assert.equal(tokens, 1);assert.equal(requests, 0);
+  assert.deepEqual(db.writes, []);
+});
+
+test("FULL-003: unavailable alias checking cannot fall back to creating a reference", async () => {
+  const db = storeFor();const collection = db.collection.bind(db);const unavailable = Error("injected alias lookup outage");
+  db.collection = name => {
+    const ref = collection(name);const where = ref.where.bind(ref);
+    if (name === "momo_transactions") ref.where = (...args) => {
+      if (args[0] === "providerReferenceId") throw unavailable;return where(...args);
+    };
+    return ref;
+  };
+  await assert.rejects(reserve(db), error => error === unavailable);assert.deepEqual(db.writes, []);
+});
+
+test("FULL-003: competing cross-job reservations cannot reuse a provider reference under serialized fake commits", async () => {
+  const db = storeFor();const run = db.runTransaction.bind(db);let queue = Promise.resolve();
+  // The fake does not provide real commit isolation; serialize transactions explicitly here.
+  db.runTransaction = fn => { const result = queue.then(() => run(fn));queue = result.then(() => undefined, () => undefined);return result; };
+  const out = await Promise.all([reserve(db, "first", "shared"), reserve(db, "second", "shared", { ...input, jobId: "second" })]);
+  assert.equal(out.filter(x => x.ok).length, 1);assert.equal(out.filter(x => !x.ok).length, 1);
+  assert.equal(db.rows("momo_transactions").size, 1);
+  assert.equal([...db.rows("jobs").values()].filter(j => j.activeCollectionId).length, 1);
+});

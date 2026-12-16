@@ -70,3 +70,25 @@ linked into a build. `run.sh` compiles them into a throwaway output directory th
 duration of the check.
 
 `stub/R.kt` is **generated**, not checked in.
+
+## Chat send acknowledgement (FULL-029)
+
+`run-chat-tests.sh` compiles the real `ChatSendCoordinator.kt`, `ChatIntentStore.kt` and `ChatHistory.kt`, and runs the **same 21 pure
+scenarios** as `ChatSendCoordinatorTest` and `ChatHistoryTest`. It needs a JRE and npm's Kotlin compiler installation:
+
+```bash
+python3 -m pip install --target /tmp/chat-jre jdk4py
+npm install --prefix /tmp/chat-kotlin kotlin-compiler@2.2.10
+PATH=/tmp/chat-jre/jdk4py/java-runtime/bin:$PATH \
+  KC=/tmp/chat-kotlin/node_modules/kotlin-compiler \
+  bash verification/kotlin-check/run-chat-tests.sh
+```
+
+The compiler package supplies the standalone coroutines runtime. Downloads and compiled output stay
+outside the repository. This checks retry identity, acknowledgements, timeouts, cancellation,
+concurrent calls and account isolation. **It does not compile the Firebase adapter, Compose UI or
+Android app, run JUnit, or execute Firestore transactions/rules.** Those remain real CI/device gates;
+passing this runner is not chat readiness. The Room adapter is NOT compiled by this runner.
+Production explicitly persists retry identity in Room; the pure persistence scenarios substitute the
+store port, not a database. No background sending, draft-management UI or deduplication after logout
+cache purge is claimed. The three Room-backed regressions require the real Android JUnit suite.

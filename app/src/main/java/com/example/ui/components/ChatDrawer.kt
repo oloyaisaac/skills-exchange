@@ -13,6 +13,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,7 +45,7 @@ fun maskPhoneNumbersInChat(text: String): String {
 fun ChatDrawer(
     job: JobPostEntity,
     messages: List<ChatMessageEntity>,
-    onSendMessage: (String) -> Unit,
+    onSendMessage: suspend (String) -> Boolean,
     onDismiss: () -> Unit,
     /**
      * REM-128: report the message with this id. Defaulted to a no-op so the sheet stays usable in
@@ -62,7 +64,14 @@ fun ChatDrawer(
     messageReportIsFiling: Boolean = false,
     messageReportOutcome: String? = null,
     messageReportIsError: Boolean = false,
-    onDismissMessageReportOutcome: () -> Unit = {}
+    onDismissMessageReportOutcome: () -> Unit = {},
+    historyLoading: Boolean = false,
+    historyHasMore: Boolean = false,
+    historyPageFailed: Boolean = false,
+    historyReadFailed: Boolean = false,
+    historyFromCache: Boolean = false,
+    onLoadOlder: () -> Unit = {},
+    onRetryHistory: () -> Unit = {}
 ) {
     // Which message is being reported, if any. Held here rather than in the screen because it is
     // scoped to THIS conversation: closing the drawer must not leave a report sheet open over the
@@ -72,7 +81,31 @@ fun ChatDrawer(
     // to know it until the moment of submission, so it is not lifted into the screen: lifting it
     // would put a per-drawer form field in application-wide state.
     var selectedReason by remember(job.id) { mutableStateOf(ReportCategories.HARASSMENT) }
-    var inputText by remember { mutableStateOf("") }
+    var inputText by rememberSaveable(job.id) { mutableStateOf("") }
+    var isSending by remember(job.id) { mutableStateOf(false) }
+    var deliveryUnconfirmed by remember(job.id) { mutableStateOf(false) }
+    val sendScope = rememberCoroutineScope()
+    fun sendDraft() {
+        if (isSending || inputText.isBlank()) return
+        val submitted = inputText
+        isSending = true
+        deliveryUnconfirmed = false
+        sendScope.launch {
+            try {
+                if (onSendMessage(submitted)) {
+                    if (inputText == submitted) inputText = ""
+                } else {
+                    deliveryUnconfirmed = true
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                deliveryUnconfirmed = true
+            } finally {
+                isSending = false
+            }
+        }
+    }
     val containsPhoneAttempt = remember(inputText) {
         Regex("""\+?\d{7,13}""").containsMatchIn(inputText.replace(" ", "").replace("-", ""))
     }
@@ -165,6 +198,17 @@ fun ChatDrawer(
 
             HorizontalDivider(thickness = 1.dp, color = Slate200)
 
+            if (historyReadFailed || historyFromCache) {
+                Text(
+                    text = stringResource(if (historyReadFailed) R.string.chat_read_failed else R.string.chat_cached_history),
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 12.sp
+                )
+                TextButton(onClick = onRetryHistory) {
+                    Text(stringResource(R.string.chat_retry_refresh))
+                }
+            }
+
             // Message Stream
             LazyColumn(
                 modifier = Modifier
@@ -173,7 +217,23 @@ fun ChatDrawer(
                     .padding(vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(messages, key = { it.id }) { msg ->
+                item(key = "history_controls") {
+                    Column {
+                        if (historyPageFailed) {
+                            Text(
+                                text = stringResource(R.string.chat_older_failed),
+                                color = MaterialTheme.colorScheme.error,
+                                fontSize = 12.sp
+                            )
+                        }
+                        if (historyHasMore) {
+                            TextButton(onClick = onLoadOlder, enabled = !historyLoading) {
+                                Text(stringResource(if (historyLoading) R.string.chat_loading_older else R.string.chat_load_older))
+                            }
+                        }
+                    }
+                }
+                items(messages, key = { "message:${it.id}" }) { msg ->
                     if (msg.isSystemNotification) {
                         // System notification pill
                         Box(
@@ -293,7 +353,11 @@ fun ChatDrawer(
             ) {
                 quickActionChips.forEach { action ->
                     Surface(
-                        onClick = { onSendMessage(action) },
+                        onClick = {
+                            inputText = action
+                            sendDraft()
+                        },
+                        enabled = !isSending && inputText.isBlank(),
                         shape = RoundedCornerShape(16.dp),
                         color = Slate100,
                         border = androidx.compose.foundation.BorderStroke(1.dp, Slate300)
@@ -309,6 +373,14 @@ fun ChatDrawer(
                 }
             }
 
+            if (deliveryUnconfirmed) {
+                Text(
+                    text = stringResource(R.string.chat_delivery_unconfirmed),
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 12.sp
+                )
+            }
+
             // Input Row
             Row(
                 modifier = Modifier
@@ -320,6 +392,7 @@ fun ChatDrawer(
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
+                    enabled = !isSending,
                     placeholder = { Text(stringResource(R.string.chatdrawer_type_message_or_response), fontSize = 13.sp, color = Slate500) },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(6.dp),
@@ -331,22 +404,26 @@ fun ChatDrawer(
                 )
 
                 IconButton(
-                    onClick = {
-                        if (inputText.isNotBlank()) {
-                            onSendMessage(inputText)
-                            inputText = ""
-                        }
-                    },
+                    onClick = { sendDraft() },
+                    enabled = !isSending && inputText.isNotBlank(),
                     modifier = Modifier
                         .size(52.dp)
                         .background(SignalBlue, RoundedCornerShape(8.dp))
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Send,
-                        contentDescription = "Send",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    if (isSending) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Send,
+                            contentDescription = "Send",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }

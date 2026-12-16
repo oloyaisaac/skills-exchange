@@ -255,4 +255,42 @@ class ChatSenderIdentityF5SecurityTest {
         assertFalse(repository.isMessageAuthoredByCurrentUser(system))
         assertTrue(db.chatMessageDao().getMessagesAuthoredBy("uid_A").first().isEmpty())
     }
+    @Test
+    fun `durable chat intent survives store recreation but is not automatically replayed`() = runBlocking {
+        val first = com.example.data.remote.ChatSendRequest("id-one", "job_1", "uid_A", "hello", 1000)
+        val store = com.example.data.repository.RoomChatIntentStore(db)
+        assertEquals(first, store.getOrCreate(first))
+        val recreated = com.example.data.repository.RoomChatIntentStore(db)
+        assertEquals(first, recreated.getOrCreate(first.copy(messageId = "id-two", timestamp = 2000)))
+        assertTrue(db.pendingActionDao().getPendingActionsList().isEmpty())
+        assertEquals(0, db.pendingActionDao().countFailedActions())
+        val otherActor = first.copy(senderId = "uid_B", messageId = "other-actor")
+        assertEquals(otherActor, recreated.getOrCreate(otherActor))
+        assertEquals(first, recreated.getOrCreate(first))
+    }
+
+    @Test
+    fun `durable chat acknowledgement cannot erase a replacement`() = runBlocking {
+        val first = com.example.data.remote.ChatSendRequest("id-one", "job_1", "uid_A", "hello", 1000)
+        val store = com.example.data.repository.RoomChatIntentStore(db)
+        store.getOrCreate(first)
+        var refused = false
+        try { store.acknowledge(first.copy(messageId = "wrong")) } catch (_: IllegalStateException) { refused = true }
+        assertTrue(refused)
+        assertEquals(first, store.getOrCreate(first))
+        store.acknowledge(first)
+        val replacement = first.copy(messageId = "new-intent", timestamp = 2000)
+        assertEquals(replacement, store.getOrCreate(replacement))
+    }
+
+    @Test
+    fun `logout cache purge removes private chat recovery text`() = runBlocking {
+        val request = com.example.data.remote.ChatSendRequest("id-one", "job_1", "uid_A", "private draft", 1000)
+        val store = com.example.data.repository.RoomChatIntentStore(db)
+        store.getOrCreate(request)
+        db.pendingActionDao().clearAll() // the same cache purge invoked by clearAllUserData
+        val fresh = request.copy(messageId = "new-after-purge")
+        assertEquals(fresh, store.getOrCreate(fresh))
+    }
+
 }

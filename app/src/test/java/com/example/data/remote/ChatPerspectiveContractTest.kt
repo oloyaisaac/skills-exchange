@@ -108,7 +108,7 @@ class ChatPerspectiveContractTest {
 
     @Test
     fun `the reader decides both fields from the author uid`() {
-        val body = functionBody(repository, "fun getRealtimeChatMessages(")
+        val body = functionBody(repository, "private suspend fun mapChatHistory(")
         // The fix compares the author against the READER's own uid; nothing before it did.
         assertTrue(
             "isFromUser must be derived by comparing the author to the reader",
@@ -130,8 +130,102 @@ class ChatPerspectiveContractTest {
     }
 
     @Test
+    fun `a send awaits server acknowledgement and cannot insert a local success`() {
+        val start = repository.indexOf("private val chatSender =")
+        val end = repository.indexOf("fun isMessageAuthoredByCurrentUser", start)
+        assertTrue(start >= 0 && end > start)
+        val sendPath = repository.substring(start, end)
+        assertTrue(sendPath.contains("resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)"))
+        assertTrue(sendPath.contains("firebaseService.sendChatMessage(request)"))
+        assertTrue(sendPath.contains("chatSender.send(jobId, text)"))
+        assertTrue(sendPath.contains("store = RoomChatIntentStore(db)"))
+        assertFalse(sendPath.contains("insertMessage("))
+        val body = functionBody(service, "suspend fun sendChatMessage(")
+        assertTrue(body.contains("val db = firestore ?: return false"))
+        assertTrue(body.contains(".document(request.messageId)"))
+        assertTrue(body.contains("db.runTransaction"))
+        assertTrue(body.contains("transaction.get(ref)"))
+        assertTrue(body.contains("existing.get(field) == value"))
+        assertFalse(body.contains(".add("))
+        assertFalse(body.contains("transaction.update("))
+    }
+
+    @Test
+    fun `the composer awaits delivery and keeps an unconfirmed draft`() {
+        val drawer = repoFile("$sources/ui/components/ChatDrawer.kt")
+        assertTrue(drawer.contains("onSendMessage: suspend (String) -> Boolean"))
+        assertTrue(drawer.contains("if (onSendMessage(submitted))"))
+        assertTrue(drawer.contains("if (inputText == submitted) inputText = \"\""))
+        assertTrue(drawer.contains("deliveryUnconfirmed = true"))
+        assertTrue(drawer.contains("enabled = !isSending && inputText.isNotBlank()"))
+        assertTrue(viewModel.contains("suspend fun sendChatMessage(jobId: String, messageText: String): Boolean"))
+        val host = repoFile("$sources/ui/screens/MainScreen.kt")
+        assertTrue(host.contains("viewModel.sendChatMessage(chatJob.id, msg)"))
+    }
+
+    @Test
+    fun `durable intents are not generic background replays and logout closes the writer first`() {
+        val store = repoFile("$sources/data/repository/RoomChatIntentStore.kt")
+        assertTrue(store.contains("status = \"AWAITING_ACK\""))
+        assertTrue(store.contains("db.withTransaction"))
+        assertTrue(store.contains("getActionById(id)"))
+        assertTrue(store.contains("check(decode(row) == request)"))
+        val logout = functionBody(viewModel, "fun logoutUser()")
+        assertTrue(logout.indexOf("firebaseService.signOut()") >= 0)
+        assertTrue(logout.indexOf("firebaseService.signOut()") < logout.indexOf("repository.clearAllUserData()"))
+        val clear = functionBody(repository, "suspend fun clearAllUserData()")
+        assertTrue(clear.contains("chatSender.clearPrivateState { db.pendingActionDao().clearAll() }"))
+    }
+
+    @Test
+    fun `live and paged history use the same perspective mapper`() {
+        val live = functionBody(repository, "fun getRealtimeChatHistory(")
+        val page = functionBody(repository, "suspend fun loadOlderChatHistory(")
+        assertTrue(live.contains("mapChatHistory(jobId, batch.items)"))
+        assertTrue(page.contains("mapChatHistory(jobId, page.items)"))
+        val mapper = functionBody(repository, "private suspend fun mapChatHistory(")
+        assertTrue(mapper.contains("chatTimestamp(msg[\"timestamp\"])"))
+        assertFalse(mapper.contains("?: System.currentTimeMillis()"))
+    }
+
+    @Test
+    fun `older history is server paged with a complete stable cursor`() {
+        val page = functionBody(service, "suspend fun loadOlderChatHistory(")
+        assertTrue(page.contains("Source.SERVER"))
+        assertTrue(page.contains("Query.Direction.DESCENDING"))
+        assertTrue(page.contains("FieldPath.documentId()"))
+        assertTrue(page.contains("startAfter(before.timestamp, messages.document(before.id))"))
+        assertTrue(page.contains("query.limit(101)"))
+        assertTrue(page.contains("snapshot.documents.take(100).reversed()"))
+        assertTrue(page.contains("hasMore = snapshot.size() > 100"))
+        assertTrue(page.contains("auth?.currentUser?.uid == viewerUid"))
+        val stream = functionBody(service, "fun streamChatHistory(")
+        assertTrue(stream.contains("close(error)"))
+        assertTrue(stream.contains("snapshot.metadata.isFromCache"))
+        assertTrue(stream.contains("awaitClose { listener.remove() }"))
+    }
+
+    @Test
+    fun `history failures remain visible and moderation includes older pages`() {
+        val panel = repoFile("$sources/ui/components/ChatThreadPanel.kt")
+        assertTrue(panel.contains("key(job.id, viewerUid)"))
+        assertTrue(panel.contains("mergeChatHistory(history, page.items)"))
+        assertTrue(panel.contains("ChatHistoryCursor(it.id, it.timestamp)"))
+        assertTrue(panel.contains("pageFailed = true"))
+        assertTrue(panel.contains("history.firstOrNull { it.id == id }"))
+        val host = repoFile("$sources/ui/screens/MainScreen.kt")
+        assertTrue(host.contains("key(chatJob.id, viewerUid)"))
+        assertTrue(host.contains("remember(chatJob.id, viewerUid, chatReadAttempt)"))
+        assertTrue(host.contains("viewModel.getChatHistory(chatJob.id)"))
+        val drawer = repoFile("$sources/ui/components/ChatDrawer.kt")
+        assertTrue(drawer.contains("R.string.chat_read_failed"))
+        assertTrue(drawer.contains("R.string.chat_older_failed"))
+        assertTrue(drawer.contains("onClick = onLoadOlder"))
+    }
+
+    @Test
     fun `an unknown author is never rendered as the reader`() {
-        val body = functionBody(repository, "fun getRealtimeChatMessages(")
+        val body = functionBody(repository, "private suspend fun mapChatHistory(")
         // Fail-closed shape: `readerUid != null && senderId == readerUid`. Without the null guard a
         // reader with no resolvable uid plus a legacy document with no senderId would compare
         // null == null and claim authorship of a message they did not write.

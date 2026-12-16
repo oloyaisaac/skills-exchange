@@ -738,9 +738,14 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    fun getChatMessagesForJob(jobId: String): Flow<List<ChatMessageEntity>> {
-        return repository.getRealtimeChatMessages(jobId)
-    }
+    fun getChatHistory(jobId: String): Flow<com.example.data.remote.ChatHistoryRead<com.example.data.remote.ChatHistoryItem<ChatMessageEntity>>> =
+        repository.getRealtimeChatHistory(jobId).catch { error ->
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            emit(com.example.data.remote.ChatHistoryRead(failed = true))
+        }
+
+    suspend fun loadOlderChatHistory(jobId: String, before: com.example.data.remote.ChatHistoryCursor?) =
+        repository.loadOlderChatHistory(jobId, before)
 
     fun getEndorsementsForProvider(providerId: String): Flow<List<SkillEndorsementEntity>> {
         return repository.getEndorsements(providerId)
@@ -1989,21 +1994,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         disputeSubmissionState.value = DisputeSubmissionState.Error(message)
     }
 
-    fun sendChatMessage(jobId: String, messageText: String) {
-        if (messageText.isBlank()) return
-        viewModelScope.launch {
-            // C2-2 Fix #5 (F5): the repository fails closed when Firebase has no authenticated
-            // uid — nothing is written and nothing is sent.
-            //
-            // AUDIT-R39: this used to also pass a sender-side display label and a perspective flag
-            // (see the removed arguments in git history). Both were the SENDER's frame of reference,
-            // written to a document the OTHER party reads, where "You" and a right-aligned bubble
-            // describe somebody else.
-            // The author is the authenticated uid the repository already resolves; the view decides
-            // which side a bubble is on, and the name is looked up from the author's profile.
-            repository.sendChatMessage(jobId = jobId, text = messageText)
-        }
-    }
+    /** FULL-029: the composer awaits an acknowledgement instead of fire-and-forget success. */
+    suspend fun sendChatMessage(jobId: String, messageText: String): Boolean =
+        repository.sendChatMessage(jobId = jobId, text = messageText)
 
     fun endorseSkill(providerId: String, skillName: String) {
         viewModelScope.launch {
@@ -5452,8 +5445,10 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // R06-P2-04: the push token is device state, not account state. Delete it before the
             // session ends, otherwise this phone keeps receiving another person's notifications.
             deleteDevicePushToken()
-            repository.clearAllUserData()
+            // Close the authenticated write window BEFORE purging recoverable private intents.
+            // Token revocation/push cleanup above still run while the session is authenticated.
             firebaseService.signOut()
+            repository.clearAllUserData()
             sessionManager.clearSession()
             authState.value = AuthState.SignedOut
             isAuthenticated.value = false

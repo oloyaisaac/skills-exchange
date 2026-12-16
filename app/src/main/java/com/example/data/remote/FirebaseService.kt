@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 
@@ -3444,72 +3445,112 @@ class FirebaseService(private val context: Context? = null) {
         return false
     }
 
-    fun streamChatMessages(jobId: String): Flow<List<Map<String, Any>>> = callbackFlow {
+    fun streamChatMessages(jobId: String): Flow<List<Map<String, Any>>> =
+        streamChatHistory(jobId).map { it.items }
+
+    /** FULL-029: errors and cached snapshots are visible states, not a silent empty thread. */
+    fun streamChatHistory(jobId: String): Flow<ChatHistoryRead<Map<String, Any>>> = callbackFlow {
         val db = firestore
-        if (db == null) {
-            awaitClose { }
+        val viewerUid = auth?.currentUser?.uid
+        if (db == null || viewerUid == null || jobId.isBlank() || '/' in jobId) {
+            close(IllegalStateException("Chat is unavailable"))
             return@callbackFlow
         }
-        try {
-            val listener = db.collection("jobs")
-                .document(jobId)
-                .collection("messages")
+        val listener = try {
+            db.collection("jobs").document(jobId).collection("messages")
                 .orderBy("timestamp")
-                // R13-P2-03: a job's chat is the one listener still in the client, and it was
-                // unbounded — a long-running job streamed its whole history into memory on every
-                // attach. The last 200 messages are what the screen shows; older ones are a scroll
-                // back to a fetch, not a live tail.
+                .orderBy(com.google.firebase.firestore.FieldPath.documentId())
                 .limitToLast(CHAT_STREAM_LIMIT)
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(com.google.firebase.firestore.MetadataChanges.INCLUDE) { snapshot, error ->
                     if (error != null) {
-                        Log.d("FirebaseService", "Firestore chat snapshot: ${CrashSafeReporting.message(error)}")
-                        return@addSnapshotListener
-                    }
-                    if (snapshot != null) {
-                        val messages = snapshot.documents.mapNotNull { doc ->
-                            doc.data?.plus("docId" to doc.id)
-                        }
-                        trySend(messages)
+                        close(error)
+                    } else if (auth?.currentUser?.uid != viewerUid) {
+                        close(IllegalStateException("Chat account changed"))
+                    } else if (snapshot != null) {
+                        trySend(ChatHistoryRead(
+                            items = snapshot.documents.mapNotNull { doc -> doc.data?.plus("docId" to doc.id) },
+                            fromCache = snapshot.metadata.isFromCache || snapshot.metadata.hasPendingWrites()
+                        ))
                     }
                 }
-            awaitClose { listener.remove() }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Firestore chat stream listener: ${CrashSafeReporting.message(e)}")
-            awaitClose { }
+            close(e)
+            return@callbackFlow
         }
+        awaitClose { listener.remove() }
     }
 
-    suspend fun sendChatMessage(jobId: String, senderId: String, text: String) {
-        val db = firestore ?: return
-        try {
-            // AUDIT-R39: `senderName` and `isFromUser` used to be written here from the SENDER's
-            // point of view and then rendered verbatim on the RECEIVER's screen. The name sent was
-            // the literal string "You (<district>)", and every message was written with
-            // `isFromUser = true`, so the other party opened a thread in which every bubble -- both
-            // sides -- was labelled "You" and aligned to their own right edge. A message cannot
-            // carry a perspective; it carries an author. The author is `senderId`, the UI decides
-            // which side a bubble sits on by comparing that against the reader, and the display name
-            // is resolved from the sender's profile at render time rather than trusted from the
-            // payload. Neither field is written any more.
-            require(senderId.isNotBlank()) { "a message needs an authoritative author" }
+    /**
+     * One SERVER page strictly before the oldest displayed timestamp/document-name pair. Both
+     * fields are needed when messages share a millisecond. Value cursors survive retention deleting
+     * the cursor document; no extra document probe or local-cache end-of-history inference.
+     */
+    suspend fun loadOlderChatHistory(
+        jobId: String,
+        before: ChatHistoryCursor?
+    ): ChatHistoryPage<Map<String, Any>> = kotlinx.coroutines.withTimeout(20_000L) {
+        val db = firestore ?: error("Chat is unavailable")
+        val viewerUid = auth?.currentUser?.uid ?: error("Sign in to read chat")
+        require(jobId.isNotBlank() && '/' !in jobId)
+        require(before == null || (before.id.isNotBlank() && '/' !in before.id))
+        val messages = db.collection("jobs").document(jobId).collection("messages")
+        var query: Query = messages.orderBy("timestamp", Query.Direction.DESCENDING)
+            .orderBy(com.google.firebase.firestore.FieldPath.documentId(), Query.Direction.DESCENDING)
+        if (before != null) {
+            chatTimestamp(before.timestamp)
+            query = query.startAfter(before.timestamp, messages.document(before.id))
+        }
+        check(auth?.currentUser?.uid == viewerUid) { "Chat account changed" }
+        val snapshot = query.limit(101).get(com.google.firebase.firestore.Source.SERVER).await()
+        check(auth?.currentUser?.uid == viewerUid) { "Chat account changed" }
+        ChatHistoryPage(
+            items = snapshot.documents.take(100).reversed().map { doc ->
+                (doc.data ?: error("Chat document is unavailable")) + ("docId" to doc.id)
+            },
+            hasMore = snapshot.size() > 100
+        )
+    }
+
+    /**
+     * FULL-029: append once at a stable ID. Reading an identical existing document acknowledges an
+     * uncertain prior commit without an update (chat rules are append-only). A conflicting document
+     * is never overwritten. Firestore transactions fail offline; no offline/local acknowledgement.
+     */
+    suspend fun sendChatMessage(request: ChatSendRequest): Boolean {
+        val db = firestore ?: return false
+        val senderId = request.senderId
+        val jobId = request.jobId
+        val text = request.text
+        if (auth?.currentUser?.uid != senderId || senderId.isBlank() || text.isBlank() ||
+            jobId.isBlank() || '/' in jobId || request.messageId.isBlank() ||
+            '/' in request.messageId || request.timestamp <= 0) return false
+        return try {
             val messageData = mapOf(
                 "senderId" to senderId,
                 "text" to maskPhoneNumbers(text),
-                "timestamp" to System.currentTimeMillis(),
+                "timestamp" to request.timestamp,
                 "jobId" to jobId
             )
-            db.collection("jobs")
-                .document(jobId)
-                .collection("messages")
-                .add(messageData)
-                .await()
-            Log.d("FirebaseService", "Chat message sent for job $jobId")
+            val ref = db.collection("jobs").document(jobId)
+                .collection("messages").document(request.messageId)
+            val confirmed = db.runTransaction { transaction ->
+                check(auth?.currentUser?.uid == senderId) { "Chat account changed" }
+                val existing = transaction.get(ref)
+                if (existing.exists()) {
+                    messageData.all { (field, value) -> existing.get(field) == value }
+                } else {
+                    transaction.set(ref, messageData)
+                    true
+                }
+            }.await()
+            confirmed && auth?.currentUser?.uid == senderId
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.e("FirebaseService", "Failed to send chat message: ${CrashSafeReporting.message(e)}")
+            Log.e("FirebaseService", "Chat delivery unconfirmed: ${e.javaClass.simpleName}")
+            false
         }
     }
 

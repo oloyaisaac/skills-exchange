@@ -1277,43 +1277,54 @@ fun MainScreen(
     }
 
     if (isChatOpen && selectedJob != null) {
-        val chatMessages by viewModel.getChatMessagesForJob(selectedJob!!.id).collectAsStateWithLifecycle(initialValue = emptyList())
-        // REM-128: the message-report outcome is a real server round-trip, so the reporter has to
-        // see what the server said. Collected here rather than inside the sheet for the same reason
-        // the review report is: the state lives in the view model and outlives the drawer.
-        val messageReportState by viewModel.messageReportState.collectAsStateWithLifecycle()
-        ChatDrawer(
-            job = selectedJob!!,
-            messages = chatMessages,
-            onSendMessage = { msg -> viewModel.sendChatMessage(selectedJob!!.id, msg) },
-            onDismiss = {
-                isChatOpen = false
-                viewModel.resetMessageReportState()
-            },
-            onReportMessage = { messageId, reason ->
-                // The author is resolved from the message the user tapped, not from the job: a
-                // conversation can have only two participants, but attributing a report to "the
-                // other party in this job" is a guess, and the server would correct it anyway.
-                // Sending the true author keeps the queue's grouping right on the first read.
-                val target = chatMessages.firstOrNull { it.id == messageId }
-                viewModel.reportMessageForModeration(
-                    jobId = selectedJob!!.id,
-                    messageId = messageId,
-                    authorUid = target?.senderId.orEmpty(),
-                    authorName = target?.senderName.orEmpty(),
-                    category = reason,
-                    details = ""
-                )
-            },
-            messageReportIsFiling = messageReportState is MessageReportUiState.Filing,
-            messageReportOutcome = when (val rs = messageReportState) {
-                is MessageReportUiState.Filed -> rs.message
-                is MessageReportUiState.Failed -> rs.message
-                else -> null
-            },
-            messageReportIsError = messageReportState is MessageReportUiState.Failed,
-            onDismissMessageReportOutcome = { viewModel.resetMessageReportState() }
-        )
+        val chatJob = selectedJob!!
+        key(chatJob.id, viewerUid) {
+            var chatReadAttempt by remember(chatJob.id, viewerUid) { mutableStateOf(0) }
+            val chatFlow = remember(chatJob.id, viewerUid, chatReadAttempt) { viewModel.getChatHistory(chatJob.id) }
+            val chatRead by chatFlow.collectAsStateWithLifecycle(initialValue = com.example.data.remote.ChatHistoryRead())
+            // REM-128: the message-report outcome is a real server round-trip, so the reporter has to
+            // see what the server said. Collected here rather than inside the sheet for the same reason
+            // the review report is: the state lives in the view model and outlives the drawer.
+            val messageReportState by viewModel.messageReportState.collectAsStateWithLifecycle()
+            ChatThreadPanel(
+                job = chatJob,
+                viewerUid = viewerUid,
+                live = chatRead,
+                onRetryLive = { chatReadAttempt++ },
+                onLoadOlder = { cursor ->
+                    check(viewModel.currentAuthenticatedUid() == viewerUid && viewerUid != null)
+                    viewModel.loadOlderChatHistory(chatJob.id, cursor).also {
+                        check(viewModel.currentAuthenticatedUid() == viewerUid)
+                    }
+                },
+                onSendMessage = { msg ->
+                    if (viewerUid == null || viewModel.currentAuthenticatedUid() != viewerUid) false
+                    else viewModel.sendChatMessage(chatJob.id, msg)
+                },
+                onDismiss = {
+                    isChatOpen = false
+                    viewModel.resetMessageReportState()
+                },
+                onReportMessage = { target, reason ->
+                    viewModel.reportMessageForModeration(
+                        jobId = chatJob.id,
+                        messageId = target.id,
+                        authorUid = target.senderId.orEmpty(),
+                        authorName = target.senderName,
+                        category = reason,
+                        details = ""
+                    )
+                },
+                messageReportIsFiling = messageReportState is MessageReportUiState.Filing,
+                messageReportOutcome = when (val rs = messageReportState) {
+                    is MessageReportUiState.Filed -> rs.message
+                    is MessageReportUiState.Failed -> rs.message
+                    else -> null
+                },
+                messageReportIsError = messageReportState is MessageReportUiState.Failed,
+                onDismissMessageReportOutcome = { viewModel.resetMessageReportState() }
+            )
+        }
     }
 
     if (isSearchModalOpen) {
