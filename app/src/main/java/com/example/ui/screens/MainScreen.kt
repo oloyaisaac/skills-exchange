@@ -1224,9 +1224,8 @@ fun MainScreen(
             job = liveQuoteTarget,
             isSubmitting = isSubmittingQuote,
             submissionResult = quoteResult,
-            submissionError = quoteSheetMessage?.takeIf {
-                quoteResult is com.example.data.repository.SkillsExchangeRepository.QuoteSubmissionResult.Success
-            },
+            submissionError = (quoteResult as? com.example.data.repository.SkillsExchangeRepository.QuoteSubmissionResult.Unconfirmed)?.reason
+                ?: quoteSheetMessage?.takeIf { quoteResult is com.example.data.repository.SkillsExchangeRepository.QuoteSubmissionResult.Success },
             onSubmit = { rate, hours, notes ->
                 quoteSheetMessage = null
                 val displayName = currentUserProfile?.fullName?.trim().orEmpty()
@@ -1243,7 +1242,12 @@ fun MainScreen(
 
     if (isQuoteComparisonOpen && quoteComparisonJob != null) {
         val liveQuoteJob = jobs.find { it.id == quoteComparisonJob!!.id } ?: quoteComparisonJob!!
-        val quotes by viewModel.getQuotesForJob(liveQuoteJob.id).collectAsStateWithLifecycle(initialValue = emptyList())
+        val sharedQuoteFlow = androidx.compose.runtime.remember(liveQuoteJob.id, viewerUid) {
+            viewModel.observeConnectedQuoteState(liveQuoteJob.id)
+        }
+        val sharedQuoteRead by sharedQuoteFlow.collectAsStateWithLifecycle(initialValue = com.example.data.remote.QuoteWorkflowState())
+        val quotes = sharedQuoteRead.quotes
+        val isResponding by viewModel.isRespondingToQuote.collectAsStateWithLifecycle()
         val quoteResponse by viewModel.quoteResponseState.collectAsStateWithLifecycle()
         // Bound to a local because `quoteResponse` is a `by` delegate: an expression with a custom
         // getter cannot be smart-cast, so `is PriceUnavailable -> ...reason` needs a stable value.
@@ -1253,18 +1257,23 @@ fun MainScreen(
                 "This quote changed. Review the current terms before accepting."
             com.example.data.repository.SkillsExchangeRepository.QuoteResponseResult.QuoteAmountNeedsReview ->
                 "The quote amount needs review. Request a new quote."
-            com.example.data.repository.SkillsExchangeRepository.QuoteResponseResult.Success -> "Quote response saved on this device."
-            // GAP-026: the server refused to price, so nothing was accepted. Show what it said. This
-            // must NOT read like a device/save problem -- the quote is fine, the price is unavailable.
+            com.example.data.repository.SkillsExchangeRepository.QuoteResponseResult.Success -> "Server confirmed the quote decision. Acceptance does not mean payment or funding."
+            // A lost response is not proof of rejection; tell the user to read back the shared state.
             is com.example.data.repository.SkillsExchangeRepository.QuoteResponseResult.PriceUnavailable ->
                 quoteResponseNow.reason
-            null -> null
-            else -> "The quote response could not be saved. Review the current quote and try again."
+            null -> sharedQuoteRead.message ?: if (!sharedQuoteRead.confirmed) "Refreshing shared quotes…" else null
+            else -> "The quote response could not be confirmed. Refresh the shared state before retrying."
         }
         QuoteComparisonSheet(
             job = liveQuoteJob,
             quotes = quotes,
-            responseMessage = responseMessage,
+            responseMessage = sharedQuoteRead.message ?: responseMessage,
+            canDecide = sharedQuoteRead.confirmed && !isResponding &&
+                quoteResponseNow !is com.example.data.repository.SkillsExchangeRepository.QuoteResponseResult.Success && sharedQuoteRead.jobs.firstOrNull()?.get("status") in
+                setOf("REQUESTED", "QUOTED", "POSTED", "QUOTING"),
+            onRejectQuote = { shownTerms ->
+                viewModel.respondToQuote(shownTerms.quoteId, liveQuoteJob.id, false, shownTerms)
+            },
             onAcceptQuote = { shownTerms ->
                 viewModel.respondToQuote(shownTerms.quoteId, liveQuoteJob.id, true, shownTerms)
             },

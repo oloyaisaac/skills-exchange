@@ -111,6 +111,7 @@ fun QuoteSubmissionSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(stringResource(R.string.quote_submit_quote), fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Slate900)
+            Text(stringResource(R.string.quote_labour_only_terms), fontSize = 12.sp, color = Slate600)
 
             Card(
                 shape = RoundedCornerShape(10.dp),
@@ -222,11 +223,7 @@ fun QuoteSubmissionSheet(
                     fontWeight = FontWeight.SemiBold,
                     color = if (isSuccess) IndustrialEmeraldDark else MaterialTheme.colorScheme.error,
                 )
-                // AUDIT-W-QUOTE-REACH: a quote is written to this device's database and to nothing
-                // else -- no code path writes `job_quotes` in Firestore -- so the customer's phone
-                // never receives it. "Quote submitted successfully" on its own would be read as
-                // "the customer has it". Saying so is not a substitute for the missing sync; it is
-                // the difference between a limitation and a false claim.
+                // Success now requires an authoritative server receipt, never a Room insert.
                 if (isSuccess) {
                     Text(
                         stringResource(R.string.quote_reach_local_only),
@@ -249,7 +246,8 @@ fun QuoteSubmissionSheet(
                         submittedThisOpen = true
                         onSubmit(rate, hours, notes.trim())
                     },
-                    enabled = !formBlocked && !locked,
+                    // Keep uncertain terms locked, but allow the identical request to recover its receipt.
+                    enabled = !formBlocked && !isSubmitting && (!locked || submissionResult is SkillsExchangeRepository.QuoteSubmissionResult.Unconfirmed),
                     colors = ButtonDefaults.buttonColors(containerColor = SignalBlue),
                     modifier = Modifier.weight(1f),
                 ) {
@@ -260,7 +258,7 @@ fun QuoteSubmissionSheet(
                     } else {
                         Icon(imageVector = Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.size(8.dp))
-                        Text(stringResource(R.string.quote_submit_quote))
+                        Text(if (submissionResult is SkillsExchangeRepository.QuoteSubmissionResult.Unconfirmed) stringResource(R.string.quote_retry_same_terms) else stringResource(R.string.quote_submit_quote))
                     }
                 }
             }

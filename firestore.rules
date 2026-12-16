@@ -377,7 +377,7 @@ service cloud.firestore {
     // timestamps, doorstep-PIN material). These field lists are the boundary.
     function serverOwnedJobFieldsTouched() {
       return request.resource.data.diff(resource.data).affectedKeys()
-        .hasAny(['releasedAt', 'releasedBy', 'payoutAmountUgx', 'platformFeeUgx',
+        .hasAny(['acceptedQuoteId', 'quoteWorkflowVersion', 'quoteRevision', 'releasedAt', 'releasedBy', 'payoutAmountUgx', 'platformFeeUgx',
                  'doorstepPin', 'doorstepPinHash', 'doorstepPinAttempts', 'doorstepPinLockedUntil',
                  'doorstepPinVerifiedAt', 'doorstepPinVerifiedBy', 'escrowLockedAt', 'escrowLockedByTransactionId', 'activeCollectionId',
                  // REM-027: a cancellation is a money decision made by `cancelJob`, never by the client.
@@ -442,6 +442,7 @@ service cloud.firestore {
       return !request.resource.data.keys().hasAny([
         'workerNetEarningsUgx', 'customerTotalUgx', 'commissionUgx', 'maintenanceUgx',
         'platformFeeUgx', 'pricingSnapshotVersion', 'pricingSnapshotSource',
+        'acceptedQuoteId', 'quoteWorkflowVersion', 'quoteRevision',
         'pricingPolicyVersion', 'pricingCommissionBps', 'pricingMaintenanceBps', 'additionalChargesUgx'
       ]);
     }

@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
@@ -112,17 +113,22 @@ class CriticalFlowComposeTest {
     @Test
     fun `quote comparison shows the worker quote and accepts it`() {
         var acceptedQuoteId: String? = null
+        val confirmedRead = mutableStateOf(false)
         compose.setContent {
             QuoteComparisonSheet(
                 job = job(),
                 quotes = listOf(quote()),
+                canDecide = confirmedRead.value,
                 onAcceptQuote = { acceptedQuoteId = it.quoteId },
                 onDismiss = {}
             )
         }
 
         compose.onNodeWithText("Elena Rostova").assertExists()
-        compose.onNodeWithText("Accept").performClick()
+        compose.onNodeWithText("Accept").assertIsNotEnabled()
+        assertEquals(null, acceptedQuoteId)
+        compose.runOnIdle { confirmedRead.value = true }
+        compose.onNodeWithText("Accept").assertIsEnabled().performClick()
         assertEquals("quote_1", acceptedQuoteId)
     }
 
@@ -131,7 +137,7 @@ class CriticalFlowComposeTest {
         var shown: com.example.data.repository.QuoteApproval? = null
         val displayed = quote().copy(proposedRate = 40.25, totalQuoteMinor = 8_025L, notes = "Scope")
         compose.setContent {
-            QuoteComparisonSheet(job = job(), quotes = listOf(displayed),
+            QuoteComparisonSheet(job = job(), quotes = listOf(displayed), canDecide = true,
                 onAcceptQuote = { shown = it }, onDismiss = {})
         }
         compose.onNodeWithText("UGX 80.25").assertExists()
@@ -144,7 +150,7 @@ class CriticalFlowComposeTest {
     fun `invalid legacy quote displays review notice and cannot be accepted`() {
         var accepted = false
         compose.setContent {
-            QuoteComparisonSheet(job = job(), quotes = listOf(quote().copy(totalQuoteMinor = -100L)),
+            QuoteComparisonSheet(job = job(), quotes = listOf(quote().copy(totalQuoteMinor = -100L)), canDecide = true,
                 onAcceptQuote = { accepted = true }, onDismiss = {})
         }
         compose.onNodeWithText("Amount needs review — request a new quote").assertExists()

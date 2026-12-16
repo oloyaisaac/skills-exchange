@@ -2,6 +2,11 @@
 
 package com.example.data.repository
 
+import com.example.data.remote.QuoteWorkflowDecoder
+import com.example.data.remote.QuoteWorkflowState
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import com.example.data.remote.WorkerTrainingStatus
 import android.util.Log
 import android.net.Uri
@@ -85,7 +90,17 @@ class SkillsExchangeRepository(
     // boundary — every mutation still reloads the row and checks the actor.
     val providers: Flow<List<ServiceProviderEntity>> = db.serviceProviderDao().getApprovedProviders()
     val jobs: Flow<List<JobPostEntity>> = firebaseService.currentUserState.flatMapLatest { user ->
-        db.jobPostDao().getJobsVisibleTo(user?.uid.orEmpty())
+        combine(db.jobPostDao().getJobsVisibleTo(user?.uid.orEmpty()), observeConnectedQuoteState()) { local, read ->
+            if (user == null) local else {
+                val merged = local.associateBy { it.id }.toMutableMap()
+                read.jobs.forEach { row ->
+                    val id = row["id"] as? String ?: return@forEach
+                    val cached = merged[id]?.takeIf { it.postedByUid == row["postedByUid"] }
+                    merged[id] = QuoteWorkflowDecoder.job(row, cached)
+                }
+                merged.values.toList()
+            }
+        }
     }
     /**
      * LEGACY / NON-AUTHORITATIVE (C2-2 Fix #3, audit finding **F7**): "the most recently updated
@@ -1444,6 +1459,25 @@ class SkillsExchangeRepository(
         )
     }
 
+    /** Poll only while a foreground collector is active; no offline queue or optimistic decision. */
+    fun observeConnectedQuoteState(jobId: String? = null): Flow<QuoteWorkflowState> = flow {
+        val uid = firebaseService.getCurrentUser()?.uid
+        var last = QuoteWorkflowState()
+        emit(last)
+        while (uid != null && firebaseService.getCurrentUser()?.uid == uid) {
+            last = try {
+                firebaseService.fetchConnectedQuoteState(jobId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                last.copy(confirmed = false, message = "Quote sync could not be confirmed. Displayed terms may be out of date. Reconnect and refresh before deciding.")
+            }
+            if (firebaseService.getCurrentUser()?.uid != uid) break
+            emit(last)
+            delay(15_000)
+        }
+    }
+
     fun getQuotesForJob(jobId: String): Flow<List<JobQuoteEntity>> {
         return db.jobQuoteDao().getQuotesForJob(jobId)
     }
@@ -1464,6 +1498,7 @@ class SkillsExchangeRepository(
         object InvalidJobState : QuoteSubmissionResult()
         object SelfQuoteForbidden : QuoteSubmissionResult()
         object DuplicatePendingQuote : QuoteSubmissionResult()
+        data class Unconfirmed(val reason: String) : QuoteSubmissionResult()
     }
 
     /**
@@ -1525,9 +1560,21 @@ class SkillsExchangeRepository(
         notes: String
     ): QuoteSubmissionResult {
         val workerUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
-        return submitQuoteInternal(jobId, workerUid, workerName, proposedRate, proposedHours, notes)
+        if (workerUid == null) return QuoteSubmissionResult.NotAuthenticated
+        return try {
+            val (quote, _) = QuoteWorkflowDecoder.decision(firebaseService.submitConnectedQuote(jobId, proposedRate, proposedHours, notes))
+            check(firebaseService.getCurrentUser()?.uid == workerUid && quote.workerId == workerUid && quote.jobId == jobId)
+            check(quote.proposedRate == proposedRate && quote.proposedHours == proposedHours && quote.notes == notes)
+            QuoteSubmissionResult.Success(quote.id)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // A timeout may follow a commit. Exact terms derive the same server ID on every device.
+            QuoteSubmissionResult.Unconfirmed("Submission was not confirmed. Refresh quotes, then retry the same terms if needed. The server may already have saved it.")
+        }
     }
 
+    /** Legacy Room-only compatibility helper. NOT a connected mutation boundary; no production caller. */
     internal suspend fun submitQuoteInternal(
         jobId: String,
         workerUid: String?,
@@ -1623,9 +1670,23 @@ class SkillsExchangeRepository(
 
     suspend fun respondToQuote(quoteId: String, jobId: String, accept: Boolean, shownTerms: QuoteApproval? = null): QuoteResponseResult {
         val actorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
-        return respondToQuoteInternal(quoteId, jobId, actorUid, accept, shownTerms)
+        if (actorUid == null) return QuoteResponseResult.NotAuthenticated
+        if (shownTerms == null || shownTerms.quoteId != quoteId || shownTerms.jobId != jobId) return QuoteResponseResult.QuoteChanged
+        return try {
+            val (quote, job) = QuoteWorkflowDecoder.decision(firebaseService.respondToConnectedQuote(quoteId, jobId, accept, shownTerms))
+            check(firebaseService.getCurrentUser()?.uid == actorUid && quote.id == quoteId && quote.jobId == jobId)
+            check(job["postedByUid"] == actorUid && quote.status == (if (accept) "ACCEPTED" else "REJECTED"))
+            check(QuoteApproval.from(quote) == shownTerms)
+            if (accept) check(job["acceptedQuoteId"] == quote.id && job["assignedProviderUid"] == quote.workerId)
+            QuoteResponseResult.Success
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            QuoteResponseResult.PriceUnavailable("Decision was not confirmed. Refresh the shared quote and job state before retrying the same decision; it may already have committed.")
+        }
     }
 
+    /** Legacy Room-only compatibility helper. NOT a connected mutation boundary; no production caller. */
     internal suspend fun respondToQuoteInternal(
         quoteId: String,
         jobId: String,

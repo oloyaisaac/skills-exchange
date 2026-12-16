@@ -1882,3 +1882,47 @@ remain; (6) silent export caps/current finance/chat omissions and premature DELI
 this slice, but full inventory/deletion/retention approvals and delivery workflow acceptance remain.
 Next: run changed real-emulator/Android CI, then continue quote authority and remaining privacy
 inventory/deletion work. Do not label all six risks fixed or production ready.
+
+## 2026-11-24 — iteration30: connected authoritative labour quotes (validation in progress)
+
+User repeated the six-risk fix request. FULL-021/022/023/024 are now IMPLEMENTING, not complete;
+dependencies remain unfinished. All403story IDs and342historical story objects retained. Current
+new-story counts:29NOT_STARTED/4BLOCKED/13IMPLEMENTING/15TESTING,0complete/external. Overall NOT READY.
+PR239 was merged by someone else after final-head CI49795600994 and Android49795600911 passed;
+remaining push Android49795592633 also passed. That is export-head evidence, not this quote slice.
+
+New submitQuote/respondToQuote/getQuoteState callables: derive worker identity and stored name;
+exact decimal rate*hours must produce whole UGX and safe minor units; labour-only with explicit UI
+copy (no materials guessing/rounding). Hash-derived proposal ID survives retries/devices. Transaction
+rechecks current age/activation/KYC, moderation, expiry, mutual blocks, trade licence and NEW_WORK
+pause. Parent serialization and pending lookup prevent competing proposals/assignments. Acceptance
+compares every displayed term, checks historic collection/payout/refund/dispute/material-advance/
+escrow-ledger and agreement evidence, and refuses existing pricing/materials conflicts. Quote decision,
+worker Auth UID and approved fee snapshot commit together. QUOTE_ACCEPTED means WORKER_SELECTED,
+escrow stays QUOTE_PENDING: no invented funding, provider call, payment flag or fee-policy change.
+Exact decision retries are read-only and verify the original committed pricing receipt.
+
+Android public production mutations now call the server and validate receipts; legacy internal Room
+helpers remain isolated for compatibility tests, not called by the public path. No optimistic Room
+quote/assignment mutation or local notification masquerades as remote delivery. Foreground shared
+reads poll every15seconds while collected, scoped to current Auth UID. Comparison only enables
+accept/reject after confirmed open-job readback, shows read/decision uncertainty and prevents duplicate
+taps. Read-only job overlays provide server price/assignment, including jobs not in this device's Room;
+no catalog-ID=Auth-UID assumption, synthetic PIN, phone or precise-location projection. Invalid rows
+or >200quotes/jobs per view or >2MiB payload fail the read explicitly, not capped-success. This is not
+full lifecycle hydration, durable offline availability or realtime push notification delivery.
+
+Local evidence: TypeScript build;2758backend regression pass (2255core+503callable),0fail/skip before
+final hardening;17focused final-source quote cases pass. Six new Android decoder tests and two real
+Firestore handler tests written; existing rules create/update denials extended for new authority fields.
+Fake transaction commits now serialize version-check+apply, fixing a harness race that previously
+allowed two concurrent winners; full regression passed with this correction. Android compile attempted
+and blocked by absent JDK/JAVA_HOME. Coverage/docs checks and changed-head CI pending; do not claim
+Android/emulator/device execution until actual evidence exists. Same75preexisting generated coverage
+deletions remain excluded. No merge/deploy or secret/retention/financial enablement.
+
+Remaining six-risk gates: real collections/outbound/refund provider contracts and evidence; uncertain
+provider reconciliation and no-second-charge controls; full quote/materials/legacy/lifecycle hydration
+and device/offline/mixed-APK tests; chat device/draft recovery; full privacy inventory, deletion and legal
+retention approval. Next: finish quote validation, correct any CI failures, then continue these safe
+implementation slices without declaring all six fixed.

@@ -517,6 +517,7 @@ import {
   lifecycleLabel,
   validateAnnouncementDraft,
 } from "./announcements.js";
+import { submitJobQuote, decideJobQuote, readQuoteState } from "./quoteWorkflow";
 import { type SmsProvider } from "./messaging/smsProvider";
 import {
   createUgaTextProvider,
@@ -3894,6 +3895,34 @@ export const readRefundStatus = functions.runWith(callable()).https.onCall(async
  * Called rather than automatic, and safe to call as often as a screen likes: it computes and returns,
  * and writes nothing.
  */
+/** Server-owned quote lifecycle. No client price, worker identity or assignment is trusted. */
+export const submitQuote = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to submit a quote.");
+  await requireOperationalCapability("quotes.submit", context.auth.uid);
+  if (!data || typeof data !== "object" || Array.isArray(data) || Object.keys(data).some(k => !["jobId", "proposedRate", "proposedHours", "notes"].includes(k))) {
+    throw new functions.https.HttpsError("invalid-argument", "Send only proposal fields.");
+  }
+  const { jobId, proposedRate, proposedHours, notes } = data;
+  return submitJobQuote(db, context.auth.uid, { jobId, proposedRate, proposedHours, notes });
+});
+export const respondToQuote = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to decide a quote.");
+  await requireOperationalCapability("quotes.submit", context.auth.uid);
+  if (!data || typeof data !== "object" || Array.isArray(data) || Object.keys(data).some(k => !["jobId", "quoteId", "accept", "shownTerms"].includes(k))) {
+    throw new functions.https.HttpsError("invalid-argument", "Send only decision fields.");
+  }
+  const { jobId, quoteId, accept, shownTerms } = data;
+  return decideJobQuote(db, context.auth.uid, { jobId, quoteId, accept, shownTerms });
+});
+export const getQuoteState = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to refresh quotes.");
+  if (!data || typeof data !== "object" || Array.isArray(data) || Object.keys(data).some(k => k !== "jobId")) {
+    throw new functions.https.HttpsError("invalid-argument", "Only an optional job reference is accepted.");
+  }
+  const { jobId } = data;
+  return readQuoteState(db, context.auth.uid, jobId === undefined ? {} : { jobId });
+});
+
 export const priceJobQuote = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to price a job.");

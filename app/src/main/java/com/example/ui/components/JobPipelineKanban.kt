@@ -681,7 +681,9 @@ fun QuoteComparisonSheet(
     onAcceptQuote: (com.example.data.repository.QuoteApproval) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
-    responseMessage: String? = null
+    responseMessage: String? = null,
+    canDecide: Boolean = false,
+    onRejectQuote: ((com.example.data.repository.QuoteApproval) -> Unit)? = null
 ) {
     val context = LocalContext.current
     ModalBottomSheet(
@@ -710,6 +712,7 @@ fun QuoteComparisonSheet(
                 modifier = Modifier.padding(bottom = 16.dp)
             )
 
+            Text(stringResource(R.string.quote_selection_unfunded_terms), fontSize = 12.sp, color = Slate600)
             if (responseMessage != null) {
                 Text(responseMessage, color = Color(0xFF9B3D00), fontSize = 13.sp,
                     modifier = Modifier.padding(bottom = 8.dp))
@@ -830,7 +833,8 @@ fun QuoteComparisonSheet(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     OutlinedButton(
-                                        onClick = { },
+                                        onClick = { onRejectQuote?.invoke(displayedTerms) },
+                                        enabled = canDecide && onRejectQuote != null,
                                         modifier = Modifier.weight(1f),
                                         shape = RoundedCornerShape(6.dp)
                                     ) {
@@ -839,7 +843,7 @@ fun QuoteComparisonSheet(
                                     Button(
                                         onClick = { onAcceptQuote(displayedTerms) },
                                         modifier = Modifier.weight(1f),
-                                        enabled = usableAmount,
+                                        enabled = usableAmount && canDecide,
                                         shape = RoundedCornerShape(6.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4CAF50))
                                     ) {

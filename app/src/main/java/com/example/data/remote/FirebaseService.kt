@@ -3152,6 +3152,35 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
+    /** Server-authoritative quote workflow. Exceptions mean unconfirmed, never local success. */
+    suspend fun submitConnectedQuote(jobId: String, proposedRate: Double, proposedHours: Double, notes: String): Any? {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val payload = CallableContracts.payload("submitQuote", mapOf(
+            "jobId" to jobId, "proposedRate" to proposedRate, "proposedHours" to proposedHours, "notes" to notes
+        ))
+        return functions.getHttpsCallable("submitQuote").call(payload).await().data
+    }
+
+    suspend fun respondToConnectedQuote(quoteId: String, jobId: String, accept: Boolean,
+        shownTerms: com.example.data.repository.QuoteApproval): Any? {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val payload = CallableContracts.payload("respondToQuote", mapOf(
+            "jobId" to jobId, "quoteId" to quoteId, "accept" to accept, "shownTerms" to mapOf(
+                "id" to shownTerms.quoteId, "jobId" to shownTerms.jobId, "workerId" to shownTerms.workerId,
+                "workerName" to shownTerms.workerName, "proposedRate" to shownTerms.rate,
+                "proposedHours" to shownTerms.hours, "totalQuoteMinor" to shownTerms.totalMinor,
+                "notes" to shownTerms.notes, "submittedAt" to shownTerms.submittedAt
+            )
+        ))
+        return functions.getHttpsCallable("respondToQuote").call(payload).await().data
+    }
+
+    suspend fun fetchConnectedQuoteState(jobId: String? = null): QuoteWorkflowState {
+        val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+        val payload = CallableContracts.payload("getQuoteState", if (jobId == null) emptyMap() else mapOf("jobId" to jobId))
+        return QuoteWorkflowDecoder.read(functions.getHttpsCallable("getQuoteState").call(payload).await().data)
+    }
+
     suspend fun submitWorkerKycApplication(
         photoPaths: List<String>,
         dateOfBirth: String,

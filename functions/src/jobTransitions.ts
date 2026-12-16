@@ -90,6 +90,8 @@ const FROM_FIRESTORE: Readonly<Record<string, JobState>> = {
   DRAFT: "DRAFT",
   REQUESTED: "POSTED",
   QUOTED: "QUOTING",
+  // A quote decision is selection, NOT funding or permission to start work.
+  QUOTE_ACCEPTED: "WORKER_SELECTED",
   ACCEPTED_FUNDED: "ACCEPTED",
   IN_PROGRESS: "IN_PROGRESS",
   COMPLETED: "COMPLETED",

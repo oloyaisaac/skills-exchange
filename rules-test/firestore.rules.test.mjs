@@ -514,6 +514,9 @@ test("the assigned provider may record its own non-terminal progress", async () 
 test("server-owned release and PIN fields cannot be written by a client", async () => {
   const db = as(OWNER, freshAuth());
   for (const patch of [
+    { acceptedQuoteId: "forged" },
+    { quoteWorkflowVersion: "server-quote-v1" },
+    { quoteRevision: 123 },
     { releasedAt: 123 },
     { releasedBy: STRANGER },
     { payoutAmountUgx: 999999 },
@@ -611,7 +614,7 @@ test("canonical new request with validated price shape satisfies the create rule
   // skips an already-present pricingSnapshotVersion, so update-only protection is insufficient.
   for (const field of ["workerNetEarningsUgx", "customerTotalUgx", "commissionUgx", "maintenanceUgx",
     "platformFeeUgx", "pricingSnapshotVersion", "pricingSnapshotSource", "pricingPolicyVersion",
-    "pricingCommissionBps", "pricingMaintenanceBps", "additionalChargesUgx"]) {
+    "pricingCommissionBps", "pricingMaintenanceBps", "additionalChargesUgx", "acceptedQuoteId", "quoteWorkflowVersion", "quoteRevision"]) {
     await assertFails(setDoc(doc(owner, "jobs", `snapshot_${field}`), baseJob({
       status: "REQUESTED", escrowStatus: "QUOTE_PENDING", assignedProviderId: null,
       assignedProviderUid: null, budget: 27506, laborTotal: 25005, materialsSubtotal: 0,
