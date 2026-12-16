@@ -1,3 +1,13 @@
+### Quote money-marker review (2026-11-24; CI rerun required)
+
+Before final validation, extended the quote workflow's conservative no-money guard to refuse a
+positive/malformed legacy escrowAmount even when status incorrectly still says QUOTE_PENDING and
+modern collection markers are absent. The shared helper explicitly supplies necessary, not sufficient,
+evidence; this workflow now checks the known legacy amount as well as historical finance queries.
+Added no-write controls for both submission and acceptance without changing test discovery/counts.
+This is not permission to reconcile or spend that escrow. Rebuild/focused verification and updated
+CI next; financial gates unchanged, all quote stories IMPLEMENTING, NOT READY.
+
 ### PR240 CI correction (2026-11-24; rerun pending)
 
 Published quote slice15d23c1 as PR240. PR CI49851680859 passes all backend/repeated/coverage,

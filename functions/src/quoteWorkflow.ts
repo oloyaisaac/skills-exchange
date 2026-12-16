@@ -74,7 +74,7 @@ function open(job: Row, now: number): void {
       (job.isVisible !== undefined && job.isVisible !== true) || job.moderationStatus === "REFUSED" ||
       typeof job.category !== "string" || !job.category.trim() ||
       ["assignedProviderUid", "assignedProviderId", "assignedWorkerId", "assignedProvider", "acceptedQuoteId"].some(k => job[k] != null && job[k] !== "") ||
-      !hasNoJobLevelMoneyMovementEvidence(job)) fail("This job is not open for a quote decision. Refresh its current state.");
+      (!hasNoJobLevelMoneyMovementEvidence(job) || (job.escrowAmount !== undefined && job.escrowAmount !== 0))) fail("This job is not open for a quote decision. Refresh its current state.");
   if (job.expiresAt != null) {
     const expiry = toEpochMs(job.expiresAt);
     if (expiry === null || expiry <= now) fail("This job has expired or needs an expiry review.");

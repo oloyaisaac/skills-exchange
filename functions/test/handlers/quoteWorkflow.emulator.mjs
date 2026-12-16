@@ -65,6 +65,10 @@ test("FULL-021 real quotes: exact duplicate/concurrent decisions yield one share
 
 test("FULL-021 real quotes: historical uncertain collection and current activation changes prevent price/assignment writes", async () => {
   const { quote } = await submit();
+  await db.collection("jobs").doc(jobId).update({ escrowAmount: 50000 });
+  await assert.rejects(decide(quote), e => e.code === "failed-precondition");
+  assert.equal((await db.collection("jobs").doc(jobId).get()).get("acceptedQuoteId"), undefined);
+  await db.collection("jobs").doc(jobId).update({ escrowAmount: 0 });
   const payment = db.collection("momo_transactions").doc("quote-unknown");
   await payment.set({ jobId, status: "UNKNOWN", amountUgx: 12345 });
   await assert.rejects(decide(quote), e => e.code === "failed-precondition");

@@ -99,7 +99,7 @@ test("FULL-021 quotes: account, activation, KYC, block and current moderation ga
   }
   for (const patch of [{ postedByUid: "worker" }, { moderationStatus: "REFUSED" }, { isVisible: false }, { status: "COMPLETED" },
     { moneyMovementFrozen: true }, { timersSuspended: true }, { expiresAt: 1 }, { expiresAt: "unknown" },
-    { assignedProviderUid: "other" }, { escrowStatus: "FUNDS_LOCKED_IN_ESCROW" }, { activeCollectionId: "pending" }]) {
+    { assignedProviderUid: "other" }, { escrowStatus: "FUNDS_LOCKED_IN_ESCROW" }, { activeCollectionId: "pending" }, { escrowAmount: 50000 }]) {
     const { submit, store } = await fixture(); Object.assign(row(store, "jobs", "job"), patch);
     await assert.rejects(submit(), refused); assert.equal(store.writes.length, 0);
   }
@@ -141,6 +141,9 @@ test("FULL-021 quotes: partial pricing snapshots and inconsistent stored proposa
   row(store, "jobs", "job").materialsSubtotal = 1000;
   await assert.rejects(decide(quote), refused);
   row(store, "jobs", "job").materialsSubtotal = 0;
+  row(store, "jobs", "job").escrowAmount = 10000;
+  await assert.rejects(decide(quote), refused, "stale QUOTE_PENDING cannot erase positive escrow evidence");
+  row(store, "jobs", "job").escrowAmount = 0;
   await decide(quote);
   row(store, "jobs", "job").customerTotalUgx = 1;
   await assert.rejects(decide(quote), refused, "a retry must not claim consistent state after pricing corruption");
