@@ -255,4 +255,70 @@ class ChatSenderIdentityF5SecurityTest {
         assertFalse(repository.isMessageAuthoredByCurrentUser(system))
         assertTrue(db.chatMessageDao().getMessagesAuthoredBy("uid_A").first().isEmpty())
     }
+    @Test
+    fun `durable chat intent survives store recreation but is not automatically replayed`() = runBlocking {
+        val first = com.example.data.remote.ChatSendRequest("id-one", "job_1", "uid_A", "hello", 1000)
+        val store = com.example.data.repository.RoomChatIntentStore(db)
+        assertEquals(first, store.getOrCreate(first))
+        val recreated = com.example.data.repository.RoomChatIntentStore(db)
+        assertEquals(first, recreated.getOrCreate(first.copy(messageId = "id-two", timestamp = 2000)))
+        assertTrue(db.pendingActionDao().getPendingActionsList().isEmpty())
+        assertEquals(0, db.pendingActionDao().countFailedActions())
+        val otherActor = first.copy(senderId = "uid_B", messageId = "other-actor")
+        assertEquals(otherActor, recreated.getOrCreate(otherActor))
+        assertEquals(first, recreated.getOrCreate(first))
+    }
+
+    @Test
+    fun `durable chat acknowledgement cannot erase a replacement`() = runBlocking {
+        val first = com.example.data.remote.ChatSendRequest("id-one", "job_1", "uid_A", "hello", 1000)
+        val store = com.example.data.repository.RoomChatIntentStore(db)
+        store.getOrCreate(first)
+        var refused = false
+        try { store.acknowledge(first.copy(messageId = "wrong")) } catch (_: IllegalStateException) { refused = true }
+        assertTrue(refused)
+        assertEquals(first, store.getOrCreate(first))
+        store.acknowledge(first)
+        val replacement = first.copy(messageId = "new-intent", timestamp = 2000)
+        assertEquals(replacement, store.getOrCreate(replacement))
+    }
+
+    @Test
+    fun `logout cache purge removes private chat recovery text`() = runBlocking {
+        val request = com.example.data.remote.ChatSendRequest("id-one", "job_1", "uid_A", "private draft", 1000)
+        val store = com.example.data.repository.RoomChatIntentStore(db)
+        store.getOrCreate(request)
+        db.pendingActionDao().clearAll() // the same cache purge invoked by clearAllUserData
+        val fresh = request.copy(messageId = "new-after-purge")
+        assertEquals(fresh, store.getOrCreate(fresh))
+    }
+
+    @Test
+    fun `history value cursor uses the actual Firebase SDK document ID contract`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val options = com.google.firebase.FirebaseOptions.Builder()
+            .setProjectId("demo-skills-exchange")
+            .setApplicationId("1:1234567890:android:0000000000000000")
+            .setApiKey("test-api-key")
+            .build()
+        val app = com.google.firebase.FirebaseApp.initializeApp(context, options, "chat-cursor-sdk-test")
+        try {
+            val firestore = com.google.firebase.firestore.FirebaseFirestore.getInstance(app)
+            val messages = firestore.collection("jobs").document("job_1").collection("messages")
+            val query = messages.orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                .orderBy(com.google.firebase.firestore.FieldPath.documentId(), com.google.firebase.firestore.Query.Direction.DESCENDING)
+            // Construction only: no .get(), listener, emulator or production query is executed.
+            var rejectedReference = false
+            try { query.startAfter(10L, messages.document("cursor-id")) }
+            catch (error: IllegalArgumentException) {
+                rejectedReference = true
+                assertTrue(error.message.orEmpty().contains("Expected a string for document ID"))
+            }
+            assertTrue("DocumentReference is NOT a valid document-ID value cursor", rejectedReference)
+            assertNotNull(query.startAfter(10L, "cursor-id").limit(101))
+        } finally {
+            app.delete()
+        }
+    }
+
 }

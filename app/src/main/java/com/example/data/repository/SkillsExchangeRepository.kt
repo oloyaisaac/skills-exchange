@@ -1174,46 +1174,15 @@ class SkillsExchangeRepository(
         db.jobPostDao().updatePaymentChannel(jobId, channel, phone)
     }
 
-    /**
-     * C2-2 Fix #5 (audit finding **F5**): chat sender identity.
-     *
-     * The author is `FirebaseAuth.currentUser.uid` (validated by the shared [resolveAuthoritativeUid]
-     * helper — the Room profile is consulted for NOTHING here). Returns `false` and persists/sends
-     * NOTHING when there is no authoritative uid; there is no `"unknown"` fallback and no
-     * newest-row fallback.
-     *
-     * `senderName` remains a DISPLAY string passed through from the caller, and `isFromUser` remains
-     * the bubble-alignment flag. Neither is an identity.
-     */
-    suspend fun sendChatMessage(
-        jobId: String,
-        text: String
-    ): Boolean {
-        // F5: the ONLY acceptable author identity. Never the newest Room row, never a display
-        // name/phone/district, never "unknown"/"system"/a synthetic or anonymous id.
-        val authorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
-            ?: return false
+    private val chatSender = com.example.data.remote.ChatSendCoordinator(
+        currentUid = { resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid) },
+        send = { request -> firebaseService.sendChatMessage(request) },
+        store = RoomChatIntentStore(db)
+    )
 
-        // AUDIT-R39: the local row also stops carrying a perspective. `senderName` here was the
-        // sender's own "You (<district>)" label and `isFromUser` was the sender's `true`; the local
-        // copy is only ever read by the sender, so it was merely wrong rather than misleading --
-        // but it was the same two fields, and keeping them would keep the next reader guessing.
-        val msg = ChatMessageEntity(
-            id = newChatMessageId(),
-            jobId = jobId,
-            // F5: authoritative authorship (authenticated uid).
-            senderId = authorUid,
-            senderName = "",
-            isFromUser = false,
-            message = text,
-            timestampText = "Just now",
-            isSystemNotification = false
-        )
-        db.chatMessageDao().insertMessage(msg)
-
-        firebaseService.sendChatMessage(jobId = jobId, senderId = authorUid, text = text)
-        return true
-    }
+    /** FULL-029: do not cache a successful-looking bubble before server acknowledgement. */
+    suspend fun sendChatMessage(jobId: String, text: String): Boolean =
+        chatSender.send(jobId, text)
 
     /**
      * C2-2 Fix #5 (F5): authorship predicate for edit/delete/moderation/attribution decisions.
@@ -1242,56 +1211,74 @@ class SkillsExchangeRepository(
         return firebaseService.streamChatMessages(jobId)
     }
 
-    fun getRealtimeChatMessages(jobId: String): Flow<List<ChatMessageEntity>> {
-        return getFirestoreChatMessages(jobId).map { firestoreMessages ->
-            // AUDIT-R39: `isFromUser` and `senderName` are now derived HERE, for the reader, instead
-            // of being read back from the document. The stored values were whatever the sender
-            // meant: the name was the literal "You (<district>)" and `isFromUser` was always true,
-            // so the receiving party saw every bubble -- theirs and mine -- labelled "You" and
-            // aligned right. A stored message has an author, not a point of view; the point of view
-            // belongs to whoever is reading, which is this loop.
-            val readerUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
-            // Resolve each distinct other-author name ONCE per emission, not once per message: a
-            // 200-message thread between two people has one name to look up, not 200.
-            val authorNames = firestoreMessages
-                .mapNotNull { it["senderId"] as? String }
-                .filter { it.isNotBlank() && it != readerUid }
-                .distinct()
-                .associateWith { uid ->
-                    db.userProfileDao().getUserProfileByIdOnce(uid)?.fullName?.takeIf { it.isNotBlank() }
-                }
-            firestoreMessages.mapNotNull { msg ->
-                val id = msg["docId"] as? String ?: "msg_${msg["timestamp"] ?: System.currentTimeMillis()}"
-                // C2-2 Fix #5 (F5): preserve the authenticated author through deserialization.
-                // Legacy documents have no `senderId` key, so this stays null = unknown author —
-                // it is NEVER back-filled from senderName, and a null never means "mine".
-                val senderId = msg["senderId"] as? String
-                val text = msg["text"] as? String ?: ""
-                // Fail closed: an unknown author is never "me". A legacy document with no senderId
-                // therefore renders on the left with no name, rather than claiming to be mine.
-                val isFromUser = readerUid != null && senderId == readerUid
-                // Display text only; it is never identity. `senderName` written by older builds is
-                // ignored on purpose -- it was the sender's own "You (<district>)" label, which is
-                // wrong on the other party's screen. A name that cannot be resolved degrades to a
-                // nameless bubble: never the uid, and never a label borrowed from another field.
-                val senderName = when {
-                    isFromUser -> "You"
-                    senderId == null -> ""
-                    else -> authorNames[senderId].orEmpty()
-                }
-                val timestamp = msg["timestamp"] as? Long ?: System.currentTimeMillis()
-                ChatMessageEntity(
-                    id = id,
-                    jobId = jobId,
-                    senderId = senderId?.takeIf { it.isNotBlank() },
-                    senderName = senderName,
-                    isFromUser = isFromUser,
-                    message = text,
-                    timestampText = formatTimestamp(timestamp),
-                    isSystemNotification = false
-                )
-            }
+    fun getRealtimeChatMessages(jobId: String): Flow<List<ChatMessageEntity>> =
+        getRealtimeChatHistory(jobId).map { batch -> batch.items.map { it.value } }
+
+    fun getRealtimeChatHistory(jobId: String): Flow<com.example.data.remote.ChatHistoryRead<com.example.data.remote.ChatHistoryItem<ChatMessageEntity>>> =
+        firebaseService.streamChatHistory(jobId).map { batch ->
+            com.example.data.remote.ChatHistoryRead(
+                items = mapChatHistory(jobId, batch.items), fromCache = batch.fromCache
+            )
         }
+
+    suspend fun loadOlderChatHistory(jobId: String, before: com.example.data.remote.ChatHistoryCursor?):
+        com.example.data.remote.ChatHistoryPage<com.example.data.remote.ChatHistoryItem<ChatMessageEntity>> {
+        val page = firebaseService.loadOlderChatHistory(jobId, before)
+        return com.example.data.remote.ChatHistoryPage(mapChatHistory(jobId, page.items), page.hasMore)
+    }
+
+    private suspend fun mapChatHistory(jobId: String, firestoreMessages: List<Map<String, Any>>):
+        List<com.example.data.remote.ChatHistoryItem<ChatMessageEntity>> {
+        // AUDIT-R39: `isFromUser` and `senderName` are now derived HERE, for the reader, instead
+        // of being read back from the document. The stored values were whatever the sender
+        // meant: the name was the literal "You (<district>)" and `isFromUser` was always true,
+        // so the receiving party saw every bubble -- theirs and mine -- labelled "You" and
+        // aligned right. A stored message has an author, not a point of view; the point of view
+        // belongs to whoever is reading, which is this loop.
+        val readerUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
+        check(readerUid != null) { "Sign in to read chat" }
+        // Resolve each distinct other-author name ONCE per emission, not once per message: a
+        // 200-message thread between two people has one name to look up, not 200.
+        val authorNames = firestoreMessages
+            .mapNotNull { it["senderId"] as? String }
+            .filter { it.isNotBlank() && it != readerUid }
+            .distinct()
+            .associateWith { uid ->
+                db.userProfileDao().getUserProfileByIdOnce(uid)?.fullName?.takeIf { it.isNotBlank() }
+            }
+        val mapped = firestoreMessages.map { msg ->
+            val id = msg["docId"] as? String ?: error("Chat document ID is unavailable")
+            // C2-2 Fix #5 (F5): preserve the authenticated author through deserialization.
+            // Legacy documents have no `senderId` key, so this stays null = unknown author —
+            // it is NEVER back-filled from senderName, and a null never means "mine".
+            val senderId = msg["senderId"] as? String
+            val text = msg["text"] as? String ?: ""
+            // Fail closed: an unknown author is never "me". A legacy document with no senderId
+            // therefore renders on the left with no name, rather than claiming to be mine.
+            val isFromUser = readerUid != null && senderId == readerUid
+            // Display text only; it is never identity. `senderName` written by older builds is
+            // ignored on purpose -- it was the sender's own "You (<district>)" label, which is
+            // wrong on the other party's screen. A name that cannot be resolved degrades to a
+            // nameless bubble: never the uid, and never a label borrowed from another field.
+            val senderName = when {
+                isFromUser -> "You"
+                senderId == null -> ""
+                else -> authorNames[senderId].orEmpty()
+            }
+            val timestamp = com.example.data.remote.chatTimestamp(msg["timestamp"])
+            com.example.data.remote.ChatHistoryItem(id, timestamp, ChatMessageEntity(
+                id = id,
+                jobId = jobId,
+                senderId = senderId?.takeIf { it.isNotBlank() },
+                senderName = senderName,
+                isFromUser = isFromUser,
+                message = text,
+                timestampText = formatTimestamp(timestamp),
+                isSystemNotification = false
+            ))
+        }
+        check(resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid) == readerUid) { "Chat account changed" }
+        return mapped
     }
 
     // Local row ids come from `LocalIds` — see that file for why a millisecond-only id loses rows
@@ -3542,7 +3529,7 @@ class SkillsExchangeRepository(
         db.ratingDao().clearAll()
         db.notificationDao().clearAll()
         db.skillEndorsementDao().clearAll()
-        db.pendingActionDao().clearAll()
+        chatSender.clearPrivateState { db.pendingActionDao().clearAll() }
         db.jobStatusAuditDao().clearAll()
         db.reportDao().clearAll()
     }

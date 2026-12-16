@@ -11,6 +11,13 @@ import { validateCollectionInput, type InitiateInput, type ValidateCollectionRes
 export async function reserveCollectionTransaction(
   db: Firestore, input: InitiateInput, transactionId: string, providerReferenceId: string, now: number, expectedJob: JobRecord
 ): Promise<ValidateCollectionResult> {
+  // Both forms are public status locators. Never normalize a malformed server-minted identity
+  // into a different reference, or let it address a nested path.
+  if ([transactionId, providerReferenceId].some(value => typeof value !== "string" ||
+      !value.trim() || value !== value.trim() || value.includes("/"))) {
+    return { ok: false, error: { code: "invalid_job_state",
+      message: "Collection references need reconciliation before a request can be submitted." } };
+  }
   const jobRef = db.collection("jobs").doc(input.jobId);
   const transactionRef = db.collection("momo_transactions").doc(transactionId);
   const priorCollections = db.collection("momo_transactions").where("jobId", "==", input.jobId).limit(1);
@@ -47,6 +54,21 @@ export async function reserveCollectionTransaction(
       code: "duplicate_request", message: "A collection for this job needs resolution before another request.",
       transactionId: existing,
     } };
+    // A UUID-derived id prevents collisions between normal new writers, but legacy/imported
+    // rows may use arbitrary document ids or duplicate provider aliases. Check both namespaces
+    // in this same transaction before reserving the job; never create a row status lookup would
+    // have to reject as ambiguous. All reads precede writes and are bounded.
+    const canonical = await tx.get(transactionRef);
+    const providerDocument = transactionId === providerReferenceId ? canonical
+      : await tx.get(db.collection("momo_transactions").doc(providerReferenceId));
+    const aliases = await tx.get(db.collection("momo_transactions")
+      .where("providerReferenceId", "in", [...new Set([transactionId, providerReferenceId])])
+      .limit(1));
+    if (canonical.exists || providerDocument.exists || !aliases.empty) {
+      // This can belong to another payer/job. Do not disclose its document or provider identity.
+      return { ok: false, error: { code: "invalid_job_state",
+        message: "Collection reference collision needs reconciliation; no new request was submitted." } };
+    }
     tx.create(transactionRef, {
       transactionId, provider: "MTN_MOMO", providerReferenceId, jobId: input.jobId,
       clientUid: input.callerUid, amount: validation.amountUgx, currency: "UGX", status: "PENDING", createdAt: now,

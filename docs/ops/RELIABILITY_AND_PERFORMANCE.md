@@ -185,3 +185,16 @@ listener/query bounds (§6). Those are the reliability invariants that exist wit
   shrinking work; it is not a distributable artefact.
 - Baseline Profiles, a circuit breaker and regional pinning are absent, each with the reason above.
 - Paging 3 is absent by decision, with the threshold that would reverse it.
+
+## FULL-029 continuation — bounded live tail, cursor history and explicit retry recovery
+
+The live listener remains200rows. An explicit older-history request reads at most101server documents
+(100rows + lookahead), ordered by timestamp/document name with a two-field value cursor. UI merges
+loaded pages without losing live-tail displacement; this is not snapshot-isolated archival retrieval.
+Cache/error metadata is visible and requests can be retried. Pure Kotlin checks pass; Android, real
+Firestore rules/index/offline lifecycle and performance acceptance for this continuation remain pending.
+
+Production retry intents use existing Room pending_actions as AWAITING_ACK, not an automatic sending
+queue. Exact-text retry after repository recreation reuses the stored message ID. Logout purges the
+private cache, so post-logout deduplication is not promised. A visible draft-recovery queue and durable
+UI acknowledgement receipts remain unfinished; no complete outbox or production readiness claim.

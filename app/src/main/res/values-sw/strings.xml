@@ -1586,4 +1586,11 @@
     <string name="training_status_unconfirmed">Training status could not be confirmed. Check your connection and try again. No completion or activation is assumed.</string>
     <string name="training_mark_studied">Mark studied</string>
     <string name="training_start_local_study">Start local study notes</string>
+    <string name="chat_delivery_unconfirmed">Haijathibitishwa kama ujumbe umetumwa. Rasimu yako bado ipo. Jaribu tena kukagua ujumbe huohuo.</string>
+    <string name="chat_read_failed">Mazungumzo hayakuweza kusasishwa. Ujumbe unaoonekana huenda si wa hivi karibuni.</string>
+    <string name="chat_cached_history">Unaona ujumbe uliohifadhiwa kwenye kifaa. Unganisha intaneti ili kusasisha mazungumzo.</string>
+    <string name="chat_retry_refresh">Jaribu kusasisha tena</string>
+    <string name="chat_older_failed">Ujumbe wa zamani haukuweza kupakiwa. Jaribu tena; ujumbe uliopakiwa bado upo.</string>
+    <string name="chat_loading_older">Inapakia ujumbe wa zamani…</string>
+    <string name="chat_load_older">Pakia ujumbe wa zamani</string>
 </resources>

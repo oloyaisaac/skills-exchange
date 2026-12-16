@@ -1109,4 +1109,11 @@
     <string name="training_status_unconfirmed">Training status could not be confirmed. Check your connection and try again. No completion or activation is assumed.</string>
     <string name="training_mark_studied">Mark studied</string>
     <string name="training_start_local_study">Start local study notes</string>
+    <string name="chat_delivery_unconfirmed">Sending could not be confirmed. Your draft is kept. Retry to check the same message.</string>
+    <string name="chat_read_failed">Chat could not refresh. Shown messages may be out of date.</string>
+    <string name="chat_cached_history">Showing cached messages. Connect to refresh the conversation.</string>
+    <string name="chat_retry_refresh">Retry refresh</string>
+    <string name="chat_older_failed">Older messages could not load. Try again; your loaded history is kept.</string>
+    <string name="chat_loading_older">Loading older messages…</string>
+    <string name="chat_load_older">Load older messages</string>
 </resources>

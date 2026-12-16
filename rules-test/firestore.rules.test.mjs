@@ -24,7 +24,7 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { addDoc, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, collection, getDocs } from "firebase/firestore";
+import { addDoc, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, collection, getDocs, runTransaction, query, orderBy, documentId, limit, limitToLast, startAfter, getDocsFromServer, writeBatch } from "firebase/firestore";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..");
@@ -316,6 +316,44 @@ test("chat messages are readable only by a job participant or the author", async
   await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "jobs", JOB, "messages", "m1")));
   await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "jobs", JOB, "messages", "m1")));
   await assertSucceeds(getDoc(doc(as(WORKER, freshAuth()), "jobs", JOB, "messages", "m1")));
+
+  // FULL-029: real query/rules contract for the bounded live tail + strictly older pages.
+  // Equal timestamps deliberately span the 200-row live boundary. No Android SDK claim.
+  await env.withSecurityRulesDisabled(async context => {
+    const adminDb = context.firestore();
+    const batch = writeBatch(adminDb);
+    for (let i = 0; i < 205; i++) {
+      batch.set(doc(adminDb, "jobs", JOB, "messages", `history_${String(i).padStart(3, "0")}`), {
+        senderId: OWNER, text: `message ${i}`, jobId: JOB, timestamp: 10,
+      });
+    }
+    await batch.commit();
+  });
+  const reader = as(OWNER, freshAuth());
+  const messages = collection(reader, "jobs", JOB, "messages");
+  const tail = await assertSucceeds(getDocsFromServer(query(messages,
+    orderBy("timestamp"), orderBy(documentId()), limitToLast(200))));
+  assert.equal(tail.size, 200);
+  assert.equal(tail.docs[0].id, "history_005");
+  assert.equal(tail.docs.at(-1).id, "history_204");
+  const before = { id: tail.docs[0].id, timestamp: tail.docs[0].get("timestamp") };
+  const olderQuery = query(messages, orderBy("timestamp", "desc"), orderBy(documentId(), "desc"),
+    startAfter(before.timestamp, before.id), limit(101));
+  const older = await assertSucceeds(getDocsFromServer(olderQuery));
+  assert.deepEqual(older.docs.map(row => row.id),
+    ["history_004", "history_003", "history_002", "history_001", "history_000", "m1"]);
+  assert.equal(new Set([...tail.docs, ...older.docs].map(row => row.id)).size, 206);
+  // Value cursors survive legitimate retention removing the cursor row after it was displayed.
+  await env.withSecurityRulesDisabled(context => deleteDoc(doc(context.firestore(), "jobs", JOB, "messages", before.id)));
+  const replay = await assertSucceeds(getDocsFromServer(olderQuery));
+  assert.deepEqual(replay.docs.map(row => row.id), older.docs.map(row => row.id));
+  const stranger = as(STRANGER, freshAuth());
+  await assertFails(getDocsFromServer(query(collection(stranger, "jobs", JOB, "messages"),
+    orderBy("timestamp", "desc"), orderBy(documentId(), "desc"), limit(101))));
+  const worker = as(WORKER, freshAuth());
+  await assertSucceeds(getDocsFromServer(query(collection(worker, "jobs", JOB, "messages"),
+    orderBy("timestamp", "desc"), orderBy(documentId(), "desc"), limit(101))));
+
 });
 
 test("a chat message is append-only: the author cannot rewrite it or move it", async () => {
@@ -898,6 +936,40 @@ test("a chat message using the payload the app actually sends is accepted", asyn
       senderId: WORKER, text: "on my way", jobId: JOB, timestamp: 3,
     })
   );
+
+  // FULL-029: the Android adapter now uses get-before-create with an immutable, retry-stable
+  // document ID. Exercise the real SDK/rules shape, including a missing-document read, replay,
+  // conflicting terms, concurrent creates and unchanged append-only denials. This is not an
+  // Android SDK execution test. Existing direct-create controls above remain intentional.
+  const payload = { senderId: OWNER, text: "transactional message", jobId: JOB, timestamp: 4 };
+  const ref = doc(db, "jobs", JOB, "messages", "stable_send_intent");
+  const sendOnce = (client, data = payload) => runTransaction(client, async transaction => {
+    const target = doc(client, "jobs", JOB, "messages", "stable_send_intent");
+    const existing = await transaction.get(target);
+    if (existing.exists()) return Object.entries(data).every(([key, value]) => existing.get(key) === value);
+    transaction.set(target, data);
+    return true;
+  });
+  assert.equal(await assertSucceeds(sendOnce(db)), true);
+  assert.equal(await assertSucceeds(sendOnce(db)), true, "lost-response replay is read-only");
+  assert.equal(await assertSucceeds(sendOnce(db, { ...payload, text: "changed" })), false);
+  assert.deepEqual((await assertSucceeds(getDoc(ref))).data(), payload);
+  await assertFails(updateDoc(ref, payload)); // even a same-value write is still an update
+  const competingRef = doc(db, "jobs", JOB, "messages", "concurrent_send_intent");
+  const competing = () => runTransaction(db, async transaction => {
+    const snap = await transaction.get(competingRef);
+    if (snap.exists()) return snap.get("text") === payload.text;
+    transaction.set(competingRef, payload);
+    return true;
+  });
+  assert.deepEqual(await assertSucceeds(Promise.all([competing(), competing()])), [true, true]);
+  assert.deepEqual((await assertSucceeds(getDoc(competingRef))).data(), payload);
+  await assertFails(sendOnce(as(STRANGER, freshAuth())));
+  await assertFails(runTransaction(worker, async transaction => {
+    const forged = doc(worker, "jobs", JOB, "messages", "transaction_forged");
+    await transaction.get(forged);
+    transaction.set(forged, payload);
+  }));
 });
 
 test("a chat message still needs an author, a body and a matching job", async () => {
