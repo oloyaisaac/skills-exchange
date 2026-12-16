@@ -180,7 +180,7 @@ export async function decideJobQuote(db: Firestore, uid: string, raw: unknown) {
       if (quote.totalQuoteMinor !== parsed.totalQuoteMinor || quote.laborTotal !== parsed.laborTotal || quote.materialsSubtotal !== 0 ||
           hasExistingSnapshotEvidence(job)) fail("Stored pricing needs reconciliation before acceptance.");
       // Historical movement without job-level markers is still evidence. Never reprice it.
-      for (const collection of ["momo_transactions", "payouts", "momo_payouts", "refunds", "disputes", "materialAdvances", "escrow_ledger"]) {
+      for (const collection of ["momo_transactions", "payouts", "momo_payouts", "refunds", "disputes", "materialAdvances", "escrow_ledger", "agreements"]) {
         if (!(await tx.get(db.collection(collection).where("jobId", "==", jobId).limit(1))).empty) {
           fail("Existing money or dispute history needs review before accepting a new price.");
         }

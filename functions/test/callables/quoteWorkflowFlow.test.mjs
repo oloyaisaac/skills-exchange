@@ -117,7 +117,7 @@ test("FULL-021 quotes: licensing checked at submission and again at acceptance",
 test("FULL-021 quotes: stale eligibility and hidden historic money/dispute/agreement evidence prevent repricing", async () => {
   for (const collection of ["momo_transactions", "payouts", "momo_payouts", "refunds", "disputes", "agreements", "materialAdvances", "escrow_ledger"]) {
     const { submit, decide, store } = await fixture(); const { quote } = await submit();
-    await store.collection(collection).doc(collection === "agreements" ? "AGREEMENT-job" : "old").set({ jobId: "job", status: "PENDING" });
+    await store.collection(collection).doc(collection === "agreements" ? "historical-noncanonical-agreement" : "old").set({ jobId: "job", status: "PENDING" });
     const writes = store.writes.length;
     await assert.rejects(decide(quote), refused); assert.equal(store.writes.length, writes);
     assert.equal(row(store, "jobs", "job").laborTotal, 1); assert.equal(row(store, "job_quotes", quote.id).status, "PENDING");

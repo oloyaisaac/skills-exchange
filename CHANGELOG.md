@@ -1,3 +1,16 @@
+### PR240 CI correction (2026-11-24; rerun pending)
+
+Published quote slice15d23c1 as PR240. PR CI49851680859 passes all backend/repeated/coverage,
+real284-handler,215rules, Auth/SOS, supply-chain, documentation and secret jobs. Android49851680899
+failed debug+release compilation at exactly three new adapters: CallableContracts.payload takes
+vararg field pairs, not Map objects. Retrieved real compile.log from ci-logs-android through gh API
+(normal Actions log download redirects to a blocked host). Corrected call shapes; no tests or compiler
+checks weakened. Android success is not claimed before the rerun. Also reviewed historical agreement
+lookup: accept refuses both arbitrary-ID job-linked agreements and the canonical AGREEMENT-job
+record (including records lacking a jobId). Extended existing regression fixture to arbitrary ID.
+Rebuild/focused tests and changed-head CI next. No merge/deployment, no financial enablement;
+all403stories preserved and quote stories remain IMPLEMENTING. Overall NOT READY.
+
 ### Quote slice: local validation complete, CI next (2026-11-24)
 
 All255Documentation-job commands (npm install plus254guard invocations) pass sequentially;
