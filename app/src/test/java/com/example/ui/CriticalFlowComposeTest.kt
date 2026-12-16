@@ -1,12 +1,14 @@
 package com.example.ui
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
@@ -247,5 +249,63 @@ class CriticalFlowComposeTest {
             )
         }
         compose.onNodeWithText("Repair kitchen sink").assertExists()
+    }
+    @Test
+    fun `chat restores durable draft on reopen and flushes exact text before uncertain transport`() {
+        val visible = mutableStateOf(true)
+        var saved = "recovered draft"
+        var saveFails = false
+        var sends = 0
+        compose.setContent {
+            if (visible.value) com.example.ui.components.ChatDrawer(
+                job = job(), messages = emptyList(), onDismiss = { visible.value = false },
+                onLoadDraft = { saved }, onSaveDraft = { if (saveFails) error("disk unavailable"); saved = it },
+                onSendMessage = { text -> assertEquals(saved, text); sends++; false }
+            )
+        }
+        compose.runOnIdle { saveFails = true }
+        compose.onNode(hasSetTextAction()).performTextReplacement("edited draft")
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitForIdle()
+        assertEquals(0, sends) // disk failure must prevent transport, not manufacture a saved draft
+        assertEquals("recovered draft", saved)
+        compose.runOnIdle { saveFails = false }
+        compose.onNodeWithText("Retry refresh").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.waitForIdle()
+        assertEquals(1, sends)
+        assertEquals("edited draft", saved)
+        compose.onNodeWithText("Sending could not be confirmed. Your draft is kept. Retry to check the same message.").assertExists()
+        compose.runOnIdle { visible.value = false }
+        compose.waitForIdle()
+        compose.runOnIdle { visible.value = true }
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).assertIsEnabled()
+        compose.onNodeWithText("edited draft").assertExists()
+        assertEquals(1, sends) // reopening is recovery, never automatic replay
+    }
+
+    @Test
+    fun `failed draft read disables composer and explicit retry restores instead of overwriting it`() {
+        var reads = 0
+        var writes = 0
+        compose.setContent {
+            com.example.ui.components.ChatDrawer(
+                job = job(), messages = emptyList(), onDismiss = {}, onSendMessage = { false },
+                onLoadDraft = { reads++; if (reads == 1) error("disk unavailable"); "private draft" },
+                onSaveDraft = { writes++ }
+            )
+        }
+        // Disabled TextFields remove SetText semantics; assert the unavailable action AND disabled Send.
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        assertEquals(0, writes)
+        compose.onNodeWithText("Retry refresh").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).assertIsEnabled()
+        compose.onNodeWithText("private draft").assertExists()
+        assertEquals(2, reads)
     }
 }

@@ -5,6 +5,8 @@ import kotlinx.coroutines.runBlocking
 /** Runs the SAME pure scenarios as ChatSendCoordinatorTest, not the Android/Firebase/Compose suite. */
 fun main() = runBlocking {
     val cases: List<Pair<String, suspend () -> Unit>> = listOf(
+        "draft access identity and purge ordering" to { ChatSendScenarios.draftAccessIsAccountBoundAndSerializedWithPurge() },
+        "acknowledgement and purge ordering" to { ChatSendScenarios.acknowledgementCannotRacePrivateCachePurge() },
         "private cache purge invalidates an older flight" to { ChatSendScenarios.privateCachePurgeInvalidatesOlderFlights() },
         "repository recreation reuses durable intent" to { ChatSendScenarios.recreationReusesPersistedIntent() },
         "persistence failure prevents transport" to { ChatSendScenarios.persistenceFailureNeverStartsTransport() },

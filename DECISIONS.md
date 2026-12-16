@@ -1,3 +1,197 @@
+### Queue uncertainty copy follow-up
+
+At9598798 actual Android49878547384 passed debug compile/APK and JVM tests (including8new queue
+regressions); lint/release completion still pending at this note. Backend PR CI49878547385 passed.
+Replaced the failed-queue banner in both locales: it now says delivery is unconfirmed and asks users
+to check job status before trying again, rather than asserting nothing was sent and telling them to
+make another change. No format arguments/keys/counts changed. Require updated-head CI for this copy
+follow-up as well; no readiness/provider claim.
+
+## 2026-11-24 — FULL-024 reconnect queue acknowledgement recovery (CI pending)
+
+Continuing the user six-risk request. Found and repaired job retry dedup using only first100PENDING
+rows: it could overwrite a later-page row or reset a FAILED row to a fresh budget. JobMirrorRetryQueue
+enqueue now uses transactional known-key lookup, preserves any existing matching row and refuses
+binding conflicts without overwriting evidence. Extracted existing job drain into this bounded helper:
+per-instance serialization, transport outside Room transaction, exact action+job comparison before
+acknowledgement. An edit during transport stays pending without resetting its budget; cancellation
+leaves the durable row unchanged, and purge/replacement cannot create false completion. Unconfirmed
+exceptions consume the existing cap but never certify that the server did nothing. This is not a
+financial-command queue. Existing SOS re-adoption behavior and retired dispute/quote rules unchanged.
+
+Eight new Room/coordinator regressions written in existing PendingActionDrainTest; actual Android CI
+execution pending. No local Android SDK. Current story FULL-024 stays IMPLEMENTING; dependencies
+remain unfinished, not promoted complete. Local TypeScript build and2760backend tests pass (0fail/skip); all255documentation commands pass. All403IDs/history kept;
+prior f9316eb green does not verify this new code. PR241 OPEN at startup, same active branch. No
+schema/rules/payment/provider/retention policy changes;75generated coverage deletions remain excluded.
+
+Remaining six-risk work includes full durable read-only lifecycle cache and server actions, historical
+mixed-version/reconnect/device acceptance, full uncertain-intent management and chat device acceptance,
+data inventory/deletion/approved retention and actual live provider/reconciliation proof. This slice
+only makes existing job mirror recovery bounded and truthful; financial gates stay closed, NOT READY.
+Next: run full available verification, publish on active branch, require exact-head Android/handler/
+rules/docs CI and correct actual failures without weakening tests or manufacturing completion.
+
+## 2026-11-24 — FULL-029 composer recovery verified atf9316eb
+
+Published implementationf9316eb2e9680cb0313f76a9297642634987832c on the same active branch; PR241
+OPEN, no merge/deploy. PR CI49874048705 and Android49874048577 SUCCESS; push CI49874036056 and
+Android49874036486 SUCCESS. All reported checks pass. Android debug compile/APK, JVM unit suite,
+lint, JaCoCo and releaseR8 pass. Eight new tests executed (4Room,2pure wrappers,2Compose) including
+save/read failures, reopen-without-auto-send, account/job isolation, exact atomic cleanup, rollback,
+newer-edit preservation and purge ordering. Earlier f201436 failed one disabled-field test selector;
+f9316eb asserts zero text-edit actions AND disabled Send, retaining positive retry/restoration controls.
+Actual prior-run XML confirmed ChatSenderIdentityF5SecurityTest16/16 and ChatSendCoordinatorTest16/16;
+final whole Android suite green. No local Android SDK or physical-device acceptance claim.
+
+Local23pure Kotlin scenarios pass; two isolated lock-removal mutations are rejected. TypeScript build
+and2760backend tests pass (2255core+505callable,0fail/skip);255local docs/architecture commands pass.
+Real285handlers/215rules/Auth/SOS/supply-chain/secret/docs gates pass on exact published head. Backend
+source/coverage scope/floors unchanged. Factual Compose39tests/10files and974stringResource/985resources
+updated, no guard weakening. All403story IDs and342historical story objects retained; onlyFULL-024
+(prior evidence) andFULL-029story objects differ from0e2fae7. CurrentFULL-029 stays IMPLEMENTING.
+
+Implemented account/job-scoped disk-backed composer restoration with explicit loading/save/error
+states and exact pre-transport flush; matching draft+intent ack cleanup is one Room transaction.
+Draft access/ack serialize with logout/private-cache purge. No optimistic sent bubble, automatic
+background transport, Room schema change, rule relaxation, credentials, fee/payout/refund enablement.
+
+Remaining six-risk work: durable job cache and remaining authoritative lifecycle actions; mixed-APK/
+reconnect/device acceptance; management of all historical uncertain chat intents and physical-device
+chat/history acceptance; full data-rights inventory/deletion and approved legal retention; actual live
+provider contracts and reconciliation evidence. Uncommitted keystrokes can be lost if killed before
+local save completes (saving/error UI explicit). All six risks remain PARTIAL, overall NOT READY.
+Keep75preexisting generated coverage deletions out of commits. Final evidence-only handoff saved
+locally to retain the exact published/tested implementation head; same evidence posted on PR241.
+Next: continue safe lifecycle/offline recovery, without manufacturing external provider/legal evidence.
+
+### f201436 actual CI: Android selector failure, corrected without changing production
+
+PR CI49872766367 SUCCESS (backend2760,285handlers,215rules/Auth/SOS/docs/secrets/supply-chain).
+Android49872766334 compiled debug and releaseR8 passed, but one of12CriticalFlowComposeTest cases
+failed: disabled TextField has no SetText action, so querying that action to assert disabled found0.
+The uncertain-send/save-failure/reopen test passed. Corrected the failed test to assert zero editable
+actions AND disabled Send, retaining the positive restore/retry controls. No assertion was removed
+without stronger replacement and no production logic changed. Updated-head Android CI still required.
+Two isolated source-copy mutations removing draft/purge and ack/purge serialization are both rejected
+by the actual23-scenario pure runner; production source was not mutated. No completion/readiness claim.
+
+## 2026-11-24 — FULL-029 durable composer recovery (CI pending)
+
+Continued the user six-risk request with the independent chat recovery slice (FULL-029, no dependencies;
+current_story now FULL-029, status remains IMPLEMENTING). RoomChatDraftStore uses existing private
+pending_actions rows keyed by hashed account+job, DRAFT not PENDING: no generic replay/dead-letter or
+schema change. Composer loads saved text, explicitly reports disk read/save failure, blocks editing
+until a successful read and flushes the exact draft before transport. No rememberSaveable resurrection
+of acknowledged text. Exact intent acknowledgement and matching draft removal commit in one Room
+transaction, preserving newer edits; draft operations and ack now serialize with private-cache purge.
+Logout/deletion already purge the same table. No rules/money/provider/retention changes.
+
+Verification: actual production coordinator compiles with isolated Kotlin2.2.10/JRE25 installed outside
+Git;23shared pure scenarios pass (including two new identity/purge races). Added4Room and2Compose
+regressions (eight added Android tests including the two pure wrappers); Android execution pending CI.
+Full local documentation run initially found stale Compose count37->39 and resource counts972/983->
+974/985; corrected factual tracker/audit figures, not guards. Final full255documentation commands and TypeScript build+2760backend tests pass (0fail/skip).
+Prior exact-head0e2fae7 CI success is NOT evidence for this source. PR241 currently OPEN; continue on
+same active branch. All403stories retained. Existing75generated coverage deletions remain untouched.
+
+Remaining: current draft recovery is not a full manager for older uncertain intents, and uncommitted
+keystrokes can still be lost if killed before local save completes (saving/error UI explicit). Actual
+Android/Room/Compose/reconnect/device acceptance required. Other six-risk gaps persist: durable job
+cache/lifecycle actions and mixed-version replay, full privacy inventory/deletion/legal retention, live
+provider/reconciliation evidence. Payment gates stay closed; overall NOT READY. Next: require exact-head
+Android/backend/rules/docs CI, fix actual failures, and record evidence without declaring all six fixed.
+
+## 2026-11-24 — FULL-024 lifecycle slice verified at0e2fae7
+
+Published implementation0e2fae724614b2431e650d86596a98bb88ed2a97 on the active branch; PR241 OPEN,
+not merged/deployed by this agent. Exact-head PR CI49869265035 and Android49869264900 SUCCESS;
+push CI49869250282 and Android49869250365 SUCCESS. All reported PR checks pass. Backend2760
+(2255core+505callable),285real-Firestore handlers,215rules,Auth/SOS,supply-chain,secret/docs gates
+pass. Android compile,unit tests,lint,JaCoCo and releaseR8 pass on this head, including the four new
+decoder regressions (ten decoder tests total). No physical-device/provider/production verification.
+Local full255documentation commands pass again after the withdrawal follow-up; coverage-document
+consistency also passes. Core95.78/90.68/95.34;entry54.14/68.44/60.66;whole80.37/86.14/87.69;
+compiled15420of39155lines; all floors and scopes unchanged.403IDs retained,onlyFULL021–024story
+objects differ from4ae2203(the first three changes are saved prior-head CI evidence);statuses unchanged.
+
+Implemented: legacy owned/assigned jobs included in bounded global shared readback; participant-only
+arrival verification without exposing PIN/phone/location; stale metadata/arrival flags refreshed;
+confirmed absence withdraws stale worker assignments from the view without deleting Room history;
+unconfirmed/offline reads preserve cached work and owned drafts/open feed remain. No legacy quote
+upgrade, optimistic funding, outbound mirror, permission relaxation or financial gate enablement.
+
+All six risks remain PARTIAL, not fixed end-to-end. Next safe work: durable read-only cache/lifecycle
+action reconciliation and mixed-APK/reconnect/device acceptance, then chat draft recovery and remaining
+data-rights inventory/deletion. Actual provider/reconciliation evidence and legal retention approval
+remain external gates. FULL-024 remains IMPLEMENTING and overall NOT READY. Keep75preexisting
+generated coverage deletions out of commits. This final evidence-only handoff is saved locally so the
+published implementation head remains the exact tested head; PR241 has the same evidence in a comment.
+
+### Follow-up before final validation: withdraw stale cached worker assignments
+
+Global inventory reconciliation now omits a cached worker-assigned row when a CONFIRMED complete
+server read no longer includes it. An unavailable/loading read never withdraws cached work, and local
+owned drafts/open feed rows remain. The helper returns overlays only; it does not delete Room history
+or issue writes. Two additional decoder regressions cover confirmed-vs-unconfirmed absence and a
+second device without a catalog row (four added Android tests total; CI execution pending). PR241
+opened atffc090d; new-head CI is required after this follow-up. Backend source/coverage unchanged.
+
+## 2026-11-24 — FULL-024 legacy participant lifecycle readback (validation in progress)
+
+Continued the six-risk request with a bounded, read-only lifecycle slice. getQuoteState global reads
+now include legacy jobs owned by or canonically assigned to the caller, not only server-quote-v1
+jobs. This never migrates a legacy quote or writes lifecycle/price/funding state. Participant-only
+arrival-verification projection excludes bidders; PIN/phone/precise location stay excluded for everyone.
+Android overlays now replace stale public metadata and arrival verification from the server snapshot;
+missing legacy arrival evidence resets false rather than retaining another assignment's cached flag.
+No Room persistence/outbound mirror or permissive rule change was introduced.
+
+Local TypeScript build,19 focused tests and2760 backend tests (2255core+505callable,0fail/skip) pass.
+All255CI-declared documentation commands and compiled coverage-document consistency pass locally.
+Core coverage95.78/90.68/95.34;entry54.14/68.44/60.66;whole80.37/86.14/87.69 line/branch/function;
+compiled15420of39155lines,121core/127whole modules. Floor remains90/80/90. Added one real-Firestore
+handler regression (285 expected total) and two Android decoder tests; execution pending CI. No local
+JDK/Android SDK, so do not claim these new tests have run. Exact-count CI pins increased only for the
+three added backend/handler tests; no assertions removed or weakened. FULL-024 stays IMPLEMENTING;
+all403stories and dependencies retained. Full offline cache/mixed-APK replay, lifecycle fields outside
+this projection, chat draft/device recovery, data deletion/inventory/legal retention and real provider
+reconciliation remain unfinished. Payments/payouts/refunds remain gated; no deployment/readiness claim.
+
+Workspace refresh was reconciled to published4ae2203 using a soft HEAD update and index-only read;
+all saved source/notes and75preexisting generated coverage deletions were preserved. GitHub now reports
+PR240 merged externally as847cfbb; this agent did not merge it. Continue on the same active branch.
+Next: publish this slice and require actual new-head Android/handler/docs CI, then continue safe recovery.
+
+## 2026-11-24 — PR240 final implementation-head CI verified (4ae2203)
+
+Implementation HEAD4ae2203eb7dcc353d4c86e68d6c066d9e2fa6c19 is published on the active branch.
+PR240 is OPEN; this agent did not merge or deploy. Final PR CI49855718634 and Android49855718633
+are SUCCESS, as are push CI49855699788 and Android49855699731. All currently reported PR checks
+pass. Real284-handler suite includes one-winner selection, stale terms, hidden money, positive
+legacy escrow and losing-bidder privacy controls;215Firestore rules, Auth/SOS, supply chain,
+documentation and secrets pass. Backend2758=2255core+503callable; Android1048JVM tests, debug/APK,
+lint, JaCoCo and releaseR8 pass on this exact source. Earlier typed-map and raw-call-shape failures
+were fixed without changing the relevant tests. No physical-device/provider/production claim.
+
+Final local coverage:core95.79/90.68/95.34;entry54.14/68.44/60.66;whole80.37/86.14/87.69 line/branch/
+function, unchanged90/80/90 floor. Last local full Documentation job255commands (254guards plus
+install) passed; final-source documentation/coverage consistency also passed actual CI. No tests,
+coverage scopes or exact-count tripwires removed. All403stories retained; only FULL-021/022/023/024
+story objects changed from the pre-quote baseline;342historical objects unchanged. Four quote stories
+stay IMPLEMENTING with unfinished dependencies, not completed. Current new-story counts29NOT_STARTED/
+4BLOCKED/13IMPLEMENTING/15TESTING. Overall NOT READY; no financial or retention enablement.
+
+Six-risk status remains partial: connected labour-only whole-UGX quote submit/select/readback now
+implemented and CI-verified, but materials/legacy migration, full lifecycle Room hydration, mixed-APK/
+offline/device acceptance and durable notifications are unfinished. Live collections/outbound/refund
+provider evidence and uncertain-outcome reconciliation remain gated; chat device/draft recovery,
+full data inventory/deletion and legal retention approval remain open. Next safe implementation:
+full authoritative lifecycle/cache reconciliation and reviewed legacy/offline quote replay, while
+keeping payment gates closed. Final evidence is also posted on PR240. This evidence-only handoff
+update is saved locally without changing the tested/published implementation head;75preexisting
+unstaged generated coverage deletions remain excluded and untouched.
+
 ### Quote private readback validation (2026-11-24)
 
 Updated private-readback source rebuild and all coverage suites pass:2758=2255core+503callable,

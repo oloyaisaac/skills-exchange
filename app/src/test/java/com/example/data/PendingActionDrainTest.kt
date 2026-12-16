@@ -8,6 +8,10 @@ import com.example.data.db.PendingActionEntity
 import com.example.data.db.SosIncidentEntity
 import com.example.data.remote.FirebaseService
 import com.example.data.repository.SkillsExchangeRepository
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -317,4 +321,118 @@ class PendingActionDrainTest {
         assertEquals(0, report.remaining)
         assertEquals(true, report.didNothing)
     }
+    @Test
+    fun `job retry beyond first page keeps its original identity and consumed retry budget`() = runBlocking {
+        repeat(100) { queue("earlier_$it", "UNSUPPORTED", "payload", retries = 0) }
+        val original = PendingActionEntity("sync_job_late", "SYNC_JOB_POST", "late", createdAt = Long.MAX_VALUE, retryCount = 2)
+        db.pendingActionDao().insertAction(original)
+        val retries = com.example.data.repository.JobMirrorRetryQueue(db)
+        assertEquals(false, retries.enqueue("late"))
+        assertEquals(original, db.pendingActionDao().getActionById(original.id))
+    }
+
+    @Test
+    fun `repeated enqueue and store recreation never resurrect a failed job mirror`() = runBlocking {
+        val original = PendingActionEntity("sync_job_failed", "SYNC_JOB_POST", "failed", status = "FAILED", retryCount = 3)
+        db.pendingActionDao().insertAction(original)
+        repeat(3) {
+            assertEquals(false, com.example.data.repository.JobMirrorRetryQueue(db).enqueue("failed"))
+        }
+        assertEquals(original, db.pendingActionDao().getActionById(original.id))
+        assertEquals(1, db.pendingActionDao().countFailedActions())
+        assertEquals(0, db.pendingActionDao().countPendingActions())
+    }
+
+    @Test
+    fun `concurrent job retry producers insert once and conflicting existing evidence is preserved`() = runBlocking {
+        val retries = com.example.data.repository.JobMirrorRetryQueue(db)
+        val a = async { retries.enqueue("same") }
+        val b = async { retries.enqueue("same") }
+        assertEquals(1, listOf(a.await(), b.await()).count { it })
+        assertEquals(1, db.pendingActionDao().countPendingActions())
+        val conflict = PendingActionEntity("sync_job_conflict", "CHAT_SEND_INTENT", "private", status = "AWAITING_ACK")
+        db.pendingActionDao().insertAction(conflict)
+        var refused = false
+        try { retries.enqueue("conflict") } catch (_: IllegalStateException) { refused = true }
+        assertEquals(true, refused)
+        assertEquals(conflict, db.pendingActionDao().getActionById(conflict.id))
+    }
+
+    @Test
+    fun `older job snapshot acknowledgement does not drop an edit made during transport`() = runBlocking {
+        incident("snapshot", "snapshot-job")
+        val retries = com.example.data.repository.JobMirrorRetryQueue(db)
+        retries.enqueue("snapshot-job")
+        val first = repository.drainPendingActionQueue(syncIncident = { true }, syncJob = { sent ->
+            db.jobPostDao().insertJob(sent.copy(title = "Newer offline edit"))
+            true
+        })
+        // SOS is independently acknowledged; the stale job snapshot is NOT counted as current success.
+        assertEquals(1, first.succeeded)
+        assertEquals(1, first.retryScheduled)
+        val pending = db.pendingActionDao().getActionById("sync_job_snapshot-job")!!
+        assertEquals(0, pending.retryCount)
+        val second = repository.drainPendingActionQueue(syncIncident = { true }, syncJob = { sent ->
+            assertEquals("Newer offline edit", sent.title)
+            true
+        })
+        assertEquals(1, second.succeeded)
+        assertNull(db.pendingActionDao().getActionById(pending.id))
+    }
+
+    @Test
+    fun `concurrent job drains share a serialized pass and acknowledge only once`() = runBlocking {
+        incident("serial", "serial-job")
+        val retries = com.example.data.repository.JobMirrorRetryQueue(db)
+        retries.enqueue("serial-job")
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var calls = 0
+        val first = async { retries.drain { calls++; entered.complete(Unit); release.await(); true } }
+        entered.await()
+        val second = async { retries.drain { calls++; true } }
+        release.complete(Unit)
+        assertEquals(1, first.await().succeeded)
+        assertEquals(0, second.await().attempted)
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun `cancelled job transport leaves its durable action unchanged for recovery`() = runBlocking {
+        incident("cancel-flight", "cancel-job")
+        val retries = com.example.data.repository.JobMirrorRetryQueue(db)
+        retries.enqueue("cancel-job")
+        val original = db.pendingActionDao().getActionById("sync_job_cancel-job")
+        val entered = CompletableDeferred<Unit>()
+        val flight = async { retries.drain { entered.complete(Unit); awaitCancellation() } }
+        entered.await()
+        flight.cancelAndJoin()
+        assertEquals(original, db.pendingActionDao().getActionById("sync_job_cancel-job"))
+    }
+
+    @Test
+    fun `purge during a job transport does not recreate its action or report fabricated completion`() = runBlocking {
+        incident("purge", "purge-job")
+        val retries = com.example.data.repository.JobMirrorRetryQueue(db)
+        retries.enqueue("purge-job")
+        val result = retries.drain { db.pendingActionDao().clearAll(); true }
+        assertEquals(0, result.succeeded)
+        assertEquals(0, result.retryScheduled)
+        assertEquals(0, db.pendingActionDao().countPendingActions())
+    }
+
+    @Test
+    fun `job transport exception stays unconfirmed and consumes the same bounded retry budget`() = runBlocking {
+        incident("exception", "exception-job")
+        val retries = com.example.data.repository.JobMirrorRetryQueue(db)
+        retries.enqueue("exception-job")
+        repeat(3) {
+            val report = retries.drain { error("connection lost after an unknown outcome") }
+            assertEquals(0, report.succeeded)
+            assertEquals(it + 1, db.pendingActionDao().getActionById("sync_job_exception-job")!!.retryCount)
+        }
+        assertEquals("FAILED", db.pendingActionDao().getActionById("sync_job_exception-job")!!.status)
+        assertEquals(false, retries.enqueue("exception-job"))
+    }
+
 }

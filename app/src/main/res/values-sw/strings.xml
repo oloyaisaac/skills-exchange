@@ -59,7 +59,7 @@
 
     <string name="offline_banner">Hakuna mtandao — unaona data iliyohifadhiwa. Mabadiliko yanasubiri.</string>
     <string name="offline_banner_queued">Mabadiliko %1$d yanasubiri kufika kwa seva. Yanahifadhiwa kwenye kifaa hiki hadi yafike.</string>
-    <string name="offline_banner_failed">Mabadiliko %1$d hayakuweza kutumwa na hayatujaribiwa tena. Tafadhali yafanye tena ukiwa mtandaoni.</string>
+    <string name="offline_banner_failed">Mabadiliko %1$d yanahitaji kukaguliwa. Uwasilishaji haujathibitishwa. Kagua hali ya kazi kabla ya kujaribu tena.</string>
 
     <string name="quote_reach_local_only">Seva imethibitisha pendekezo. Mteja anaweza kusasisha nukuu zinazoshirikiwa. Hii ni kazi pekee; bei ikizidishwa kwa saa lazima iwe jumla ya shilingi kamili za Uganda.</string>
     <string name="quote_total_unrepresentable">Kiwango hiki na saa hizi hutoa jumla isiyoweza kuhifadhiwa kwa usahihi. Rekebisha mojawapo ya sehemu kabla ya kuwasilisha.</string>
@@ -1596,4 +1596,6 @@
     <string name="quote_labour_only_terms">Kazi pekee — vifaa havijajumuishwa. Bei ikizidishwa kwa saa lazima iwe jumla ya shilingi kamili za Uganda.</string>
     <string name="quote_selection_unfunded_terms">Mapendekezo ya kazi pekee. Vifaa havijajumuishwa. Kumchagua mfanyakazi hakumaanishi kuwa kazi imelipiwa.</string>
     <string name="quote_retry_same_terms">Jaribu tena masharti yale yale</string>
+    <string name="chat_draft_failed">Kurejesha au kuhifadhi rasimu kumeshindwa. Weka mazungumzo wazi na ujaribu tena kabla ya kuondoka.</string>
+    <string name="chat_draft_saving">Inapakia au kuhifadhi rasimu yako binafsi…</string>
 </resources>

@@ -65,8 +65,11 @@ function bounded<T>(value: T): T {
   }
   return value;
 }
-function jobView(jobId: string, row: Row): Row {
-  return { id: jobId, ...Object.fromEntries(JOB_FIELDS.filter(k => row[k] !== undefined).map(k => [k, row[k]])) };
+function jobView(uid: string, jobId: string, row: Row): Row {
+  // Arrival verification is participant-only. Never project the PIN, phone or precise location.
+  const participant = row.postedByUid === uid || row.assignedProviderUid === uid;
+  return { id: jobId, ...Object.fromEntries(JOB_FIELDS.filter(k => row[k] !== undefined).map(k => [k, row[k]])),
+    ...(participant && row.isDoorstepVerified !== undefined ? { isDoorstepVerified: row.isDoorstepVerified } : {}) };
 }
 /** A losing bidder may read their own quote, not the selected worker's price or identity. */
 function canReadSharedJob(uid: string, job: Row): boolean {
@@ -74,7 +77,7 @@ function canReadSharedJob(uid: string, job: Row): boolean {
     (OPEN_TO_WORKERS.has(job.status) && !job.assignedProviderUid && !job.assignedProviderId && !hasExistingSnapshotEvidence(job));
 }
 function submissionJobView(uid: string, jobId: string, job: Row): Row {
-  return canReadSharedJob(uid, job) ? jobView(jobId, job) : { id: jobId, status: job.status };
+  return canReadSharedJob(uid, job) ? jobView(uid, jobId, job) : { id: jobId, status: job.status };
 }
 function open(job: Row, now: number): void {
   if (!OPEN_TO_WORKERS.has(job.status) || typeof job.postedByUid !== "string" || !job.postedByUid ||
@@ -150,7 +153,7 @@ export async function submitJobQuote(db: Firestore, uid: string, raw: unknown) {
       respondedAt: 0, workflowVersion: QUOTE_WORKFLOW_VERSION, materialsSubtotal: 0 };
     const patch = { status: "QUOTED", quoteRevision: revision + 1, quoteWorkflowVersion: QUOTE_WORKFLOW_VERSION };
     tx.create(ref, row); tx.update(jobRef, patch);
-    return { success: true, quote: quoteView(row), job: jobView(proposal.jobId, { ...job, ...patch }), alreadySubmitted: false };
+    return { success: true, quote: quoteView(row), job: jobView(uid, proposal.jobId, { ...job, ...patch }), alreadySubmitted: false };
   });
 }
 
@@ -175,7 +178,7 @@ export async function decideJobQuote(db: Firestore, uid: string, raw: unknown) {
         (!data.accept || (job.acceptedQuoteId === quoteId && job.assignedProviderUid === quote.workerId &&
           job.pricingSnapshotVersion === "worker-deducted-v1" && quote.acceptedPricing &&
           Object.entries(quote.acceptedPricing).every(([key, value]) => Object.is(job[key], value))))) {
-      return { success: true, quote: quoteView(quote), job: jobView(jobId, job), alreadyDecided: true };
+      return { success: true, quote: quoteView(quote), job: jobView(uid, jobId, job), alreadyDecided: true };
     }
     if (quote.status !== "PENDING") fail("This quote already has a different decision.");
     const now = Date.now(); open(job, now);
@@ -206,7 +209,7 @@ export async function decideJobQuote(db: Firestore, uid: string, raw: unknown) {
       ...(data.accept ? { acceptedPricing: Object.fromEntries(Object.entries(patch).filter(([key]) =>
         !["status", "escrowStatus"].includes(key))) } : {}) };
     tx.update(ref, decision);
-    return { success: true, quote: quoteView({ ...quote, ...decision }), job: jobView(jobId, { ...job, ...patch }), alreadyDecided: false };
+    return { success: true, quote: quoteView({ ...quote, ...decision }), job: jobView(uid, jobId, { ...job, ...patch }), alreadyDecided: false };
   });
 }
 
@@ -225,7 +228,7 @@ export async function readQuoteState(db: Firestore, uid: string, raw: unknown) {
       const quotes = await tx.get(query.orderBy(FieldPath.documentId()).limit(201));
       if (job.postedByUid !== uid && job.assignedProviderUid !== uid && quotes.empty) throw new HttpsError("not-found", "No quote workflow is available.");
       if (quotes.size > 200) throw new HttpsError("resource-exhausted", "Too many quotes for this view. Contact support; no partial list was returned.");
-      return bounded({ success: true, jobs: canReadSharedJob(uid, job) ? [jobView(jobId, job)] : [], quotes: quotes.docs.map(doc => quoteView({ ...doc.data(), id: doc.id })) });
+      return bounded({ success: true, jobs: canReadSharedJob(uid, job) ? [jobView(uid, jobId, job)] : [], quotes: quotes.docs.map(doc => quoteView({ ...doc.data(), id: doc.id })) });
     });
   }
   return db.runTransaction(async tx => {
@@ -233,7 +236,8 @@ export async function readQuoteState(db: Firestore, uid: string, raw: unknown) {
     for (const field of ["postedByUid", "assignedProviderUid"]) {
       const snapshot = await tx.get(db.collection("jobs").where(field, "==", uid).orderBy(FieldPath.documentId()).limit(201));
       if (snapshot.size > 200) throw new HttpsError("resource-exhausted", "Too many jobs for this sync view; no partial state was returned.");
-      for (const doc of snapshot.docs) if (doc.get("quoteWorkflowVersion") === QUOTE_WORKFLOW_VERSION) jobs.set(doc.id, jobView(doc.id, doc.data()));
+      // Legacy jobs remain readable by their canonical participants; reading never migrates a quote or authors lifecycle state.
+      for (const doc of snapshot.docs) jobs.set(doc.id, jobView(uid, doc.id, doc.data()));
     }
     const quotes = await tx.get(db.collection("job_quotes").where("workerId", "==", uid).orderBy(FieldPath.documentId()).limit(201));
     if (quotes.size > 200) throw new HttpsError("resource-exhausted", "Too many quotes for this sync view; no partial state was returned.");
@@ -241,7 +245,7 @@ export async function readQuoteState(db: Firestore, uid: string, raw: unknown) {
       const jobId = id(doc.get("jobId"));
       if (jobs.has(jobId)) continue;
       const parent = await tx.get(db.collection("jobs").doc(jobId));
-      if (parent.exists && parent.get("quoteWorkflowVersion") === QUOTE_WORKFLOW_VERSION && canReadSharedJob(uid, parent.data() ?? {})) jobs.set(jobId, jobView(jobId, parent.data() ?? {}));
+      if (parent.exists && canReadSharedJob(uid, parent.data() ?? {})) jobs.set(jobId, jobView(uid, jobId, parent.data() ?? {}));
     }
     if (jobs.size > 200) throw new HttpsError("resource-exhausted", "Too many combined jobs for this sync view; no partial state was returned.");
     return bounded({ success: true, jobs: [...jobs.values()], quotes: quotes.docs.map(doc => quoteView({ ...doc.data(), id: doc.id })) });

@@ -50,6 +50,7 @@ class RoomChatIntentStore(private val db: AppDatabase) : ChatIntentStore {
         val row = db.pendingActionDao().getActionById(id) ?: return@withTransaction
         // A stale acknowledgement must not delete a replacement with different immutable fields.
         check(decode(row) == request) { "Chat recovery acknowledgement conflict" }
+        RoomChatDraftStore(db).clearIfMatches(request.senderId, request.jobId, request.text)
         db.pendingActionDao().deleteAction(id)
     }
 }

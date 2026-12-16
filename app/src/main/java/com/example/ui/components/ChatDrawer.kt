@@ -13,7 +13,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,7 +70,9 @@ fun ChatDrawer(
     historyReadFailed: Boolean = false,
     historyFromCache: Boolean = false,
     onLoadOlder: () -> Unit = {},
-    onRetryHistory: () -> Unit = {}
+    onRetryHistory: () -> Unit = {},
+    onLoadDraft: suspend () -> String = { "" },
+    onSaveDraft: suspend (String) -> Unit = {}
 ) {
     // Which message is being reported, if any. Held here rather than in the screen because it is
     // scoped to THIS conversation: closing the drawer must not leave a report sheet open over the
@@ -81,17 +82,46 @@ fun ChatDrawer(
     // to know it until the moment of submission, so it is not lifted into the screen: lifting it
     // would put a per-drawer form field in application-wide state.
     var selectedReason by remember(job.id) { mutableStateOf(ReportCategories.HARASSMENT) }
-    var inputText by rememberSaveable(job.id) { mutableStateOf("") }
+    var inputText by remember(job.id) { mutableStateOf("") }
     var isSending by remember(job.id) { mutableStateOf(false) }
     var deliveryUnconfirmed by remember(job.id) { mutableStateOf(false) }
+    var draftReady by remember(job.id) { mutableStateOf(false) }
+    var draftFailed by remember(job.id) { mutableStateOf(false) }
+    var draftSaving by remember(job.id) { mutableStateOf(false) }
+    var draftReadAttempt by remember(job.id) { mutableStateOf(0) }
+    LaunchedEffect(job.id, draftReadAttempt) {
+        try {
+            inputText = onLoadDraft()
+            draftReady = true
+            draftFailed = false
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled
+        } catch (_: Exception) { draftFailed = true }
+    }
+    LaunchedEffect(inputText, draftReady, isSending) {
+        if (draftReady && !isSending) {
+            draftSaving = true
+            try {
+                onSaveDraft(inputText)
+                draftFailed = false
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled
+            } catch (_: Exception) { draftFailed = true
+            } finally { draftSaving = false }
+        }
+    }
     val sendScope = rememberCoroutineScope()
     fun sendDraft() {
-        if (isSending || inputText.isBlank()) return
+        if (isSending || !draftReady || inputText.isBlank()) return
         val submitted = inputText
         isSending = true
         deliveryUnconfirmed = false
         sendScope.launch {
             try {
+                // Flush the exact text before transport; acknowledgement removes it atomically with its intent.
+                try {
+                    onSaveDraft(submitted)
+                    draftFailed = false
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled
+                } catch (_: Exception) { draftFailed = true; return@launch }
                 if (onSendMessage(submitted)) {
                     if (inputText == submitted) inputText = ""
                 } else {
@@ -172,6 +202,16 @@ fun ChatDrawer(
                 }
             }
 
+            if (!draftReady || draftSaving || draftFailed) {
+                Text(stringResource(if (draftFailed) R.string.chat_draft_failed else R.string.chat_draft_saving))
+                if (draftFailed) TextButton(onClick = { if (!draftReady) draftReadAttempt++ else {
+                    sendScope.launch {
+                        try { onSaveDraft(inputText); draftFailed = false
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled
+                        } catch (_: Exception) { draftFailed = true }
+                    }
+                } }) { Text(stringResource(R.string.chat_retry_refresh)) }
+            }
             // Safety & Anti-Disintermediation Guardrail Banner
             Surface(
                 shape = RoundedCornerShape(6.dp),
@@ -357,7 +397,7 @@ fun ChatDrawer(
                             inputText = action
                             sendDraft()
                         },
-                        enabled = !isSending && inputText.isBlank(),
+                        enabled = draftReady && !isSending && inputText.isBlank(),
                         shape = RoundedCornerShape(16.dp),
                         color = Slate100,
                         border = androidx.compose.foundation.BorderStroke(1.dp, Slate300)
@@ -392,7 +432,7 @@ fun ChatDrawer(
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    enabled = !isSending,
+                    enabled = draftReady && !isSending,
                     placeholder = { Text(stringResource(R.string.chatdrawer_type_message_or_response), fontSize = 13.sp, color = Slate500) },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(6.dp),
@@ -405,7 +445,7 @@ fun ChatDrawer(
 
                 IconButton(
                     onClick = { sendDraft() },
-                    enabled = !isSending && inputText.isNotBlank(),
+                    enabled = !isSending && inputText.isNotBlank() && draftReady,
                     modifier = Modifier
                         .size(52.dp)
                         .background(SignalBlue, RoundedCornerShape(8.dp))

@@ -56,7 +56,25 @@ object QuoteWorkflowDecoder {
         return decodedQuote to decodedJob
     }
 
+    /** Only for a GLOBAL read: confirmed absence withdraws a cached worker assignment, not a local posting. */
+    fun mergeParticipantJobs(cached: List<JobPostEntity>, state: QuoteWorkflowState, viewerUid: String): List<JobPostEntity> {
+        require(viewerUid.isNotBlank())
+        val remoteIds = state.jobs.map { it.text("id") }.toSet()
+        val merged = cached.filterNot { local ->
+            state.confirmed && local.assignedProviderUid == viewerUid && local.postedByUid != viewerUid && local.id !in remoteIds
+        }.associateBy { it.id }.toMutableMap()
+        state.jobs.forEach { remote ->
+            val id = remote.text("id")
+            val local = merged[id]?.takeIf { it.postedByUid == remote["postedByUid"] }
+            merged[id] = job(remote, local)
+        }
+        return merged.values.toList()
+    }
+
     private fun Map<String, Any?>.numberOrZero(key: String): Double = if (this[key] == null) 0.0 else number(key)
+
+    private fun Map<String, Any?>.optionalBoolean(key: String): Boolean =
+        if (!containsKey(key)) false else this[key] as? Boolean ?: error("Invalid server field: $key")
 
     /** Read-only overlay: never mirror these server-owned price/identity fields back to Firestore. */
     fun job(raw: Map<String, Any?>, cached: JobPostEntity?): JobPostEntity {
@@ -79,6 +97,14 @@ object QuoteWorkflowDecoder {
         )
         require(base.id == id && base.postedByUid == raw.text("postedByUid"))
         return base.copy(
+            title = raw.text("title"), category = raw.text("category"),
+            description = raw["description"] as? String ?: "",
+            postedByResident = raw["postedByResident"] as? String ?: "Customer",
+            district = raw["district"] as? String ?: "", urgency = raw["urgency"] as? String ?: "",
+            createdTimestamp = raw.integer("createdTimestamp"),
+            estimatedHours = raw.numberOrZero("estimatedHours"), materialsCost = raw.numberOrZero("materialsCost"),
+            // Missing legacy verification is not evidence of arrival. Never retain another assignment's flag.
+            isDoorstepVerified = raw.optionalBoolean("isDoorstepVerified"),
             status = if (raw.text("status") == "QUOTE_ACCEPTED") "WORKER_SELECTED" else raw.text("status"), assignedProviderUid = raw["assignedProviderUid"] as? String,
             // Catalog FK is display-only and is not assumed to equal the Auth UID.
             assignedProviderId = base.assignedProviderId.takeIf { base.assignedProviderUid == raw["assignedProviderUid"] },

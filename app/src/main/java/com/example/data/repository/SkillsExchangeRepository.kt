@@ -91,15 +91,7 @@ class SkillsExchangeRepository(
     val providers: Flow<List<ServiceProviderEntity>> = db.serviceProviderDao().getApprovedProviders()
     val jobs: Flow<List<JobPostEntity>> = firebaseService.currentUserState.flatMapLatest { user ->
         combine(db.jobPostDao().getJobsVisibleTo(user?.uid.orEmpty()), observeConnectedQuoteState()) { local, read ->
-            if (user == null) local else {
-                val merged = local.associateBy { it.id }.toMutableMap()
-                read.jobs.forEach { row ->
-                    val id = row["id"] as? String ?: return@forEach
-                    val cached = merged[id]?.takeIf { it.postedByUid == row["postedByUid"] }
-                    merged[id] = QuoteWorkflowDecoder.job(row, cached)
-                }
-                merged.values.toList()
-            }
+            if (user == null) local else QuoteWorkflowDecoder.mergeParticipantJobs(local, read, user.uid)
         }
     }
     /**
@@ -1194,6 +1186,11 @@ class SkillsExchangeRepository(
         send = { request -> firebaseService.sendChatMessage(request) },
         store = RoomChatIntentStore(db)
     )
+
+    suspend fun loadChatDraft(jobId: String, uid: String): String =
+        chatSender.withPrivateState(uid) { RoomChatDraftStore(db).load(uid, jobId) }
+    suspend fun saveChatDraft(jobId: String, uid: String, text: String) =
+        chatSender.withPrivateState(uid) { RoomChatDraftStore(db).save(uid, jobId, text) }
 
     /** FULL-029: do not cache a successful-looking bubble before server acknowledgement. */
     suspend fun sendChatMessage(jobId: String, text: String): Boolean =
@@ -3797,21 +3794,8 @@ class SkillsExchangeRepository(
         val abandoned: Int = 0
     )
 
-    /** Queue one job re-mirror, idempotently: the id is derived so a second failure cannot double-queue. */
-    private suspend fun enqueueJobMirrorRetry(jobId: String) {
-        val actionId = "sync_job_$jobId"
-        val existing = db.pendingActionDao().getPendingActionsList()
-            .any { it.id == actionId || (it.actionType == ACTION_SYNC_JOB && it.payloadJson == jobId) }
-        if (existing) return
-        db.pendingActionDao().insertAction(
-            PendingActionEntity(
-                id = actionId,
-                actionType = ACTION_SYNC_JOB,
-                payloadJson = jobId,
-                status = "PENDING"
-            )
-        )
-    }
+    private val jobMirrorRetries = JobMirrorRetryQueue(db)
+    private suspend fun enqueueJobMirrorRetry(jobId: String) { jobMirrorRetries.enqueue(jobId) }
 
     /**
      * Mirrors a job and, when the server refuses it, queues the retry it promised.
@@ -3934,18 +3918,11 @@ class SkillsExchangeRepository(
         var abandoned = mirror.abandoned
         var unsupported = 0
 
-        for (action in db.pendingActionDao().getPendingActionsList().filter { it.actionType == ACTION_SYNC_JOB }) {
-            val job = db.jobPostDao().getJobById(action.payloadJson)
-            attempted++
-            if (job != null && syncJob(job)) {
-                db.pendingActionDao().deleteAction(action.id)
-                succeeded++
-            } else if (advanceOrDeadLetter(action)) {
-                abandoned++
-            } else {
-                retryScheduled++
-            }
-        }
+        val jobs = jobMirrorRetries.drain(syncJob)
+        attempted += jobs.attempted
+        succeeded += jobs.succeeded
+        retryScheduled += jobs.retryScheduled
+        abandoned += jobs.abandoned
 
         // FULL-040: a legacy mirror is not an idempotent server filing request. Preserve its row
         // and payload for manual reconciliation; never replay, delete, reset its cap or claim sent.

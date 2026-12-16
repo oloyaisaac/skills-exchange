@@ -232,4 +232,45 @@ object ChatSendScenarios {
         check(attempts[0].messageId != attempts[1].messageId)
     }
 
+    suspend fun draftAccessIsAccountBoundAndSerializedWithPurge() = coroutineScope {
+        var uid: String? = "owner"
+        val sender = ChatSendCoordinator({ uid }, { true })
+        var touched = false
+        try { sender.withPrivateState("stranger") { touched = true }; error("wrong actor accepted")
+        } catch (_: IllegalStateException) { check(!touched) }
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        val save = async { sender.withPrivateState("owner") {
+            entered.complete(Unit); release.await(); events += "saved"
+        } }
+        entered.await()
+        val purge = async { sender.clearPrivateState { events += "purged" } }
+        release.complete(Unit)
+        save.await(); purge.await()
+        check(events == listOf("saved", "purged"))
+        uid = null
+        try { sender.withPrivateState("owner") { touched = true }; error("signed out access accepted")
+        } catch (_: IllegalStateException) { check(!touched) }
+    }
+
+    suspend fun acknowledgementCannotRacePrivateCachePurge() = coroutineScope {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val events = mutableListOf<String>()
+        val store = object : ChatIntentStore {
+            override suspend fun getOrCreate(candidate: ChatSendRequest) = candidate
+            override suspend fun acknowledge(request: ChatSendRequest) {
+                entered.complete(Unit); release.await(); events += "acknowledged"
+            }
+        }
+        val sender = ChatSendCoordinator({ "owner" }, { true }, store = store)
+        val send = async { sender.send("job", "hello") }
+        entered.await()
+        val purge = async { sender.clearPrivateState { events += "purged" } }
+        release.complete(Unit)
+        send.await(); purge.await()
+        check(events == listOf("acknowledged", "purged"))
+    }
+
 }

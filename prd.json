@@ -12885,7 +12885,7 @@
       ],
       "test_results": [
         "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
-        "CI on 050b774 passed backend/real-handler/rules/docs gates and Android debug/APK, 1048 JVM tests including six new decoder tests and strengthened Compose gating, lint and release R8 steps; final JaCoCo/workflow completion pending. Backend-only losing-bidder privacy correction requires updated-head CI. Local JDK absent; no physical-device or deployment claim."
+        "Implementation head 4ae2203: PR CI49855718634 and Android49855718633 SUCCESS, push CI49855699788 and Android49855699731 SUCCESS. Real284-handler/215-rule/Auth/SOS suites and backend2758 pass; Android1048 JVM tests, debug/APK, lint, JaCoCo and R8 pass. Six new decoder tests and strengthened Compose gate executed. Local JDK absent; no physical-device/provider/deployment claim; full story acceptance remains unfinished."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
@@ -12931,7 +12931,7 @@
       ],
       "test_results": [
         "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
-        "CI on 050b774 passed backend/real-handler/rules/docs gates and Android debug/APK, 1048 JVM tests including six new decoder tests and strengthened Compose gating, lint and release R8 steps; final JaCoCo/workflow completion pending. Backend-only losing-bidder privacy correction requires updated-head CI. Local JDK absent; no physical-device or deployment claim."
+        "Implementation head 4ae2203: PR CI49855718634 and Android49855718633 SUCCESS, push CI49855699788 and Android49855699731 SUCCESS. Real284-handler/215-rule/Auth/SOS suites and backend2758 pass; Android1048 JVM tests, debug/APK, lint, JaCoCo and R8 pass. Six new decoder tests and strengthened Compose gate executed. Local JDK absent; no physical-device/provider/deployment claim; full story acceptance remains unfinished."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
@@ -12977,7 +12977,7 @@
       ],
       "test_results": [
         "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
-        "CI on 050b774 passed backend/real-handler/rules/docs gates and Android debug/APK, 1048 JVM tests including six new decoder tests and strengthened Compose gating, lint and release R8 steps; final JaCoCo/workflow completion pending. Backend-only losing-bidder privacy correction requires updated-head CI. Local JDK absent; no physical-device or deployment claim."
+        "Implementation head 4ae2203: PR CI49855718634 and Android49855718633 SUCCESS, push CI49855699788 and Android49855699731 SUCCESS. Real284-handler/215-rule/Auth/SOS suites and backend2758 pass; Android1048 JVM tests, debug/APK, lint, JaCoCo and R8 pass. Six new decoder tests and strengthened Compose gate executed. Local JDK absent; no physical-device/provider/deployment claim; full story acceptance remains unfinished."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
@@ -12999,11 +12999,15 @@
       "problem": "Hydration omits server-owned lifecycle fields and leaves stale local state.",
       "root_cause": "Audit finding to verify against connected callers and persisted records; Hydration omits server-owned lifecycle fields and leaves stale local state.",
       "files_likely_affected": [
-        "app/src/main/java/com/example/data/remote/JobSyncPolicy.kt"
+        "app/src/main/java/com/example/data/remote/JobSyncPolicy.kt",
+        "app/src/main/java/com/example/data/repository/JobMirrorRetryQueue.kt",
+        "app/src/test/java/com/example/data/PendingActionDrainTest.kt"
       ],
       "implementation": [
         "Read-only Android quote job overlay supplies shared price/assignment across authenticated devices, including an absent local catalog row.",
-        "Bounded quote readback fails explicitly rather than returning truncated or empty success; full lifecycle hydration/recovery remains unfinished."
+        "Bounded quote readback fails explicitly rather than returning truncated or empty success; full lifecycle hydration/recovery remains unfinished.",
+        "Global participant readback includes legacy jobs without quote migration; read-only Android overlay refreshes public metadata and strict participant arrival verification, clearing missing legacy arrival evidence. Confirmed global absence withdraws stale cached worker assignments from the view; unavailable reads preserve them, owned drafts/open feed remain, and Room history is untouched.",
+        "Known-key transactional job-retry enqueue preserves existing retry identity, budget and FAILED evidence beyond the first100-row page. Serialized bounded job drains acknowledge only unchanged queued action+job snapshots; edits during transport remain pending without resetting budget, and purge/cancellation cannot manufacture completion. Existing SOS adoption and retired quote/dispute replay restrictions remain unchanged."
       ],
       "acceptance_criteria": [
         "Job synchronization works through the authoritative connected workflow, including authorized Android callers where applicable.",
@@ -13012,23 +13016,29 @@
       ],
       "unit_tests": [
         "functions/test/quoteWorkflow.test.mjs",
-        "app/src/test/java/com/example/data/remote/QuoteWorkflowDecoderTest.kt"
+        "app/src/test/java/com/example/data/remote/QuoteWorkflowDecoderTest.kt",
+        "Four additional QuoteWorkflowDecoderTest cases: immutable cached-row refresh, strict arrival boolean/whole-response rejection, confirmed inventory withdrawal versus offline preservation, and second-device hydration without a catalog row; Android execution pending CI.",
+        "Eight added Room/coordinator regressions for late-page enqueue, failed-row preservation, concurrent producers and drains, binding conflicts, newer edits during transport, cancellation, purge and uncertain exceptions. Written; actual Android CI required."
       ],
       "integration_tests": [
         "functions/test/callables/quoteWorkflowFlow.test.mjs",
-        "functions/test/handlers/quoteWorkflow.emulator.mjs"
+        "functions/test/handlers/quoteWorkflow.emulator.mjs",
+        "Two added fake-Firestore callable cases pass for private/no-write legacy lifecycle readback; one real-Firestore handler case written, execution pending CI (285 expected total)."
       ],
       "security_tests": [
         "Owner/identity, stale terms, blocks, KYC/activation, licence, money evidence, concurrent decision and atomic rollback controls."
       ],
       "test_results": [
         "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
-        "CI on 050b774 passed backend/real-handler/rules/docs gates and Android debug/APK, 1048 JVM tests including six new decoder tests and strengthened Compose gating, lint and release R8 steps; final JaCoCo/workflow completion pending. Backend-only losing-bidder privacy correction requires updated-head CI. Local JDK absent; no physical-device or deployment claim."
+        "Implementation head 4ae2203: PR CI49855718634 and Android49855718633 SUCCESS, push CI49855699788 and Android49855699731 SUCCESS. Real284-handler/215-rule/Auth/SOS suites and backend2758 pass; Android1048 JVM tests, debug/APK, lint, JaCoCo and R8 pass. Six new decoder tests and strengthened Compose gate executed. Local JDK absent; no physical-device/provider/deployment claim; full story acceptance remains unfinished.",
+        "2026-11-24 lifecycle slice at0e2fae7: build,19focused and2760backend pass (2255core+505callable,0fail/skip); all255local documentation commands pass. PR CI49869265035 and Android49869264900 SUCCESS, push CI49869250282 and Android49869250365 SUCCESS. Real285handlers/215rules/Auth/SOS and Android compile/unit/lint/JaCoCo/R8 pass, including four new decoder regressions. Core95.78/90.68/95.34, whole80.37/86.14/87.69; floors unchanged. No physical-device/provider/deployment claim; full acceptance remains unfinished.",
+        "2026-11-24 reconnect slice: source inspection identified paged dedup resetting job retries and stale acknowledgements dropping newer edits. Implementation and8Room regressions written; Android/build/full regression execution pending. No financial/rules/provider enablement."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
         "Dependencies remain unfinished. Labour-only whole-UGX proposals only; legacy direct-write quotes require review and cannot be accepted by this workflow.",
-        "Foreground polling is read-only and not complete lifecycle Room hydration. Historical mixed-APK/offline replay and real-device acceptance remain open."
+        "Foreground polling is read-only and not complete lifecycle Room hydration. Historical mixed-APK/offline replay and real-device acceptance remain open.",
+        "This is existing job-mirror queue recovery, not authoritative migration of retired writes or complete lifecycle/offline cache. Serialization is per repository queue instance; real device/reconnect/mixed-APK acceptance remains required."
       ],
       "depends_on": [
         "FULL-023"
@@ -13242,7 +13252,8 @@
         "app/src/main/java/com/example/ui/components/ChatThreadPanel.kt",
         "app/src/test/java/com/example/data/remote/ChatHistoryScenarios.kt",
         "app/src/test/java/com/example/data/remote/ChatHistoryTest.kt",
-        "app/src/test/java/com/example/data/ChatSenderIdentityF5SecurityTest.kt"
+        "app/src/test/java/com/example/data/ChatSenderIdentityF5SecurityTest.kt",
+        "app/src/main/java/com/example/data/repository/RoomChatDraftStore.kt"
       ],
       "implementation": [
         "Await acknowledgement end-to-end; no local human-message success insert. Preserve uid/job/text-scoped immutable retry intents in repository memory and share concurrent flights.",
@@ -13250,7 +13261,8 @@
         "Composer awaits response, disables duplicate taps/quick actions/input, shows progress and unconfirmed outcome, and clears only acknowledged unchanged draft; capture conversation job in host.",
         "Server-only100row history pages+lookahead, full timestamp/document-name cursor, bounded200live tail, shared uid-derived mapper, UTF-8/timestamp merge and explicit cached/error/retry UI.",
         "Viewer/job-scoped collection resets, stable remembered read flow, moderation of actual selected older-page messages and malformed-timestamp errors rather than invented now.",
-        "Production atomic Room intent persistence at AWAITING_ACK before transport, exact acknowledged cleanup, no generic queue replay; cache purge invalidates earlier-session flights and authentication closes before local logout erasure."
+        "Production atomic Room intent persistence at AWAITING_ACK before transport, exact acknowledged cleanup, no generic queue replay; cache purge invalidates earlier-session flights and authentication closes before local logout erasure.",
+        "Account/job-scoped Room composer drafts restore after dismissal/recreation; loading/saving failures are explicit and failed reads cannot overwrite recovery data. Exact text is durably flushed before transport, and matching draft+intent cleanup is one Room transaction. Draft access and acknowledgement serialize with private-cache purge; no automatic replay or success bubble."
       ],
       "acceptance_criteria": [
         "Reliable chat and pagination works through the authoritative connected workflow, including authorized Android callers where applicable.",
@@ -13261,7 +13273,8 @@
         "Nine shared executable Kotlin scenarios; JUnit wrappers written. Local pure runner executes actual coordinator using compiler/coroutines with no Firebase/Android stubs.",
         "Six source-contract methods executed with minimal JUnit declarations, NOT a JUnit or Android SDK run.",
         "21shared executable pure Kotlin scenarios pass (prior9+5persistence/session+7history); store port substituted, NOT a Room execution test.",
-        "Three Room regressions written in ChatSenderIdentityF5SecurityTest; Android JUnit not run locally.10source-contract methods executed using minimal JUnit declarations, not real JUnit."
+        "Three Room regressions written in ChatSenderIdentityF5SecurityTest; Android JUnit not run locally.10source-contract methods executed using minimal JUnit declarations, not real JUnit.",
+        "Two additional shared pure coordinator scenarios pass locally: account-bound draft access/purge serialization and acknowledgement/purge ordering (23 total send/history scenarios). Four Room regressions and two Compose restoration/error/retry cases written; Android execution pending CI."
       ],
       "integration_tests": [
         "Existing rules-test real-payload case expanded with missing-doc transactional create, exact read-only replay, conflict/concurrent-ID checks and unauthorized controls. Syntax checked, NOT RUN locally.",
@@ -13280,14 +13293,16 @@
         "Final253/253guard invocations pass after real Swahili/count corrections, no relaxed guard.9pure scenarios and6source contracts pass;2mutations rejected. Android/Firestore execution remains pending.",
         "Iteration28 TypeScript build2715/2715backendpass0fail/skip;21pure Kotlin scenarios and10source-contract checks pass. Three Room regressions and expanded real Firestore query/rules assertions written, NOT RUN locally.",
         "Iteration28 final253/253documentation guard invocations pass after removing retired uncalled ViewModel wrapper; secret/XML/rules-syntax checks pass.21pure Kotlin scenarios,10source contracts,3mutations rejected. Cumulative diff has5preexisting whitespace findings; actual Android/Room/Firestore execution pending.",
-    "PR238 CI found rules paging reference-bound rejection (214pass/1fail/13skip) and obsolete reservation rollback fixture (281pass/1fail). Production and rules cursor now use plain document ID; real Android SDK construction regression added. Collision control retained; rollback test stages both writes and injects real create precondition failure. Local build2715pass0fail/skip and installed Web SDK cursor construction pass; updated Android/emulator CI pending. IMPLEMENTING, NOT READY."
+    "PR238 CI found rules paging reference-bound rejection (214pass/1fail/13skip) and obsolete reservation rollback fixture (281pass/1fail). Production and rules cursor now use plain document ID; real Android SDK construction regression added. Collision control retained; rollback test stages both writes and injects real create precondition failure. Local build2715pass0fail/skip and installed Web SDK cursor construction pass; updated Android/emulator CI pending. IMPLEMENTING, NOT READY.",
+        "2026-11-24 draft recovery atf9316eb: PR CI49874048705 and Android49874048577 SUCCESS, push CI49874036056 and Android49874036486 SUCCESS. Android compile/APK/unit/lint/JaCoCo/R8 pass, including8new tests (4Room,2pure wrappers,2Compose); real285handlers/215rules/Auth/SOS and backend2760 pass. Local23pure scenarios,2lock-removal mutations rejected,255documentation commands pass. Prior disabled-field selector failure corrected with zero-edit-actions AND disabled-Send assertions, not weakened. No physical-device/provider/deployment claim; IMPLEMENTING, NOT READY."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
         "Local JRE installed from PyPI enables pure Kotlin checks only; Android SDK/dependencies and emulator binaries unavailable through allowed download hosts. Real Android/Firestore/Compose/device checks remain required.",
         "Disk-backed exact-text intent retry is not a background outbox or visible draft-recovery manager. Logout/cache purge removes private recovery rows; no post-purge deduplication guarantee.",
         "Crash after successful intent cleanup but before UI consumes acknowledgement has no durable UI receipt. Real Room/Android/Firestore/Compose/device/offline/query/index behavior remains unverified.",
-        "Legacy nonnumeric/malformed timestamps now surface errors and require review; concurrent archival changes during paging are not a snapshot-consistent export."
+        "Legacy nonnumeric/malformed timestamps now surface errors and require review; concurrent archival changes during paging are not a snapshot-consistent export.",
+        "Unsent keystrokes require a completed local save; saving/error UI must not be mistaken for durable delivery. This restores the current composer, not a complete browser/manager for all historical uncertain intents. Physical-device/reconnect acceptance remains required."
       ],
       "depends_on": [],
       "verification_note": "IMPLEMENTING: acknowledged send, disk-backed explicit-retry identity, cursor history and read/error UI connected.21pure Kotlin scenarios and10source contracts pass; real Room/Android/Firestore/Compose acceptance, visible draft recovery and UI receipt durability remain open. NOT READY.",
@@ -14770,7 +14785,7 @@
       "blocker": null
     }
   ],
-  "current_story": "FULL-021",
+  "current_story": "FULL-024",
   "review_cycle_status": "all_15_reviews_complete_0_pass_15_fail",
   "review_cycle_completed_at": "2026-11-19T18:00:00+03:00",
   "completed_stories": [
