@@ -58,6 +58,9 @@ object QuoteWorkflowDecoder {
 
     private fun Map<String, Any?>.numberOrZero(key: String): Double = if (this[key] == null) 0.0 else number(key)
 
+    private fun Map<String, Any?>.optionalBoolean(key: String): Boolean =
+        if (!containsKey(key)) false else this[key] as? Boolean ?: error("Invalid server field: $key")
+
     /** Read-only overlay: never mirror these server-owned price/identity fields back to Firestore. */
     fun job(raw: Map<String, Any?>, cached: JobPostEntity?): JobPostEntity {
         val id = raw.text("id")
@@ -79,6 +82,14 @@ object QuoteWorkflowDecoder {
         )
         require(base.id == id && base.postedByUid == raw.text("postedByUid"))
         return base.copy(
+            title = raw.text("title"), category = raw.text("category"),
+            description = raw["description"] as? String ?: "",
+            postedByResident = raw["postedByResident"] as? String ?: "Customer",
+            district = raw["district"] as? String ?: "", urgency = raw["urgency"] as? String ?: "",
+            createdTimestamp = raw.integer("createdTimestamp"),
+            estimatedHours = raw.numberOrZero("estimatedHours"), materialsCost = raw.numberOrZero("materialsCost"),
+            // Missing legacy verification is not evidence of arrival. Never retain another assignment's flag.
+            isDoorstepVerified = raw.optionalBoolean("isDoorstepVerified"),
             status = if (raw.text("status") == "QUOTE_ACCEPTED") "WORKER_SELECTED" else raw.text("status"), assignedProviderUid = raw["assignedProviderUid"] as? String,
             // Catalog FK is display-only and is not assumed to equal the Auth UID.
             assignedProviderId = base.assignedProviderId.takeIf { base.assignedProviderUid == raw["assignedProviderUid"] },

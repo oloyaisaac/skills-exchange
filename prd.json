@@ -12885,7 +12885,7 @@
       ],
       "test_results": [
         "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
-        "CI on 050b774 passed backend/real-handler/rules/docs gates and Android debug/APK, 1048 JVM tests including six new decoder tests and strengthened Compose gating, lint and release R8 steps; final JaCoCo/workflow completion pending. Backend-only losing-bidder privacy correction requires updated-head CI. Local JDK absent; no physical-device or deployment claim."
+        "Implementation head 4ae2203: PR CI49855718634 and Android49855718633 SUCCESS, push CI49855699788 and Android49855699731 SUCCESS. Real284-handler/215-rule/Auth/SOS suites and backend2758 pass; Android1048 JVM tests, debug/APK, lint, JaCoCo and R8 pass. Six new decoder tests and strengthened Compose gate executed. Local JDK absent; no physical-device/provider/deployment claim; full story acceptance remains unfinished."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
@@ -12931,7 +12931,7 @@
       ],
       "test_results": [
         "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
-        "CI on 050b774 passed backend/real-handler/rules/docs gates and Android debug/APK, 1048 JVM tests including six new decoder tests and strengthened Compose gating, lint and release R8 steps; final JaCoCo/workflow completion pending. Backend-only losing-bidder privacy correction requires updated-head CI. Local JDK absent; no physical-device or deployment claim."
+        "Implementation head 4ae2203: PR CI49855718634 and Android49855718633 SUCCESS, push CI49855699788 and Android49855699731 SUCCESS. Real284-handler/215-rule/Auth/SOS suites and backend2758 pass; Android1048 JVM tests, debug/APK, lint, JaCoCo and R8 pass. Six new decoder tests and strengthened Compose gate executed. Local JDK absent; no physical-device/provider/deployment claim; full story acceptance remains unfinished."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
@@ -12977,7 +12977,7 @@
       ],
       "test_results": [
         "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
-        "CI on 050b774 passed backend/real-handler/rules/docs gates and Android debug/APK, 1048 JVM tests including six new decoder tests and strengthened Compose gating, lint and release R8 steps; final JaCoCo/workflow completion pending. Backend-only losing-bidder privacy correction requires updated-head CI. Local JDK absent; no physical-device or deployment claim."
+        "Implementation head 4ae2203: PR CI49855718634 and Android49855718633 SUCCESS, push CI49855699788 and Android49855699731 SUCCESS. Real284-handler/215-rule/Auth/SOS suites and backend2758 pass; Android1048 JVM tests, debug/APK, lint, JaCoCo and R8 pass. Six new decoder tests and strengthened Compose gate executed. Local JDK absent; no physical-device/provider/deployment claim; full story acceptance remains unfinished."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
@@ -13003,7 +13003,8 @@
       ],
       "implementation": [
         "Read-only Android quote job overlay supplies shared price/assignment across authenticated devices, including an absent local catalog row.",
-        "Bounded quote readback fails explicitly rather than returning truncated or empty success; full lifecycle hydration/recovery remains unfinished."
+        "Bounded quote readback fails explicitly rather than returning truncated or empty success; full lifecycle hydration/recovery remains unfinished.",
+        "Global participant readback includes legacy jobs without quote migration; read-only Android overlay refreshes public metadata and strict participant arrival verification, clearing missing legacy arrival evidence instead of retaining cached verification."
       ],
       "acceptance_criteria": [
         "Job synchronization works through the authoritative connected workflow, including authorized Android callers where applicable.",
@@ -13012,18 +13013,21 @@
       ],
       "unit_tests": [
         "functions/test/quoteWorkflow.test.mjs",
-        "app/src/test/java/com/example/data/remote/QuoteWorkflowDecoderTest.kt"
+        "app/src/test/java/com/example/data/remote/QuoteWorkflowDecoderTest.kt",
+        "Two additional QuoteWorkflowDecoderTest cases: immutable cached-row refresh and strict arrival boolean/whole-response rejection; Android execution pending CI."
       ],
       "integration_tests": [
         "functions/test/callables/quoteWorkflowFlow.test.mjs",
-        "functions/test/handlers/quoteWorkflow.emulator.mjs"
+        "functions/test/handlers/quoteWorkflow.emulator.mjs",
+        "Two added fake-Firestore callable cases pass for private/no-write legacy lifecycle readback; one real-Firestore handler case written, execution pending CI (285 expected total)."
       ],
       "security_tests": [
         "Owner/identity, stale terms, blocks, KYC/activation, licence, money evidence, concurrent decision and atomic rollback controls."
       ],
       "test_results": [
         "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
-        "CI on 050b774 passed backend/real-handler/rules/docs gates and Android debug/APK, 1048 JVM tests including six new decoder tests and strengthened Compose gating, lint and release R8 steps; final JaCoCo/workflow completion pending. Backend-only losing-bidder privacy correction requires updated-head CI. Local JDK absent; no physical-device or deployment claim."
+        "Implementation head 4ae2203: PR CI49855718634 and Android49855718633 SUCCESS, push CI49855699788 and Android49855699731 SUCCESS. Real284-handler/215-rule/Auth/SOS suites and backend2758 pass; Android1048 JVM tests, debug/APK, lint, JaCoCo and R8 pass. Six new decoder tests and strengthened Compose gate executed. Local JDK absent; no physical-device/provider/deployment claim; full story acceptance remains unfinished.",
+        "2026-11-24 lifecycle slice: TypeScript build,19 focused and2760 backend tests pass (2255core+505callable,0fail/skip). Coverage core95.78/90.68/95.34, whole80.37/86.14/87.69; floors unchanged. New-head Android/emulator execution pending; full acceptance remains unfinished."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",

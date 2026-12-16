@@ -67,4 +67,32 @@ class QuoteWorkflowDecoderTest {
         assertFalse(QuoteWorkflowState().confirmed)
         assertFalse(read.copy(confirmed = false, message = "Unconfirmed").confirmed)
     }
+    @Test fun `legacy lifecycle refresh replaces stale metadata and arrival flag without mutating Room row`() {
+        val cached = QuoteWorkflowDecoder.job(job(mapOf("assignedProviderUid" to "old-worker", "isDoorstepVerified" to true)), null)
+        val remote = job(mapOf("title" to "Updated", "description" to "Remote description", "district" to "Kira",
+            "urgency" to "Tomorrow", "estimatedHours" to 3.0, "materialsCost" to 100.0,
+            "status" to "IN_PROGRESS", "escrowStatus" to "WORK_IN_PROGRESS", "assignedProviderUid" to "new-worker"))
+        val refreshed = QuoteWorkflowDecoder.job(remote, cached)
+        assertEquals("Updated", refreshed.title)
+        assertEquals("Remote description", refreshed.description)
+        assertEquals("Kira", refreshed.district)
+        assertEquals("Tomorrow", refreshed.urgency)
+        assertEquals(3.0, refreshed.estimatedHours, 0.0)
+        assertEquals(100.0, refreshed.materialsCost, 0.0)
+        assertEquals("IN_PROGRESS", refreshed.status)
+        assertEquals("WORK_IN_PROGRESS", refreshed.escrowStatus)
+        assertEquals("new-worker", refreshed.assignedProviderUid)
+        assertFalse(refreshed.isDoorstepVerified)
+        assertTrue(cached.isDoorstepVerified)
+        assertEquals("old-worker", cached.assignedProviderUid)
+        assertEquals("Repair", cached.title)
+    }
+    @Test fun `arrival verification must be an actual server boolean and cannot poison partial read`() {
+        for (value in listOf<Any?>(null, "true", 1, emptyMap<String, Any>())) {
+            mustRefuse { QuoteWorkflowDecoder.read(mapOf("success" to true, "quotes" to emptyList<Any>(),
+                "jobs" to listOf(job(), job(mapOf("isDoorstepVerified" to value))))) }
+        }
+        assertTrue(QuoteWorkflowDecoder.job(job(mapOf("isDoorstepVerified" to true)), null).isDoorstepVerified)
+        assertFalse(QuoteWorkflowDecoder.job(job(mapOf("isDoorstepVerified" to false)), null).isDoorstepVerified)
+    }
 }

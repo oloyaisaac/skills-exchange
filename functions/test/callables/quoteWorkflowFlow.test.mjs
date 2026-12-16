@@ -206,3 +206,33 @@ test("FULL-021 quotes: bounded readback never exposes another bid to a worker or
   });
   await assert.rejects(get({}), e => e.code === "resource-exhausted");
 });
+
+test("FULL-024 lifecycle: legacy participants read current state without quote migration, secrets or writes", async () => {
+  const { store, get } = await fixture();
+  Object.assign(row(store, "jobs", "job"), { assignedProviderUid: "worker", status: "IN_PROGRESS",
+    escrowStatus: "WORK_IN_PROGRESS", isDoorstepVerified: true, doorstepPin: "PRIVATE", momoPhoneNumber: "PRIVATE", latitude: 1 });
+  const writes = store.writes.length;
+  for (const uid of ["owner", "worker"]) {
+    const state = await get({}, uid);
+    assert.equal(state.jobs.length, 1); assert.equal(state.jobs[0].status, "IN_PROGRESS");
+    assert.equal(state.jobs[0].escrowStatus, "WORK_IN_PROGRESS"); assert.equal(state.jobs[0].isDoorstepVerified, true);
+    assert.equal(state.jobs[0].quoteWorkflowVersion, undefined); assert.deepEqual(state.quotes, []);
+    for (const field of ["doorstepPin", "momoPhoneNumber", "latitude"]) assert.equal(field in state.jobs[0], false);
+  }
+  assert.deepEqual((await get({}, "other")).jobs, []);
+  await assert.rejects(get({ jobId: "job" }, "other"), e => e.code === "not-found");
+  assert.equal(store.writes.length, writes);
+  assert.equal(row(store, "jobs", "job").quoteWorkflowVersion, undefined);
+});
+
+test("FULL-024 lifecycle: bidder cannot read participant arrival verification even on open legacy job", async () => {
+  const { store, get, submit } = await fixture();
+  await submit();
+  Object.assign(row(store, "jobs", "job"), { isDoorstepVerified: true });
+  delete row(store, "jobs", "job").quoteWorkflowVersion;
+  assert.equal((await get({ jobId: "job" }, "owner")).jobs[0].isDoorstepVerified, true);
+  for (const scope of [{}, { jobId: "job" }]) {
+    const state = await get(scope, "worker");
+    assert.equal(state.jobs.length, 1); assert.equal("isDoorstepVerified" in state.jobs[0], false);
+  }
+});

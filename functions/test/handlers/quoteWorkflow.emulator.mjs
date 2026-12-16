@@ -84,3 +84,19 @@ test("FULL-021 real quotes: historical uncertain collection and current activati
   await db.collection("providers").doc(worker).update({ isActivated: true });
   assert.equal((await decide(quote)).quote.status, "ACCEPTED");
 });
+
+test("FULL-024 real lifecycle: legacy participant readback is private and does not migrate persisted state", async () => {
+  const ref = db.collection("jobs").doc(jobId);
+  await ref.update({ status: "IN_PROGRESS", escrowStatus: "WORK_IN_PROGRESS", assignedProviderUid: worker,
+    isDoorstepVerified: true, doorstepPin: "PRIVATE", momoPhoneNumber: "PRIVATE", latitude: 1 });
+  const before = (await ref.get()).data();
+  for (const uid of [owner, worker]) {
+    const result = await ft.wrap(lib.getQuoteState)({}, auth(uid));
+    const job = result.jobs.find(j => j.id === jobId);
+    assert.ok(job); assert.equal(job.status, "IN_PROGRESS"); assert.equal(job.isDoorstepVerified, true);
+    for (const key of ["doorstepPin", "momoPhoneNumber", "latitude", "quoteWorkflowVersion"]) assert.equal(key in job, false);
+  }
+  assert.equal((await ft.wrap(lib.getQuoteState)({}, auth(other))).jobs.some(j => j.id === jobId), false);
+  await assert.rejects(ft.wrap(lib.getQuoteState)({ jobId }, auth(other)), e => e.code === "not-found");
+  assert.deepEqual((await ref.get()).data(), before);
+});

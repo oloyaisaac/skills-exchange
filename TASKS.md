@@ -1,3 +1,58 @@
+## 2026-11-24 — FULL-024 legacy participant lifecycle readback (validation in progress)
+
+Continued the six-risk request with a bounded, read-only lifecycle slice. getQuoteState global reads
+now include legacy jobs owned by or canonically assigned to the caller, not only server-quote-v1
+jobs. This never migrates a legacy quote or writes lifecycle/price/funding state. Participant-only
+arrival-verification projection excludes bidders; PIN/phone/precise location stay excluded for everyone.
+Android overlays now replace stale public metadata and arrival verification from the server snapshot;
+missing legacy arrival evidence resets false rather than retaining another assignment's cached flag.
+No Room persistence/outbound mirror or permissive rule change was introduced.
+
+Local TypeScript build,19 focused tests and2760 backend tests (2255core+505callable,0fail/skip) pass.
+All255CI-declared documentation commands and compiled coverage-document consistency pass locally.
+Core coverage95.78/90.68/95.34;entry54.14/68.44/60.66;whole80.37/86.14/87.69 line/branch/function;
+compiled15420of39155lines,121core/127whole modules. Floor remains90/80/90. Added one real-Firestore
+handler regression (285 expected total) and two Android decoder tests; execution pending CI. No local
+JDK/Android SDK, so do not claim these new tests have run. Exact-count CI pins increased only for the
+three added backend/handler tests; no assertions removed or weakened. FULL-024 stays IMPLEMENTING;
+all403stories and dependencies retained. Full offline cache/mixed-APK replay, lifecycle fields outside
+this projection, chat draft/device recovery, data deletion/inventory/legal retention and real provider
+reconciliation remain unfinished. Payments/payouts/refunds remain gated; no deployment/readiness claim.
+
+Workspace refresh was reconciled to published4ae2203 using a soft HEAD update and index-only read;
+all saved source/notes and75preexisting generated coverage deletions were preserved. GitHub now reports
+PR240 merged externally as847cfbb; this agent did not merge it. Continue on the same active branch.
+Next: publish this slice and require actual new-head Android/handler/docs CI, then continue safe recovery.
+
+## 2026-11-24 — PR240 final implementation-head CI verified (4ae2203)
+
+Implementation HEAD4ae2203eb7dcc353d4c86e68d6c066d9e2fa6c19 is published on the active branch.
+PR240 is OPEN; this agent did not merge or deploy. Final PR CI49855718634 and Android49855718633
+are SUCCESS, as are push CI49855699788 and Android49855699731. All currently reported PR checks
+pass. Real284-handler suite includes one-winner selection, stale terms, hidden money, positive
+legacy escrow and losing-bidder privacy controls;215Firestore rules, Auth/SOS, supply chain,
+documentation and secrets pass. Backend2758=2255core+503callable; Android1048JVM tests, debug/APK,
+lint, JaCoCo and releaseR8 pass on this exact source. Earlier typed-map and raw-call-shape failures
+were fixed without changing the relevant tests. No physical-device/provider/production claim.
+
+Final local coverage:core95.79/90.68/95.34;entry54.14/68.44/60.66;whole80.37/86.14/87.69 line/branch/
+function, unchanged90/80/90 floor. Last local full Documentation job255commands (254guards plus
+install) passed; final-source documentation/coverage consistency also passed actual CI. No tests,
+coverage scopes or exact-count tripwires removed. All403stories retained; only FULL-021/022/023/024
+story objects changed from the pre-quote baseline;342historical objects unchanged. Four quote stories
+stay IMPLEMENTING with unfinished dependencies, not completed. Current new-story counts29NOT_STARTED/
+4BLOCKED/13IMPLEMENTING/15TESTING. Overall NOT READY; no financial or retention enablement.
+
+Six-risk status remains partial: connected labour-only whole-UGX quote submit/select/readback now
+implemented and CI-verified, but materials/legacy migration, full lifecycle Room hydration, mixed-APK/
+offline/device acceptance and durable notifications are unfinished. Live collections/outbound/refund
+provider evidence and uncertain-outcome reconciliation remain gated; chat device/draft recovery,
+full data inventory/deletion and legal retention approval remain open. Next safe implementation:
+full authoritative lifecycle/cache reconciliation and reviewed legacy/offline quote replay, while
+keeping payment gates closed. Final evidence is also posted on PR240. This evidence-only handoff
+update is saved locally without changing the tested/published implementation head;75preexisting
+unstaged generated coverage deletions remain excluded and untouched.
+
 ### Quote private readback validation (2026-11-24)
 
 Updated private-readback source rebuild and all coverage suites pass:2758=2255core+503callable,
