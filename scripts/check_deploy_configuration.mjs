@@ -1,0 +1,176 @@
+#!/usr/bin/env node
+/**
+ * MSG-033: the deploy workflow must not be able to ship a provider that cannot be constructed.
+ *
+ * ## What this guards against
+ *
+ * Finding S-1 was not a logic bug. `defineString("UGATEXT_SENDER_ID")` with no default and a validation
+ * regex is correct, but a parameter's value reaches a deployed function from `functions/.env` -- a file
+ * that is gitignored and therefore **absent from every CI checkout**. Fixing the declaration without
+ * fixing the workflow would have moved the defect, not closed it: the parameter would still resolve to
+ * `""`, `loadUgaTextConfig` would still refuse to build a provider, and every UgaText send would still
+ * be skipped, now with an extra layer of apparent correctness on top.
+ *
+ * So the contract is a pair, and this guard asserts both halves are present:
+ *
+ *   1. `index.ts` declares `UGATEXT_SENDER_ID` as a `defineString` -- not a bare `process.env` read. A
+ *      bare read is how the variable came to be unset in the first place: nothing deploys it.
+ *   2. `deploy.yml` WRITES that value into `functions/.env` before `firebase deploy`, and FAILS the step
+ *      when it is empty rather than deploying a provider with no sender.
+ *
+ * It also asserts the two properties that made the original misleading-success possible:
+ *
+ *   3. the deploy job's `name` is computed from the credential check, so a run that skipped the deploy
+ *      cannot be quoted as a deployment;
+ *   4. a `preflight` job exists and the deploy job `needs` it.
+ *
+ * ## Why a guard and not a comment
+ *
+ * Every one of these is a property of a YAML file that nobody reads in review. Deleting the `.env` write
+ * would leave all 1349 backend tests passing, because they set `process.env` directly and never run a
+ * deploy. That is the exact shape of MSG-002..031: a thing that works in a test and not in production.
+ *
+ * Usage: node scripts/check_deploy_configuration.mjs [--selftest]
+ */
+import fs from "node:fs";
+
+const WORKFLOW = ".github/workflows/deploy.yml";
+const INDEX = "functions/src/index.ts";
+
+const read = (path) => fs.readFileSync(path, "utf8");
+
+/** Checks return a list of human-readable problems; empty means the contract holds. */
+function inspect(indexSource, workflowSource) {
+  const problems = [];
+
+  // 1. Declared as a parameter, not read from a bare environment lookup.
+  if (!/defineString\(\s*"UGATEXT_SENDER_ID"/.test(indexSource)) {
+    problems.push(
+      `${INDEX} does not declare UGATEXT_SENDER_ID with defineString(...) -- a bare process.env read is never deployed by anything`
+    );
+  }
+  if (/UGATEXT_SENDER_ID:\s*process\.env\.UGATEXT_SENDER_ID\s*\?\?/.test(indexSource)) {
+    // The fallback is legitimate inside senderIdValue(); what is not legitimate is the provider reading
+    // the environment *directly*, bypassing the declared parameter. Distinguish by context.
+    const direct = indexSource
+      .split("\n")
+      .filter((line) => /UGATEXT_SENDER_ID:\s*process\.env\.UGATEXT_SENDER_ID/.test(line));
+    for (const line of direct) {
+      if (!/process\.env\.UGATEXT_SENDER_ID \?\? ""$/.test(line.trim())) {
+        problems.push(`${INDEX}: unexpected direct environment read of the sender ID: ${line.trim()}`);
+      }
+    }
+  }
+
+  // 2. The workflow writes the parameter file and refuses to deploy without a value.
+  if (!/functions\/\.env/.test(workflowSource)) {
+    problems.push(
+      `${WORKFLOW} never writes functions/.env, so the UGATEXT_SENDER_ID parameter would resolve to "" on every CI deploy`
+    );
+  }
+  if (!/printf 'UGATEXT_SENDER_ID=%s/.test(workflowSource)) {
+    problems.push(`${WORKFLOW} does not write UGATEXT_SENDER_ID into the parameter file`);
+  }
+  if (!/UGATEXT_SENDER_ID is not set/.test(workflowSource)) {
+    problems.push(
+      `${WORKFLOW} does not fail when UGATEXT_SENDER_ID is empty; deploying without it ships a provider that cannot be constructed`
+    );
+  }
+  // The file must not survive into an artefact.
+  if (!/rm -f functions\/\.env/.test(workflowSource)) {
+    problems.push(`${WORKFLOW} does not remove functions/.env after the deploy`);
+  }
+
+  // 3. The job name must not claim a deployment unconditionally.
+  if (!/needs\.preflight\.outputs\.service_account_present/.test(workflowSource)) {
+    problems.push(
+      `${WORKFLOW}: the deploy job name is not computed from the credential check, so a skipped deploy still reads as a successful one`
+    );
+  }
+
+  // 3b. The deploy must be gated on the CREDENTIAL, not on `preflight.ready`.
+  //
+  // This is a deliberate design choice worth pinning. `ready` requires the sender ID and both UgaText
+  // credentials as well as the service account. Gating the deploy on it would mean a deployment with a
+  // service account but no SMS credentials deploys *nothing at all* -- including the security rules,
+  // which do not depend on UgaText and which finding S-3 is about. The rules must be able to go live
+  // even while messaging is unconfigured; the configuration fault is then reported by the deployed
+  // function itself, in `sms_admin_alerts`, where the operator will see it.
+  if (/if:\s*needs\.preflight\.outputs\.ready/.test(workflowSource)) {
+    problems.push(
+      `${WORKFLOW} gates the deploy on preflight.ready, which would also block the security rules from being deployed when only the SMS configuration is missing`
+    );
+  }
+
+  // 4. A preflight job must exist, and the deploy must depend on it.
+  if (!/^\s{2}preflight:/m.test(workflowSource)) {
+    problems.push(`${WORKFLOW} has no preflight job`);
+  }
+  if (!/needs:\s*\[?[^\n]*preflight/.test(workflowSource)) {
+    problems.push(`${WORKFLOW}: the deploy job does not depend on preflight`);
+  }
+
+  return problems;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Selftest: each assertion is deleted in turn and must be reported.
+// ---------------------------------------------------------------------------------------------
+
+function selftest() {
+  const index = read(INDEX);
+  const workflow = read(WORKFLOW);
+  const base = inspect(index, workflow);
+  if (base.length > 0) {
+    console.error("check_deploy_configuration --selftest: the tree does not satisfy its own contract");
+    for (const problem of base) console.error(`  - ${problem}`);
+    process.exit(1);
+  }
+
+  const mutations = [
+    ["param declaration removed", index, workflow, index.replace(/defineString\(\s*"UGATEXT_SENDER_ID"/, 'x("NOPE"')],
+    ["env write removed", index, workflow, null, workflow.replace(/printf 'UGATEXT_SENDER_ID=%s\\n' "\$SENDER_ID"\n/, "")],
+    ["empty-value failure removed", index, workflow, null, workflow.replace(/UGATEXT_SENDER_ID is not set/g, "x")],
+    ["cleanup removed", index, workflow, null, workflow.replace(/rm -f functions\/\.env/g, "true")],
+    ["name no longer computed", index, workflow, null, workflow.replace(/needs\.preflight\.outputs\.service_account_present/g, "true")],
+    ["preflight removed", index, workflow, null, workflow.replace(/^\s{2}preflight:/m, "  notpreflight:")],
+    [
+      "deploy wrongly gated on preflight.ready",
+      index,
+      workflow,
+      null,
+      workflow.replace(
+        /if: steps\.credential\.outputs\.present == 'true'\n        run: \|\n          set -euo pipefail\n          npm ci --prefix functions/,
+        "if: needs.preflight.outputs.ready == 'true'\n        run: |\n          set -euo pipefail\n          npm ci --prefix functions"
+      ),
+    ],
+  ];
+
+  const failures = [];
+  for (const [label, indexSource, workflowSource, newIndex, newWorkflow] of mutations) {
+    const problems = inspect(newIndex ?? indexSource, newWorkflow ?? workflowSource);
+    if (problems.length === 0) failures.push(label);
+    else console.log(`  ok   ${label} is reported (${problems.length} problem(s))`);
+  }
+
+  if (failures.length > 0) {
+    console.error(`check_deploy_configuration --selftest: ${failures.length} mutation(s) went unnoticed:`);
+    for (const failure of failures) console.error(`  - ${failure}`);
+    process.exit(1);
+  }
+  console.log("check_deploy_configuration selftest: OK");
+}
+
+if (process.argv.includes("--selftest")) {
+  selftest();
+} else {
+  const problems = inspect(read(INDEX), read(WORKFLOW));
+  if (problems.length > 0) {
+    console.error("Deploy configuration check failed:");
+    for (const problem of problems) console.error(`  - ${problem}`);
+    process.exit(1);
+  }
+  console.log(
+    "Deploy configuration check passed: the sender ID is a declared parameter, the workflow writes it into functions/.env and refuses to deploy without it, and a skipped deploy cannot be named as one."
+  );
+}
