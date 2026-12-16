@@ -591,7 +591,7 @@ object CallableContracts {
         CallableContract(
             name = "getMyDataAccessRequest",
             required = mapOf("requestId" to CallableValueType.STRING),
-            optional = mapOf("action" to CallableValueType.STRING)
+            optional = mapOf("action" to CallableValueType.STRING, "deliveryRef" to CallableValueType.STRING)
         ),
         // Operator side. `privacy.request.read` finally gates a callable.
         CallableContract(

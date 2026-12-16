@@ -10,29 +10,57 @@ code is the defect **and** this document is wrong; fix both in the same change.
 ## Service level
 
 - **Acknowledgement:** within 2 working days.
-- **Fulfilment:** within **30 calendar days** of a verified request (`DSAR_SLA_DAYS` in
-  `functions/src/compliance.ts`). The export envelope carries `slaDueAt` computed from the same
-  constant.
-- **Extension:** one 30-day extension is permitted for complex requests; the requester is told before
-  the first deadline expires.
+- **Request deadline:** the request records `dueAt` when it is created using the existing
+  `ACCESS_SLA_DAYS` (30-day) constant. Export responses preserve that deadline; preparing or retrying
+  a copy does not restart it. Legal review remains required; this is the implemented timer, not advice.
+- **Extensions:** no automatic extension is implemented. Operators must not imply the system records
+  one when it does not.
 
-## Access / portability
+## Access / portability (iteration29)
 
-1. Verify the requester controls the account (signed-in session; re-authentication for deletion).
-2. **In the app:** Settings → *Privacy policy & terms* → **Download my data (JSON)**. The button calls
-   `exportMyData` (`functions/src/index.ts`) and hands the resulting file to the Android share sheet
-   from a private cache file (`FileProvider`, `res/xml/file_paths.xml`). Nothing is emailed.
-3. **On the server:** `exportMyData` builds the envelope — `generatedAt`, `slaDueAt`,
-   `formatVersion`, profile, jobs posted and assigned, disputes, reports, notifications, payouts, the
-   guarantor submission (redacted), the account's own consent history, third-party guarantor consent
-   receipts, the sanitised guarantor rows, and the retention schedule that applies to each category.
-4. Third-party data is minimised **on the server** before the envelope exists:
-   - guarantor submissions are passed through `sanitiseGuarantorSubmissionForExport`
-     (`functions/src/pii.ts`), which masks the guarantor NIN, drops names, phone numbers and every
-     Storage path, and keeps only the relationship, district, review state and consent receipt;
-   - guarantor rows go through `sanitiseGuarantorForExport`;
-   - a Storage path is a capability, not data, and is never included.
-5. Deliver the JSON over an authenticated channel; do not paste it into email or chat.
+1. The in-app flow requests and tracks a governed data-access request. There is **no ordinary
+   one-button full-account download promise**. `requestDataAccess` derives the subject from auth;
+   same-day duplicates preserve the original request, deadline and decisions instead of replacing it.
+2. An independently authorised officer verifies identity through `decideDataAccessRequest`. Self-
+   verification is forbidden. Verify/refuse and their mandatory admin audit commit transactionally.
+3. `exportMyData({requestId})` is available only to the subject of that VERIFIED request. It rechecks
+   verification and all discovered parent-job roles in the final transaction before release.
+4. The server collects document-name ordered pages of 100 until each **listed query** is exhausted:
+   own profile; posted/canonically assigned jobs; authored disputes/reports; notifications; current
+   `payouts` and legacy `momo_payouts` by worker; `momo_transactions` by payer; authored quotes;
+   guarantor submission/rows; consent and guarantor-consent subcollections; refunds through owned
+   parent jobs; chat messages under discovered participant jobs. Chat IDs include the parent job.
+   Financial and chat projections exclude provider bodies/phones and extra fields; third-party
+   guarantor sanitisation remains server-side. No provider call or money mutation occurs.
+5. Limits are technical synchronous-response budgets: **5,000 records, 256 queries, 4 MiB UTF-8**.
+   Overflow or any unavailable page fails the whole response **before** preparation writes. A capped
+   prefix must never be presented as the full copy. An oversized account needs assisted export;
+   durable asynchronous oversized-artifact delivery is **not implemented**.
+6. The JSON includes a `manifest`: `coverage=LISTED_QUERIES_ONLY`, counts,
+   `listedQueriesExhausted=true`, `snapshotConsistent=false`, explicit omissions/redactions and
+   `requiresOperatorReview=true`. Identity/training, agreements, reviews, safety/operator records,
+   blobs, historical assignment aliases, records not authored by the subject and other unlisted
+   data still require inventory/review. This is **not a declaration of complete account coverage**.
+   Concurrent inserts/deletions can change membership while paging; this is not a point-in-time archive.
+7. Preparation transactionally stores only a digest-bound receipt and mandatory metadata-only audit,
+   not a copy of private export contents. Status stays VERIFIED. The response contains `receipt` with
+   `requestId`, `deliveryRef`, server-content fingerprint and `acknowledgementRequired=true`.
+   An unchanged lost-response retry reuses the same receipt and preparation timestamp read-only;
+   changed content produces a newly audited receipt. No immutable saved artifact is promised.
+8. **Only after the authenticated consumer confirms receipt**, call
+   `getMyDataAccessRequest({requestId, action: "ACKNOWLEDGE_EXPORT", deliveryRef})`. The exact current
+   receipt closes the request as DELIVERED with a mandatory transactional acknowledgement audit.
+   Foreign/stale/cancelled/refused receipts fail; identical acknowledgement retries are read-only.
+   `CANCEL` is transactional too. Downloading or serialising JSON must not auto-ack. The existing
+   Android request adapter accepts an explicit optional acknowledgement; no new export/share UI
+   acceptance is claimed. Legacy consumers that never acknowledge leave the request VERIFIED.
+9. DELIVERED means the requester acknowledged this listed-query copy, **not** proof they saved/read a
+   file, an officer completed the missing-category review, or the entire rights request was fulfilled.
+   Transfer contents only through an authenticated channel, never paste them into email/chat/logs.
+
+The attached retention table describes existing implementation values and is labelled
+`REQUIRES_LEGAL_REVIEW`. It is not approval of statutory periods or a change to expiry behaviour.
+Deletion, full record inventory, legal review and assisted delivery acceptance remain open.
 
 ## Deletion
 
@@ -76,7 +104,8 @@ this order:
 
 Retained records are **not** deleted; their direct identifiers are handled as described in
 `docs/privacy/RETENTION.md`, and the person is told which categories were kept, with the reason and
-the duration, in the deletion notice. Today's categories:
+the duration, in the deletion notice. The following are existing implementation values, not newly approved legal periods. FULL-047
+retention-policy approval is outstanding; this export change does not validate or alter them:
 
 | Category | Window | Why |
 |---|---|---|

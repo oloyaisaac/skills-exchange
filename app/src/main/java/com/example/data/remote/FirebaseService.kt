@@ -4002,11 +4002,21 @@ class FirebaseService(private val context: Context? = null) {
      * relationship to the same record, and splitting it would mean two authorisation paths to keep in
      * step.
      */
-    suspend fun getMyDataAccessRequest(requestId: String, cancel: Boolean = false): Pair<String?, String> {
+    suspend fun getMyDataAccessRequest(
+        requestId: String,
+        cancel: Boolean = false,
+        exportDeliveryRef: String? = null
+    ): Pair<String?, String> {
+        require(!cancel || exportDeliveryRef == null) { "Choose cancel or acknowledge, not both" }
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
             val args = mutableMapOf<String, Any>("requestId" to requestId)
             if (cancel) args["action"] = "CANCEL"
+            // Explicit consumer acknowledgement only; downloading/serialising JSON must not auto-ack.
+            if (exportDeliveryRef != null) {
+                args["action"] = "ACKNOWLEDGE_EXPORT"
+                args["deliveryRef"] = exportDeliveryRef
+            }
             val result = functions
                 .getHttpsCallable("getMyDataAccessRequest")
                 .call(CallableContracts.payload("getMyDataAccessRequest", *args.toList().toTypedArray()))

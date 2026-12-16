@@ -84,6 +84,7 @@ const {
   decideDataCorrection,
   withdrawDataCorrection,
   exportMyData,
+  getMyDataAccessRequest,
   revokeMyTokens,
   getReportsQueue,
   resolveReport,
@@ -164,6 +165,7 @@ const callable = {
   decideDataCorrection: ft.wrap(decideDataCorrection),
   withdrawDataCorrection: ft.wrap(withdrawDataCorrection),
   exportMyData: ft.wrap(exportMyData),
+  getMyDataAccessRequest: ft.wrap(getMyDataAccessRequest),
   revokeMyTokens: ft.wrap(revokeMyTokens),
   reportsQueue: ft.wrap(getReportsQueue),
   resolveReport: ft.wrap(resolveReport),
@@ -4648,7 +4650,8 @@ test("withdrawal needs a fresh sign-in and is idempotent", async () => {
   );
 });
 
-test("a governed data export needs a verified request, and still redacts third-party identifiers", async () => {
+test("a governed data export needs a verified request, and still redacts third-party identifiers", async t => {
+  t.after(() => db.recursiveDelete(db.collection("jobs").doc("job_x").collection("messages")));
   await reset();
   const uid = "export_user";
   await db.collection("users").doc(uid).set({ fullName: "Export User", phoneNumber: "+256772000000" });
@@ -4740,6 +4743,13 @@ test("a governed data export needs a verified request, and still redacts third-p
     cancelledAt: 0,
   });
 
+  const batch = db.batch();
+  for (let i = 0; i < 205; i++) batch.set(db.collection("jobs").doc("job_x").collection("messages").doc(`history-${String(i).padStart(3, "0")}`),
+    { senderId: uid, text: `Message ${i}`, timestamp: 123 });
+  batch.set(db.collection("payouts").doc("subject-payout"), { workerId: uid, amount: 18000, status: "PAYOUT_UNKNOWN", rawProviderBody: "private-provider-payload" });
+  batch.set(db.collection("refunds").doc("subject-refund"), { jobId: "job_x", amount: 1000, status: "RESERVED" });
+  batch.set(db.collection("payouts").doc("foreign-payout"), { workerId: "another_person", amount: 999 });
+  await batch.commit();
   const envelope = await callable.exportMyData({ requestId: verifiedId }, { auth: { uid } });
 
   assert.equal(envelope.formatVersion, 1);
@@ -4749,6 +4759,13 @@ test("a governed data export needs a verified request, and still redacts third-p
   const days = Math.round((envelope.slaDueAt - envelope.generatedAt) / 86_400_000);
   assert.equal(days, 30, "DSAR_SLA_DAYS is 30; the envelope must reflect the constant, not a copy");
 
+  assert.equal(envelope.data.chatMessages.length, 205);
+  assert.equal(new Set(envelope.data.chatMessages.map(row => row.id)).size, 205);
+  assert.deepEqual(envelope.data.payouts.map(row => row.id), ["subject-payout"]);
+  assert.deepEqual(envelope.data.refunds.map(row => row.id), ["subject-refund"]);
+  assert.equal(envelope.data.manifest.snapshotConsistent, false);
+  assert.equal(envelope.data.manifest.requiresOperatorReview, true);
+  assert.equal(JSON.stringify(envelope).includes("private-provider-payload"), false);
   const flattened = JSON.stringify(envelope);
   assert.equal(flattened.includes("CM9000012345XYZ"), false, "a third party's NIN must not leave the server");
   assert.equal(flattened.includes("+256772111111"), false, "nor their phone number");
@@ -4757,19 +4774,22 @@ test("a governed data export needs a verified request, and still redacts third-p
   // And the retention basis travels with it, so nobody is told "we delete everything".
   assert.ok(Array.isArray(envelope.data.retention.policy));
 
-  // The request is now DELIVERED, so the same request cannot produce a second copy. Without this, one
-  // verified request would be a permanent export button.
-  await assert.rejects(
-    callable.exportMyData({ requestId: verifiedId }, { auth: { uid } }),
-    (error) => {
-      assert.equal(error.code, "failed-precondition");
-      return true;
-    },
-    "a delivered request must not produce a second copy"
-  );
+  // Returning bytes is not proof of delivery. A lost-response retry remains authorised and reuses
+  // the receipt; explicit owner acknowledgement is what closes further preparation.
+  const prepared = await db.collection("data_access_requests").doc(verifiedId).get();
+  assert.equal(prepared.get("status"), "VERIFIED");
+  assert.equal(prepared.get("deliveredAt"), 0);
+  const retry = await callable.exportMyData({ requestId: verifiedId }, { auth: { uid } });
+  assert.deepEqual(retry, envelope);
+  const receipt = { requestId: verifiedId, action: "ACKNOWLEDGE_EXPORT", deliveryRef: envelope.receipt.deliveryRef };
+  await assert.rejects(callable.getMyDataAccessRequest(receipt, { auth: { uid: "foreign_user" } }), e => e.code === "not-found");
+  const acknowledged = await callable.getMyDataAccessRequest(receipt, { auth: { uid } });
+  assert.equal(acknowledged.status, "DELIVERED");
+  assert.deepEqual(await callable.getMyDataAccessRequest(receipt, { auth: { uid } }), acknowledged);
+  await assert.rejects(callable.exportMyData({ requestId: verifiedId }, { auth: { uid } }), e => e.code === "failed-precondition");
 
   const delivered = await db.collection("data_access_requests").doc(verifiedId).get();
-  assert.equal(delivered.data()?.status, "DELIVERED", "the request records that it was fulfilled");
+  assert.equal(delivered.data()?.status, "DELIVERED", "the request records explicit receipt acknowledgement, not full account coverage");
   assert.ok(delivered.data()?.deliveryRef, "and it carries a delivery reference for the audit trail");
 });
 

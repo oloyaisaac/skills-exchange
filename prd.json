@@ -13766,29 +13766,55 @@
       "phase": 25,
       "title": "Complete data export",
       "priority": "P1",
-      "status": "NOT_STARTED",
+      "status": "IMPLEMENTING",
       "problem": "Caps silently truncate records and modern payouts/nested chat are omitted.",
-      "root_cause": "Audit finding to verify against connected callers and persisted records; Caps silently truncate records and modern payouts/nested chat are omitted.",
+      "root_cause": "Confirmed connected callable used capped queries and omitted current financial/nested chat data; preparation was falsely marked delivered, was race-prone and blocked lost-response retry.",
       "files_likely_affected": [
-        "functions/src/dataRights.ts"
+        "functions/src/dataRights.ts",
+        "functions/src/subjectExport.ts",
+        "functions/src/index.ts",
+        "functions/test/subjectExport.test.mjs",
+        "functions/test/callables/subjectExportFlow.test.mjs",
+        "functions/test/handlers.emulator.mjs",
+        "app/src/main/java/com/example/data/remote/CallableContracts.kt",
+        "app/src/main/java/com/example/data/remote/FirebaseService.kt"
       ],
-      "implementation": [],
+      "implementation": [
+        "Connected document-name cursor collection of every listed query, bounded by 5000 rows/256 queries/4MiB; overflow or unavailable pages fail the entire response before preparation writes.",
+        "Canonical/legacy payouts, own collections and quotes, refunds discovered through owned jobs and nested participant chat added; fixed financial/chat projections and guarantor redactions. Manifest explicitly lists omissions and lack of snapshot consistency; no full-account completeness claim.",
+        "Transactional preparation with metadata-only content-bound receipts and mandatory audit; unchanged retries reuse receipt/time without extra writes. Explicit owner receipt acknowledgement alone marks DELIVERED and is idempotent; superseded receipts fail.",
+        "Final transaction rechecks verification and exact parent-job membership. Cancel/operator decisions and same-day request creation are transactional; duplicates cannot overwrite verification, deadlines, cancelled/delivered states. No sensitive export artifact stored.",
+        "Existing Android request adapter/typed registry accepts optional explicit acknowledgement; no automatic acknowledgement, new self-service export UI or completed delivery acceptance claimed."
+      ],
       "acceptance_criteria": [
         "Complete data export works through the authoritative connected workflow, including authorized Android callers where applicable.",
         "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
         "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
       ],
-      "unit_tests": [],
-      "integration_tests": [],
-      "security_tests": [],
-      "test_results": [],
+      "unit_tests": [
+        "10 direct compiled collector tests over FakeFirestore: old caps, modern/legacy/foreign finance, nested chat, duplicate IDs, deleted cursor/exact page EOF, record/query/UTF8 byte bounds, unavailable page, manifest and malformed projected values."
+      ],
+      "integration_tests": [
+        "16 compiled production-callable FakeFirestore tests cover gates, independent verification, metadata/audit, interrupted response retry, explicit/stale/foreign acknowledgement, concurrency, cancellation and role revocation, mandatory audit rollback/recovery, duplicate requests and terminal operator controls.",
+        "Existing real Firestore handler case expanded with205messages, current/foreign payout and refund, actual cursor paging and explicit acknowledgement/retry; written and syntax checked, awaits CI execution."
+      ],
+      "security_tests": [
+        "No client subject/job list, provider contact, financial state mutation, expanded rules, provider response/phone disclosure, third-party guarantor identifier or copied export artifact. New audit-failure cases exercise both metadata and acknowledgement rollback."
+      ],
+      "test_results": [
+        "Local TypeScript build and2741/2741backend=2251core+490callable pass0fail/skip;26new cases. Core coverage96.68/90.65/96.45; entry54.06/67.95/60.05; whole80.21/86.03/87.33 line/branch/function. Gates/pins increased, not relaxed. Android and changed real-emulator CI pending."
+      ],
       "limitations": [
-        "No external production verification; existing historical completion claims are not completion evidence for this story."
+        "No external production verification; existing historical completion claims are not completion evidence for this story.",
+        "Independent fail-closed safety slice; FULL-029/FULL-042 dependency completion is not inferred. Both stories remain IMPLEMENTING and overall NOT READY.",
+        "Not a complete account inventory: manifest names identity/training, agreements/reviews/safety/operator records, blob contents, historical assignment paths and other unlisted fields requiring operator review.",
+        "No database-wide snapshot, immutable saved export or asynchronous oversized-artifact delivery. Concurrent data changes produce a newly audited receipt; latest explicit acknowledgement only. Owner acknowledgement does not prove file storage, reading or fulfilment of omitted categories.",
+        "No device/offline/support-assisted delivery acceptance or approved retention-period change; legal policy and deletion-discovery/financial blockers remain separate."
       ],
       "depends_on": [
         "FULL-029"
       ],
-      "verification_note": "Registered for implementation; no completion claimed.",
+      "verification_note": "IMPLEMENTING: bounded non-silent listed-query export and recoverable audited preparation/explicit receipt acknowledgement connected;2741backend pass. Full inventory, real emulator/Android/runtime/support workflow and retention/deletion acceptance remain open. NOT READY.",
       "blocker": null
     },
     {
@@ -13796,29 +13822,54 @@
       "phase": 25,
       "title": "Recoverable export delivery",
       "priority": "P1",
-      "status": "NOT_STARTED",
+      "status": "IMPLEMENTING",
       "problem": "Concurrent requests and pre-response DELIVERED marking lose reliable delivery.",
-      "root_cause": "Audit finding to verify against connected callers and persisted records; Concurrent requests and pre-response DELIVERED marking lose reliable delivery.",
+      "root_cause": "Confirmed connected callable used capped queries and omitted current financial/nested chat data; preparation was falsely marked delivered, was race-prone and blocked lost-response retry.",
       "files_likely_affected": [
-        "functions/src/index.ts"
+        "functions/src/index.ts",
+        "functions/src/subjectExport.ts",
+        "functions/test/subjectExport.test.mjs",
+        "functions/test/callables/subjectExportFlow.test.mjs",
+        "functions/test/handlers.emulator.mjs",
+        "app/src/main/java/com/example/data/remote/CallableContracts.kt",
+        "app/src/main/java/com/example/data/remote/FirebaseService.kt"
       ],
-      "implementation": [],
+      "implementation": [
+        "Connected document-name cursor collection of every listed query, bounded by 5000 rows/256 queries/4MiB; overflow or unavailable pages fail the entire response before preparation writes.",
+        "Canonical/legacy payouts, own collections and quotes, refunds discovered through owned jobs and nested participant chat added; fixed financial/chat projections and guarantor redactions. Manifest explicitly lists omissions and lack of snapshot consistency; no full-account completeness claim.",
+        "Transactional preparation with metadata-only content-bound receipts and mandatory audit; unchanged retries reuse receipt/time without extra writes. Explicit owner receipt acknowledgement alone marks DELIVERED and is idempotent; superseded receipts fail.",
+        "Final transaction rechecks verification and exact parent-job membership. Cancel/operator decisions and same-day request creation are transactional; duplicates cannot overwrite verification, deadlines, cancelled/delivered states. No sensitive export artifact stored.",
+        "Existing Android request adapter/typed registry accepts optional explicit acknowledgement; no automatic acknowledgement, new self-service export UI or completed delivery acceptance claimed."
+      ],
       "acceptance_criteria": [
         "Recoverable export delivery works through the authoritative connected workflow, including authorized Android callers where applicable.",
         "Unauthorized, duplicate, stale, concurrent and interrupted requests fail safely without fabricated outcomes.",
         "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
       ],
-      "unit_tests": [],
-      "integration_tests": [],
-      "security_tests": [],
-      "test_results": [],
+      "unit_tests": [
+        "10 direct compiled collector tests over FakeFirestore: old caps, modern/legacy/foreign finance, nested chat, duplicate IDs, deleted cursor/exact page EOF, record/query/UTF8 byte bounds, unavailable page, manifest and malformed projected values."
+      ],
+      "integration_tests": [
+        "16 compiled production-callable FakeFirestore tests cover gates, independent verification, metadata/audit, interrupted response retry, explicit/stale/foreign acknowledgement, concurrency, cancellation and role revocation, mandatory audit rollback/recovery, duplicate requests and terminal operator controls.",
+        "Existing real Firestore handler case expanded with205messages, current/foreign payout and refund, actual cursor paging and explicit acknowledgement/retry; written and syntax checked, awaits CI execution."
+      ],
+      "security_tests": [
+        "No client subject/job list, provider contact, financial state mutation, expanded rules, provider response/phone disclosure, third-party guarantor identifier or copied export artifact. New audit-failure cases exercise both metadata and acknowledgement rollback."
+      ],
+      "test_results": [
+        "Local TypeScript build and2741/2741backend=2251core+490callable pass0fail/skip;26new cases. Core coverage96.68/90.65/96.45; entry54.06/67.95/60.05; whole80.21/86.03/87.33 line/branch/function. Gates/pins increased, not relaxed. Android and changed real-emulator CI pending."
+      ],
       "limitations": [
-        "No external production verification; existing historical completion claims are not completion evidence for this story."
+        "No external production verification; existing historical completion claims are not completion evidence for this story.",
+        "Independent fail-closed safety slice; FULL-029/FULL-042 dependency completion is not inferred. Both stories remain IMPLEMENTING and overall NOT READY.",
+        "Not a complete account inventory: manifest names identity/training, agreements/reviews/safety/operator records, blob contents, historical assignment paths and other unlisted fields requiring operator review.",
+        "No database-wide snapshot, immutable saved export or asynchronous oversized-artifact delivery. Concurrent data changes produce a newly audited receipt; latest explicit acknowledgement only. Owner acknowledgement does not prove file storage, reading or fulfilment of omitted categories.",
+        "No device/offline/support-assisted delivery acceptance or approved retention-period change; legal policy and deletion-discovery/financial blockers remain separate."
       ],
       "depends_on": [
         "FULL-042"
       ],
-      "verification_note": "Registered for implementation; no completion claimed.",
+      "verification_note": "IMPLEMENTING: bounded non-silent listed-query export and recoverable audited preparation/explicit receipt acknowledgement connected;2741backend pass. Full inventory, real emulator/Android/runtime/support workflow and retention/deletion acceptance remain open. NOT READY.",
       "blocker": null
     },
     {
@@ -14655,7 +14706,7 @@
       "blocker": null
     }
   ],
-  "current_story": "FULL-029",
+  "current_story": "FULL-042",
   "review_cycle_status": "all_15_reviews_complete_0_pass_15_fail",
   "review_cycle_completed_at": "2026-11-19T18:00:00+03:00",
   "completed_stories": [

@@ -4,7 +4,7 @@ Date: **2026-11-24**. Branch: `arena/15535ed2-skills-exchange`.
 
 ## Readiness verdict: NOT READY
 
-**The mission is not finished.** Twenty-eight bounded implementation iterations have landed in the working
+**The mission is not finished.** Twenty-nine bounded implementation iterations have landed in the working
 tree. None of the 61 new stories is claimed complete or externally verified. This report does not
 re-verify or erase the 342 historical stories; their objects are unchanged.
 
@@ -12,10 +12,10 @@ re-verify or erase the 342 historical stories; their objects are unchanged.
 
 | Lifecycle | Count |
 |---|---:|
-| NOT_STARTED | 35 |
+| NOT_STARTED | 33 |
 | INVESTIGATING | 0 |
 | BLOCKED | 4 |
-| IMPLEMENTING | 7 |
+| IMPLEMENTING | 9 |
 | TESTING | 15 |
 | COMPLETED | 0 |
 | VERIFIED_EXTERNALLY | 0 |
@@ -23,6 +23,52 @@ re-verify or erase the 342 historical stories; their objects are unchanged.
 403 total PRD stories:342 preserved+FULL-001–050 requested+eleven independently confirmed defects.
 New phase **25** is separate from existing UgaText phase 24. PRD status, TASKS rows, requirements,
 change log, state and decisions are synchronized; legacy evidence rules are preserved.
+
+## 2026-11-24 — iteration29: bounded governed exports and explicit receipt acknowledgement
+
+User requested fixes for all six risks. This is an independent privacy/export safety slice, not
+completion of that request or of FULL-029/FULL-042 dependencies. FULL-042/FULL-043 are IMPLEMENTING;
+all403story IDs and342historical story objects retained. NOT READY; no financial gate enablement,
+provider contact, rule expansion, retention-period change, merge or deployment.
+
+Connected exportMyData now exhausts listed queries in100-row document-name cursor pages. Includes
+modern payouts and legacy payouts, own collections/quotes, refunds from SERVER-discovered owned
+jobs and participant nested chat. Projections omit provider payloads/phones; third-party guarantor
+sanitisers retained. At5000rows/256queries/4MiB the entire synchronous export fails explicitly,
+never returns a capped prefix; final response size is checked before writes. Manifest identifies
+coverage as LISTED_QUERIES_ONLY, requiresOperatorReview=true, snapshotConsistent=false and names
+omitted record types. Full inventory/async large exports remain unfinished, not papered over.
+
+Preparation is no longer delivery. Transaction rechecks current verification and parent-job roles,
+writes only content-bound receipt metadata plus mandatory admin audit, leaves VERIFIED. Identical
+lost-response retry reuses receipt/time read-only; changed content produces a newly audited receipt.
+Owner getMyDataAccessRequest action ACKNOWLEDGE_EXPORT with exact deliveryRef marks DELIVERED;
+foreign/stale/cancelled/refused receipts fail, identical acknowledgement retries are read-only.
+Cancellation/operator verify/refuse and same-day duplicate creation now transact on the request;
+duplicates preserve decisions/deadlines. No copied export blob stored or new retention obligation.
+Android typed registry/request adapter supports explicit acknowledgement but does not auto-ack or
+restore the retired self-service export UI. An acknowledgement is not proof of saved/read contents
+or legal fulfilment of the manifest's omitted categories.
+
+Executed locally: build;2741/2741backend=2251core+490callable,0fail/skip;26new cases including missing
+pages, role/cancellation races, limits, malformed projections, unchanged/concurrent retry, stale and
+foreign receipts, and injected mandatory-audit commit failures with rollback/recovery. Reviewed the
+two new transactional audit sites and increased audit-site gate27->29. Core96.68/90.65/96.45;
+entry54.06/67.95/60.05; whole80.21/86.03/87.33 line/branch/function. Existing real-handler case expanded
+with205messages/current+foreign payouts/refund and receipt controls; syntax checked, CI pending.
+Android source changed; compile/runtime acceptance pending. Previous a36494f PR238 CI21/21 green
+covered prior chat/reservation changes, not these new edits. Existing75missing generated coverage
+artifacts remain excluded from publication. No tests, count pins or assertions removed/weakened.
+
+Six-risk status: (1) live funding/outbound/refund evidence+contracts still externally gated; (2)
+server-authoritative quote submission/acceptance/assignment/readback remains unfinished, next major
+implementation; (3) uncertain payment/provider reconciliation still unfinished, no second charge;
+(4) mixed-APK/offline replay acceptance unfinished, restrictive rules kept; (5) chat acknowledgement,
+durable exact-retry identity and cursor-history code have prior green CI, device/draft-recovery gaps
+remain; (6) silent export caps/current finance/chat omissions and premature DELIVERED addressed in
+this slice, but full inventory/deletion/retention approvals and delivery workflow acceptance remain.
+Next: run changed real-emulator/Android CI, then continue quote authority and remaining privacy
+inventory/deletion work. Do not label all six risks fixed or production ready.
 
 ## Latest slice — iteration28 durable chat retries/history (FULL-029 IMPLEMENTING)
 
@@ -793,8 +839,8 @@ All rows remain launch gates for the requested full-system completion scope.
 | FULL-039 — IMPLEMENTING | Provider boundary narrowed; remaining direct sinks, historical trust and real rules/Android open. | FULL-036 | Finish complete client-write audit and actual execution/rollout checks; working inventory is not completion. |
 | FULL-040 — IMPLEMENTING | Live server-first filing/receipt and deny-direct-mutation implemented; financial serialization, evidence/readback/recovery and real integration open. | FULL-019, FULL-039 | Finish FULL-019 and complete connected dispute acceptance; no local-mirror replay or fabricated success. |
 | FULL-041 — NOT_STARTED | Recovery, claims and session mutations require actual security regression tests. | FULL-030, FULL-039 | Implement/finish authentication audit, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
-| FULL-042 — NOT_STARTED | Caps silently truncate records and modern payouts/nested chat are omitted. | FULL-029 | Implement/finish complete data export, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
-| FULL-043 — NOT_STARTED | Concurrent requests and pre-response DELIVERED marking lose reliable delivery. | FULL-042 | Implement/finish recoverable export delivery, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
+| FULL-042 — IMPLEMENTING | Caps silently truncate records and modern payouts/nested chat are omitted. | FULL-029 | Implement/finish complete data export, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
+| FULL-043 — IMPLEMENTING | Concurrent requests and pre-response DELIVERED marking lose reliable delivery. | FULL-042 | Implement/finish recoverable export delivery, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-044 — NOT_STARTED | Open jobs and modern financial/investigation states are missing blockers. | FULL-019, FULL-039 | Implement/finish deletion blockers, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-045 — NOT_STARTED | Client-supplied capped job IDs cannot define erasure scope. | FULL-044 | Implement/finish server-discovered deletion, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-046 — IMPLEMENTING | Bounded durable cursor and no-op redaction progress implemented locally; real query/index, source/hold races and deployed latency still unverified. | Independent | Run new emulator/rules cases; verify index rollout/recovery and scheduler SLO. FULL-047 policy approval separate. |

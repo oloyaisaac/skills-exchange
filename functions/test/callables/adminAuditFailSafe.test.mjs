@@ -548,8 +548,10 @@ test("C2: no production caller catches a mandatory audit failure", () => {
       // PROPAGATES -- there is no try/catch around it, so a failed audit write fails the decision
       // rather than approving a licence on the strength of an unrecorded act.
     // the grant stands. Walked with `enclosingTry`; the exemption is checked by compensation marker.
-      27, // FULL-055 adds the activation-specific transactional audit; suspension keeps its old site.
-    `expected 27 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
+      // FULL-042/043 adds preparation and explicit acknowledgement inside the request transaction.
+      // Both propagate; subjectExportFlow injects each audit commit failure and proves rollback/retry.
+      29, // FULL-055 previously added the activation-specific transactional audit.
+    `expected 29 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
       "re-verify each new one propagates rather than assuming"
   );
 
