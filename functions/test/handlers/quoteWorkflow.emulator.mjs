@@ -59,6 +59,10 @@ test("FULL-021 real quotes: exact duplicate/concurrent decisions yield one share
   assert.equal(shared.quotes.filter(q => q.status === "ACCEPTED").length, 1);
   const workerRead = await ft.wrap(lib.getQuoteState)({}, auth(winner.workerId));
   assert.equal(workerRead.jobs.find(j => j.id === jobId).customerTotalUgx, 50000);
+  const losingQuote = winner.id === a.id ? b : a;
+  const losingRead = await ft.wrap(lib.getQuoteState)({ jobId }, auth(losingQuote.workerId));
+  assert.deepEqual(losingRead.jobs, []); assert.equal(losingRead.quotes.length, 1);
+  assert.deepEqual(Object.keys((await submit(losingQuote.workerId, losingQuote.notes)).job).sort(), ["id", "status"]);
   const originalNotes = winner.notes;
   assert.equal((await submit(winner.workerId, originalNotes)).quote.id, winner.id);
 });

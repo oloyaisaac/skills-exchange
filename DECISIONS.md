@@ -1,3 +1,25 @@
+### Quote private readback validation (2026-11-24)
+
+Updated private-readback source rebuild and all coverage suites pass:2758=2255core+503callable,
+0fail/skip. Core95.79/90.68/95.34; entry54.14/68.44/60.66; whole80.37/86.14/87.69 line/branch/function.
+Compiled entry15420of39152lines across127modules. Floors unchanged. Typed-adapter head050b774
+PR CI49854312535 passes; Android49854312397 has passed debug compile/APK,1048JVM tests, lint and
+release R8, with JaCoCo/final workflow completion still pending at this note. New losing-bidder
+projection controls have not yet run on real Firestore; publish this backend-only privacy correction
+and require updated-head CI, not a completion or financial-readiness claim.33scoped files remain
+separate from75preexisting generated coverage deletions. PR240 remains OPEN; no merge/deployment.
+
+### Quote readback privacy review (2026-11-24; final CI pending)
+
+Restricted candidate readback after another worker is selected: a bidder still reads their own quote,
+but receives neither the winning worker identity nor their accepted job-price snapshot. Job-specific
+and global reads omit that job; an exact lost-submission retry returns only its job ID/status alongside
+the bidder's own original receipt. Owner and assigned-worker readback stay full. This closes a new
+projection leak found during review before merge/deployment. Existing callable and real-handler
+cases now assert losing-bidder isolation plus the winning-worker positive control.17focused backend
+cases pass after a clean build; full coverage and changed-head CI pending. No financial enablement,
+no story completion and no all-six/readiness claim. All changes remain on the same active branch.
+
 ### PR240 typed-boundary test correction (2026-11-24; final CI pending)
 
 Final bac2515 push CI49853139528 passes, including real284handlers and all rules/docs/backend gates.

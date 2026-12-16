@@ -12884,8 +12884,8 @@
         "Owner/identity, stale terms, blocks, KYC/activation, licence, money evidence, concurrent decision and atomic rollback controls."
       ],
       "test_results": [
-        "Local TypeScript build and 17 focused backend tests pass; final-source coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.82/90.68/95.53 line/branch/function; no floor change.",
-        "Android compile attempted: blocked locally by missing JAVA_HOME/JDK. New six decoder tests and two real-handler tests require CI; no device or deployment claim."
+        "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
+        "CI on 050b774 passed backend/real-handler/rules/docs gates and Android debug/APK, 1048 JVM tests including six new decoder tests and strengthened Compose gating, lint and release R8 steps; final JaCoCo/workflow completion pending. Backend-only losing-bidder privacy correction requires updated-head CI. Local JDK absent; no physical-device or deployment claim."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
@@ -12930,8 +12930,8 @@
         "Owner/identity, stale terms, blocks, KYC/activation, licence, money evidence, concurrent decision and atomic rollback controls."
       ],
       "test_results": [
-        "Local TypeScript build and 17 focused backend tests pass; final-source coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.82/90.68/95.53 line/branch/function; no floor change.",
-        "Android compile attempted: blocked locally by missing JAVA_HOME/JDK. New six decoder tests and two real-handler tests require CI; no device or deployment claim."
+        "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
+        "CI on 050b774 passed backend/real-handler/rules/docs gates and Android debug/APK, 1048 JVM tests including six new decoder tests and strengthened Compose gating, lint and release R8 steps; final JaCoCo/workflow completion pending. Backend-only losing-bidder privacy correction requires updated-head CI. Local JDK absent; no physical-device or deployment claim."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
@@ -12976,8 +12976,8 @@
         "Owner/identity, stale terms, blocks, KYC/activation, licence, money evidence, concurrent decision and atomic rollback controls."
       ],
       "test_results": [
-        "Local TypeScript build and 17 focused backend tests pass; final-source coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.82/90.68/95.53 line/branch/function; no floor change.",
-        "Android compile attempted: blocked locally by missing JAVA_HOME/JDK. New six decoder tests and two real-handler tests require CI; no device or deployment claim."
+        "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
+        "CI on 050b774 passed backend/real-handler/rules/docs gates and Android debug/APK, 1048 JVM tests including six new decoder tests and strengthened Compose gating, lint and release R8 steps; final JaCoCo/workflow completion pending. Backend-only losing-bidder privacy correction requires updated-head CI. Local JDK absent; no physical-device or deployment claim."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
@@ -13022,8 +13022,8 @@
         "Owner/identity, stale terms, blocks, KYC/activation, licence, money evidence, concurrent decision and atomic rollback controls."
       ],
       "test_results": [
-        "Local TypeScript build and 17 focused backend tests pass; final-source coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.82/90.68/95.53 line/branch/function; no floor change.",
-        "Android compile attempted: blocked locally by missing JAVA_HOME/JDK. New six decoder tests and two real-handler tests require CI; no device or deployment claim."
+        "Local TypeScript build and 17 focused backend tests pass; final private-readback coverage suites pass 2758 total (2255 core + 503 callable), 0 fail/skip. Core coverage 95.79/90.68/95.34 line/branch/function; no floor change.",
+        "CI on 050b774 passed backend/real-handler/rules/docs gates and Android debug/APK, 1048 JVM tests including six new decoder tests and strengthened Compose gating, lint and release R8 steps; final JaCoCo/workflow completion pending. Backend-only losing-bidder privacy correction requires updated-head CI. Local JDK absent; no physical-device or deployment claim."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",

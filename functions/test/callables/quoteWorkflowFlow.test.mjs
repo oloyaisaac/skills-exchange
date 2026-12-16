@@ -188,8 +188,13 @@ test("FULL-021 quotes: failed atomic commit never leaves price/assignment withou
 });
 
 test("FULL-021 quotes: bounded readback never exposes another bid to a worker or returns a truncated success", async () => {
-  const { submit, get, store } = await fixture(); const a = (await submit()).quote; await submit(proposal(), "other");
+  const { submit, decide, get, store } = await fixture(); const a = (await submit()).quote; const b = (await submit(proposal(), "other")).quote;
   assert.deepEqual((await get({ jobId: "job" }, "worker")).quotes, [a]);
+  await decide(b);
+  const losingBidder = await get({ jobId: "job" }, "worker");
+  assert.deepEqual(losingBidder.quotes, [a]); assert.deepEqual(losingBidder.jobs, []);
+  assert.deepEqual((await get({}, "worker")).jobs, []);
+  assert.deepEqual(Object.keys((await submit()).job).sort(), ["id", "status"]);
   await assert.rejects(get({ jobId: "job" }, "stranger"), e => e.code === "not-found");
   await assert.rejects(get({ workerId: "other" }, "worker"), e => e.code === "invalid-argument");
   row(store, "jobs", "job").momoPhoneNumber = "PRIVATE"; row(store, "jobs", "job").doorstepPin = "PRIVATE";
