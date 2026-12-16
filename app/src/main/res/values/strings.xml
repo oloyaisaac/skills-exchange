@@ -77,7 +77,7 @@
     <string name="offline_banner_queued">%1$d change(s) waiting to reach the server. They are kept on this device until they do.</string>
     <!-- N11: work that exhausted its retries and will never run by itself. This is a loss, so it is
          stated plainly rather than folded into the "waiting" count, which would imply it still might. -->
-    <string name="offline_banner_failed">%1$d change(s) need review. Delivery is not confirmed and automatic retries have stopped. Check the job status before trying again.</string>
+    <string name="offline_banner_failed">%1$d change(s) need review. Delivery is not confirmed. Check the job status before trying again.</string>
 
     <!-- R04: the quote sheet must refuse a total it cannot store exactly, in the user's language. -->
     <string name="quote_reach_local_only">Server confirmed submission. The customer can refresh shared quotes. This is a labour-only proposal; rate times hours must be a whole-UGX total.</string>
