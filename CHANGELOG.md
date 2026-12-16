@@ -1,3 +1,323 @@
+## 2026-11-24 — PR #237 emulator-check corrections (rerun pending)
+
+User authorized fixing failing checks and then merging PR #237 once green; no deployment/payment enablement is authorized. Published commit8224064 ran on CI pull_request49728001917 (merge test8d7e6e5): handlers279pass2fail/281 and runnable rules214pass1fail/215 (13 Storage cases gated). Push49727953838 failed the same two jobs. Android compile/unit and R8 release jobs, backend, auth/SOS, supply-chain, documentation and secret checks passed; this is actual CI evidence for those jobs, not provider/device acceptance.
+
+FULL-046 root cause: every successful retention category explicitly included error:undefined. The actual Firestore SDK rejects that nested array member synchronously at add(), before the promise catch. Initialize a typed category object without error; catch still adds a scrubbed error string for failed categories. Do not enable ignoreUndefinedProperties or serialize away undefined globally. Existing14 assembled retention tests now validate report writes with the installed SDK document validator; red0pass14fail ->green14pass, including interrupted/checkpoint-error evidence. The successful-category assertion requires error to be absent. No retention window, dispute hold, cursor, audit/delete ordering or rules change.
+
+FULL-039 test correction: nested verification read test incorrectly denied adminRoles:[] even though server/rules deliberately treat it as the legacy all-role admin shape. Assert that read succeeds, keep absent-claim legacy and scoped-reviewer controls, retain every SDK mutation denial, and add malformed/non-list/unknown-role read denials. No firestore.rules change or broader permissions. This corrects a contradictory expectation rather than removing security coverage. Rules syntax checked locally; no JVM means real emulator rerun remains a CI gate before merge.
+
+No new story/status/count claim:403existing stories, FULL-046/FULL-039 stay IMPLEMENTING; all61 mission stories remain incomplete, no external provider verification. Missing75preexisting generated coverage artifacts remain untouched/unstaged. Production readiness remains NOT READY; merging this bounded PR is not production acceptance.
+
+## 2026-11-24 — iteration25, stored collection currency type
+
+FULL-061 — preserve stored collection currency type (TESTING). The live mapper String-coerced a
+stored singleton UGX array into valid currency. A matching stubbed provider success then wrote
+successEvidenceVersion=1/jobReferenceEvidenceVersion=1 even though the atomic escrow helper correctly
+refused the malformed raw payment currency. Provider success and monetary-evidence certification
+could therefore disagree across real wiring. This is not a finding that client rules allow writes.
+
+The mapper now accepts only string currency; the existing strict decision rejects malformed stored
+amount/currency into revision-CAS NEEDS_RECONCILIATION without writing success evidence or locking
+escrow. Original stored currency remains unchanged. Existing valid UGX, uncertainty/UNKNOWN recovery,
+terminal-history semantics, and strict commit validation remain unchanged; no history migration.
+This one-expression live-boundary fix is independent fail-closed work before FULL-001 completion.
+Initiation/reservation, HTTP parser, confirmation orchestration, CAS update, atomic success/escrow,
+notification and Android status contracts were reviewed; no client/rule/policy/flag/index change.
+
+Three assembled-callable regressions run the real mapper, token/status HTTP adapter, parser, shared
+confirmation core and update/success commit helpers. Firestore, axios I/O and FCM are substituted;
+no authorized provider or emulator acceptance. Corrected fixture red1pass2fail ->green3pass. Initial
+red0pass3fail included a fixture defect: FakeFirestore retained a serverTimestamp sentinel, so replay
+could not recognize the persisted timestamp. The fixture now resolves that transform to an actual SDK
+Timestamp at the substituted transaction write boundary, retaining the escrowLocked replay assertion.
+Initial positive setup also reached the FCM credential resolver and failed; FCM transport is now
+explicitly stubbed, alongside token/status HTTP. No actual provider request or external acceptance
+claimed. No production code was changed to accommodate these fixture problems.
+
+Cases: coercible currency cannot write either evidence version, externalId provenance or escrow;
+exact currency commits once and replay neither queries provider nor rewrites payment; missing provider
+amount stays UNKNOWN, then complete provider evidence reconciles malformed stored currency without
+certification. Independent compiled mutation restores String coercion and fails2; exact bytes restored,
+then rebuilt before final full verification. Fake transaction tests do not prove real commit isolation.
+
+Final build2709/2709backend=2241core+468callable0fail/skip; core96.69/90.54/96.48;
+entry52.82/67.33/58.49; whole79.68/85.95/86.89 (line/branch/function). Entry15344of38621lines39.7%.
+Handler281/SOS6/rules215 pins unchanged and not locally executed.403 PRD stories=342preserved+61mission:
+37NOT_STARTED/4BLOCKED/5IMPLEMENTING/15TESTING,0COMPLETED/VERIFIED_EXTERNALLY. All402 prior story objects
+preserved. D-2026-11-24-74 / requirement§20.21. No payment flag, fee/rounding/advance/retention policy,
+commit/push/deployment or real provider request. NOT READY — critical implementation or security gaps
+remain. Canonical financial/readers/history, alias uniqueness/races, reconciliation/refunds/payouts/
+ledger and independent marketplace/security/Android work remain; provider evidence, verified refund
+adapter, approved advance offsets and legal retention remain explicit release blockers.
+
+## 2026-11-24 — iteration24, stored collection state validation
+
+FULL-060 — unknown stored collection state is not payment evidence (TESTING). The live mapper
+String-coerced status arrays such as [SUCCESSFUL] into a canonical success; with an existing version
+marker/timestamp this could manufacture a successful terminal response. Unknown state strings also
+fell through as automatic pending verification. This is a durable-data trust-boundary defect, not
+proof that client rules allow malicious payment writes.
+
+The mapper now accepts only string status. One shared private classifier recognizes PENDING, UNKNOWN,
+SUCCESSFUL, FAILED and NEEDS_RECONCILIATION without coercion. Both direct decision and orchestration
+return NEEDS_RECONCILIATION/action none for malformed or unrecognized state, before config/token/query.
+The response uses reason invalid_stored_status and explicitly says not to retry payment. No status,
+version, timestamp or financial history is rewritten; this is a read-only response, NOT a persisted
+hold or operator repair. Known string normalization and historical terminal evidence semantics remain
+unchanged. No provider amount/currency, eligibility, reservation, CAS, commit or notification policy
+changed. Polling and authenticated callback share the protected core and server-selected snapshot.
+
+Writers/callers reviewed: initiation/reservation persist PENDING; provider verification writes canonical
+PENDING/UNKNOWN/SUCCESSFUL/FAILED/NEEDS_RECONCILIATION; reservation/update/success helpers and status/
+callback entry points were inspected. Legacy SUCCESS/SETTLED/REFUNDED/CANCELLED on a collection are
+not automatically mapped to payment outcomes. Explicit canonical/history/operator reconciliation
+remains open under FULL-001; dependency deviation is safe fail-closed validation, not payment rollout.
+
+Fresh baseline2700/2700; new combined regressions47pass4fail/51 ->51pass. Three runtime plus three
+assembled-callable regressions cover malformed states, any provider answer, repeated read-only results,
+owner denial, no credentials/writes/escrow and recognized terminal/nonterminal compatibility. Two
+compiled mutation probes restore mapper coercion/remove both state guards and fail2/4 tests; exact
+bytes restored then rebuilt before final suite. One real-Firestore assembled-handler case written and
+syntax checked NOT RUN (no Java); no provider/network/Firestore isolation or Android acceptance claimed.
+
+Final build2706/2706backend=2241core+465callable0fail/skip. Core coverage floor96.69/90.54/96.48;
+entry52.39/67.33/57.26; whole79.51/85.97/86.64 (line/branch/function). Entry15344of38621compiledlines
+39.7%; no floors/exclusions weakened. Handler declarations/pin281; SOS6 and runnable rules215 unchanged.
+402 PRD stories=342preserved+60mission:37NOT_STARTED/4BLOCKED/5IMPLEMENTING/14TESTING,
+0COMPLETED/VERIFIED_EXTERNALLY. All401 prior story objects preserved. D-2026-11-24-73 / requirement§20.20.
+No fee/rounding/advance/retention policy, flags, rules, client contract or indexes changed; no commit,
+push, deployment or provider request. NOT READY — critical implementation or security gaps remain.
+Safely implementable canonical financial/security/marketplace/Android backlog remains; provider evidence,
+refund adapter, approved advance offset and legal retention blockers are not cleared by this slice.
+
+## 2026-11-24 — iteration23, authorized confirmation snapshot
+
+FULL-059 — preserve the authorized confirmation snapshot (TESTING). The assembled status callable
+loaded and authorized one record, then the confirmation dependency resolved the public reference again.
+A concurrent payer replacement or alias retarget could expose another record's terminal outcome or
+attempt its verification without authorizing that second snapshot. This was a separate TOCTOU defect,
+not a claim that client rules allow such privileged mutations.
+
+The private confirmation-dependency factory now requires the entry point's server-loaded snapshot;
+its loader returns only that snapshot for its canonical document ID, with no second reference lookup.
+Polling and authenticated callback pull-verification both pass the selected snapshot. Caller-supplied
+objects cannot enter this factory. Provider identity, revision and notification recipient/job now come
+from the same selected record. Existing revision-CAS update and success/escrow commit helpers still
+reject every stale mutation. Terminal results may reflect the authorized earlier snapshot, not a
+freshness guarantee; no replacement payer or replacement alias is adopted. No core API, client payload,
+terminal-history rule, financial policy/flag, provider request or index migration changed.
+
+Four new assembled-callable regressions demonstrate ownership replacement, alias retarget to another
+payer/document, stale malformed-reference hold, and deletion/interruption without payment recreation.
+Red0pass4fail ->green4pass; independent compiled reload mutation fails all4, bytes restored. No provider
+or network call. FakeFirestore exercises the real mapper, callable, confirmation orchestration and
+revision-CAS update helper, but is not real Firestore commit-isolation evidence. Existing real-Firestore
+confirmation concurrency/recovery handlers remain written/unrun; no new emulator execution claimed.
+
+Final rebuild and2700/2700backend=2238core+462callable PASS0fail/skip, after mutation restoration.
+Core96.68/90.50/96.48; entry52.36/67.17/57.26; whole79.49/85.91/86.63 (line/branch/function).
+Entry15344of38602compiledlines39.7%; no coverage exclusions/floors weakened. An earlier full run
+concurrent with the mutation was discarded; the authoritative full suite and coverage ran sequentially
+after restoring/rebuilding. Runtime financial changes limited to the private dependency factory and its
+two entry-point calls. Additional alias query from FULL-058 remains; global alias uniqueness/concurrent
+alias insertion, canonical contracts/history, reservations/reconciliation/refunds/payouts/ledger and
+independent marketplace/security/Android workflows remain open. No claim of completed FULL-001.
+
+401 PRD stories=342preserved+59mission:37NOT_STARTED/4BLOCKED/5IMPLEMENTING/13TESTING;
+0COMPLETED/VERIFIED_EXTERNALLY. All400 prior story objects preserved. FULL-059 depends on FULL-001;
+this independent authorization fix precedes canonical migration without enabling dependent workflows.
+D-2026-11-24-72 / requirement§20.19. No Java/JVM/Android SDK/device/authorized provider acceptance;
+FULL-007 actual provider evidence, FULL-013 verified refund adapter, FULL-018 approved advance offsets
+and FULL-047 approved legal retention remain blockers. No commit/push/deploy requested or performed.
+NOT READY — critical implementation or security gaps remain; safely implementable backlog continues.
+
+## 2026-11-24 — iteration22, collection lookup identity
+
+FULL-058 — collection lookup identity (TESTING). Stored payer/provider identifiers now retain
+raw-type rejection instead of String coercion. The shared polling/callback loader checks at most two
+provider aliases and refuses duplicate aliases or a document-id/other-row alias collision. Unique
+canonical IDs, unique aliases and same-row dual matches remain compatible. Lookup errors propagate;
+no direct-ID fallback bypasses an unavailable ambiguity check. Nonterminal malformed/blank/padded
+stored provider references enter NEEDS_RECONCILIATION through the existing revision-CAS update before
+configuration, credentials or provider access; stale holds fail without overwrite. Evidence is not
+rewritten, escrow is not funded and payment must not be retried. Terminal historical semantics remain
+unchanged; this is not a history repair or certification.
+
+Callers reviewed: getMoMoCollectionStatus and callback pull-verification share the loader; initiation,
+reservation, confirmationSuccess/confirmationUpdate and Android transactionRef contract stay unchanged.
+This bounded identity fix is independent of unfinished FULL-001 migration and does not enable payments.
+An extra indexed equality lookup is now required even for direct IDs. No uniqueness constraint or
+serializable alias-insertion protection is claimed: concurrent alias creation, historical duplicates,
+canonical identity/history audit and operator remediation remain open.
+
+Evidence: fresh baseline2686/2686; initial new combined regressions45pass6fail of51, then51pass;
+seventh assembled-callable case7/7pass. Final build and2696/2696 backend=2238core+458callable pass,
+0fail/skip.52/52 combined confirmation/assembled lookup cases pass. Four independently restored
+compiled probes (payer coercion, duplicate acceptance, alias collision acceptance, malformed-reference
+bypass) fail1/1/1/3 tests; exact compiled bytes restored, then rebuilt before final coverage.
+Core96.68/90.50/96.48; entry52.31/67.13/57.26; whole79.48/85.89/86.63 (line/branch/function).
+Two real Firestore assembled-handler cases written, syntax checked, NOT RUN; handler declarations/pin
+280. No Java available; fakes do not establish Firestore isolation. No authorized provider, Android,
+rules-emulator or deployed acceptance executed. Existing rules228total/215runnable/13Storage-gated
+unchanged. Four new failure witnesses are local mutation evidence, not external verification.
+
+400 PRD stories=342preserved+58mission:37NOT_STARTED/4BLOCKED/5IMPLEMENTING/12TESTING;
+0COMPLETED/VERIFIED_EXTERNALLY. All399 prior story objects retained. No flags, approved fee/rounding,
+advance/retention policy, client payload, rules or index migration changed. No commit/push/deploy or
+provider request. NOT READY — critical implementation or security gaps remain; independent backlog
+continues. D-2026-11-24-71 and requirement§20.18 record the dependency deviation and release limits.
+
+## 2026-11-24 — iteration21, exact collection job-reference evidence
+
+FULL-057 confirmed: successful collection evidence could omit the externalId sent at initiation;
+the conditional comparison waived the job binding. New success now requires a usable stored job
+reference and a nonblank provider externalId exactly equal to it (no normalization). Missing/
+unusable provider reference stays UNKNOWN/recoverable; conflicting reference or malformed stored
+job path requires NEEDS_RECONCILIATION. No collection retry or reservation release inferred.
+
+The live stored-record mapper rejects non-string jobId values instead of String-coercing them.
+One SOURCE mapper contract (helper file4pass1fail ->5pass) pins this seam; it is not assembled
+callable/axios execution.
+
+New success writes add providerExternalId and jobReferenceEvidenceVersion=1 in the existing atomic
+success/escrow patch. Existing successEvidenceVersion=1 remains monetary evidence: historical
+terminal semantics/records are unchanged, not silently upgraded or backfilled. Both polling and
+callback pull-verification remain on the shared path; providerReferenceId comes from storage,
+callback bodies are still locator hints only. No new endpoint, rules, client payload or fee/flag.
+
+4 new compiled-runtime cases: expanded42-case baseline39pass3fail ->42pass. Seven existing
+positive/stale/money/currency fixtures carry the actual initiation job reference; assertions exact.
+4 new compiled orchestration+real commit/update helper cases with fake Firestore cover provenance/
+escrow staging, missing/mismatch no-effect, stale binding and competing queries. Fake commits are
+explicitly serialized: initial unsynchronized execution exposed this fake's known lack of commit
+isolation, not real Firestore behavior. A missing payable-budget fixture was corrected, not a
+production eligibility gate.2 real Firestore handler cases written/unrun for competing commits/
+shared updateTime and missing-reference recovery. No provider call or real isolation proof.
+
+Four compiled probes: allow missing reference/remove equality/remove stored binding/omit checked
+provenance fail3/3/1/3 tests; exact restored. Additional SOURCE mapper probe fails1; exact restored. Build2686/2686 backend=2235core+451callable0fail/skip
+and core90/80/90 floor96.68/90.49/96.48 PASS. Rules228total/215runnable/13Storage-gated unchanged;
+handler declarations/pin278 (2 added, not locally executed). Prior CI does not verify this work.
+
+## 2026-11-24 — iteration20, exact collection decimal evidence
+
+Fresh baseline: root /home/user/skills-exchange, branch arena/15535ed2-skills-exchange,
+HEAD88d4caeb99dc36ff3d50a6819d5aaecfdc573259. Inherited ordinary index differs from HEAD:
+195 MM/744 staged deletions/3 AD/502 untracked entries; no reset/stage/discard. Build and2673
+backend tests plus248 CI-declared guards passed before edits. Existing prd.json (lower-case,
+not a new PRD) already tracked50 requested workflows plus5 defects with acceptance/evidence fields.
+Complete PRD/requirements read and dependency/decision inventory retained outside Git; no legacy
+story rewritten. New confirmed defect FULL-056 brings mission to56 and total stories398. Root
+current_story/last_updated/blocked_stories refreshed; historical completed list/objects preserved.
+
+FULL-056: collection monetary evidence accepted tiny nonzero decimal fractions after Number
+rounded them to whole UGX. Both parser and direct adapter decision now require zero-only decimal
+fractions BEFORE conversion; then retain existing safe-integer/positive/amount/currency checks.
+A fractional response cannot certify provider success or lock escrow. Invalid evidence stays
+uncertain; later exact evidence can recover. Whole integers/zero-only suffixes retain compatibility.
+No fee/rounding/status migration, money balance arithmetic, client payload, rules or flag changed.
+
+4 new compiled-runtime regressions: expanded baseline35pass3fail ->38pass; covers parser/direct
+adapter bypass, sub-ULP/safe-limit/long decimal fractions, invalid-no-effect, later exact recovery,
+duplicate terminal verification and exact-format controls. Three compiled probes (parser only,
+decision only,both) fail2/2/3 tests; exact restored. Fresh build2677/2677 backend=2231core+446callable,
+0fail/skip, core90/80/90 floor unchanged96.68/90.46/96.48 PASS. Injected confirmation dependencies
+are not Firestore isolation, provider or Android evidence. No real provider call/deploy/push/commit.
+
+## 2026-11-24 — continuation iteration19, unused identity-write retirement
+
+Closed the unused users/{uid}/verification client-write override: all client writes are denied,
+including identity reviewers; existing owner/canReadKyc reads stay unchanged. No production consumer
+or SDK writer for this nested bucket was found. It is not a second KYC decision store, and closing
+it does not migrate or erase historical records or implement an operator workflow.
+
+Retired the unused Android workerId/Boolean submitGuarantorVerification overload to unconditional
+false with no SDK/consent side effects; removed its private delete/recreate helper. The rules had
+already denied those direct guarantor writes. Live repository calls the typed consentVersion
+server-callable overload, whose body/payload/cancellation semantics remain byte-identical. No
+fallback to the retired overload is allowed. Guarantor uploads/reads/server intake are unchanged.
+
+4 new SOURCE tests: baseline2pass2fail ->4pass. Four separate source probes (reviewer write
+restored, legacy fabricated success, legacy consent side effect, repository wired to retired
+overload) each fail1 test, exact restored. Existing Kotlin verification invariant updated;2 new
+real-rules cases cover anonymous/owner/stranger/legacy/all7 role admins, create/update/replace/
+delete, surviving data, unchanged owner/reviewer read controls and rules-disabled SDK controls.
+Real rules and Kotlin checks are WRITTEN NOT RUN locally without Java/JDK; source checks do not
+prove rule evaluation, Kotlin runtime, operator compatibility or legal erasure.
+
+TypeScript build2673/2673 backend=2227core+446callable PASS0fail/skip; core floor unchanged96.68/
+90.46/96.48. Rules declarations/pins228total=215runnable+13Storage-gated (not an emulator-run claim).
+FULL-039 remains IMPLEMENTING and overall NOT READY. Changes local/uncommitted on88d4cae; prior
+merged PR236 CI does not validate them. No new endpoint/policy/fee/flag/provider call/push/deploy.
+
+## 2026-11-24 — continuation iteration18, server-owned identity decisions
+
+KYC and training decision records now deny every client create/update/delete, including legacy
+and role-scoped admins and freshly authenticated owners. Legacy KYC creation bypassed callable
+age/private-path/queue contracts; reviewer updates bypassed audited review, while direct deletion
+could erase a decision and enable delete/recreate. Document-read capability is not write authority.
+Owner/canReadKyc reads and approval vocabularies are unchanged. Existing Admin SDK KYC submit/
+resubmit/review/guarantor mirror and account-erasure paths remain unaffected; their separate gates
+are not certified by rules bypass. Android KYC intake/correction already invokes callables and
+training status uses getMyWorkerTrainingState; only stale Android comments changed this slice.
+
+No production training completion writer exists. FULL-038 programme/evidence/operator workflow
+remains unfinished: denying the client backdoor does not implement certification. No endpoint,
+programme/duration/fee/retention policy or operator authority invented. Old manual admin-client
+writes and individual decision deletion will intentionally fail. Real rules, callable/operator
+compatibility and erasure/hold acceptance must precede rollout; no deploy authorized.
+
+6 new SOURCE contracts: baseline2pass4fail ->6pass. Six rules-source mutation probes restored
+reviewer writes separately: KYC create/update/delete failed1/2/2 tests, training each failed1; exact
+bytes restored. Vocabulary guard retires the dead legacy client helper, requires explicit complete
+mutation denial with no in-block override and matching server approval readers/writer;16 selftests
+include legacy half-fixes, comment-only denial, override and transactional-reader drift. This narrow
+source check is not a rules compiler/evaluator or overlapping-wildcard proof. Kotlin invariant
+expectations and4 real-rules unsafe success expectations updated.3 new real rules cases cover
+legacy/all7 role claims, owners/strangers, own-path intake, decision rewrite/delete, unchanged reads
+and rules-disabled server controls; WRITTEN NOT RUN locally (no Java/JDK). Kotlin also UNRUN.
+
+TypeScript build and2669/2669 backend=2223core+446callable pass,0fail/skip. Core coverage floor
+passes unchanged96.68/90.46/96.48 (line/branch/function). Rules discovery now226total/213runnable/
+13Storage-gated, not a local execution claim. Prior merged PR236 CI does not verify these local
+iterations. FULL-039 IMPLEMENTING, FULL-038 unfinished, overall NOT READY; actionable backlog
+remains. No commit/push/merge/deploy/provider call. All retention/proposal changes preserved.
+
+## 2026-11-24 — continuation iteration17, proposal-only quote create
+
+- FULL-039 IMPLEMENTING: stop create-time decision/authority injection with explicit PENDING and
+  a13-key proposal schema; bind optional id, zero/absent response, typed metadata and numeric safety.
+  Existing eligibility/read/stamp checks and update/delete denial retained. No receipt/decision or
+  price arithmetic/metadata provenance certified; authoritative quote lifecycle still unfinished.
+-5 new SOURCE cases4pass5fail->9pass;6 source probes each fail1, exact restore.3 new real rules
+  cases with positive controls written/unrun locally. Backend2663/2663,446callable; core floor unchanged.
+- No new fee/flag/retention/training policy, server/operator workflow, provider call, commit/push or
+  deployment. History, read roles, consent, full audit and real runtime gates remain. NOT READY.
+
+## 2026-11-24 — continuation iteration16, stored quote mutation authority
+
+- FULL-039 remains IMPLEMENTING: deny client job_quotes update/delete, including oversight admins
+  and fresh-auth author; read/create unchanged, server SDK cleanup unaffected. No connected quote
+  decision/withdrawal/operator workflow invented; Room-only submit/respond remain an explicit gap.
+-4 new SOURCE cases1pass3fail->4pass; source probes restoring update/delete each fail1, exact restore.
+  3 emulator actor/control cases+2 stronger denial expectations written/unrun locally.
+- Backend2658/2658=2212core+446callable, nofail/skip; unchanged core floor. Retention slice preserved.
+- Creation/read-role/historical/real-rules and broader client-write audit remain open. No new fee/
+  policy/flag/provider/deploy/commit/push change. NOT READY; backlog not exhausted.
+
+## 2026-11-24 — continuation iteration15, bounded retention progress
+
+- FULL-046 IMPLEMENTING: server-only durable category cursors, stable timestamp/full-path ordering,
+  wrap/revisit, completed-page checkpoint CAS, preserved first-redaction provenance and truthful scan
+  counts. Multi-job live-hold query obeys combined disjunction bound; index config added, not deployed.
+-14 compiled/fake regressions pass; backend2654/2654,446callable, unchanged core floor. Probes8/2/1/1
+  reject then exact restore.2 handler+1 rules regressions written/unrun locally.
+- Fix2 stale provider rules-suite success expectations found in PR236 CI without loosening rules;
+  strengthen2 existing provider SOURCE checks to catch those fixture drifts (prior4pass2fail→6pass).
+  Prior Android/handler CI passes do not certify this local retention patch.
+- No retention-period/fee/flag change, legal approval, provider call, deployment or new commit/push.
+  Source/hold serialization, policy approval, real queries and scheduler SLO remain open. NOT READY.
+
 ## 2026-11-24 — continuation iterations13–14, provider/dispute client authority
 
 - FULL-039 IMPLEMENTING: provider direct writes owner-only catalogue/id binding; admin bypass,
@@ -5007,3 +5327,12 @@ Types: `IMPL` (implementation), `FIX` (bug fix), `TEST` (test), `INFRA` (infrast
 - **Files removed:** `diag-s-log3.txt`, `diag-s-log.txt`, `diag-logcatfiles.txt`, `diag-bg-sign.txt`
 - **All were empty/trivial diagnostics with no source code references**
 - Part of controlled TEXTFILE_AUDIT cleanup phase
+Final iteration22 checks:254/254 CI-declared simple guard commands PASS sequentially; Android lint-report checker excluded because no generated lint XML/JVM exists (not a pass). Five-document live coverage consistency PASS; secret scan PASS. An initial parallel guard run let two destructive secret-scan probes overlap; the synthetic config probe was removed by restoring the exact pre-iteration config bytes (baseline hash equals HEAD), then all254 guards rerun sequentially. No credential/config change retained.399 prior PRD story objects, every baseline file and ordinary index bytes preserved.14 existing paths changed plus the new assembled-callable test; no missing baseline files. Coverage first run overlapped mutation probes and was discarded; authoritative coverage rerun only after restoration and a clean rebuild.
+
+Final iteration23 evidence:56/56 targeted confirmation/lookup/authorization cases and the five-document live coverage consistency check PASS.254/254 CI-declared simple guard command invocations pass after correcting a prose ambiguity in TASKS (command invocations are not script-module count); lint-report artifact gate excluded, not passed. Separate scope review:11 baseline paths changed since iteration22 plus the new assembled-callable test; no baseline files missing, all400 existing PRD story objects and ordinary Git index bytes preserved. Secret scanner and its synthetic probes were run sequentially; no config/probe change retained. No real provider, emulator or Android acceptance claimed.
+
+Final iteration24 checks:254/254 sequential CI-declared simple guard command invocations and five-document live coverage consistency PASS. Android lint artifact gate excluded because no generated XML/JVM is available, not passed. Scope review:14 prior paths plus one new callable test; no baseline files missing; all401 prior PRD story objects and ordinary index preserved. Real provider/Firestore/Android/operator acceptance remains unverified.
+
+Final iteration25 / this-continuation evidence:2709/2709 full backend,468/468 separate callable subset,65/65 targeted confirmation/lookup/authorization/state/currency cases and unchanged core floor PASS.254/254 sequential CI-declared simple guard command invocations, five-document live coverage consistency,125-module isolated compiler parity and slice whitespace checks PASS. Android lint artifact gate excluded (no generated XML/JVM), not passed. Final stored-state and currency fixtures explicitly stub FCM transport; full suite and coverage rerun after this fixture correction. Scope since iteration23 baseline:14 existing paths plus2new callable tests; no baseline files missing, all401 pre-continuation story objects and ordinary Git index bytes preserved. No config/probe/index/policy/flag/client/rules change retained. Both new stories TESTING; no readiness upgrade.
+
+Next safe work: continue FULL-001/FULL-003/FULL-039 connected canonical financial/immutable-binding and privileged-write audit, including global collection-reference uniqueness and concurrent alias insertion (FULL-058 does not enforce it). Inspect reservation/create/status/reconciliation callers before introducing any alias registry or history migration; add failing concurrency/recovery tests first. Continue independent marketplace/chat/data-rights/Android work rather than treating provider/legal/advance blockers as blanket permission to stop. Real Firestore isolation/handlers/rules and Android instrumentation still require JVM/SDK/artifacts; actual provider/operator acceptance requires an authorized environment. No additional deployment/financial enablement authorization inferred.

@@ -1922,25 +1922,30 @@ async function loadStoredTransactionByRef(ref: string): Promise<StoredCollection
   if (!cleanRef) return null;
   const mapDoc = (id: string, data: FirebaseFirestore.DocumentData, revision: string | null): StoredCollectionRecord => ({
     transactionId: id,
-    providerReferenceId: String(data.providerReferenceId || ""),
-    jobId: String(data.jobId || ""),
-    clientUid: String(data.clientUid || ""),
+    providerReferenceId: typeof data.providerReferenceId === "string" ? data.providerReferenceId : "",
+    jobId: typeof data.jobId === "string" ? data.jobId : "",
+    clientUid: typeof data.clientUid === "string" ? data.clientUid : "",
     // Preserve the stored type: converting strings or booleans could manufacture a valid amount.
     amount: data.amount,
-    currency: String(data.currency || ""),
-    status: String(data.status || ""),
+    currency: typeof data.currency === "string" ? data.currency : "",
+    status: typeof data.status === "string" ? data.status : "",
     escrowLockedAt: data.escrowLockedAt ?? null,
     successEvidenceVersion: data.successEvidenceVersion ?? null,
     revision,
   });
   const docSnap = await db.collection("momo_transactions").doc(cleanRef).get();
-  if (docSnap.exists) {
-    return mapDoc(docSnap.id, docSnap.data() || {}, confirmationRevision(docSnap.updateTime));
-  }
+  // Both public reference forms must resolve to one logical record. Never choose the first
+  // provider match, or prefer a colliding document id over another row's provider reference.
+  // The second match is only an ambiguity witness; no unbounded read or provider call is needed.
   const byProviderRef = await db.collection("momo_transactions")
     .where("providerReferenceId", "==", cleanRef)
-    .limit(1)
+    .limit(2)
     .get();
+  if (byProviderRef.size > 1) return null;
+  if (docSnap.exists) {
+    if (!byProviderRef.empty && byProviderRef.docs[0].id !== docSnap.id) return null;
+    return mapDoc(docSnap.id, docSnap.data() || {}, confirmationRevision(docSnap.updateTime));
+  }
   if (byProviderRef.empty) return null;
   const snap = byProviderRef.docs[0];
   return mapDoc(snap.id, snap.data() || {}, confirmationRevision(snap.updateTime));
@@ -2020,11 +2025,14 @@ async function notifyEscrowLocked(record: StoredCollectionRecord): Promise<void>
 }
 
 /** Real (Admin SDK + axios) dependency wiring for the pure confirmation core. */
-function buildConfirmationDeps(): ConfirmationDeps {
+function buildConfirmationDeps(stored: StoredCollectionRecord | null): ConfirmationDeps {
   return {
     now: () => Date.now(),
     loadConfig: (env: Record<string, string | undefined>) => loadMomoConfig(env),
-    loadStoredTransaction: (ref: string) => loadStoredTransactionByRef(ref),
+    // FULL-059: confirm exactly the server snapshot selected/authorized by the entry point.
+    // Reloading an alias here could adopt a different row or payer after the ownership check.
+    // Existing revision-CAS commit/update helpers still reject every stale mutation.
+    loadStoredTransaction: async (ref: string) => stored?.transactionId === ref ? stored : null,
     async acquireToken(config: MomoConfig) {
       try {
         const basic = Buffer.from(`${config.apiUser}:${config.apiKey}`).toString("base64");
@@ -2124,8 +2132,8 @@ export const getMoMoCollectionStatus = functions.runWith(callable()).https.onCal
   }
 
   const outcome = await verifyAndConfirmCollection(
-    { transactionRef, env: process.env as Record<string, string | undefined> },
-    buildConfirmationDeps()
+    { transactionRef: stored?.transactionId || transactionRef, env: process.env as Record<string, string | undefined> },
+    buildConfirmationDeps(stored)
   );
 
   if (!outcome.ok) {
@@ -4142,22 +4150,64 @@ const LIVE_DISPUTE_STATUSES = DISPUTE_STATUSES.filter(
 /** How many documents one category may act on in a single run. */
 const RETENTION_BATCH_SIZE = 200;
 
-/** Read one category's due documents. Errors are reported, never fatal to the whole sweep. */
-async function readRetentionCandidates(
-  categoryId: string
-): Promise<Array<{ id: string; ref: FirebaseFirestore.DocumentReference; data: Record<string, unknown> }>> {
+/** Read one bounded page using a durable, policy-bound timestamp/full-path cursor.
+ * No document is read by cursor path: startAfter(values) survives a purged boundary document.
+ * The existing numeric timestamp query and category periods are deliberately unchanged.
+ */
+async function readRetentionCandidates(categoryId: string, now: number) {
   const category = categoryById(categoryId);
-  if (!category) return [];
-  const cutoff = Date.now() - category.retentionDays * 24 * 60 * 60 * 1000;
-  const query = category.collectionGroup
-    ? db.collectionGroup(category.collection)
-    : db.collection(category.collection);
-  const snapshot = await query
-    .where(category.timestampField, "<", cutoff)
+  if (!category) throw new Error("Unknown retention category");
+  const checkpointRef = db.collection("retention_sweep_cursors").doc(categoryId);
+  const checkpoint = await checkpointRef.get();
+  const policy = crypto.createHash("sha256").update(JSON.stringify(category)).digest("hex");
+  const stored = checkpoint.data();
+  if (checkpoint.exists && (stored?.version !== 1 || stored.policy !== policy ||
+      !((stored.afterAt === null && stored.afterPath === null) ||
+        (typeof stored.afterAt === "number" && Number.isFinite(stored.afterAt) &&
+         typeof stored.afterPath === "string" && retentionCursorPathMatches(stored.afterPath, category.collection, !!category.collectionGroup))))) {
+    // A policy change requires an explicit reset, not silently trusting an old cutoff/path. Do not
+    // include the cursor path/value in an error: e.g. an OTP document id can be a phone number.
+    throw new Error("Invalid or policy-mismatched retention cursor; operator reset required");
+  }
+  const cutoff = now - category.retentionDays * 24 * 60 * 60 * 1000;
+  const source = category.collectionGroup ? db.collectionGroup(category.collection) : db.collection(category.collection);
+  let query = source.where(category.timestampField, "<", cutoff)
     .orderBy(category.timestampField, "asc")
-    .limit(RETENTION_BATCH_SIZE)
-    .get();
-  return snapshot.docs.map((doc) => ({ id: doc.id, ref: doc.ref, data: doc.data() as Record<string, unknown> }));
+    .orderBy(admin.firestore.FieldPath.documentId(), "asc")
+    .limit(RETENTION_BATCH_SIZE);
+  if (stored?.afterPath) query = query.startAfter(stored.afterAt, db.doc(stored.afterPath));
+  const snapshot = await query.get();
+  const candidates = snapshot.docs.map(doc => ({ id: doc.id, ref: doc.ref, data: doc.data() as Record<string, unknown> }));
+  const last = candidates[candidates.length - 1];
+  const cycleComplete = candidates.length < RETENTION_BATCH_SIZE;
+  const afterAt = cycleComplete ? null : last.data[category.timestampField];
+  if (!cycleComplete && (typeof afterAt !== "number" || !Number.isFinite(afterAt))) {
+    throw new Error("Uncheckpointable retention timestamp; operator review required");
+  }
+  return { candidates, cycleComplete, checkpoint, checkpointRef, policy,
+    afterAt, afterPath: cycleComplete ? null : last.ref.path };
+}
+
+function retentionCursorPathMatches(path: string, collection: string, group: boolean): boolean {
+  const segments = path.split("/");
+  return segments.length % 2 === 0 && segments.every(segment => segment.length > 0 && segment !== "." && segment !== "..") &&
+    (group ? segments[segments.length - 2] === collection : segments.length === 2 && segments[0] === collection);
+}
+
+/** Advance only after a whole page succeeds; concurrent/stale workers cannot replace newer state.
+ * Reset is a versioned row (not deletion), so a full scan cycle cannot create an absent-row ABA.
+ * This CAS protects progress, NOT serialisation of record erasure against a newly filed dispute.
+ */
+async function checkpointRetentionPage(page: Awaited<ReturnType<typeof readRetentionCandidates>>, now: number) {
+  await db.runTransaction(async tx => {
+    const current = await tx.get(page.checkpointRef);
+    if (current.exists !== page.checkpoint.exists ||
+        (current.exists && !current.updateTime!.isEqual(page.checkpoint.updateTime!))) {
+      throw new Error("Retention checkpoint changed concurrently; page may be retried");
+    }
+    tx.set(page.checkpointRef, { version: 1, policy: page.policy,
+      afterAt: page.afterAt, afterPath: page.afterPath, updatedAt: now });
+  });
 }
 
 /**
@@ -4184,9 +4234,11 @@ async function idsUnderActiveDispute(
   const live = new Set<string>();
   const ids = [...jobIds];
   try {
-    // `in` takes at most 30 values per query.
-    for (let i = 0; i < ids.length; i += 30) {
-      const chunk = ids.slice(i, i + 30);
+    // Two `in` filters multiply disjunctions: 30 jobs *5 live states exceeded Firestore's
+    // 30-disjunction limit and held every multi-job page forever through the fail-safe below.
+    const jobsPerQuery = Math.max(1, Math.floor(30 / LIVE_DISPUTE_STATUSES.length));
+    for (let i = 0; i < ids.length; i += jobsPerQuery) {
+      const chunk = ids.slice(i, i + jobsPerQuery);
       const snap = await db
         .collection("disputes")
         .where("jobId", "in", chunk)
@@ -4221,6 +4273,10 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
     anonymised: number;
     retained: number;
     undated: number;
+    scanned: number;
+    alreadyAnonymised: number;
+    cycleComplete: boolean;
+    checkpointSaved: boolean;
     error?: string;
   }> = [];
   // Every document this run is about to destroy, named before it is destroyed. See the note at the
@@ -4228,7 +4284,7 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
   const purgeLog: Array<{ path: string; categoryId: string; retentionDays: number }> = [];
 
   for (const category of RETENTION_POLICY) {
-    const entry = {
+    const entry: (typeof categories)[number] = {
       id: category.id,
       action: category.action,
       retentionDays: category.retentionDays,
@@ -4236,10 +4292,16 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
       anonymised: 0,
       retained: 0,
       undated: 0,
-      error: undefined as string | undefined,
+      scanned: 0,
+      alreadyAnonymised: 0,
+      cycleComplete: false,
+      checkpointSaved: false,
+      // Successful entries omit error: Firestore rejects explicit undefined even in nested arrays.
     };
     try {
-      const candidates = await readRetentionCandidates(category.id);
+      const page = await readRetentionCandidates(category.id, now);
+      const { candidates } = page;
+      entry.scanned = candidates.length;
       // §8 / §13 / §23: an open dispute is a legal hold on its own evidence, and the hold is checked
       // BEFORE the clock -- a hold created five minutes before this runs still prevents the deletion.
       //
@@ -4310,12 +4372,22 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
             entry.retained += 1;
             continue;
           }
+          const data = candidates.find(candidate => candidate.ref.path === ref.path)!.data;
+          if (data.redactedBy === "retention_policy" && typeof data.redactedAt === "number" &&
+              Number.isFinite(data.redactedAt) && data.redactedAt > 0 &&
+              (category.blankFields ?? []).every(field => data[field] === "")) {
+            entry.alreadyAnonymised += 1;
+            continue;
+          }
           await ref.set(patch, { merge: true });
           entry.anonymised += 1;
         }
       }
       entry.retained += plan.retained;
       entry.undated = plan.undatedIds.length;
+      await checkpointRetentionPage(page, now);
+      entry.checkpointSaved = true;
+      entry.cycleComplete = page.cycleComplete;
     } catch (error) {
       // R09-P2-05: a provider error body can echo a phone number or a URL; the report is
       // admin-readable, so the message is scrubbed before it is persisted, not just before a log.
@@ -5153,7 +5225,7 @@ export const processMoMoWebhook = functions.https.onRequest(
 
     const outcome = await verifyAndConfirmCollection(
       { transactionRef: stored.transactionId, env: process.env as Record<string, string | undefined> },
-      buildConfirmationDeps()
+      buildConfirmationDeps(stored)
     );
 
     if (!outcome.ok) {

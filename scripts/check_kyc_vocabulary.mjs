@@ -25,6 +25,10 @@
  *      or renaming the admin writer to `kycStatus`) without moving the other writers with it; and
  *   2. deleting the predicate's readers instead, leaving a rule that can never fire.
  *
+ * FULL-039 follow-on: the client helper is now retired. Explicit deny-all mutation rules may
+ * replace it, but approval readers must still cover the canonical server review status. Legacy
+ * fixtures remain to detect half-fixes; no empty/missing/comment-only policy counts as server-only.
+ *
  * Run: node scripts/check_kyc_vocabulary.mjs [--selftest]
  */
 import fs from "node:fs";
@@ -33,6 +37,29 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+/** Recognise an explicit server-only KYC block, never a missing or merely comment-denied one.
+ * This is a narrow source check, not a rules evaluator or a check of overlapping wildcard matches.
+ * FULL-039 retires the legacy client creation helper instead of preserving dead code for this guard.
+ */
+function kycClientMutationsDenied(source) {
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, " ");
+  const header = /match\s+\/worker_kyc\/\{[^}]+\}\s*\{/.exec(code);
+  if (!header) return false;
+  let depth = 1;
+  let end = header.index + header[0].length;
+  const start = end;
+  for (; end < code.length && depth > 0; end += 1) {
+    if (code[end] === "{") depth += 1;
+    if (code[end] === "}") depth -= 1;
+  }
+  if (depth !== 0) return false;
+  const allows = [...code.slice(start, end - 1).matchAll(/allow\s+([^:;]+):\s*if\s*([^;]+);/g)]
+    .map(([, actions, expression]) => ({ actions: actions.split(",").map(action => action.trim()), expression: expression.trim() }));
+  const writes = allows.filter(rule => rule.actions.some(action => ["write", "create", "update", "delete"].includes(action)));
+  return ["create", "update", "delete"].every(action => writes.some(rule => rule.actions.includes(action) || rule.actions.includes("write"))) &&
+    writes.every(rule => rule.expression === "false");
+}
 
 /** Field names, and whether a `'APPROVED'` literal appears alongside each. */
 export function vocabulary(rulesSource, indexSource) {
@@ -102,15 +129,13 @@ export function vocabulary(rulesSource, indexSource) {
       }
     }
 
-  // The activation gate: the read of the same document followed by the field it consults.
-  let activationReads = "?";
-  for (const line of indexSource.split("\n")) {
-    const match = /kycData\?\.(\w+)/.exec(line);
-    if (match) {
-      activationReads = match[1];
-      break;
-    }
-  }
+  // Activation moved to a transaction in FULL-055. Follow the named callable and its KYC
+  // snapshot, not an unrelated .get("status") elsewhere in the server module. Keep the legacy
+  // spelling for half-fix fixtures. An unrecognised form fails closed as "?".
+  const activationAt = indexSource.indexOf("export const setWorkerActivationStatus");
+  const activationBody = activationAt < 0 ? indexSource : indexSource.slice(activationAt).split(/\nexport const /)[0];
+  const activationReads = /kycData\?\.(\w+)/.exec(activationBody)?.[1] ??
+    /kyc\.get\(["'](\w+)["']\)\s*!==\s*["']APPROVED["']/.exec(activationBody)?.[1] ?? "?";
 
   // Reads either vocabulary, in either spelling: `.status` / `.get('status', …)`.
   const readsStatus = (body) => /\.status\b/.test(body) || /\.get\(\s*['"]status['"]/.test(body);
@@ -123,6 +148,7 @@ export function vocabulary(rulesSource, indexSource) {
   };
 
   return {
+    clientMutationsDenied: kycClientMutationsDenied(rulesSource),
     predicateReads: fieldRead(predicateBody),
     creationForbidsApproved: /kycStatus\s*!=\s*'APPROVED'/.test(creationBody),
     creationField: creationBody.includes("kycStatus") ? "kycStatus" : creationBody.includes("'status'") ? "status" : "?",
@@ -147,6 +173,16 @@ export function check(rootDir) {
   }
   if (v.adminWrites === "?") {
     problems.push("the worker_kyc admin review writer no longer writes an identifiable field — update this guard");
+  }
+
+  // Server-only intake retires the old client vocabulary, but may not detach either approval
+  // reader from the real review writer. Only explicit denial of ALL mutation actions qualifies;
+  // an absent block, a comment or another admin write statement never does.
+  if (v.clientMutationsDenied) {
+    if (!["status", "both"].includes(v.predicateReads) || v.adminWrites !== "status" || v.activationReads !== "status") {
+      problems.push("server-only worker_kyc still requires the approval predicate, review writer and activation reader to agree on status");
+    }
+    return problems;
   }
 
   const converged =
@@ -215,7 +251,7 @@ function main() {
   }
   console.log(
     "check_kyc_vocabulary: OK (isWorkerKycApproved() reads both vocabularies, so an approval the " +
-      "admin review writes to either field is honoured; the creation rule still forbids self-approval)"
+      "admin review writes is covered; legacy client creation forbids approval or all client mutations are explicitly denied)"
   );
 }
 
@@ -304,12 +340,43 @@ function runSelfTest() {
   fs.writeFileSync(rules, RULES_BOTH.replace("kycStatus != 'APPROVED'", "kycStatus != kycStatus"));
   expect("both-vocabulary predicate with self-approval allowed", check(tmp), true);
 
+  // FULL-039: replacing the client helper with explicit mutation denial is stronger, not drift.
+  const SERVER_ONLY = RULES_BOTH.slice(0, RULES_BOTH.indexOf("    function isKycClientSubmitted")) + `
+    match /worker_kyc/{userId} {
+      allow read: if isDocOwner(userId) || canReadKyc();
+      allow create: if false;
+      allow update: if false;
+      allow delete: if false;
+    }
+  `;
+  fs.writeFileSync(index, INDEX("status", "status"));
+  fs.writeFileSync(rules, SERVER_ONLY);
+  expect("explicit server-only KYC without dead client helper", check(tmp), false);
+  for (const [label, mutation] of [
+    ["owner create override", SERVER_ONLY.replace("allow create: if false;", "allow create: if isDocOwner(userId);")],
+    ["admin update override", SERVER_ONLY.replace("allow update: if false;", "allow update: if canReadKyc();")],
+    ["fresh owner deletion", SERVER_ONLY.replace("allow delete: if false;", "allow delete: if hasFreshAuth();")],
+    ["overlapping write grant", SERVER_ONLY.replace("allow create: if false;", "allow create: if false; allow write: if canReadKyc();")],
+    ["comment denial only", SERVER_ONLY.replace("allow create: if false;", "// allow create: if false;")],
+  ]) {
+    fs.writeFileSync(rules, mutation);
+    expect(`server-only rejects ${label}`, check(tmp), true);
+  }
+  fs.writeFileSync(rules, SERVER_ONLY);
+  fs.writeFileSync(index, INDEX("status", "kycStatus"));
+  expect("server-only rejects activation-reader drift", check(tmp), true);
+
+  fs.writeFileSync(index, INDEX("status", "status").replace('kycData?.status || "NOT_STARTED"', 'kyc.get("status") !== "APPROVED"'));
+  expect("transactional activation-reader spelling", check(tmp), false);
+  fs.writeFileSync(index, INDEX("status", "status").replace('kycData?.status || "NOT_STARTED"', 'kyc.get("kycStatus") !== "APPROVED"'));
+  expect("transactional activation-reader drift", check(tmp), true);
+
   fs.rmSync(tmp, { recursive: true, force: true });
   if (failures > 0) {
     console.error(`check_kyc_vocabulary --selftest: ${failures} case(s) failed`);
     process.exit(1);
   }
-  console.log("check_kyc_vocabulary --selftest: OK (7 cases: both half-fixes caught, convergence and the both-vocabulary predicate allowed, drifted writer and self-approval refused)");
+  console.log("check_kyc_vocabulary --selftest: OK (16 cases: legacy half-fixes and self-approval refused; server-only accepted only with explicit mutation denial and matching approval readers/writer)");
 }
 
 main();

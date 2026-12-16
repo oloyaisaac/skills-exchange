@@ -29,7 +29,7 @@ const SENTINEL_DOC_ID = "__name__";
 
 /** Field paths used in queries are top-level names in this backend; keep the mapping explicit. */
 function fieldValue(data, field) {
-  if (field === SENTINEL_DOC_ID) return data.__id;
+  if (String(field) === SENTINEL_DOC_ID) return data.__path ?? data.__id;
   return data[field];
 }
 
@@ -184,6 +184,7 @@ class Query {
     this.filters = filters;
     this.limitCount = limit;
     this.order = order;
+    this.cursor = null;
   }
 
   where(field, op, value) {
@@ -201,6 +202,18 @@ class Query {
     return this._derive(this.filters, this.limitCount, [...this.order, { field, direction }]);
   }
 
+  startAfter(...values) {
+    if (this.order.length === 0) throw new Error("FakeFirestore: startAfter requires explicit order");
+    if (values.length === 1 && typeof values[0]?.data === "function") {
+      const snap = values[0];
+      values = this.order.map(({ field }) => String(field) === SENTINEL_DOC_ID ? snap.ref.path : snap.get(field));
+    }
+    if (values.length !== this.order.length) throw new Error("FakeFirestore: incomplete cursor");
+    const next = this._derive(this.filters, this.limitCount, this.order);
+    next.cursor = values.map(value => value?.path ?? value);
+    return next;
+  }
+
   /**
    * A new query of the SAME kind with different constraints.
    *
@@ -210,7 +223,9 @@ class Query {
    * a fake returning a plausible wrong answer, which is worse than throwing.
    */
   _derive(filters, limitCount, order) {
-    return new Query(this.store, this.collectionPath, filters, limitCount, order);
+    const next = new Query(this.store, this.collectionPath, filters, limitCount, order);
+    next.cursor = this.cursor;
+    return next;
   }
 
   /**
@@ -228,7 +243,7 @@ class Query {
   _matchingEntries() {
     const matched = [];
     for (const { collectionPath, id, value } of this._sources()) {
-      const data = { ...value, __id: id };
+      const data = { ...value, __id: id, __path: `${collectionPath}/${id}` };
       if (this.filters.every((f) => matchesFilter(data, f))) matched.push({ collectionPath, id, data });
     }
 
@@ -244,7 +259,15 @@ class Query {
       });
     }
 
-    return this.limitCount === null ? matched : matched.slice(0, this.limitCount);
+    const after = this.cursor === null ? matched : matched.filter(row => {
+      for (let i = 0; i < this.order.length; i += 1) {
+        const { field, direction } = this.order[i];
+        const cmp = compare(fieldValue(row.data, field), this.cursor[i]);
+        if (cmp !== 0) return direction === "desc" ? cmp < 0 : cmp > 0;
+      }
+      return false;
+    });
+    return this.limitCount === null ? after : after.slice(0, this.limitCount);
   }
 
   async get() {
@@ -253,6 +276,7 @@ class Query {
       filters: this.filters,
       limit: this.limitCount,
       order: this.order,
+      cursor: this.cursor,
     });
     const entries = this._matchingEntries();
     const docs = entries.map(({ collectionPath, id }) => {
@@ -304,6 +328,7 @@ class CollectionGroup extends Query {
     next.filters = filters;
     next.limitCount = limitCount;
     next.order = order;
+    next.cursor = this.cursor;
     return next;
   }
 
@@ -773,7 +798,7 @@ export async function loadBackendWithFakeFirestore(fake) {
     if (!LOADED) {
       const realFirestore = admin.firestore;
       const stand_in = () => fakeDb;
-      for (const key of ["FieldValue", "Timestamp", "GeoPoint"]) {
+      for (const key of ["FieldValue", "FieldPath", "Timestamp", "GeoPoint"]) {
         if (realFirestore[key] !== undefined) {
           Object.defineProperty(stand_in, key, { value: realFirestore[key], enumerable: true });
         }

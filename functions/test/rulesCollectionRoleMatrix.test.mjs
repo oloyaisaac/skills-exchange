@@ -94,7 +94,9 @@ const COLLECTIONS = {
   retention_deletions: "canManageRetention",
   reconciliation_cases: "canReconcileAudit",
   jobs: "canMonitorJobs",
-  job_quotes: "canMonitorJobs",
+  // FULL-039: job_quotes no longer has a canMonitorJobs mutation override. Read remains its
+  // existing author/job-owner/isAdmin expression, checked separately in quoteClientBoundary;
+  // do not widen read just to retain this table's old mutation-helper assertion.
   dispatch_attempts: "canMonitorJobs",
   providers: "canMonitorJobs",
   data_access_requests: "canReadPrivacyRequests",

@@ -5427,3 +5427,133 @@ test("FULL-040: request cannot inject a resolution or select another respondent"
   const result = await callable.fileDispute(request, { auth: { uid: "resident_1" } });
   assert.equal(result.reportedUserId, "worker_1");
 });
+
+
+// FULL-057 real Firestore commit checks. WRITTEN NOT RUN locally without JVM/emulator artifacts.
+// The provider is injected, so these do not establish actual MTN authentication or response format.
+const { verifyAndConfirmCollection: verifyJobBoundCollection, parseProviderStatusResponse: parseJobBoundCollection } =
+  await import("../lib/momoConfirmation.js");
+const { loadMomoConfig: jobBoundCollectionConfig } = await import("../lib/momoCollection.js");
+function jobBoundCollectionDeps(ref, query) {
+  return {
+    now: () => Date.now(), loadConfig: jobBoundCollectionConfig,
+    loadStoredTransaction: async () => {
+      const snap = await ref.get();
+      return { transactionId: snap.id, ...snap.data(), revision: confirmationRevision(snap.updateTime) };
+    },
+    acquireToken: async () => ({ ok: true, token: "emulator-token" }),
+    queryProviderStatus: query,
+    updateTransaction: (stored, patch) => updateConfirmationIfUnchanged(db, stored, patch),
+    commitSuccess: (stored, patch) => commitSuccessfulConfirmation(db, stored, patch),
+  };
+}
+const jobBoundCollectionEnv = {
+  MOMO_ENVIRONMENT: "sandbox", MOMO_BASE_URL: "https://sandbox.momodeveloper.mtn.com",
+  MTN_SUBSCRIPTION_KEY: "emulator-subscription", MTN_API_USER: "emulator-user", MTN_API_KEY: "emulator-key",
+};
+
+test("FULL-057: exact provider job reference, evidence and escrow commit together under competing confirmations", async () => {
+  await reset();
+  const { ref } = await seedConfirmablePayment("job-reference-race");
+  let entered = 0;
+  let release;
+  const barrier = new Promise(resolve => { release = resolve; });
+  const deps = jobBoundCollectionDeps(ref, async (_config, _token, providerReference) => {
+    assert.equal(providerReference, "provider-1");
+    entered += 1;
+    if (entered === 6) release();
+    await barrier;
+    return parseJobBoundCollection(200, { status: "SUCCESSFUL", amount: "50000.00", currency: "UGX", externalId: "job_1" });
+  });
+  const input = { transactionRef: ref.id, env: jobBoundCollectionEnv };
+  const results = await Promise.all(Array.from({ length: 6 }, () => verifyJobBoundCollection(input, deps)));
+  assert.equal(results.filter(out => out.ok && out.escrowLocked).length, 1);
+  assert.equal(results.filter(out => !out.ok && out.error.code === "internal_error").length, 5);
+  const payment = await ref.get();
+  const job = await db.collection("jobs").doc("job_1").get();
+  assert.equal(payment.get("providerExternalId"), "job_1");
+  assert.equal(payment.get("jobReferenceEvidenceVersion"), 1);
+  assert.equal(payment.get("successEvidenceVersion"), 1);
+  assert.equal(job.get("escrowLockedByTransactionId"), ref.id);
+  assert.equal(payment.updateTime.isEqual(job.updateTime), true);
+});
+
+test("FULL-057: missing job reference is recoverable without an escrow effect or evidence until exact confirmation", async () => {
+  await reset();
+  const { ref } = await seedConfirmablePayment("job-reference-recovery");
+  let body = { status: "SUCCESSFUL", amount: "50000", currency: "UGX" };
+  const deps = jobBoundCollectionDeps(ref, async () => parseJobBoundCollection(200, body));
+  const input = { transactionRef: ref.id, env: jobBoundCollectionEnv };
+  const first = await verifyJobBoundCollection(input, deps);
+  assert.equal(first.status, "UNKNOWN");
+  assert.equal(first.escrowLocked, false);
+  const unknown = await ref.get();
+  assert.equal(unknown.get("successEvidenceVersion"), undefined);
+  assert.equal(unknown.get("jobReferenceEvidenceVersion"), undefined);
+  assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "QUOTE_PENDING");
+  body = { ...body, externalId: "job_1" };
+  assert.equal((await verifyJobBoundCollection(input, deps)).escrowLocked, true);
+  const before = await ref.get();
+  assert.equal((await verifyJobBoundCollection(input, deps)).escrowLocked, true);
+  assert.equal((await ref.get()).updateTime.isEqual(before.updateTime), true);
+});
+
+// FULL-058: actual status callable and Firestore lookup, no provider access required.
+test("FULL-058: ambiguous collection aliases and coerced payers cannot select or authorize a payment", async () => {
+  await reset();
+  const rows = {
+    first: { providerReferenceId: "duplicated-reference", clientUid: "owner_1" },
+    second: { providerReferenceId: "duplicated-reference", clientUid: "owner_1" },
+    "colliding-reference": { providerReferenceId: "different-reference", clientUid: "owner_1" },
+    other: { providerReferenceId: "colliding-reference", clientUid: "owner_1" },
+    badPayer: { providerReferenceId: "unique-bad-payer", clientUid: 42 },
+    unique: { providerReferenceId: "unique-provider-reference", clientUid: "owner_1" },
+  };
+  for (const [id, fields] of Object.entries(rows)) await db.collection("momo_transactions").doc(id).set({
+    jobId: "job_1", status: "NEEDS_RECONCILIATION", amount: 50000, currency: "UGX", ...fields,
+  });
+  for (const ref of ["duplicated-reference", "colliding-reference"]) {
+    await assert.rejects(callable.collectionStatus({ transactionRef: ref }, { auth: { uid: "owner_1" } }), e => e.code === "not-found");
+  }
+  await assert.rejects(callable.collectionStatus({ transactionRef: "badPayer" }, { auth: { uid: "42" } }), e => e.code === "permission-denied");
+  for (const ref of ["unique", "unique-provider-reference"]) {
+    const out = await callable.collectionStatus({ transactionRef: ref }, { auth: { uid: "owner_1" } });
+    assert.equal(out.transactionRef, "unique");
+    assert.equal(out.status, "NEEDS_RECONCILIATION");
+  }
+});
+
+test("FULL-058: malformed stored provider identity is held without rewriting evidence or funding escrow", async () => {
+  await reset();
+  await db.collection("momo_transactions").doc("invalid-provider-identity").set({
+    jobId: "job_1", status: "PENDING", clientUid: "owner_1", amount: 50000, currency: "UGX", providerReferenceId: 42,
+  });
+  const out = await callable.collectionStatus({ transactionRef: "invalid-provider-identity" }, { auth: { uid: "owner_1" } });
+  assert.equal(out.status, "NEEDS_RECONCILIATION");
+  assert.equal(out.escrowLocked, false);
+  const record = (await db.collection("momo_transactions").doc("invalid-provider-identity").get()).data();
+  assert.equal(record.providerReferenceId, 42);
+  assert.equal(record.lastStatusCheckReason, "invalid_stored_provider_reference");
+  assert.equal(record.successEvidenceVersion, undefined);
+  assert.equal(record.escrowLockedAt, undefined);
+  assert.equal((await db.collection("jobs").doc("job_1").get()).exists, false);
+});
+
+// FULL-060: assembled callable + real Firestore; no provider access should be required.
+test("FULL-060: malformed and unknown collection states cannot become success or enter automatic verification", async () => {
+  await reset();
+  const statuses = [["SUCCESSFUL"], ["PENDING"], null, 42, "SUCCESS", "SETTLED", "REFUNDED", ""];
+  for (let i = 0; i < statuses.length; i++) {
+    const ref = db.collection("momo_transactions").doc(`invalid-state-${i}`);
+    const original = { jobId: "job_1", clientUid: "owner_1", amount: 50000, currency: "UGX",
+      providerReferenceId: `invalid-state-provider-${i}`, status: statuses[i], successEvidenceVersion: 1, escrowLockedAt: 1234 };
+    await ref.set(original);
+    for (let poll = 0; poll < 2; poll++) {
+      const out = await callable.collectionStatus({ transactionRef: ref.id }, { auth: { uid: "owner_1" } });
+      assert.equal(out.status, "NEEDS_RECONCILIATION");assert.equal(out.escrowLocked, false);
+    }
+    await assert.rejects(callable.collectionStatus({ transactionRef: ref.id }, STRANGER), e => e.code === "permission-denied");
+    assert.deepEqual((await ref.get()).data(), original);
+  }
+  assert.equal((await db.collection("jobs").get()).size, 0);
+});

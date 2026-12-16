@@ -21,12 +21,12 @@ than trusting this table.
 | `notifications` | `notifications` | `createdAt` | 90 days | PURGE |
 | `crash_reports` | Firebase Crashlytics (managed service, **not in Firestore**) | n/a — retention is set in the Crashlytics console | 90 days | PURGE — console setting; verify it, because nothing in this repo can enforce it |
 | `chat_messages` | `messages` (collection group) | `timestamp` | 365 days | ANONYMISE (`body`, `text`, `senderName`, `attachmentUrl`) |
-| `sos_incidents` | `sosIncidents` | `createdAt` | 365 days | ANONYMISE (`latitude`, `longitude`, `address`, `landmark`, `notes`) |
+| `sos_incidents` | `sosIncidents` | `raisedAt` | 365 days | ANONYMISE (`latitude`, `longitude`, `address`, `landmark`, `notes`) |
 | `otp_challenges` | `otp_challenges` | `sentAt` | 2 days | PURGE |
 | `otp_ip_limits` | `otp_ip_limits` | `updatedAt` | 2 days | PURGE |
 | `webhook_rate_limits` | `webhook_rate_limits` | `updatedAt` | 2 days | PURGE |
-| `reconciliation_reports` | `reconciliation_reports` | `createdAt` | 400 days | PURGE |
-| `retention_reports` | `retention_reports` | `createdAt` | 400 days | PURGE |
+| `reconciliation_reports` | `reconciliation_reports` | `generatedAt` | 400 days | PURGE |
+| `retention_reports` | `retention_reports` | `generatedAt` | 400 days | PURGE |
 | `account_deletions` | `account_deletions` | `at` | 3 years | PURGE |
 
 **Why chat and SOS are anonymised rather than deleted:** both may be evidence in a dispute or a
@@ -55,7 +55,8 @@ the duration.
 
 `applyRetentionPolicy` is a scheduled function (`every 24 hours`) that, per category:
 
-1. reads at most `RETENTION_BATCH_SIZE` (200) documents older than the cutoff, ordered oldest first.
+1. reads at most `RETENTION_BATCH_SIZE` (200) documents older than the cutoff, ordered by timestamp
+   then full document path; resumes from its saved boundary, not the oldest page on every run.
    The query filters on the category's timestamp field (`where(timestampField, "<", cutoff)`), so
    **a document with no usable timestamp is never returned as a candidate**;
 2. decides per document with `decideRetention` — a document that cannot be dated is retained, never
@@ -121,3 +122,56 @@ both.
 counts, and the summary line. `functions/test/retention.test.mjs` proves the windows, the actions,
 the undated-document fail-safe and the batch cap; `rules-test/firestore.rules.test.mjs` proves the
 reports are not client data.
+
+
+## FULL-046 — bounded continuation, recovery and limits
+
+The former first200-only query could permanently starve later due documents behind held or already
+anonymised rows. Per-category `retention_sweep_cursors/{categoryId}` now records only schema/policy
+fingerprint, boundary timestamp/path and update time. It is operational state, **not content or a
+legal retention category**: at most one row per configured category, overwritten on progress and
+with boundary timestamp/path cleared at cycle end. A path can itself identify a person (e.g. a
+phone-keyed OTP document), so **every client, including an admin client, is denied read/write by
+existing default-deny rules**. Only the scheduled Admin SDK uses it. No endpoint exposes it.
+
+- One page per category per invocation, at most200 candidates/actions; not a full-database sweep.
+  Exact-full pages save the last(timestamp,path); a short/empty page resets to a versioned null
+  boundary. An exact multiple of200 therefore takes an extra empty-page invocation to wrap.
+- `startAfter` uses saved field values and document reference, not a read of the boundary doc, so
+  PURGE can continue even when the last document is already deleted. Full paths break ties for
+  collection groups where many jobs have the same message id and timestamp.
+- Cursor advances only after the entire page has completed. Interrupted actions or checkpoint
+  persistence failures are reported and retried from the prior boundary. Counts may describe
+  successful partial work despite an error: there is **no rollback guarantee**. A checkpoint CAS
+  compares the originally read updateTime so a stale worker cannot overwrite newer progress.
+  Concurrent schedules may still act on the same source page and repeat provenance writes from
+  stale snapshots; this is not a lease/exactly-once job. First-redaction preservation is for no-op
+  revisits/retries, not a guarantee against concurrent source writers.
+- Marked documents are no-ops only if **all configured blank fields are already empty** and the
+  redaction provenance is well-formed. Their original `redactedAt` survives; report field
+  `alreadyAnonymised` is not a new anonymisation count. Marker-only claims cannot exempt content.
+- Holds are rechecked on each visit; lookup failure still holds the page. Job/status `in` queries
+  now size job chunks by the combined30-disjunction limit (currently6jobs*5states). Missing indexes
+  can still cause fail-closed holds. The messages timestamp collection-group index is configured in `firestore.indexes.json`, **not deployed or verified**.
+- `scanned`, `alreadyAnonymised`, `cycleComplete`, `checkpointSaved` supplement existing category
+  counts. `cycleComplete` requires a saved short/empty boundary; it is not proof that no new records
+  appeared behind the cursor or that undated/non-numeric records were inspected. Backdated inserts
+  and released holds are revisited on the next finite scan cycle, not necessarily tomorrow. There
+  is no promised completion deadline under unbounded growth, persistent failures or a huge backlog.
+
+**Operator reset/runbook:** an invalid schema/policy/category path is refused with a content-free
+category error before any action; a policy-fingerprint change likewise requires review rather than
+silently resuming an incompatible boundary. Pause/drain the schedule first, inspect counts/errors
+using approved server tooling, and reset only the affected checkpoint through authorized Admin SDK
+operations after verifying its policy and category (delete to restart at the oldest page, or replace
+with the current schema/fingerprint and both boundary fields null). Resume and verify page progress
+and wrap reports; do not edit a path to skip records, reset during active runs, grant clients access,
+or treat local fake tests as proof of deployed recovery. No production reset was performed here.
+
+**Not fixed/approved by this slice:** existing source-document changes/new disputes can race a hold
+lookup or erasure; checkpoint CAS does not serialize those records. The pre-delete audit is not an
+atomic delete receipt, and document-path reuse/partial failure remains a separate reconciliation
+problem. Undated data, Timestamp-vs-number query coverage, broader legal holds, Storage and backups
+remain open. Existing policy periods/table are executable configuration, **not new legal advice or
+approval**; the unified category-policy work (FULL-047) stays BLOCKED pending approval. The table's
+SOS/report timestamp labels above were corrected to existing writers without changing any periods.

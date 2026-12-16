@@ -1,3 +1,163 @@
+## 2026-11-24 iteration21 addendum — NOT READY
+
+FULL-057 confirmed: successful collection evidence could omit the externalId sent at initiation;
+the conditional comparison waived the job binding. New success now requires a usable stored job
+reference and a nonblank provider externalId exactly equal to it (no normalization). Missing/
+unusable provider reference stays UNKNOWN/recoverable; conflicting reference or malformed stored
+job path requires NEEDS_RECONCILIATION. No collection retry or reservation release inferred.
+
+The live stored-record mapper rejects non-string jobId values instead of String-coercing them.
+One SOURCE mapper contract (helper file4pass1fail ->5pass) pins this seam; it is not assembled
+callable/axios execution.
+
+New success writes add providerExternalId and jobReferenceEvidenceVersion=1 in the existing atomic
+success/escrow patch. Existing successEvidenceVersion=1 remains monetary evidence: historical
+terminal semantics/records are unchanged, not silently upgraded or backfilled. Both polling and
+callback pull-verification remain on the shared path; providerReferenceId comes from storage,
+callback bodies are still locator hints only. No new endpoint, rules, client payload or fee/flag.
+
+4 new compiled-runtime cases: expanded42-case baseline39pass3fail ->42pass. Seven existing
+positive/stale/money/currency fixtures carry the actual initiation job reference; assertions exact.
+4 new compiled orchestration+real commit/update helper cases with fake Firestore cover provenance/
+escrow staging, missing/mismatch no-effect, stale binding and competing queries. Fake commits are
+explicitly serialized: initial unsynchronized execution exposed this fake's known lack of commit
+isolation, not real Firestore behavior. A missing payable-budget fixture was corrected, not a
+production eligibility gate.2 real Firestore handler cases written/unrun for competing commits/
+shared updateTime and missing-reference recovery. No provider call or real isolation proof.
+
+Four compiled probes: allow missing reference/remove equality/remove stored binding/omit checked
+provenance fail3/3/1/3 tests; exact restored. Additional SOURCE mapper probe fails1; exact restored. Build2686/2686 backend=2235core+451callable0fail/skip
+and core90/80/90 floor96.68/90.49/96.48 PASS. Rules228total/215runnable/13Storage-gated unchanged;
+handler declarations/pin278 (2 added, not locally executed). Prior CI does not verify this work.
+
+## 2026-11-24 iteration20 addendum — NOT READY
+
+Fresh baseline: root /home/user/skills-exchange, branch arena/15535ed2-skills-exchange,
+HEAD88d4caeb99dc36ff3d50a6819d5aaecfdc573259. Inherited ordinary index differs from HEAD:
+195 MM/744 staged deletions/3 AD/502 untracked entries; no reset/stage/discard. Build and2673
+backend tests plus248 CI-declared guards passed before edits. Existing prd.json (lower-case,
+not a new PRD) already tracked50 requested workflows plus5 defects with acceptance/evidence fields.
+Complete PRD/requirements read and dependency/decision inventory retained outside Git; no legacy
+story rewritten. New confirmed defect FULL-056 brings mission to56 and total stories398. Root
+current_story/last_updated/blocked_stories refreshed; historical completed list/objects preserved.
+
+FULL-056: collection monetary evidence accepted tiny nonzero decimal fractions after Number
+rounded them to whole UGX. Both parser and direct adapter decision now require zero-only decimal
+fractions BEFORE conversion; then retain existing safe-integer/positive/amount/currency checks.
+A fractional response cannot certify provider success or lock escrow. Invalid evidence stays
+uncertain; later exact evidence can recover. Whole integers/zero-only suffixes retain compatibility.
+No fee/rounding/status migration, money balance arithmetic, client payload, rules or flag changed.
+
+4 new compiled-runtime regressions: expanded baseline35pass3fail ->38pass; covers parser/direct
+adapter bypass, sub-ULP/safe-limit/long decimal fractions, invalid-no-effect, later exact recovery,
+duplicate terminal verification and exact-format controls. Three compiled probes (parser only,
+decision only,both) fail2/2/3 tests; exact restored. Fresh build2677/2677 backend=2231core+446callable,
+0fail/skip, core90/80/90 floor unchanged96.68/90.46/96.48 PASS. Injected confirmation dependencies
+are not Firestore isolation, provider or Android evidence. No real provider call/deploy/push/commit.
+
+## 2026-11-24 continuation iteration19 addendum — NOT READY
+
+Closed the unused users/{uid}/verification client-write override: all client writes are denied,
+including identity reviewers; existing owner/canReadKyc reads stay unchanged. No production consumer
+or SDK writer for this nested bucket was found. It is not a second KYC decision store, and closing
+it does not migrate or erase historical records or implement an operator workflow.
+
+Retired the unused Android workerId/Boolean submitGuarantorVerification overload to unconditional
+false with no SDK/consent side effects; removed its private delete/recreate helper. The rules had
+already denied those direct guarantor writes. Live repository calls the typed consentVersion
+server-callable overload, whose body/payload/cancellation semantics remain byte-identical. No
+fallback to the retired overload is allowed. Guarantor uploads/reads/server intake are unchanged.
+
+4 new SOURCE tests: baseline2pass2fail ->4pass. Four separate source probes (reviewer write
+restored, legacy fabricated success, legacy consent side effect, repository wired to retired
+overload) each fail1 test, exact restored. Existing Kotlin verification invariant updated;2 new
+real-rules cases cover anonymous/owner/stranger/legacy/all7 role admins, create/update/replace/
+delete, surviving data, unchanged owner/reviewer read controls and rules-disabled SDK controls.
+Real rules and Kotlin checks are WRITTEN NOT RUN locally without Java/JDK; source checks do not
+prove rule evaluation, Kotlin runtime, operator compatibility or legal erasure.
+
+TypeScript build2673/2673 backend=2227core+446callable PASS0fail/skip; core floor unchanged96.68/
+90.46/96.48. Rules declarations/pins228total=215runnable+13Storage-gated (not an emulator-run claim).
+FULL-039 remains IMPLEMENTING and overall NOT READY. Changes local/uncommitted on88d4cae; prior
+merged PR236 CI does not validate them. No new endpoint/policy/fee/flag/provider call/push/deploy.
+
+## 2026-11-24 continuation iteration18 addendum — NOT READY
+
+KYC and training decision records now deny every client create/update/delete, including legacy
+and role-scoped admins and freshly authenticated owners. Legacy KYC creation bypassed callable
+age/private-path/queue contracts; reviewer updates bypassed audited review, while direct deletion
+could erase a decision and enable delete/recreate. Document-read capability is not write authority.
+Owner/canReadKyc reads and approval vocabularies are unchanged. Existing Admin SDK KYC submit/
+resubmit/review/guarantor mirror and account-erasure paths remain unaffected; their separate gates
+are not certified by rules bypass. Android KYC intake/correction already invokes callables and
+training status uses getMyWorkerTrainingState; only stale Android comments changed this slice.
+
+No production training completion writer exists. FULL-038 programme/evidence/operator workflow
+remains unfinished: denying the client backdoor does not implement certification. No endpoint,
+programme/duration/fee/retention policy or operator authority invented. Old manual admin-client
+writes and individual decision deletion will intentionally fail. Real rules, callable/operator
+compatibility and erasure/hold acceptance must precede rollout; no deploy authorized.
+
+6 new SOURCE contracts: baseline2pass4fail ->6pass. Six rules-source mutation probes restored
+reviewer writes separately: KYC create/update/delete failed1/2/2 tests, training each failed1; exact
+bytes restored. Vocabulary guard retires the dead legacy client helper, requires explicit complete
+mutation denial with no in-block override and matching server approval readers/writer;16 selftests
+include legacy half-fixes, comment-only denial, override and transactional-reader drift. This narrow
+source check is not a rules compiler/evaluator or overlapping-wildcard proof. Kotlin invariant
+expectations and4 real-rules unsafe success expectations updated.3 new real rules cases cover
+legacy/all7 role claims, owners/strangers, own-path intake, decision rewrite/delete, unchanged reads
+and rules-disabled server controls; WRITTEN NOT RUN locally (no Java/JDK). Kotlin also UNRUN.
+
+TypeScript build and2669/2669 backend=2223core+446callable pass,0fail/skip. Core coverage floor
+passes unchanged96.68/90.46/96.48 (line/branch/function). Rules discovery now226total/213runnable/
+13Storage-gated, not a local execution claim. Prior merged PR236 CI does not verify these local
+iterations. FULL-039 IMPLEMENTING, FULL-038 unfinished, overall NOT READY; actionable backlog
+remains. No commit/push/merge/deploy/provider call. All retention/proposal changes preserved.
+
+## 2026-11-24 continuation iteration17 addendum — NOT READY
+
+FULL-039 quote create: explicit PENDING/13-key proposal-only schema, optional id binding, zero/absent
+response, typed display/time and safe numeric values. Existing eligibility/moderation/licence/stamp,
+reads and update/delete denials retained. No authoritative submission/selection, arithmetic, actual
+business limits, policy/time provenance or consent is proved.5 added SOURCE cases4pass5fail->9pass,
+6 source probes1fail each restored;3 real rules cases/control paths written/unrun locally. Backend
+2663/2663=2217core+446callable, unchanged core floor. No Android quote writer or decision/operator
+endpoint invented. Read roles, history, consent/receipt and other sinks/integration remain open.
+Mission37/4/5/9,0complete/external. Prior retention/narrowing preserved, no new commit/push/deploy/
+provider/fee/flag/policy change. Real rules/operator rollout gates remain. NOT READY.
+
+---
+
+## 2026-11-24 continuation iteration16 addendum — NOT READY
+
+FULL-039 stored quotes: no client update/delete, including legacy/role admins and fresh author;
+read/create byte-identical, Admin SDK cleanup unaffected. No canonical quote workflow invented;
+Android submit/respond are still Room-only. Creation schema/status, read roles and historical quotes
+remain unaudited/unreconciled.4 SOURCE cases1pass3fail->4pass, source probes1/1fail exact restored;
+3 new real-rules actor/control cases+2 strengthened denials WRITTEN NOT RUN locally. Backend2658/
+2658=2212core+446callable, unchanged core floor. Role-helper test no longer falsely binds quotes to
+canMonitorJobs after its mutation grant is removed. No read privilege widening.
+37NOT_STARTED/4BLOCKED/5IMPLEMENTING/9TESTING,0complete/external. Iteration15 retention preserved;
+no new commit/push/deploy/provider/fee/flag/policy change. Real integration gates and backlog remain.
+
+---
+
+## 2026-11-24 continuation iteration15 addendum — NOT READY
+
+FULL-046 IMPLEMENTING: bounded server-only policy-bound retention cursors, timestamp+full-path,
+completed-page checkpoint CAS/wrap, no-op redaction provenance, bounded-disjunction hold lookups and
+collection-group timestamp index config.14 compiled/fake cases pass,2654backend/446callable, unchanged core floor;
+mutations8/2/1/1 rejected/restored.2 handler+1 checkpoint rules case written/unrun locally. Source/
+hold serialization, deployed index/scheduler proof and approved legal policy remain open. No legal
+period/action/blank fields changed.37 NOT_STARTED/4 BLOCKED/5 IMPLEMENTING/9 TESTING, none complete.
+
+PR236 merged externally; CI at88d4cae passed Android compile/unit/release and backend handler/build/
+docs, rules failed. Main diagnostic run49610938449 atbf5bb276:201pass2fail13skip; stale provider admin
+suspend/badge-payload success assertions corrected without production rule widening. Prior CI is not
+verification of this current local patch. No new commit/push/deploy/provider call in iteration15.
+
+---
+
 ## 2026-11-24 continuation iterations13–14 addendum — NOT READY
 
 FULL-039 provider admin overrides/self-issued trust badge and client deletion narrowed to owner

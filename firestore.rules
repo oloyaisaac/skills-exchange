@@ -509,22 +509,10 @@ service cloud.firestore {
          resource.data.get('escrowStatus', '') == 'QUOTE_PENDING');
     }
 
-    // SEC-005: the approval gate reads every field an approval can actually land in.
-    //
-    // `worker_kyc` ended up with two vocabularies for one fact. The `kyc_review` callable -- the
-    // only writer that can approve anyone -- writes `status`, because the activation gate
-    // (`setWorkerActivationStatus`) reads `status`. The client is the only producer of `kycStatus`
-    // and its creation rule requires `kycStatus != 'APPROVED'`, while every client update to this
-    // collection is admin-only. So for a long time this predicate, which read `kycStatus` alone,
-    // was FALSE for every account: the quote create rule below it denied every worker, and a
-    // worker could not bid on a job at all. The suite missed it because its fixture seeded
-    // `kycStatus: 'APPROVED'` with rules bypassed -- a state no writer in this repository produces.
-    //
-    // Both fields are accepted here, because both are legitimate: `status` is what the admin
-    // review writes today, and `kycStatus` is the name an older client submission used. Reading
-    // either one is safe -- neither can be set to APPROVED by a client, which is the property that
-    // matters. `scripts/check_kyc_vocabulary.mjs` still pins the two vocabularies so the split
-    // cannot quietly grow; this predicate is the one place that must understand both.
+    // SEC-005/FULL-039: server review writes canonical status; older records may carry
+    // kycStatus. Preserve both read vocabularies without granting either client write authority.
+    // KYC intake, correction, review and erasure now require their server workflows. The guard
+    // checks that approval readers still cover the real server review writer after this narrowing.
     function isWorkerKycApproved() {
       return isAuthenticated() &&
         exists(/databases/$(database)/documents/worker_kyc/$(request.auth.uid)) &&
@@ -704,57 +692,26 @@ service cloud.firestore {
       // SEC-010: was `isDocOwner(userId) || isAdmin()`. brief §21: "A customer support officer must not
       // automatically access private KYC documents." A verification officer must; a super admin may.
       allow read: if isDocOwner(userId) || canReadKyc();
-      // REG-002: Workers may submit their own KYC information, but approval
-      // and administrative fields are server-controlled. Clients may not set
-      // kycStatus to APPROVED, nor write privileged metadata.
-      // An explicit keys-only check ensures no extra fields can be injected.
-      // NOTE: Firestore rules functions take no local variables -- only a single `return` -- so the
-      // field allowlist is inlined. Writing them with `const` was a compile error, and because the
-      // emulator compiles firestore.rules before serving any request, that one line made the whole
-      // file unusable: every rules test and every handler test failed with
-      // "3 INVALID_ARGUMENT: Error compiling rules". The brace errors reported after it were a
-      // cascade from that parse error, not a second defect.
-      // Keep braces out of this comment: SecurityRulesInvariantsTest.block() counts them blindly.
-
-    function isKycClientSubmitted() {
-        return isAuthenticated() &&
-          // Permitted client-submitted fields only: an explicit allowlist, so no extra field can
-          // be injected (notably none of touchesPrivilegedUserFields()).
-          request.resource.data.keys().hasOnly(
-            ['kycStatus', 'workerId', 'submissionTimestamp', 'photos']) &&
-          request.resource.data.kycStatus is string
-          && request.resource.data.kycStatus != 'APPROVED'
-          && request.resource.data.workerId is string
-          && request.resource.data.workerId == request.auth.uid
-          && request.resource.data.submissionTimestamp is number
-          && request.resource.data.photos is list;
-      }
-      allow create: if isDocOwner(userId) && isKycClientSubmitted();
-      allow update: if canReadKyc();
-      // R07-P2-02: account erasure must be possible for the account's own data. It was
-      // admin-only, so a client-side deletion removed the Auth user while the KYC document
-      // survived. The fresh-auth window keeps a stolen long-lived session from erasing it.
-      allow delete: if canReadKyc() || (isDocOwner(userId) && hasFreshAuth());
+      // FULL-039: all intake/correction/review is server-first. Legacy owner create bypassed
+      // age/private-path/queue contracts, while the read-capability update override bypassed review
+      // audit. Direct deletion could erase a decision and permit delete/recreate. Authentication
+      // freshness is not erasure authority; use the server account-erasure workflow (separately gated).
+      // Existing Admin SDK submit/resubmit/review/guarantor-mirror/erasure writers are unaffected.
+      allow create: if false;
+      allow update: if false;
+      allow delete: if false;
     }
 
-    // SEC-006: Rules for worker_training collection
-    //
-    // F-4.2: create and update were both owner-writable with no field guard, so a worker could
-    // simply write `status: 'COMPLETED'` for themselves. That is not cosmetic: the
-    // `setWorkerActivationStatus` callable refuses to activate a worker unless
-    // `worker_training/{uid}.status == 'COMPLETED'`, so self-certifying training was a direct step
-    // on the path to a paid, activated worker account without doing the mandatory training. The
-    // client never actually calls the training module here (it keeps training in Room and no code
-    // syncs it), so there is no legitimate client write to preserve: the only writer is a server
-    // callable, which bypasses these rules.
-    //
-    // A server-authoritative training record therefore refuses every client write. Erasure is kept,
-    // because R07-P2-02 requires the account holder to be able to delete their own data.
+    // FULL-039/FULL-038: completion is an authoritative prerequisite, not an unaudited client
+    // decision by an identity-document reader. No live Android Firestore training writer exists.
+    // The approved programme/evidence/operator completion writer is still unfinished (FULL-038);
+    // do not invent one or retain a manual client bypass to disguise that gap. Existing server
+    // records remain readable; server account erasure still bypasses rules, with its separate gates.
     match /worker_training/{userId} {
       allow read: if isDocOwner(userId) || canReadKyc();
-      allow create, update: if canReadKyc();
-      // R07-P2-02: same erasure rule as worker_kyc.
-      allow delete: if canReadKyc() || (isDocOwner(userId) && hasFreshAuth());
+      allow create: if false;
+      allow update: if false;
+      allow delete: if false;
     }
 
     // SEC-006: Rules for guarantors collection
@@ -813,7 +770,32 @@ service cloud.firestore {
         (resource.data.jobId is string &&
          get(/databases/$(database)/documents/jobs/$(resource.data.jobId)).data.postedByUid == request.auth.uid)
       );
+      // FULL-039: a proposal is not a decision. Unknown fields could previously smuggle
+      // acceptance/assignment/pricing authority into a newly created document, bypassing update
+      // denial. Keep legacy proposal metadata only, explicit PENDING and no response timestamp.
+      // Bounds are representation safety (the shared JS/Android exact-integer ceiling), not new
+      // business price/hour limits or proof that rate*hours agrees with the quoted total.
+      function isPendingQuoteSubmission() {
+        return request.resource.data.keys().hasOnly(
+          ['id', 'jobId', 'workerId', 'workerName', 'proposedRate', 'proposedHours',
+           'totalQuoteMinor', 'notes', 'status', 'submittedAt', 'respondedAt',
+           'platformFeePolicyVersion', 'platformFeeBps'])
+          && request.resource.data.status == 'PENDING'
+          && request.resource.data.get('id', quoteId) == quoteId
+          && request.resource.data.get('workerName', '') is string
+          && request.resource.data.get('notes', '') is string
+          && request.resource.data.get('respondedAt', 0) is int
+          && request.resource.data.get('respondedAt', 0) == 0
+          && request.resource.data.get('submittedAt', 0) is int
+          && request.resource.data.get('submittedAt', 0) >= 0
+          && request.resource.data.get('submittedAt', 0) <= 9007199254740991
+          && request.resource.data.totalQuoteMinor is int
+          && request.resource.data.totalQuoteMinor <= 9007199254740991
+          && request.resource.data.proposedRate <= 9007199254740991
+          && request.resource.data.proposedHours <= 9007199254740991;
+      }
       allow create: if isAuthenticated()
+        && isPendingQuoteSubmission()
         && isWorkerKycApproved()
         && request.resource.data.workerId == request.auth.uid
         && request.resource.data.jobId is string
@@ -872,23 +854,16 @@ service cloud.firestore {
               || request.resource.data.platformFeePolicyVersion == 'worker-deducted-v1')
             && request.resource.data.platformFeeBps is int
             && (request.resource.data.platformFeeBps == 1000)));
-      // N8: this branch used to read `hasOnly([])`, which is true only when NO field changed at
-      // all. It therefore allowed exactly the writes that do nothing and denied every real edit --
-      // the opposite of what its own comment claimed, so the "allowlist" protected nothing.
-      //
-      // There is no client-side quote edit to allow: nothing in the app or the functions writes
-      // `job_quotes` (the client keeps quotes in Room; the resident's decision goes through the
-      // repository, and the worker can only create or delete). `WITHDRAWN` exists in the status
-      // vocabulary but no action produces it, so permitting it here would be inventing a write path
-      // to make an empty rule observable. The branch is therefore removed outright rather than
-      // widened: clients cannot update a quote, and the admin override is kept because admins
-      // genuinely do resolve disputes and abuse reports.
-      //
-      // A rule that cannot be exercised is not a guard; the accompanying emulator tests assert both
-      // halves (client update denied, admin update allowed) so this cannot silently regress to a
-      // no-op that looks permissive.
-      allow update: if canMonitorJobs();
-      allow delete: if canMonitorJobs() || (isAuthenticated() && resource.data.workerId == request.auth.uid && hasFreshAuth());
+      // FULL-039: canMonitorJobs is oversight, not an audited quote-decision endpoint. Its
+      // override permitted arbitrary client edits to amount, party/job binding and lifecycle.
+      // Fresh auth likewise does not authorise an author to erase evidence of a stored quote.
+      // Deny both mutations for EVERY client; the Admin SDK block-enforcement trigger and account
+      // erasure workflow still bypass rules. No new decision/withdrawal workflow is invented here.
+      // Android submit/respond currently persist in Room only; a server pricing calculation is
+      // not a committed quote acceptance. Connected submission/decisions remain FULL-024 work.
+      // Reads remain unchanged; create is a bounded pending proposal, NOT a complete quote workflow.
+      allow update: if false;
+      allow delete: if false;
     }
 
     // SEC-006: Rules for notifications collection
@@ -1311,18 +1286,14 @@ service cloud.firestore {
         allow write: if false;
       }
 
-      // Sensitive KYC verification fields.
-      //
-      // This subcollection had NO reader, NO writer and NO server consumer: kycStatus, the national
-      // ID, the photo paths and the guarantor records all live in top-level `worker_kyc`,
-      // `guarantors` and `users/{uid}`. It was therefore an unguarded owner-writable bucket sitting
-      // beside real verification data -- harmless today only because nothing looks at it, and a
-      // ready-made forgery surface for whoever wires it up next. It is closed now rather than left
-      // as an attractive nuisance. A future feature that genuinely needs it must open it with an
-      // explicit field allowlist, as `worker_kyc` now has, not by restoring this blanket write.
+      // FULL-039: unused legacy verification bucket, not an alternative KYC decision store.
+      // No production reader/writer/consumer exists for this subcollection. The old canReadKyc
+      // write override contradicted its closed-bucket contract and allowed unaudited decisions.
+      // Keep existing owner/reviewer read access; deny every client mutation, including admins.
+      // Future use requires an explicitly designed server workflow, never a blanket write grant.
       match /verification/{docId} {
         allow read: if isDocOwner(userId) || canReadKyc();
-        allow write: if canReadKyc();
+        allow write: if false;
       }
     }
 
