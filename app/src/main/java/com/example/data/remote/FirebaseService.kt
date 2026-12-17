@@ -2956,7 +2956,11 @@ class FirebaseService(private val context: Context? = null) {
                 "originMode" to if (raiserUid != null) "authenticated_raise" else "legacy_mirror",
                 "expectedStatus" to incident.status)
             if (auth?.currentUser?.uid != sessionUid) return false
-            val result = functions.getHttpsCallable("raiseSosIncident").call(request).await().data as? Map<*, *>
+            val result = FirebaseFunctions.getInstance()
+                .getHttpsCallable("raiseSosIncident")
+                .call(request)
+                .await()
+                .data as? Map<*, *>
             // A callable result acknowledges an existing immutable intake too. Never replace its
             // server dispatch, lifecycle, first raiser or provider evidence with the local row.
             auth?.currentUser?.uid == sessionUid && result?.get("recorded") == true
