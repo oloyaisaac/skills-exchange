@@ -1,6 +1,6 @@
 // REM-011 / REM-022: server-side OTP policy.
 //
-// The Africa's Talking credential lives only in the Cloud Functions environment. The Android
+// The UgaText credential lives only in the Cloud Functions environment. The Android
 // client calls the `sendOtp` / `verifyOtp` callables, and a successful verification mints a
 // Firebase custom token so the app ends up with a real Firebase UID instead of a local session.
 //
@@ -11,7 +11,6 @@ export const OTP_SEND_COOLDOWN_MS = 60_000;
 export const OTP_MAX_SENDS_PER_HOUR = 5;
 export const OTP_TTL_MS = 10 * 60_000;
 export const OTP_MAX_VERIFY_ATTEMPTS = 5;
-export const OTP_MESSAGE_PREFIX = "Your Skills Exchange verification code is: ";
 
 export interface OtpRateRecord {
   hourWindowStart?: number;
@@ -22,6 +21,9 @@ export interface OtpRateRecord {
   verified?: boolean;
   requestId?: string;
   phoneNumber?: string;
+  purpose?: "sign_in" | "reauth";
+  otpTestMode?: boolean;
+  requestedByUid?: string | null;
 }
 
 export interface RateDecision {
@@ -109,54 +111,5 @@ export function evaluateVerifyRate(record: OtpRateRecord | undefined, now: numbe
     allowed: true,
     next: { ...record, attempts: attempts + 1 },
     remainingAttempts: OTP_MAX_VERIFY_ATTEMPTS - attempts - 1,
-  };
-}
-
-export interface OtpProviderResult {
-  statusCode: number;
-  requestId?: string;
-  expiresIn?: number;
-  valid: boolean;
-  message: string;
-}
-
-/** Parse the Africa's Talking OTP send response. Tolerates both wrapped and flat shapes. */
-export function parseSendOtpResponse(statusCode: number, body: unknown): OtpProviderResult {
-  const root = (body ?? {}) as Record<string, unknown>;
-  const data = (root.data ?? root) as Record<string, unknown>;
-  const requestId =
-    typeof data.requestId === "string" ? data.requestId :
-    typeof root.requestId === "string" ? root.requestId : undefined;
-  const expiresIn =
-    typeof data.expiresIn === "number" ? data.expiresIn :
-    typeof root.expiresIn === "number" ? root.expiresIn : undefined;
-  const message =
-    typeof data.message === "string" ? data.message :
-    typeof root.message === "string" ? root.message : "";
-
-  return {
-    statusCode,
-    requestId,
-    expiresIn,
-    valid: statusCode >= 200 && statusCode < 300 && typeof requestId === "string",
-    message,
-  };
-}
-
-/** Parse the Africa's Talking OTP verify response. */
-export function parseVerifyOtpResponse(statusCode: number, body: unknown): OtpProviderResult {
-  const root = (body ?? {}) as Record<string, unknown>;
-  const data = (root.data ?? root) as Record<string, unknown>;
-  const explicit =
-    typeof data.valid === "boolean" ? data.valid :
-    typeof root.valid === "boolean" ? root.valid : undefined;
-  const message =
-    typeof data.message === "string" ? data.message :
-    typeof root.message === "string" ? root.message : "";
-
-  return {
-    statusCode,
-    valid: explicit === true && statusCode >= 200 && statusCode < 300,
-    message,
   };
 }

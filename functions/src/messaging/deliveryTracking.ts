@@ -35,6 +35,7 @@ export interface SmsMessageRecord {
   /** Internal id: `jobalert_{jobId}_{uid}_{attempt}` style, stable per logical send. */
   readonly id: string;
   readonly notificationId: string;
+  readonly sourceEventId?: string;
   readonly provider: string;
   /** Provider id. Absent until the provider accepts; a failed send may never have one. */
   readonly providerMessageId?: string;
@@ -65,6 +66,7 @@ export interface SmsMessageRecord {
 export interface NewSmsMessage {
   readonly id: string;
   readonly notificationId: string;
+  readonly sourceEventId?: string;
   readonly provider: string;
   readonly recipientMasked: string;
   readonly purpose: string;

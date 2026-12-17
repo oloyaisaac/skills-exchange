@@ -25,8 +25,6 @@
 #                                           "Service Account User" and "Cloud Datastore Index Admin"
 #                                           on project skills-exchange-f9189.
 #   secret   GEMINI_API_KEY                 the transcription key (functions define it as a secret)
-#   secret   AFRICASTALKING_API_KEY         optional: SMS dispatch
-#   secret   AFRICASTALKING_USERNAME        optional: SMS dispatch
 #
 # The project id comes from `.firebaserc` (`skills-exchange-f9189`), by design, so the deployed target
 # is reviewable in the repository rather than hidden in CI settings.
@@ -303,15 +301,43 @@ jobs:
         env:
           SENDER_ID: ${{ vars.UGATEXT_SENDER_ID }}
           SMS_PROVIDER_EXPECTED: ${{ vars.SMS_PROVIDER_EXPECTED }}
+          OTP_ENABLED: ${{ vars.UGATEXT_OTP_ENABLED }}
+          OTP_SERVICE_ID: ${{ vars.UGATEXT_OTP_SERVICE_ID }}
         run: |
           set -euo pipefail
           if [ -z "${SENDER_ID:-}" ]; then
             echo "::error title=UGATEXT_SENDER_ID is not set::The parameter is empty, so the deployed provider cannot be constructed and NO UgaText SMS would be sent. Add the approved Sender ID as the repository variable UGATEXT_SENDER_ID. See docs/ops/UGATEXT_CREDENTIALS.md."
             exit 1
           fi
+          # Validate every value before writing dotenv: repository variables must not inject
+          # additional lines or enable a different transport/test mode.
+          if ! [[ "$SENDER_ID" =~ ^[A-Za-z0-9]{3,11}$ ]]; then
+            echo "::error::UGATEXT_SENDER_ID has an invalid shape"
+            exit 1
+          fi
+          if [ -n "${SMS_PROVIDER_EXPECTED:-}" ] && [ "$SMS_PROVIDER_EXPECTED" != "ugatext" ]; then
+            echo "::error::SMS_PROVIDER_EXPECTED must be ugatext"
+            exit 1
+          fi
+          OTP_ENABLED="${OTP_ENABLED:-false}"
+          OTP_SERVICE_ID="${OTP_SERVICE_ID:-default}"
+          if [ "$OTP_ENABLED" != "true" ] && [ "$OTP_ENABLED" != "false" ]; then
+            echo "::error::UGATEXT_OTP_ENABLED must be true or false"
+            exit 1
+          fi
+          if ! [[ "$OTP_SERVICE_ID" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then
+            echo "::error::UGATEXT_OTP_SERVICE_ID has an invalid shape"
+            exit 1
+          fi
+          if [ "$OTP_ENABLED" != "true" ]; then
+            echo "::warning::UgaText OTP is disabled; phone sign-in will be unavailable. Set UGATEXT_OTP_ENABLED only after Verify approval."
+          fi
           umask 077
           {
             printf 'UGATEXT_SENDER_ID=%s\n' "$SENDER_ID"
+            printf 'UGATEXT_OTP_ENABLED=%s\n' "$OTP_ENABLED"
+            printf 'UGATEXT_OTP_SERVICE_ID=%s\n' "$OTP_SERVICE_ID"
+            printf 'UGATEXT_OTP_TEST_MODE=false\n'
             # Declared intent. With this set, the deployed code writes a durable alert to
             # `sms_admin_alerts` if it ever finds itself unable to send over UgaText, instead of
             # logging a line nobody reads. See `messaging/configuration.ts`.
@@ -321,11 +347,7 @@ jobs:
               printf 'SMS_PROVIDER_EXPECTED=ugatext\n'
             fi
           } > functions/.env
-          echo "Wrote functions/.env with 2 parameter(s); no value is echoed to this log."
-
-      - name: Remove the parameter file
-        if: always()
-        run: rm -f functions/.env
+          echo "Wrote functions/.env with 5 parameter(s); no value is echoed to this log."
 
       # REM-009: resolve the target ONCE, from the declared alias, and fail loudly if the alias is
       # missing. `node -p require(...)` on a missing key prints "undefined" and exits 0, which would
@@ -372,6 +394,10 @@ jobs:
           npx firebase deploy --only functions \
             --project "${{ steps.target.outputs.project }}" \
             --non-interactive --force
+
+      - name: Remove the parameter file
+        if: always()
+        run: rm -f functions/.env
 
       # A missing credential is a CONFIGURATION GAP, not a deploy failure.
       #

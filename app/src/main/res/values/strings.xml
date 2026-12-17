@@ -1121,4 +1121,19 @@
     <string name="quote_retry_same_terms">Retry same terms</string>
     <string name="chat_draft_failed">Draft recovery or saving failed. Keep this chat open and retry before leaving.</string>
     <string name="chat_draft_saving">Loading or saving your private draft…</string>
+    <string name="sms_operations_title">UgaText SMS Operations</string>
+    <string name="sms_operations_subtitle">Configuration, wallet and delivery evidence</string>
+    <string name="sms_operations_evidence">Queued or accepted does not mean delivered. Sandbox results are not real-device proof. Sender approval, webhook setup and MTN/Airtel delivery require live verification.</string>
+    <string name="sms_operations_locked">Requires the audit.read operator permission.</string>
+    <string name="sms_operations_unavailable">SMS monitoring could not be loaded. Status is unknown, not healthy.</string>
+    <string name="sms_operations_configuration">Configured: %1$s · Faults: %2$s</string>
+    <string name="sms_operations_wallet">Wallet: %1$s · Balance: UGX %2$s</string>
+    <string name="sms_operations_spend">Month spend: UGX %1$s</string>
+    <string name="sms_operations_emergency_budget">Emergency/security SMS bypass normal budget caps but remain recorded and costed. Monitor these sends for abuse.</string>
+    <string name="sms_operations_sample">Latest %1$s message records, not a complete delivery history.</string>
+    <string name="sms_operations_no_sample">No message records in this sample. This is not proof of successful delivery.</string>
+    <string name="sms_operations_message">%1$s\nProvider ID: %2$s\nState: %3$s · Failure: %4$s · Sandbox: %5$s</string>
+    <string name="sms_operations_alerts_unavailable">Operator alerts are unavailable. Do not treat the missing list as a clear queue.</string>
+    <string name="sms_operations_alert">Operator alert: %1$s · %2$s</string>
+    <string name="sms_operations_refresh">Refresh evidence</string>
 </resources>

@@ -332,10 +332,10 @@ test("a 422 that means the recipient opted out is SUPPRESSED, not a bad number",
 });
 
 test("a suppressed recipient is never retried and never failed over to another provider", async () => {
-  const { NO_FALLBACK_KINDS } = await import("../lib/messaging/alertRouting.js");
+  const routing = await import("../lib/messaging/alertRouting.js");
   assert.equal(isTransient("SUPPRESSED"), false, "an opt-out is not a transient fault");
   assert.equal(isBatchFatal("SUPPRESSED"), false, "one opt-out must not stop the group");
-  assert.equal(NO_FALLBACK_KINDS.has("SUPPRESSED"), true, "texting them from the other provider is the worst answer to STOP");
+  assert.equal("fallbackPermitted" in routing, false, "no secondary provider path may bypass STOP");
 });
 
 test("an unapproved sender ID is permanent and batch-fatal", () => {

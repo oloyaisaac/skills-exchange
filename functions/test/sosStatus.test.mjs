@@ -17,14 +17,17 @@ import {
 
 const NOW = 1_800_000_000_000;
 
-test("sos: a successful dispatch says how many contacts were reached", () => {
+test("sos: a provider acceptance never claims handset delivery or operator response", () => {
   const description = describeSosDispatch(
     { status: "SENT", recipients: 2, delivered: 2, attemptedAt: NOW - 1000 },
     NOW
   );
   assert.equal(description.state, "SENT");
   assert.match(description.message, /2 contacts/);
-  assert.equal(description.adviseDirectCall, false);
+  assert.equal(description.adviseDirectCall, true);
+  assert.equal(description.delivered, 0);
+  assert.equal(description.accepted, 2);
+  assert.doesNotMatch(description.message, /SMS delivered|Operators have been alerted/i);
   assert.equal(shouldKeepChecking(description), false);
 });
 
@@ -90,7 +93,7 @@ test("sos: an unreadable record is unknown, not optimistic", () => {
 test("sos: the chat line reports the outcome, never a promise", () => {
   const sent = describeSosDispatch({ status: "SENT", recipients: 1, delivered: 1, attemptedAt: NOW }, NOW);
   const line = dispatchChatMessage(sent, "14:05");
-  assert.match(line, /delivered to 1 contact/);
+  assert.match(line, /accepted emergency SMS for 1 contact/);
   assert.doesNotMatch(line, /help is on the way/i);
 
   const failed = describeSosDispatch({ status: "FAILED", recipients: 1, delivered: 0, attemptedAt: NOW }, NOW);

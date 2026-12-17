@@ -11,7 +11,7 @@ import { APP_CHECK, withAppCheck } from "./appCheck";
  * Two presets, so the choice is a decision in review rather than a default nobody looked at:
  *
  * - [CALLABLE_RUNTIME] — the platform default, written down. Firestore reads and writes only.
- * - [PROVIDER_CALL] — a third-party round trip (MTN MoMo, Africa's Talking, Gemini). Longer timeout
+ * - [PROVIDER_CALL] — a third-party round trip (MTN MoMo, retired SMS gateway, Gemini). Longer timeout
  *   and more memory, because the cost of timing out mid-transaction is a stuck payment, not a retry.
  *
  * `scripts/check_function_runtime.mjs` fails the build if a callable or trigger declares neither.

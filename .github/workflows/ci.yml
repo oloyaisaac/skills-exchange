@@ -86,10 +86,8 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            # 2279 = remote's 2218 plus the 61 this branch adds (REM-128 reports +7,
-            # accountDeletion hold +3, GAP-004 fee-ledger +5, plus the tests that arrive with the
-            # GAP-007/008/009 modules). Re-measured after the consolidation merge, not copied.
-            grep -qx "# pass 2803" "/tmp/unit-run-$run.log"
+            # Re-measured after the UgaText-only transport and account-bound push regressions.
+            grep -qx "# pass 2827" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -180,7 +178,7 @@ jobs:
           set -o pipefail
           npm run test:callables 2>&1 | tee /tmp/callables.log | grep -E "^# (pass|fail) "
           grep -qx "# fail 0" /tmp/callables.log
-          grep -qx "# pass 540" "/tmp/callables.log"
+          grep -qx "# pass 573" "/tmp/callables.log"
 
   supply-chain:
     name: Supply chain (SBOM, licences, hygiene)
@@ -428,8 +426,8 @@ jobs:
             exit "$status"
           fi
           grep -qx "# fail 0" "$RUNNER_TEMP/sos.log"
-          grep -qx "# tests 6" "$RUNNER_TEMP/sos.log"
-          grep -qx "# pass 6" "$RUNNER_TEMP/sos.log"
+          grep -qx "# tests 7" "$RUNNER_TEMP/sos.log"
+          grep -qx "# pass 7" "$RUNNER_TEMP/sos.log"
       - name: Publish the SOS log on failure
         if: failure()
         working-directory: ${{ github.workspace }}

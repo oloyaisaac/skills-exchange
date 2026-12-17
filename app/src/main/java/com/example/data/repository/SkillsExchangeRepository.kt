@@ -2773,7 +2773,7 @@ class SkillsExchangeRepository(
                 // R05-P2-01: this device no longer "sends" an SOS SMS at all. The stub that
                 // fabricated a `SENT` status is deleted; the SMS to emergency contacts is produced
                 // by the server-side `onSosIncidentCreated` trigger, which holds the Africa's
-                // Talking credential and can report a real provider outcome. What this device owns
+                // UgaText credential and can report a real provider outcome. What this device owns
                 // is the local incident above and its Firestore mirror, which is what the trigger
                 // reacts to. Emergency contact details are resolved server-side from the incident's
                 // authenticated owner — never from this device's newest Room row.

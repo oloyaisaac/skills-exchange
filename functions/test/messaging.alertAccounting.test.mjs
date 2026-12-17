@@ -1,32 +1,19 @@
-/**
- * MSG-029 (S-2): the Africa's Talking fallback is now a provider like any other.
- *
- * The defect this locks down: the fallback leg of `sendSmsAlert` called `createSmsSender` directly and
- * returned `result.ok`, so a fallback send produced **no** `sms_messages` row, **no** `sms_cost_daily`
- * increment, **no** provider index entry and no dedupe. The tests below assert the adapter's contract
- * and then assert, end to end through `sendOne`, that a legacy send is costed and traceable exactly like
- * a modern one -- because that is the property the fix exists to establish.
- */
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import {
-  createLegacyProvider,
-  classifyLegacyFailure,
-  LEGACY_ESTIMATED_COST_PER_SEGMENT_UGX,
-} from "../lib/messaging/legacyProvider.js";
+import { createUgaTextProvider, loadUgaTextConfig, classifyFailure as classifyUgaTextFailure } from "../lib/messaging/ugatextProvider.js";
 import { sendOne, firestoreStore } from "../lib/messaging/service.js";
 import { SmsProviderError } from "../lib/messaging/smsProvider.js";
 import { DEFAULT_COST_LIMITS } from "../lib/messaging/deliveryTracking.js";
 
-const ENV = { AFRICASTALKING_API_KEY: "test-key-0000000000", AFRICASTALKING_USERNAME: "SkillsExchange" };
-
-/** An AT-shaped success body: 200 with a recipient entry, which is `parseSmsResponse`'s success shape. */
-function atSuccess(messageId = "ATXid_abc123") {
-  return {
-    status: 200,
-    data: { SMSMessageData: { Recipients: [{ status: "Success", messageId }] } },
-  };
+const ENV = { UGATEXT_CLIENT_ID: "client-id-0001", UGATEXT_CLIENT_SECRET: "secret-0000000000000001", UGATEXT_SENDER_ID: "SKILLS" };
+const COST_PER_SEGMENT_UGX = 25;
+function createConfiguredProvider({ transport, env }) {
+  const config = loadUgaTextConfig(env);
+  return config ? createUgaTextProvider(config, transport) : null;
+}
+function sendSuccess(messageId = "ugt_abc123") {
+  return { status: 200, headers: {}, body: JSON.stringify({ success: true, message_id: messageId, status: "queued", segments: 1, cost_ugx: 25 }) };
 }
 
 function inMemoryStore() {
@@ -69,10 +56,10 @@ test("MSG-028: loadUgaTextConfig refuses a provider with no sender ID, which is 
   assert.equal(loadUgaTextConfig({ ...credentials, UGATEXT_SENDER_ID: "SK" }), null);
 });
 
-test("a successful legacy send produces an acceptance receipt, not a delivery claim", async () => {
-  const provider = createLegacyProvider({ transport: async () => atSuccess(), env: ENV });
+test("a successful UgaText send produces an acceptance receipt, not a delivery claim", async () => {
+  const provider = createConfiguredProvider({ transport: async () => sendSuccess(), env: ENV });
   assert.ok(provider);
-  assert.equal(provider.name, "africastalking", "the record must name the provider that actually sent");
+  assert.equal(provider.name, "ugatext", "the record must name the provider that actually sent");
 
   const receipt = await provider.send({
     to: "+256772123456",
@@ -81,19 +68,19 @@ test("a successful legacy send produces an acceptance receipt, not a delivery cl
     notificationId: "alert-key",
   });
 
-  assert.equal(receipt.status, "queued", "AT answering Success is acceptance, never delivery");
-  assert.equal(receipt.providerMessageId, "ATXid_abc123", "the id must be captured for correlation");
+  assert.equal(receipt.status, "queued", "UgaText answering queued is acceptance, never delivery");
+  assert.equal(receipt.providerMessageId, "ugt_abc123", "the id must be captured for correlation");
   assert.equal(receipt.currency, "UGX");
   assert.equal(receipt.sandbox, false);
   assert.equal(receipt.segments, 1);
-  assert.equal(receipt.cost, LEGACY_ESTIMATED_COST_PER_SEGMENT_UGX);
+  assert.equal(receipt.cost, COST_PER_SEGMENT_UGX);
 });
 
 test("a provider rejection throws a typed error rather than returning ok:false", async () => {
-  const provider = createLegacyProvider({
+  const provider = createConfiguredProvider({
     transport: async () => ({
       status: 200,
-      data: { SMSMessageData: { Recipients: [{ status: "InvalidPhoneNumber" }] } },
+      headers: {}, body: JSON.stringify({ success: false, error: { code: "INVALID_PHONE_NUMBER" } }),
     }),
     env: ENV,
   });
@@ -116,7 +103,7 @@ test("a provider rejection throws a typed error rather than returning ok:false",
 });
 
 test("a transport failure is classified, never swallowed into a success", async () => {
-  const provider = createLegacyProvider({
+  const provider = createConfiguredProvider({
     transport: async () => {
       throw new Error("socket hang up");
     },
@@ -129,41 +116,39 @@ test("a transport failure is classified, never swallowed into a success", async 
   );
 });
 
-test("failure classification covers the shapes sms.ts actually produces", () => {
-  assert.equal(classifyLegacyFailure("provider status 401"), "AUTH");
-  assert.equal(classifyLegacyFailure("Insufficient credit"), "BALANCE");
-  assert.equal(classifyLegacyFailure("no recipients in provider response"), "INVALID_NUMBER");
-  assert.equal(classifyLegacyFailure("Invalid phone number"), "INVALID_NUMBER");
-  assert.equal(classifyLegacyFailure("sender id not allowed"), "INVALID_SENDER");
-  assert.equal(classifyLegacyFailure("rate limited"), "RATE_LIMIT");
-  assert.equal(classifyLegacyFailure("request timed out"), "TIMEOUT");
-  assert.equal(classifyLegacyFailure("something new"), "SERVER", "unknown must be retryable, not silent");
+test("failure classification preserves UgaText account, number and retryable errors", () => {
+  assert.equal(classifyUgaTextFailure(401, "INVALID_API_KEY"), "AUTH");
+  assert.equal(classifyUgaTextFailure(402, "INSUFFICIENT_BALANCE"), "BALANCE");
+  assert.equal(classifyUgaTextFailure(422, "INVALID_PHONE_NUMBER"), "INVALID_NUMBER");
+  assert.equal(classifyUgaTextFailure(403, "SENDER_ID_NOT_APPROVED"), "INVALID_SENDER");
+  assert.equal(classifyUgaTextFailure(429, "RATE_LIMIT_EXCEEDED"), "RATE_LIMIT");
+  assert.equal(classifyUgaTextFailure(500, "UNKNOWN"), "SERVER");
 });
 
-test("status and balance answer undefined rather than inventing a value", async () => {
-  // The honest-answer rule: no AT status endpoint is wired and no balance call exists, so claiming
-  // either would fabricate evidence. `undefined` is what `sweepSmsStatus` and the wallet monitor
-  // already treat as "provider cannot answer".
-  const provider = createLegacyProvider({ transport: async () => atSuccess(), env: ENV });
-  assert.ok(provider);
-  assert.equal(await provider.status("ATXid_abc123"), undefined);
-  assert.equal(await provider.balance(), undefined);
+test("status and balance expose provider evidence, not invented delivery", async () => {
+  const provider = createConfiguredProvider({ env: ENV, transport: async request => ({
+    status: 200, headers: {}, body: JSON.stringify(request.url.includes("/balance")
+      ? { balance_ugx: 5000, currency: "UGX" }
+      : { message_id: "ugt_abc123", status: "queued" })
+  }) });
+  assert.equal((await provider.status("ugt_abc123")).status, "queued");
+  assert.equal((await provider.balance()).currency, "UGX");
 });
 
 test("an unconfigured environment yields no provider, not a provider that fails at send time", () => {
-  assert.equal(createLegacyProvider({ transport: async () => atSuccess(), env: {} }), null);
+  assert.equal(createConfiguredProvider({ transport: async () => sendSuccess(), env: {} }), null);
   assert.equal(
-    createLegacyProvider({ transport: async () => atSuccess(), env: { AFRICASTALKING_API_KEY: "x" } }),
+    createConfiguredProvider({ transport: async () => sendSuccess(), env: { UGATEXT_CLIENT_ID: "x" } }),
     null,
     "a half-configured pair is not a provider"
   );
 });
 
-test("END TO END: a legacy send through sendOne writes a cost row and a traceable message", async () => {
+test("END TO END: a UgaText send through sendOne writes a cost row and a traceable message", async () => {
   // This is the assertion the whole of S-2 reduces to. Before the fix, this send produced nothing in
   // either collection.
   const store = inMemoryStore();
-  const provider = createLegacyProvider({ transport: async () => atSuccess("ATXid_e2e"), env: ENV });
+  const provider = createConfiguredProvider({ transport: async () => sendSuccess("ugt_e2e"), env: ENV });
   assert.ok(provider);
 
   const now = Date.UTC(2026, 10, 24, 9, 0, 0);
@@ -180,8 +165,8 @@ test("END TO END: a legacy send through sendOne writes a cost row and a traceabl
       jobCount: 0,
     },
     message: {
-      id: "alert-abc-legacy",
-      notificationId: "alert-abc-legacy",
+      id: "alert-abc-UgaText",
+      notificationId: "alert-abc-UgaText",
       purpose: "security_alert",
       to: "+256772123456",
       body: "Skills Exchange SOS: a participant raised an emergency.",
@@ -191,11 +176,11 @@ test("END TO END: a legacy send through sendOne writes a cost row and a traceabl
 
   assert.equal(outcome.ok, true);
 
-  const record = store.docs.get("sms_messages/alert-abc-legacy");
+  const record = store.docs.get("sms_messages/alert-abc-UgaText");
   assert.ok(record, "a fallback send must leave a message record");
-  assert.equal(record.provider, "africastalking", "the record must name the provider used");
-  assert.equal(record.providerMessageId, "ATXid_e2e");
-  assert.equal(record.cost, LEGACY_ESTIMATED_COST_PER_SEGMENT_UGX);
+  assert.equal(record.provider, "ugatext", "the record must name the provider used");
+  assert.equal(record.providerMessageId, "ugt_e2e");
+  assert.equal(record.cost, COST_PER_SEGMENT_UGX);
   assert.equal(record.status, "queued");
   assert.equal(record.sandbox, false);
 
@@ -203,20 +188,20 @@ test("END TO END: a legacy send through sendOne writes a cost row and a traceabl
   assert.ok(cost, "a fallback send must contribute to the daily cost ledger");
   assert.equal(
     cost.costUgx ?? cost.totalCostUgx ?? cost.cost,
-    LEGACY_ESTIMATED_COST_PER_SEGMENT_UGX,
+    COST_PER_SEGMENT_UGX,
     "the ledger must carry the amount, under whichever field name addToDay uses"
   );
 
   assert.ok(
-    store.docs.has("sms_provider_index/ATXid_e2e"),
+    store.docs.has("sms_provider_index/ugt_e2e"),
     "the provider id must be indexed, or no receipt can ever be correlated"
   );
 });
 
-test("a legacy send that the provider refuses still leaves a failed record, not silence", async () => {
+test("a UgaText send that the provider refuses still leaves a failed record, not silence", async () => {
   const store = inMemoryStore();
-  const provider = createLegacyProvider({
-    transport: async () => ({ status: 500, data: {} }),
+  const provider = createConfiguredProvider({
+    transport: async () => ({ status: 500, headers: {}, body: "{}" }),
     env: ENV,
   });
   assert.ok(provider);
@@ -234,8 +219,8 @@ test("a legacy send that the provider refuses still leaves a failed record, not 
       jobCount: 0,
     },
     message: {
-      id: "alert-fail-legacy",
-      notificationId: "alert-fail-legacy",
+      id: "alert-fail-UgaText",
+      notificationId: "alert-fail-UgaText",
       purpose: "security_alert",
       to: "+256772123456",
       body: "Skills Exchange SOS: test.",
@@ -244,40 +229,11 @@ test("a legacy send that the provider refuses still leaves a failed record, not 
   });
 
   assert.equal(outcome.ok, false);
-  const record = store.docs.get("sms_messages/alert-fail-legacy");
+  const record = store.docs.get("sms_messages/alert-fail-UgaText");
   assert.ok(record, "a failed attempt is evidence and must be recorded");
   assert.notEqual(record.status, "delivered");
   assert.ok(!store.docs.has("sms_cost_daily/2026-11-24"), "nothing sent, so nothing is billed");
 });
-
-// ---- MSG-036 was WITHDRAWN: a replay guard here cannot tell a retry from a new alert -----------
-//
-// This block previously asserted that `sendOne` should reuse an already-accepted record for the same
-// idempotency key instead of calling the provider. The reasoning looked sound -- Africa's Talking has no
-// idempotency cache, so a re-send bills twice -- and it caused a worse bug, caught by the SOS emulator
-// suite on PR #195:
-//
-// `alertIdempotencyKey` is `alert_{purpose}_{msisdn}_{minute}`. It is a time-bucket dedupe key, NOT a
-// message identity, and `sms_messages/{key}` is deliberately overwritten on every attempt within that
-// minute. So the guard found the record of a DIFFERENT, earlier, successful alert to the same numbers in
-// the same minute, returned it as `ok: true`, and `sendSmsAlert` reported SENT for an alert whose own
-// provider call had failed. The SOS incident page would then read SENT with delivered > 0 while nothing
-// had reached the dispatch desk.
-//
-// That is strictly worse than the double-bill it prevented, and it is the same class as MSG-034: a
-// safety-critical path reporting success it did not achieve. The guard is therefore withdrawn rather
-// than patched, because no available signal distinguishes "a retry of this same send" from "a new alert
-// that happens to share a bucket": the record carries no per-send identity to compare against.
-//
-// What actually limits the double-send today, and must be preserved:
-//   - `fallbackPermitted` refuses to fall back on TIMEOUT and NETWORK (MSG-023), the two kinds where the
-//     outcome is unknown. This is the real protection and it is tested.
-//   - The other legs fail *before* reaching the provider (COST_REFUSED, UNSAFE_CONTENT, NOT_CONFIGURED),
-//     so there is no first send to duplicate.
-//
-// A correct replay guard needs a per-send id in the message document (e.g. an incident id) and a
-// caller that supplies it. That is a queue-identity change, not a guard, and it is out of scope here.
-// Tracked as an open item rather than silently dropped.
 
 // ---- MSG-034: the one sanctioned wording waiver, and its exact boundary ------------------------
 
@@ -313,7 +269,7 @@ const UNLIMITED = {
 test("MSG-034: an SOS body with an address-shaped district is SENT, not refused", async () => {
   // The regression this exists for: before the waiver, `sendOne` returned UNSAFE_CONTENT and the
   // emergency alert was never transmitted. A safety feature silently disabled by a copy rule.
-  const provider = createLegacyProvider({ transport: async () => atSuccess(), env: ENV });
+  const provider = createConfiguredProvider({ transport: async () => sendSuccess(), env: ENV });
   assert.ok(provider);
   const outcome = await sendOne({
     store: emptyStore(),
@@ -335,7 +291,7 @@ test("MSG-034: an SOS body with an address-shaped district is SENT, not refused"
 test("MSG-034: the waiver NEVER covers a phone number, a National ID, or a false promise", async () => {
   // These are the rules with a privacy or consumer-protection consequence. They stay refused for every
   // purpose, including emergency alerts -- being in danger is not a reason to disclose a NIN.
-  const provider = createLegacyProvider({ transport: async () => atSuccess(), env: ENV });
+  const provider = createConfiguredProvider({ transport: async () => sendSuccess(), env: ENV });
   assert.ok(provider);
 
   const bodies = {
@@ -367,7 +323,7 @@ test("MSG-034: the waiver NEVER covers a phone number, a National ID, or a false
 test("MSG-034: a job alert gains nothing from the waiver", async () => {
   // `job_alert` is not in the waivable set. A marketing/job body must still be refused for a street
   // address and for a second segment, exactly as before MSG-034.
-  const provider = createLegacyProvider({ transport: async () => atSuccess(), env: ENV });
+  const provider = createConfiguredProvider({ transport: async () => sendSuccess(), env: ENV });
   assert.ok(provider);
 
   const multi = await sendOne({
@@ -388,16 +344,16 @@ test("MSG-034: a job alert gains nothing from the waiver", async () => {
   assert.equal(multi.errorKind, "UNSAFE_CONTENT");
 });
 
-test("the legacy provider participates in the wording guard like every other provider", async () => {
-  // The guard lives in `sendOne`, so making AT a provider gave it this for free -- which is the
+test("the UgaText provider participates in the wording guard like every other provider", async () => {
+  // The guard lives in `sendOne`, so using the UgaText provider gave it this for free -- which is the
   // structural argument for the adapter over a second ad-hoc call site. A body carrying a phone number
   // must be refused BEFORE the transport is reached, so no credit is spent on it.
   const store = inMemoryStore();
   let transportCalled = false;
-  const provider = createLegacyProvider({
+  const provider = createConfiguredProvider({
     transport: async () => {
       transportCalled = true;
-      return atSuccess();
+      return sendSuccess();
     },
     env: ENV,
   });

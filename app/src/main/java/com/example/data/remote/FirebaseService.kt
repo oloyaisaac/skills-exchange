@@ -1,6 +1,5 @@
 package com.example.data.remote
 
-import android.app.Activity
 import android.content.Context
 import android.net.Uri
 import android.util.Log
@@ -18,7 +17,6 @@ import com.example.util.Breadcrumb
 import com.example.util.JobStatusVocabulary
 import com.example.util.ResolvedOpportunityLink
 import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseException
 import com.google.firebase.FirebaseNetworkException
 // C2-1: FirebaseTooManyRequestsException lives in firebase-common's `com.google.firebase` package
 // (verified in firebase-common-22.1.0.aar), not in `com.google.firebase.auth`.
@@ -27,17 +25,13 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.PhoneAuthCredential
-import com.google.firebase.auth.PhoneAuthOptions
-import com.google.firebase.auth.PhoneAuthProvider
+import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.Query
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageMetadata
-import java.lang.ref.WeakReference
-import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.channels.awaitClose
@@ -135,17 +129,6 @@ class FirebaseService(private val context: Context? = null) {
 
     companion object {
         /**
-         * C2-1: Firebase Phone Auth needs a live Activity for the Play-Integrity / reCAPTCHA
-         * fallback used by [PhoneAuthProvider.verifyPhoneNumber]. The single-activity app
-         * registers itself here (MainActivity) so any FirebaseService instance can run the
-         * real verification without threading an Activity through the ViewModel API.
-         *
-         * A WeakReference is used deliberately: this holder must never keep a destroyed
-         * Activity alive. When no Activity is attached the phone flow fails closed.
-         */
-        private var phoneAuthActivityRef: WeakReference<Activity>? = null
-
-        /**
          * Dispatch rounds scanned when resolving a deep link. Three is the platform's own ceiling — the
          * dispatch config does not widen past it — so a larger number only costs reads.
          */
@@ -178,24 +161,6 @@ class FirebaseService(private val context: Context? = null) {
         private fun imageMetadata(): StorageMetadata = StorageMetadata.Builder()
             .setContentType(IMAGE_CONTENT_TYPE)
             .build()
-
-        /** Firebase SMS code lifetime (Google's default is 60s). */
-        private const val PHONE_VERIFICATION_TIMEOUT_SECONDS = 60L
-
-        /** Digits of the phone number Firebase actually verified (E.164, no punctuation). */
-        private fun phoneDigitsOf(phone: String?): String = phone.orEmpty().filter { it.isDigit() }
-
-        /** Called from the host Activity so real phone verification can run. */
-        fun attachPhoneAuthActivity(activity: Activity) {
-            phoneAuthActivityRef = WeakReference(activity)
-        }
-
-        /** Called from the host Activity when it is destroyed. */
-        fun detachPhoneAuthActivity(activity: Activity) {
-            if (phoneAuthActivityRef?.get() === activity) phoneAuthActivityRef = null
-        }
-
-        private fun currentPhoneAuthActivity(): Activity? = phoneAuthActivityRef?.get()
 
         /**
          * C2-1: Normalises user input to the E.164 form Firebase Phone Auth requires
@@ -284,9 +249,9 @@ class FirebaseService(private val context: Context? = null) {
     @Volatile
     private var pendingPhoneVerificationId: String? = null
 
-    /** Credential handed back by Play Services when the number was verified without a code. */
+    /** Account that requested a reauthentication code; null for ordinary sign-in. */
     @Volatile
-    private var pendingAutoPhoneCredential: PhoneAuthCredential? = null
+    private var pendingReauthUid: String? = null
 
     /** E.164 number the pending verification was requested for (identity cross-check). */
     @Volatile
@@ -299,7 +264,7 @@ class FirebaseService(private val context: Context? = null) {
      */
     fun clearPendingPhoneVerification() {
         pendingPhoneVerificationId = null
-        pendingAutoPhoneCredential = null
+        pendingReauthUid = null
         pendingVerificationPhoneNumber = null
     }
 
@@ -2623,37 +2588,15 @@ class FirebaseService(private val context: Context? = null) {
         }
     }
 
-    /**
-     * R06-P2-05: refresh `auth_time` with a phone code for the account's own number.
-     *
-     * The pending Firebase verification (started by [sendPhoneVerificationCode]) is exchanged for a
-     * credential and used to re-authenticate the *existing* user — never to sign in a new one, so a
-     * failed re-authentication cannot silently move the person to another account.
-     */
+    /** Reauthenticate the SAME account using a server-bound UgaText challenge. */
     suspend fun reauthenticateWithPhoneCode(otpCode: String): Result<Unit> {
-        val user = auth?.currentUser
-            ?: return Result.failure(Exception("Sign in again to continue."))
-        val verificationId = pendingPhoneVerificationId
-        val autoCredential = pendingAutoPhoneCredential
-        val requestedPhone = pendingVerificationPhoneNumber
-        if (verificationId.isNullOrBlank() && autoCredential == null) {
-            return Result.failure(Exception("Request a new code first."))
-        }
-        val digits = otpCode.trim()
-        if (digits.length != 6) return Result.failure(Exception("Enter the 6-digit code."))
-        return try {
-            val credential = autoCredential ?: PhoneAuthProvider.getCredential(verificationId!!, digits)
-            user.reauthenticate(credential).await()
+        val expectedUid = pendingReauthUid
+            ?: return Result.failure(Exception("Request a new code first."))
+        if (auth?.currentUser?.uid != expectedUid) {
             clearPendingPhoneVerification()
-            Result.success(Unit)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            Log.d("FirebaseService", "Phone re-authentication failed: ${e.javaClass.simpleName}")
-            Result.failure(Exception(reauthFailureMessage(e)))
-        } finally {
-            if (requestedPhone != null) pendingVerificationPhoneNumber = requestedPhone
+            return Result.failure(Exception("Your account changed. Sign in again to continue."))
         }
+        return exchangeUgaTextCode(otpCode, "reauth", expectedUid).map { Unit }
     }
 
     /**
@@ -2706,122 +2649,69 @@ class FirebaseService(private val context: Context? = null) {
     // ==================== AUTH-001: Phone Authentication ====================
 
 
-    /**
-     * C2-1: Sends a real verification code through Firebase Phone Auth
-     * ([PhoneAuthProvider.verifyPhoneNumber]).
-     *
-     * The user's input is normalised to E.164 first, the request is bound to the attached
-     * Activity (Play-Integrity / reCAPTCHA fallback), and the returned verification id is held
-     * privately so the code can only ever be exchanged by this service instance. No identity
-     * is created here — a Firebase UID exists only after [verifyPhoneCode] succeeds.
-     *
-     * Returns `Result.success(verificationId)` (blank when Play Services already verified the
-     * number and no SMS code was needed) or `Result.failure` with a UI-ready message.
-     */
+    /** UgaText is the only SMS transport. Signed-in requests are bound reauthentication. */
     suspend fun sendPhoneVerificationCode(phoneNumber: String): Result<String> {
-        val e164PhoneNumber = toE164PhoneNumber(phoneNumber)
-            ?: return Result.failure(Exception("Enter a valid phone number, e.g. +256 772 198 420."))
-        val authInstance = auth ?: return Result.failure(Exception("Firebase Auth not available"))
-        val activity = currentPhoneAuthActivity()
-            ?: return Result.failure(Exception("Phone verification is unavailable right now. Please try again."))
-
-        // A new request invalidates any previous verification id.
+        val phone = toE164PhoneNumber(phoneNumber)
+            ?: return Result.failure(Exception("Enter a valid Ugandan phone number."))
         clearPendingPhoneVerification()
-
+        val expectedUid = auth?.currentUser?.uid
+        val purpose = if (expectedUid == null) "sign_in" else "reauth"
         return try {
-            val verificationId = suspendCancellableCoroutine<String?> { continuation ->
-                continuation.invokeOnCancellation { clearPendingPhoneVerification() }
-                val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
-                    override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                        // Play Services verified the number itself (SMS Retriever / instant
-                        // verification). Keep the credential; the user may never receive a code.
-                        pendingAutoPhoneCredential = credential
-                        if (continuation.isActive) continuation.resume(null)
-                    }
-
-                    override fun onVerificationFailed(exception: FirebaseException) {
-                        if (continuation.isActive) continuation.resumeWithException(exception)
-                    }
-
-                    override fun onCodeSent(
-                        id: String,
-                        forceResendingToken: PhoneAuthProvider.ForceResendingToken
-                    ) {
-                        pendingPhoneVerificationId = id
-                        if (continuation.isActive) continuation.resume(id)
-                    }
-                }
-                val options = PhoneAuthOptions.newBuilder(authInstance)
-                    .setPhoneNumber(e164PhoneNumber)
-                    .setTimeout(PHONE_VERIFICATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                    .setActivity(activity)
-                    .setCallbacks(callbacks)
-                    .build()
-                try {
-                    PhoneAuthProvider.verifyPhoneNumber(options)
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (e: Exception) {
-                    if (continuation.isActive) continuation.resumeWithException(e)
-                }
+            val result = FirebaseFunctions.getInstance().getHttpsCallable("sendOtp")
+                .call(CallableContracts.payload("sendOtp", "phoneNumber" to phone, "purpose" to purpose)).await()
+            val id = (result.data as? Map<*, *>)?.get("requestId") as? String
+                ?: return Result.failure(Exception("Verification returned no session. Please try again."))
+            if (auth?.currentUser?.uid != expectedUid) {
+                return Result.failure(Exception("Your account changed. Request a new code."))
             }
-            pendingVerificationPhoneNumber = e164PhoneNumber
-            Result.success(verificationId.orEmpty())
+            pendingPhoneVerificationId = id
+            pendingVerificationPhoneNumber = phone
+            pendingReauthUid = expectedUid
+            Result.success(id)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
-        } catch (e: Exception) {
-            Log.d("FirebaseService", "Send phone verification error: ${CrashSafeReporting.message(e)}")
+        } catch (error: Exception) {
             clearPendingPhoneVerification()
-            Result.failure(Exception(phoneAuthFailureMessage(e)))
+            Result.failure(Exception(phoneAuthFailureMessage(error)))
         }
     }
 
-    /**
-     * C2-1: Exchanges the submitted code for a Firebase credential and signs in.
-     *
-     * The code is never interpreted here — it is handed to Firebase
-     * ([PhoneAuthProvider.getCredential] + `signInWithCredential`), so only a code Firebase
-     * actually issued for the pending verification can produce an authenticated UID.
-     *
-     * Fail closed: no pending verification, a malformed code, a rejected code, or a resulting
-     * identity that is not phone-backed all return `Result.failure` and leave no authenticated
-     * identity behind. `signInAnonymously()` is deliberately NOT used as a substitute for
-     * successful phone verification.
-     */
-    suspend fun verifyPhoneCode(otpCode: String): Result<FirebaseUser?> {
-        val verificationId = pendingPhoneVerificationId
-        val autoCredential = pendingAutoPhoneCredential
-        val requestedPhoneNumber = pendingVerificationPhoneNumber
+    suspend fun verifyPhoneCode(otpCode: String): Result<FirebaseUser?> =
+        exchangeUgaTextCode(otpCode, "sign_in", null)
 
-        phoneVerificationGateFailureReason(verificationId, autoCredential != null, otpCode)
-            ?.let { return Result.failure(Exception(it)) }
-
-        val authInstance = auth ?: return Result.failure(Exception("Firebase Auth not available"))
-
+    /** No local code acceptance, no anonymous fallback and no account switch during reauthentication. */
+    private suspend fun exchangeUgaTextCode(
+        otpCode: String, purpose: String, expectedUid: String?
+    ): Result<FirebaseUser?> {
+        val phone = pendingVerificationPhoneNumber
+            ?: return Result.failure(Exception("Request a verification code first."))
+        if (pendingPhoneVerificationId.isNullOrBlank() || !Regex("^[0-9]{4,8}$").matches(otpCode.trim())) {
+            return Result.failure(Exception("Enter the code from the SMS."))
+        }
+        val authInstance = auth ?: return Result.failure(Exception("Sign in again to continue."))
         return try {
-            val credential = verificationId?.let { PhoneAuthProvider.getCredential(it, otpCode.trim()) }
-                ?: autoCredential!!
-            val authResult = authInstance.signInWithCredential(credential).await()
-            val user = authResult.user
-            // Only a phone-backed Firebase identity may continue: an anonymous or phone-less
-            // user means verification did not establish the requested phone identity.
-            val verifiedPhoneMismatch = requestedPhoneNumber != null &&
-                phoneDigitsOf(user?.phoneNumber) != phoneDigitsOf(requestedPhoneNumber)
-            if (user == null || user.isAnonymous || user.phoneNumber.isNullOrBlank() || verifiedPhoneMismatch) {
-                clearPendingPhoneVerification()
-                Result.failure(Exception("Phone verification did not complete. Request a new code and try again."))
+            val result = FirebaseFunctions.getInstance().getHttpsCallable("verifyOtp")
+                .call(CallableContracts.payload("verifyOtp", "phoneNumber" to phone,
+                    "code" to otpCode.trim(), "purpose" to purpose)).await()
+            val data = result.data as? Map<*, *> ?: return Result.failure(Exception("Verification unavailable."))
+            val uid = data["uid"] as? String ?: return Result.failure(Exception("Verification returned no account."))
+            val token = data["token"] as? String ?: return Result.failure(Exception("Verification returned no session."))
+            if (expectedUid != null && (uid != expectedUid || authInstance.currentUser?.uid != expectedUid)) {
+                return Result.failure(Exception("Your account changed. Sign in again to continue."))
+            }
+            val user = authInstance.signInWithCustomToken(token).await().user
+            if (user == null || user.isAnonymous || user.uid != uid) {
+                Result.failure(Exception("Phone verification did not complete. Request a new code."))
             } else {
+                user.getIdToken(true).await()
                 clearPendingPhoneVerification()
                 _currentUserState.value = user
                 Result.success(user)
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
-        } catch (e: Exception) {
-            // A rejected code must never leave a previously signed-in identity looking verified.
-            clearPendingPhoneVerification()
-            Log.d("FirebaseService", "Verify phone code error: ${CrashSafeReporting.message(e)}")
-            Result.failure(Exception(phoneAuthFailureMessage(e)))
+        } catch (error: Exception) {
+            Result.failure(Exception(phoneAuthFailureMessage(error)))
         }
     }
 
@@ -4523,7 +4413,7 @@ class FirebaseService(private val context: Context? = null) {
             // A fixed sentence, not the exception's own. `Exception.message` on a callable failure is
             // "INTERNAL"/"UNAVAILABLE"/a stack fragment, none of which tells a resident whether money
             // moved, and the one thing this branch must say is that it did not. (This also did not
-            // compile as written: `userMessage` is a `private` member extension of AfricaTalkingService,
+            // compile as written: `userMessage` is a `private` member extension of PhoneVerificationService,
             // not visible here.)
             MaterialAdvanceResult.Failed(
                 "The advance could not be sent to Mobile Money. Nothing was disbursed, and you can try again."

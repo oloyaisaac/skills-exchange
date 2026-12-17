@@ -629,7 +629,7 @@ test("chunking is exact and refuses a zero size", () => {
 
 test("two providers for one logical send is refused — the no-duplicate rule", () => {
   assert.throws(
-    () => assertSingleProvider(["ugatext", "africastalking"], "dual send"),
+    () => assertSingleProvider(["ugatext", "unsupported-provider"], "dual send"),
     /one provider/
   );
   // The same provider twice is still one provider (a retry).

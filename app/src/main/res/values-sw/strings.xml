@@ -1598,4 +1598,19 @@
     <string name="quote_retry_same_terms">Jaribu tena masharti yale yale</string>
     <string name="chat_draft_failed">Kurejesha au kuhifadhi rasimu kumeshindwa. Weka mazungumzo wazi na ujaribu tena kabla ya kuondoka.</string>
     <string name="chat_draft_saving">Inapakia au kuhifadhi rasimu yako binafsi…</string>
+    <string name="sms_operations_title">Uendeshaji wa SMS za UgaText</string>
+    <string name="sms_operations_subtitle">Mipangilio, salio na ushahidi wa uwasilishaji</string>
+    <string name="sms_operations_evidence">Kuwekwa foleni au kukubaliwa si kuwasilishwa. Matokeo ya majaribio si ushahidi wa simu halisi. Idhini ya mtumaji, webhook na uwasilishaji wa MTN/Airtel lazima vithibitishwe moja kwa moja.</string>
+    <string name="sms_operations_locked">Inahitaji ruhusa ya mwendeshaji audit.read.</string>
+    <string name="sms_operations_unavailable">Ufuatiliaji wa SMS haukupatikana. Hali haijulikani; haimaanishi mfumo uko sawa.</string>
+    <string name="sms_operations_configuration">Imesanidiwa: %1$s · Hitilafu: %2$s</string>
+    <string name="sms_operations_wallet">Salio: %1$s · Kiasi: UGX %2$s</string>
+    <string name="sms_operations_spend">Matumizi ya mwezi: UGX %1$s</string>
+    <string name="sms_operations_emergency_budget">SMS za dharura/usalama hazizuiwi na ukomo wa kawaida wa bajeti lakini hurekodiwa pamoja na gharama. Fuatilia matumizi mabaya.</string>
+    <string name="sms_operations_sample">Rekodi %1$s za hivi karibuni, si historia kamili ya uwasilishaji.</string>
+    <string name="sms_operations_no_sample">Hakuna rekodi katika sampuli hii. Huu si ushahidi wa uwasilishaji uliofanikiwa.</string>
+    <string name="sms_operations_message">%1$s\nKitambulisho cha mtoa huduma: %2$s\nHali: %3$s · Hitilafu: %4$s · Majaribio: %5$s</string>
+    <string name="sms_operations_alerts_unavailable">Arifa za mwendeshaji hazipatikani. Orodha kukosekana haimaanishi hakuna tatizo.</string>
+    <string name="sms_operations_alert">Arifa ya mwendeshaji: %1$s · %2$s</string>
+    <string name="sms_operations_refresh">Onyesha ushahidi upya</string>
 </resources>

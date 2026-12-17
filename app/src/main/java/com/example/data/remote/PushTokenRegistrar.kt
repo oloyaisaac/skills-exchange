@@ -28,9 +28,9 @@ object PushTokenRegistrar {
     /**
      * FCM registration tokens are URL-safe base64-ish plus a `:` separator, e.g.
      * `fM1x...:APA91bH...`. Anything shorter than 20 characters is not a real token; anything
-     * longer than 2048 is not one either, so it is refused before it reaches the network.
+     * longer than 1024 is not one either, so it is refused before it reaches the network.
      */
-    private val TOKEN_PATTERN = Regex("^[A-Za-z0-9_.:\\-]{20,2048}$")
+    private val TOKEN_PATTERN = Regex("^[A-Za-z0-9_.:\\-]{20,1024}$")
 
 
     /** True only for a string shaped like an FCM registration token. */
@@ -51,7 +51,7 @@ object PushTokenRegistrar {
      * Sends [token] to the backend. Returns true only when the callable call completed and the
      * server acknowledged it.
      */
-    suspend fun register(token: String): Boolean {
+    suspend fun register(token: String, notificationsAllowed: Boolean? = null): Boolean {
         val payload = payloadFor(token)
         if (payload == null) {
             Log.w(TAG, "Refusing to register a malformed device token")
@@ -77,7 +77,8 @@ object PushTokenRegistrar {
                     CallableContracts.payload(
                         CALLABLE,
                         "token" to token,
-                        "platform" to payload["platform"] as? String
+                        "platform" to payload["platform"] as? String,
+                        "notificationsAllowed" to notificationsAllowed
                     )
                 )
                 .await()
@@ -106,15 +107,15 @@ object PushTokenRegistrar {
      * `viewModelScope`, so the call is cancelled with the screen that started it; cancellation
      * propagates instead of being absorbed; and a test can pass a scope it controls.
      */
-    fun registerInBackground(token: String, scope: CoroutineScope) {
-        scope.launch { register(token) }
+    fun registerInBackground(token: String, scope: CoroutineScope, notificationsAllowed: Boolean? = null) {
+        scope.launch { register(token, notificationsAllowed) }
     }
 
     /** Fetches the current token and registers it; safe to call before sign-in. */
-    fun registerCurrentToken(scope: CoroutineScope) {
+    fun registerCurrentToken(scope: CoroutineScope, notificationsAllowed: Boolean? = null) {
         try {
             SkillsExchangeMessagingService.getToken { token ->
-                if (token != null) registerInBackground(token, scope)
+                if (token != null) registerInBackground(token, scope, notificationsAllowed)
             }
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled

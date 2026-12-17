@@ -1,3 +1,4 @@
+import { privatePushEnvelope, registrationEvidence } from "./pushDelivery";
 import { collectSubjectExport, assertExportResponseFits } from "./subjectExport";
 import { hasNoJobLevelMoneyMovementEvidence } from "./pricingSafety";
 import { reserveMaterialAdvanceSlot } from "./advanceReservation";
@@ -44,21 +45,9 @@ import axios from "axios";
  * variable stays as a fallback so emulator/CI runs and existing deployments keep working. A
  * missing secret still fails closed at the call site (SMS/transcription return an error).
  */
-const africaTalkingApiKey = defineSecret("AFRICASTALKING_API_KEY");
-const africaTalkingUsername = defineSecret("AFRICASTALKING_USERNAME");
 const geminiApiKey = defineSecret("GEMINI_API_KEY");
 
-/**
- * UgaText credentials, held only in Secret Manager and only read on the server.
- *
- * These are the Client-ID / Client-Secret pair from the provider's dashboard. They are declared here
- * for the same reason the Africa's Talking pair is: a secret that is read from `process.env` alone
- * cannot be rotated or audited, and the brief requires the credentials to live in the backend secret
- * manager and never in the Android app. Nothing in `app/` references these names.
- *
- * The webhook signing secret is separate from the API pair on purpose — it authenticates *inbound*
- * traffic, and rotating it must not require rotating outbound credentials.
- */
+
 // ---------------------------------------------------------------------------------------------
 // WHERE THESE VALUES LIVE (read this before looking for a config file)
 //
@@ -87,29 +76,7 @@ const ugatextClientId = defineSecret("UGATEXT_CLIENT_ID");
 const ugatextClientSecret = defineSecret("UGATEXT_CLIENT_SECRET");
 const ugatextWebhookSecret = defineSecret("UGATEXT_WEBHOOK_SECRET");
 
-/**
- * MSG-028 (production readiness S-1): the sender ID is CONFIGURATION, not a secret, and declaring it
- * as neither was why a fully-funded deployment could still send nothing.
- *
- * `ugatextProviderFromSecrets` used to read `process.env.UGATEXT_SENDER_ID` directly. Nothing ever set
- * that variable on a deployed function: it is not a `defineSecret`, it was not a parameter, and
- * `deploy.yml` does not write a `functions/.env` (the file is gitignored and `actions/checkout`
- * produces a tree without it). `loadUgaTextConfig` refuses a provider with an empty sender ID, so
- * `ugatextProviderFromSecrets()` returned `null`, `sendJobAlertFallbackSms` logged "UgaText not
- * configured" and returned, and `sendSmsAlert` quietly fell through to Africa's Talking. Every
- * credential could have been correct and the platform would still have sent nothing over UgaText.
- *
- * `defineString` is the mechanism Firebase documents for exactly this: a value validated at deploy
- * time, carried in the deployed function's environment, and able to be supplied from a `functions/.env`
- * file, a `firebase functions:config`-style prompt, or a CI-written file. It is deliberately NOT a
- * secret: a sender ID is public in every SMS a worker receives, and putting it in Secret Manager would
- * invite the belief that it is sensitive.
- *
- * It is also deliberately NOT given a default. A default would mean a deployment that forgot to
- * configure it starts up looking healthy and sends under a sender ID nobody approved -- which is both
- * wrong and a compliance problem. Empty is the honest state, and `reportConfigurationFaults` turns it
- * into a durable `sms_admin_alerts` document rather than a line in a log nobody reads.
- */
+
 const ugatextSenderId = defineString("UGATEXT_SENDER_ID", {
   description:
     "The UgaText-approved alphanumeric Sender ID (3-11 characters, e.g. the registered brand). " +
@@ -135,7 +102,6 @@ function secretOrEnv(secret: { value: () => string }, envName: string, fallback 
   return process.env[envName] || fallback;
 }
 
-const AFRICA_TALKING_SECRETS = [africaTalkingApiKey, africaTalkingUsername];
 const GEMINI_SECRETS = [geminiApiKey];
 const UGATEXT_SECRETS = [ugatextClientId, ugatextClientSecret];
 /** The same credentials, plus nothing else: the OTP service id is not a secret. */
@@ -212,9 +178,6 @@ import {
   maskPhone,
   evaluateSendRate,
   evaluateVerifyRate,
-  parseSendOtpResponse,
-  parseVerifyOtpResponse,
-  OTP_MESSAGE_PREFIX,
   OTP_TTL_MS,
 } from "./otp";
 import type { OtpRateRecord } from "./otp";
@@ -247,14 +210,6 @@ import {
 } from "./ageEligibility";
 import { buildLicenceQueueRows, validateLicenceSubmission, requiresLicence } from "./tradeLicensing";
 import { quoteContactIsBlocked } from "./blockEnforcement";
-// MSG-029: `createSmsSender`/`loadSmsConfig` are no longer imported here. Both legs of
-// `sendSmsAlert` go through `messaging/legacyProvider.ts`, which owns that construction, so this module
-// cannot accidentally grow a second, unaccounted Africa's Talking call site. The helpers remain exported
-// from `./sms` because the legacy provider and its own tests use them.
-// Two transports exist and they are NOT the same shape: the legacy one is (url, body, headers), the
-// UgaText one takes a single request object. Aliased rather than unified, because the legacy one is
-// only kept alive for the pre-migration path and reshaping it would churn tests that prove nothing new.
-import type { SmsTransport as LegacySmsTransport } from "./sms";
 import type { SmsTransport as ProviderSmsTransport } from "./messaging/ugatextProvider";
 import { planSosDispatch, selectSosRecipients, buildSosMessage } from "./sosDispatch";
 import { buildCollectionSettlementPush } from "./collectionStatusPush";
@@ -540,7 +495,6 @@ import {
   type ModernOutcome,
   alertIdempotencyKey,
   districtAlertAllowed,
-  fallbackPermitted,
 } from "./messaging/alertRouting";
 import {
   type OtpService,
@@ -566,7 +520,6 @@ import {
   inspectConfiguration,
   type ConfigurationReport,
 } from "./messaging/configuration";
-import { createLegacyProvider } from "./messaging/legacyProvider";
 import type { CostLimits } from "./messaging/deliveryTracking";
 import {
   buildPending,
@@ -5337,7 +5290,6 @@ export const processMoMoWebhook = functions.https.onRequest(
  * Queries verified workers within 5km radius and dispatches SMS alerts to offline 2G/3G phones.
  */
 // MSG-020: this trigger reaches `sendSmsAlert`, which tries UgaText FIRST and falls back to Africa's
-// Talking. It mounted only `AFRICA_TALKING_SECRETS`, so on the migrated deployment the UgaText
 // credentials were absent, `ugatextProviderFromSecrets()` returned null, and every district alert went
 // out over the provider this migration exists to replace. MSG-017 fixed the same omission in
 // `sweepDispatchWindows`; this is the instance that survived because the fallback still delivered.
@@ -5465,7 +5417,7 @@ export const onJobPricedByQuote = functions.firestore
 
 export const onJobCreated = functions.runWith({
   ...PROVIDER_CALL,
-  secrets: [...AFRICA_TALKING_SECRETS, ...UGATEXT_SECRETS],
+  secrets: UGATEXT_SECRETS,
 }).firestore
   .document("jobs/{jobId}")
   .onCreate(async (snapshot, context) => {
@@ -5512,9 +5464,9 @@ export const onJobCreated = functions.runWith({
     //
     // Gated because the scored dispatch path also sends job SMS, and an environment that has switched
     // to it must be able to stop this district-wide one without a code change. See `sendSmsAlert`.
-    if (districtAlertAllowed(process.env as Record<string, string | undefined>)) {
+    if (job.dispatchEnabled !== true && districtAlertAllowed(process.env as Record<string, string | undefined>)) {
       for (const phone of phones) {
-        if (await sendSmsAlert(phone, message, "job_district_alert")) delivered += 1;
+        if (await sendSmsAlert(phone, message, "job_district_alert", context.params.jobId)) delivered += 1;
       }
     } else {
       console.info("District job alert suppressed by SMS_DISTRICT_ALERT_ENABLED=false", { district });
@@ -5546,49 +5498,8 @@ export const onJobCreated = functions.runWith({
     console.log(`Sent new-job SMS for ${district} to ${delivered} number(s). FCM opportunities are dispatched by the matching sweep.`);
   });
 
-/**
- * MODULE 4: AFRICA'S TALKING / TWILIO SMS INTEGRATION UTILITY
- */
-const defaultSmsTransport: LegacySmsTransport = async (url, body, headers) => {
-  const response = await axios.post(url, body, {
-    headers,
-    timeout: 15000,
-    validateStatus: () => true,
-  });
-  return { status: response.status, data: response.data };
-};
 
-/**
- * REM-034: the seam between the SOS trigger and the SMS provider.
- *
- * `onSosIncidentCreated` decides whether to page a human and then must report what actually
- * happened. That decision is untestable while the only transport is a module-level const that dials
- * Africa's Talking: the Firestore emulator can run the trigger, but it cannot make a real provider
- * fail on request, so the `FAILED` branch had no test and the story stayed pending on it.
- *
- * The seam is a single ASSIGNMENT rather than an injection through every caller, because the
- * transport is read at send time and the trigger has no construction point of its own. Tests set it
- * and restore it in `afterEach`; production never touches it, so the default is the real dialer.
- */
-let smsTransport: LegacySmsTransport = defaultSmsTransport;
-
-/** Test-only override for the SMS transport. Pass `null` to restore the real dialer. */
-export function setSmsTransportForTests(transport: LegacySmsTransport | null): void {
-  smsTransport = transport ?? defaultSmsTransport;
-}
-
-/**
- * The UgaText Verify service, or `null` to stay on the existing provider.
- *
- * `null` is the answer in every environment today and that is the intended behaviour, not a gap:
- * `selectOtpProvider` returns it unless `UGATEXT_OTP_ENABLED` is the literal string `"true"` **and**
- * the credentials are present **and** a transport exists. Registration and login therefore keep
- * working on Africa's Talking until somebody deliberately turns the new path on, which is the
- * isolation the brief requires ("do not disable working auth until the replacement passes").
- *
- * The transport is passed in rather than created here so a test can drive the whole callable without
- * dialling anything — the OTP flow has no injection point of its own.
- */
+/** UgaText is the only SMS and OTP provider. No secondary transport exists. */
 function ugatextOtpFromSecrets(
   transport: ProviderSmsTransport | undefined = createFetchTransport()
 ): OtpService | null {
@@ -5624,108 +5535,31 @@ const ALERT_SEND_LIMITS: CostLimits = {
   maxSmsPerDay: 0,
 };
 
-/**
- * REM-034: deliver a real SMS. Returns false — and never claims delivery — when the provider is
- * unconfigured, rejects the message or cannot be reached. Phone numbers are masked in logs.
- *
- * ## Why this is not simply "use UgaText now"
- *
- * Two callers use this: the new-job district alert and SOS dispatch. Both are *existing, working*
- * paths, and the SOS one is a safety feature — it must not stop working because a migration is
- * half-finished. So UgaText is tried first (it is the platform of record and has a typed error
- * vocabulary), and Africa's Talking remains as a fallback **only while it is still configured**.
- *
- * The brief forbids sending one logical message through both providers, and this does not: the
- * fallback is reached only when the first attempt *failed*, never after it succeeded. The two are
- * mutually exclusive by construction rather than by a check that could race.
- *
- * There is deliberately **no idempotency key shared across the two**: UgaText's key is the internal
- * message id, and Africa's Talking has no equivalent. That asymmetry is why the fallback is a
- * last resort for a send that never happened, not a retry strategy.
- *
- * ## The duplicate-send hazard this resolves
- *
- * The district alert here and `sendJobAlertFallbackSms` in the dispatch path can both reach the same
- * worker for the same job. They are guarded differently and that is intentional: the district path
- * is an opt-in phone list bounded by district, the dispatch path is eligibility-scored and keyed on
- * job+worker+stage. A worker who opted in explicitly to phone alerts getting the district message
- * *and* a scored opportunity is two different offers of information, not a duplicate of one — but it
- * is still two SMS, so `SMS_DISTRICT_ALERT_ENABLED` exists to turn the district path off entirely
- * once the scored dispatch is live in an environment. Default is ON, because turning off a working
- * alert path for a feature that has never sent a live message would be the wrong risk.
- */
+/** Submit an accounted, idempotent alert through UgaText only. Acceptance is not delivery. */
 async function sendSmsAlert(
   phoneNumber: string,
   message: string,
-  purpose = "security_alert"
+  purpose: string,
+  eventId: string
 ): Promise<boolean> {
-  const env = process.env as Record<string, string | undefined>;
   const msisdn = normaliseUgandanMsisdn(phoneNumber);
   if (!msisdn) {
     console.error("SMS not sent: not a Ugandan mobile number", { phone: maskPhone(phoneNumber) });
     return false;
   }
 
-  // MSG-029 (S-2): ONE accounting path, whichever provider ends up sending.
-  //
-  // This used to call `modern.send(...)` and then, on fallback, `createSmsSender(...)` -- two shapes,
-  // and only the first wrote a `sms_messages` record. The fallback leg therefore had no cost row, no
-  // budget contribution, no provider id for a receipt to correlate, no funnel entry and no dedupe. Both
-  // legs now go through `sendOne`, so the record, the cost, the provider index and the idempotency key
-  // are the same code for both providers and a third provider would inherit them for free.
+  const provider = ugatextProviderFromSecrets();
   const store = firestoreStore(db as any);
   const now = Date.now();
-  const key = alertIdempotencyKey(msisdn, purpose, now);
-
-  const modern = ugatextProviderFromSecrets();
-  let outcome: ModernOutcome = { attempted: false, reason: "not_configured" };
-
-  if (modern) {
-    const attempt = await sendTraceableAlert({ store, provider: modern, msisdn, message, purpose, key, now });
-    outcome = attempt.outcome;
-    if (attempt.sent) return true;
-  }
-
-  if (!fallbackPermitted(outcome, env)) {
-    if (outcome.attempted === false) {
-      console.error("SMS not configured (UGATEXT_* or AFRICASTALKING_*); alert not sent", {
-        phone: maskPhone(phoneNumber),
-        expected: (env.SMS_PROVIDER_EXPECTED ?? "").trim().toLowerCase() || undefined,
-      });
-    }
+  if (!provider) {
+    await reportConfigurationFaults(store, now);
+    console.error("UgaText is not configured; alert not sent", { phone: maskPhone(phoneNumber) });
     return false;
   }
-
-  // Deliberately not `warn` for the unmigrated case: on an environment that has not switched to UgaText
-  // yet this is the normal path, and logging it as a warning every send would train operators to ignore
-  // the line that matters -- the one where a modern attempt actually failed.
-  if (outcome.attempted) {
-    console.warn("Falling back to the legacy SMS provider after a failed attempt", {
-      phone: maskPhone(phoneNumber),
-      kind: outcome.status === "failed" ? outcome.kind : undefined,
-    });
-  }
-
-  // The legacy leg is a provider like any other now, so it is accounted for like any other. The `-legacy`
-  // suffix on the id keeps it distinct from the UgaText document for the same logical alert: the two are
-  // separate sends with separate costs, and collapsing them onto one id would make the second overwrite
-  // the first's evidence.
-  const legacy = createLegacyProvider({ transport: smsTransport, env });
-  if (!legacy) {
-    console.error("SMS not configured (AFRICASTALKING_API_KEY/USERNAME); alert not sent", {
-      phone: maskPhone(phoneNumber),
-    });
-    return false;
-  }
-
+  if (!(await canContact(store, msisdn, purpose)).allowed) return false;
   const attempt = await sendTraceableAlert({
-    store,
-    provider: legacy,
-    msisdn,
-    message,
-    purpose,
-    key: `${key}-legacy`,
-    now: Date.now(),
+    store, provider, msisdn, message, purpose, eventId,
+    key: alertIdempotencyKey(msisdn, purpose, eventId), now,
   });
   return attempt.sent;
 }
@@ -5744,25 +5578,28 @@ async function sendTraceableAlert(input: {
   readonly msisdn: string;
   readonly message: string;
   readonly purpose: string;
+  readonly eventId: string;
   readonly key: string;
   readonly now: number;
 }): Promise<{ readonly sent: boolean; readonly outcome: ModernOutcome }> {
   // The alert path is deliberately exempt from the cost gate: `sendSmsAlert` serves SOS and security
   // alerts, and refusing to send one because the SMS budget is spent would be the wrong trade. The
   // limits are therefore `unlimited`, while the *accounting* still happens inside `sendOne`.
+  const emergency = input.purpose === "security_alert";
+  const spend = emergency ? {monthSpendUgx:0,todayCount:0} : await readSpend(input.store, input.now);
   const outcome = await sendOne({
     store: input.store,
     provider: input.provider,
-    limits: ALERT_SEND_LIMITS,
+    limits: emergency ? ALERT_SEND_LIMITS : costLimitsFromEnv(process.env),
     // Every limit is zero, so these are never consulted -- and they are deliberately not *read* either:
     // an alert send must not add two Firestore round trips per recipient to the SOS path, whose budget
     // is measured in seconds. The cost this send records still reaches `sms_cost_daily` through
     // `sendOne`, which is what makes the monthly budget honest; it is the counters that carry no
     // meaning under an unlimited gate.
     counters: {
-      monthSpendUgx: 0,
+      monthSpendUgx: spend.monthSpendUgx,
       walletBalanceUgx: undefined,
-      todayCount: 0,
+      todayCount: spend.todayCount,
       workerTodayCount: 0,
       clientTodayCount: 0,
       jobCount: 0,
@@ -5771,6 +5608,7 @@ async function sendTraceableAlert(input: {
       id: input.key,
       notificationId: input.key,
       purpose: input.purpose,
+      sourceEventId: input.eventId,
       to: input.msisdn,
       body: input.message,
     },
@@ -5903,9 +5741,9 @@ export async function dispatchSosIncident(snapshot: SosIncidentRef): Promise<voi
       emergencyContactPhone
     );
     const message = buildSosMessage(data);
-    let delivered = 0;
+    let accepted = 0;
     for (const phone of recipients) {
-      if (await sendSmsAlert(phone, message, "security_alert")) delivered += 1;
+      if (await sendSmsAlert(phone, message, "security_alert", snapshot.id)) accepted += 1;
     }
 
     await snapshot.set(
@@ -5914,9 +5752,11 @@ export async function dispatchSosIncident(snapshot: SosIncidentRef): Promise<voi
           attemptedAt: Date.now(),
           raiserUid,
           jobOwnerUid: incidentOwnerUid,
-          status: recipients.length === 0 ? "NO_RECIPIENTS" : delivered > 0 ? "SENT" : "FAILED",
+          status: recipients.length === 0 ? "NO_RECIPIENTS" : accepted > 0 ? "SENT" : "FAILED",
           recipients: recipients.length,
-          delivered,
+          accepted,
+          delivered: 0,
+          deliveryConfirmed: 0,
           emergencyContactOnFile: typeof emergencyContactPhone === "string" && emergencyContactPhone.length > 0,
         },
       },
@@ -5926,8 +5766,9 @@ export async function dispatchSosIncident(snapshot: SosIncidentRef): Promise<voi
     try {
       await admin.messaging().send({
         topic: "sos_dispatch",
-        notification: { title: "SOS raised", body: message },
-        data: { incidentId: snapshot.id, jobId: String(data.jobId || "") },
+        // Topics are public subscriptions: never broadcast incident IDs, coordinates or private bodies.
+        notification: { title: "Operator attention required", body: "Open the authorized safety desk for updates." },
+        data: { type: "SOS_DESK_UPDATED" },
       });
     } catch (error) {
       console.error("SOS push failed", scrubForLog((error as Error).message));
@@ -5937,12 +5778,10 @@ export async function dispatchSosIncident(snapshot: SosIncidentRef): Promise<voi
 // MSG-020, and this one is safety-critical, not a cost matter: `dispatchSosIncident` sends the SOS
 // alert through `sendSmsAlert`, which prefers UgaText. Without the secrets mounted, a UgaText-only
 // deployment (the migration's end state) had NO working provider here at all -- the alert failed
-// entirely rather than degrading, because Africa's Talking is being retired, not kept as a spare.
-// The emulator test passed because it configured only the Africa's Talking credentials, so it proved
 // the fallback worked and never asked which provider was supposed to send.
 export const onSosIncidentCreated = functions.runWith({
   ...PROVIDER_CALL,
-  secrets: [...AFRICA_TALKING_SECRETS, ...UGATEXT_SECRETS],
+  secrets: UGATEXT_SECRETS,
 }).firestore
   .document("sosIncidents/{incidentId}")
   .onCreate(async (snapshot) => {
@@ -11695,44 +11534,9 @@ export const getMoMoPayoutStatus = functions.runWith(callable()).https.onCall(as
 // =====================================================================================
 // REM-011 / REM-022: server-side phone OTP.
 //
-// The Africa's Talking API key is read from the Functions environment
-// (AFRICASTALKING_API_KEY, AFRICASTALKING_USERNAME) and never leaves the server. Verification
 // mints a Firebase custom token so the Android client can call signInWithCustomToken and obtain
 // a real UID. Both callables are intentionally callable before sign-in.
 // =====================================================================================
-
-const ATT_OTP_URL = "https://api.africastalking.com/version1/otps";
-
-async function callAfricaTalkingOtp(
-  path: string,
-  payload: Record<string, unknown>
-): Promise<{ status: number; body: unknown }> {
-  const apiKey = secretOrEnv(africaTalkingApiKey, "AFRICASTALKING_API_KEY");
-  const username = secretOrEnv(africaTalkingUsername, "AFRICASTALKING_USERNAME", "SkillsExchange");
-  if (!apiKey) {
-    // Fail closed rather than attempting an unauthenticated provider call.
-    throw new functions.https.HttpsError("failed-precondition", "Phone verification is not configured");
-  }
-  try {
-    const response = await axios.post(
-      `${ATT_OTP_URL}${path}`,
-      { username, ...payload },
-      {
-        headers: {
-          apiKey,
-          Accept: "application/json",
-          "Content-Type": "application/json",
-        },
-        timeout: 15000,
-        validateStatus: () => true,
-      }
-    );
-    return { status: response.status, body: response.data };
-  } catch (error) {
-    console.error("Africa's Talking OTP request failed", scrubForLog((error as Error).message));
-    throw new functions.https.HttpsError("unavailable", "Phone verification is temporarily unavailable");
-  }
-}
 
 async function findOrCreateUserByPhone(phone: string): Promise<{ uid: string; isNewUser: boolean }> {
   try {
@@ -11750,8 +11554,8 @@ async function findOrCreateUserByPhone(phone: string): Promise<{ uid: string; is
 /**
  * R03-P2-06: device push for product events, not just SOS.
  *
- * Each signed-in client subscribes to the `user_{uid}` topic (the Android client does this after
- * authentication). Push is best-effort: a notification document is already written, and a push
+ * Private pushes use exclusively registered device tokens, never public topic subscriptions.
+ * Push is best-effort: a notification document is already written, and a push
  * failure must never fail the money/KYC/dispute operation that triggered it.
  */
 // ============================ Requirement 49: announcements ============================
@@ -12616,14 +12420,8 @@ export const listAnnouncementHistory = functions.runWith(callable()).https.onCal
     scope: `announcements published in the last 365 days, newest 100`,
   };
 });
-/**
- * R05-P2-02: a user's registered device tokens, newest first.
- *
- * The Android client used to log its FCM token and never send it anywhere, so the backend could only
- * reach a topic. Tokens are now written by `registerPushToken` and used here; the topic remains as a
- * fallback for installs that have not registered yet.
- */
-async function deviceTokensFor(userId: string): Promise<string[]> {
+/** Bounded, exclusively-owned registration evidence. Lookup failure is unreachable, never topic fallback. */
+async function deviceRegistrationsFor(userId: string): Promise<Array<{token: string; updatedAt?: number; notificationsAllowed?: boolean}>> {
   try {
     const snapshot = await db
       .collection("users")
@@ -12632,11 +12430,18 @@ async function deviceTokensFor(userId: string): Promise<string[]> {
       .orderBy("updatedAt", "desc")
       .limit(20)
       .get();
-    return snapshot.docs
-      .map((doc) => String(doc.get("token") || ""))
-      .filter((token) => token.length > 0);
+    const owned: Array<{token: string; updatedAt?: number; notificationsAllowed?: boolean}> = [];
+    for (const doc of snapshot.docs) {
+      const token = String(doc.get("token") || "");
+      if (!token) continue;
+      const owners = await db.collectionGroup("push_tokens").where("token", "==", token).limit(2).get();
+      if (owners.size === 1 && owners.docs[0].ref.path === doc.ref.path) owned.push({
+        token, updatedAt: doc.get("updatedAt"), notificationsAllowed: doc.get("notificationsAllowed"),
+      });
+    }
+    return owned;
   } catch (error: any) {
-    console.warn("Push token lookup failed", { userId, message: error?.message });
+    console.warn("Push token lookup failed", { userId, code: error?.code ?? "unknown" });
     return [];
   }
 }
@@ -12649,13 +12454,13 @@ async function sendUserPush(
 ): Promise<void> {
   if (!userId) return;
   try {
-    const tokens = await deviceTokensFor(userId);
+    const tokens = (await deviceRegistrationsFor(userId)).map(row => row.token);
+    const envelope = privatePushEnvelope({uid: userId, title, body, data, now: Date.now()});
+    if (!envelope) return;
     if (tokens.length > 0) {
       const response = await admin.messaging().sendEachForMulticast({
         tokens,
-        notification: { title, body },
-        data,
-        android: { priority: "high" },
+        ...envelope,
       });
       // Tokens the provider has retired must not keep failing forever.
       const stale: string[] = [];
@@ -12681,12 +12486,8 @@ async function sendUserPush(
       );
       if (response.successCount > 0) return;
     }
-    await admin.messaging().send({
-      topic: `user_${userId}`,
-      notification: { title, body },
-      data,
-      android: { priority: "high" },
-    });
+    // A predictable topic is not a user authorization boundary. No private topic fallback.
+    console.info("No registered device accepted the private push", { userId });
   } catch (error: any) {
     console.warn("User push failed", { userId, message: error?.message });
   }
@@ -12708,8 +12509,12 @@ export const registerPushToken = functions.runWith(callable()).https.onCall(asyn
   }
   const token = String((data || {}).token || "").trim();
   const platform = String((data || {}).platform || "android").trim().slice(0, 20);
-  if (token.length < 20 || token.length > 4096) {
+  if (!/^[A-Za-z0-9_.:\-]{20,1024}$/.test(token)) {
     throw new functions.https.HttpsError("invalid-argument", "A valid device token is required.");
+  }
+  const notificationsAllowed = data?.notificationsAllowed;
+  if (notificationsAllowed !== undefined && typeof notificationsAllowed !== "boolean") {
+    throw new functions.https.HttpsError("invalid-argument", "Notification permission must be a boolean.");
   }
   const now = Date.now();
   const ref = db
@@ -12717,16 +12522,22 @@ export const registerPushToken = functions.runWith(callable()).https.onCall(asyn
     .doc(context.auth.uid)
     .collection("push_tokens")
     .doc(encodeURIComponent(token));
-  // `createdAt` is the FIRST registration and `updatedAt` the last one. This wrote both on every call,
-  // so a device that re-registers (which FCM does routinely -- on rotation, on reinstall, on token
-  // refresh) had its registration date reset each time, and "how long has this token been on this
-  // account" became "when did the app last start". A merge write cannot express "only if absent", so
-  // the existing value is read first. A token is per-device and small, so this is one document read.
-  const existing = await ref.get();
-  const createdAt = existing.exists && typeof existing.get("createdAt") === "number"
-    ? (existing.get("createdAt") as number)
-    : now;
-  await ref.set({ token, platform, updatedAt: now, createdAt }, { merge: true });
+  // One token has one account owner. Transfer and registration commit together; callers
+  // cannot supply a uid. Query saturation refuses registration instead of partial cleanup.
+  await db.runTransaction(async transaction => {
+    const existing = await transaction.get(ref);
+    const owners = await transaction.get(db.collectionGroup("push_tokens")
+      .where("token", "==", token).limit(51));
+    if (owners.size > 50) {
+      throw new functions.https.HttpsError("resource-exhausted", "Device registration needs support review.");
+    }
+    const createdAt = existing.exists && typeof existing.get("createdAt") === "number"
+      ? existing.get("createdAt") : now;
+    for (const owner of owners.docs) {
+      if (owner.ref.path !== ref.path) transaction.delete(owner.ref);
+    }
+    transaction.set(ref, { token, platform, updatedAt: now, createdAt, notificationsAllowed: notificationsAllowed ?? null }, { merge: true });
+  });
   return { success: true };
 });
 
@@ -12734,15 +12545,27 @@ export const registerPushToken = functions.runWith(callable()).https.onCall(asyn
 const OTP_IP_WINDOW_MS = 60 * 60 * 1000;
 const OTP_IP_MAX_SENDS = 20;
 
-// Both secret sets are bound: the deployment may be on either provider, and reading a secret that is
-// not mounted throws. Binding them is cheap; a callable that cannot see its credentials mid-migration
-// is a login outage.
-export const sendOtp = functions.runWith(providerCallable({ secrets: [...AFRICA_TALKING_SECRETS, ...UGATEXT_OTP_SECRETS] })).https.onCall(async (data, context) => {
+// UgaText Verify credentials are server-only and explicitly mounted.
+export const sendOtp = functions.runWith(providerCallable({ secrets: UGATEXT_OTP_SECRETS })).https.onCall(async (data, context) => {
   let phone: string;
   try {
     phone = normalizeUgandanPhone((data ?? {}).phoneNumber);
   } catch {
     throw new functions.https.HttpsError("invalid-argument", "Enter a valid Ugandan phone number");
+  }
+
+  const purpose = (data ?? {}).purpose ?? "sign_in";
+  if (purpose !== "sign_in" && purpose !== "reauth") {
+    throw new functions.https.HttpsError("invalid-argument", "Choose a supported verification purpose.");
+  }
+  let requestedByUid: string | null = null;
+  if (purpose === "reauth") {
+    if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in again to continue.");
+    const account = await admin.auth().getUser(context.auth.uid);
+    if (account.disabled || account.phoneNumber !== phone) {
+      throw new functions.https.HttpsError("permission-denied", "Use this account's verified phone number.");
+    }
+    requestedByUid = context.auth.uid;
   }
 
   const challengeRef = db.collection("otp_challenges").doc(otpDocId(phone));
@@ -12768,7 +12591,7 @@ export const sendOtp = functions.runWith(providerCallable({ secrets: [...AFRICA_
   // R03-P2-07: per-IP throttle, checked before the provider call so an attacker rotating phone
   // numbers cannot turn the OTP endpoint into an SMS-cost amplifier. Missing IP (emulator, direct
   // invocation) is allowed through rather than failing closed, matching the existing rate model.
-  const clientIp = (context as any)?.rawRequest?.ip || (data ?? {}).ip || "";
+  const clientIp = (context as any)?.rawRequest?.ip || "";
   if (clientIp) {
     const ipRef = db.collection("otp_ip_limits").doc(String(clientIp).replace(/[^a-zA-Z0-9.:_-]/g, "_"));
     const ipAllowed = await db.runTransaction(async (transaction) => {
@@ -12793,13 +12616,18 @@ export const sendOtp = functions.runWith(providerCallable({ secrets: [...AFRICA_
     }
   }
 
-  // The UgaText path, taken only when the deployment has deliberately enabled it. `null` here means
-  // "stay on the existing provider", never "fail": registration and login must keep working while
-  // OTP approval is pending.
+  // UgaText Verify must be explicitly configured and enabled.
+  // Missing UgaText Verify configuration fails closed. No secondary provider is available.
   const modernOtp = ugatextOtpFromSecrets();
   if (modernOtp) {
     try {
+      if (modernOtp.testMode && process.env.FUNCTIONS_EMULATOR !== "true") {
+        throw new functions.https.HttpsError("failed-precondition", "Phone verification is in test mode. Contact support.");
+      }
       const challenge = await modernOtp.start({ phone, externalReference: otpDocId(phone) });
+      if (challenge.testMode && process.env.FUNCTIONS_EMULATOR !== "true") {
+        throw new functions.https.HttpsError("failed-precondition", "A test verification cannot authorize a live account.");
+      }
       await challengeRef.set(
         {
           requestId: challenge.verificationId,
@@ -12807,6 +12635,9 @@ export const sendOtp = functions.runWith(providerCallable({ secrets: [...AFRICA_
           // the flag between a send and a check would send the code to the wrong provider — and the
           // user would be told their correct code is wrong.
           otpProvider: "ugatext",
+          otpTestMode: modernOtp.testMode || challenge.testMode,
+          purpose,
+          requestedByUid,
           sentAt: now,
           attempts: 0,
           verified: false,
@@ -12818,6 +12649,7 @@ export const sendOtp = functions.runWith(providerCallable({ secrets: [...AFRICA_
         expiresIn: Math.max(0, Math.floor((challenge.expiresAt - Date.now()) / 1000)),
       };
     } catch (error: any) {
+      if (error instanceof functions.https.HttpsError) throw error;
       const translated = error instanceof OtpProviderError ? otpUserMessage(error) : null;
       console.error("UgaText OTP start failed", {
         phone: maskPhone(phone),
@@ -12832,34 +12664,12 @@ export const sendOtp = functions.runWith(providerCallable({ secrets: [...AFRICA_
     }
   }
 
-  const provider = await callAfricaTalkingOtp("", {
-    phoneNumber: phone,
-    message: OTP_MESSAGE_PREFIX,
-  });
-  const parsed = parseSendOtpResponse(provider.status, provider.body);
-  if (!parsed.valid || !parsed.requestId) {
-    console.error("OTP send rejected", { status: parsed.statusCode, phone: maskPhone(phone) });
-    throw new functions.https.HttpsError("unavailable", "Could not send the verification code");
-  }
-
-  await challengeRef.set(
-    {
-      requestId: parsed.requestId,
-      otpProvider: "africastalking",
-      sentAt: now,
-      attempts: 0,
-      verified: false,
-    },
-    { merge: true }
+  throw new functions.https.HttpsError(
+    "failed-precondition", "Phone verification is not configured. Please contact support."
   );
-
-  return {
-    requestId: parsed.requestId,
-    expiresIn: parsed.expiresIn ?? Math.floor(OTP_TTL_MS / 1000),
-  };
 });
 
-export const verifyOtp = functions.runWith(providerCallable({ secrets: [...AFRICA_TALKING_SECRETS, ...UGATEXT_OTP_SECRETS] })).https.onCall(async (data) => {
+export const verifyOtp = functions.runWith(providerCallable({ secrets: UGATEXT_OTP_SECRETS })).https.onCall(async (data, context) => {
   const code = (data ?? {}).code;
   if (typeof code !== "string" || !/^\d{4,8}$/.test(code)) {
     throw new functions.https.HttpsError("invalid-argument", "Enter the code from the SMS");
@@ -12886,6 +12696,25 @@ export const verifyOtp = functions.runWith(providerCallable({ secrets: [...AFRIC
     throw new functions.https.HttpsError("failed-precondition", message);
   }
 
+  const purpose = (data ?? {}).purpose ?? "sign_in";
+  const storedPurpose = challenge?.purpose ?? "sign_in";
+  if ((purpose !== "sign_in" && purpose !== "reauth") || purpose !== storedPurpose) {
+    throw new functions.https.HttpsError("failed-precondition", "Request a new code for this action.");
+  }
+  if (purpose === "reauth") {
+    if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in again to continue.");
+    if (challenge?.requestedByUid !== context.auth.uid) {
+      throw new functions.https.HttpsError("permission-denied", "This code belongs to another session.");
+    }
+    const account = await admin.auth().getUser(context.auth.uid);
+    if (account.disabled || account.phoneNumber !== phone) {
+      throw new functions.https.HttpsError("permission-denied", "Use this account's verified phone number.");
+    }
+  }
+
+  if (process.env.FUNCTIONS_EMULATOR !== "true" && challenge?.otpTestMode !== false) {
+    throw new functions.https.HttpsError("failed-precondition", "Request a new live verification code.");
+  }
   // Count the attempt before calling the provider so a hung request cannot be retried freely.
   await challengeRef.set({ attempts: decision.next.attempts, updatedAt: now }, { merge: true });
 
@@ -12906,6 +12735,9 @@ export const verifyOtp = functions.runWith(providerCallable({ secrets: [...AFRIC
         "Verification is temporarily unavailable. Request a new code."
       );
     }
+    if (modernOtp.testMode && process.env.FUNCTIONS_EMULATOR !== "true") {
+      throw new functions.https.HttpsError("failed-precondition", "Live phone verification is unavailable in test mode.");
+    }
     const outcome = await modernOtp.check({
       verificationId: String(challenge?.requestId ?? ""),
       code,
@@ -12925,20 +12757,17 @@ export const verifyOtp = functions.runWith(providerCallable({ secrets: [...AFRIC
       throw new functions.https.HttpsError("failed-precondition", "That code has expired. Request a new one.");
     }
   } else {
-    const provider = await callAfricaTalkingOtp("/verify", {
-      phoneNumber: phone,
-      code,
-      requestId: challenge?.requestId,
-    });
-    const parsed = parseVerifyOtpResponse(provider.status, provider.body);
-    if (!parsed.valid) {
-      throw new functions.https.HttpsError("invalid-argument", "That code is not valid");
-    }
+    // Pre-migration or unidentified challenges must be reissued, never checked elsewhere.
+    throw new functions.https.HttpsError(
+      "failed-precondition", "That code is no longer supported. Request a new code."
+    );
   }
 
   await challengeRef.set({ verified: true, verifiedAt: now }, { merge: true });
 
-  const user = await findOrCreateUserByPhone(phone);
+  const user = purpose === "reauth"
+    ? { uid: context.auth!.uid, isNewUser: false }
+    : await findOrCreateUserByPhone(phone);
   const token = await admin.auth().createCustomToken(user.uid);
 
   // AUDIT-R19: record the verified payout destination. `decideCashoutDestination` has always
@@ -13654,9 +13483,8 @@ export const sendPendingSms = functions
 /**
  * Did this worker already answer the push for this attempt?
  *
- * Read from the attempt document, which the decline path writes. Deliberately narrow: only a recorded
- * decline counts. A delivered push, an opened app, or a registered token are all weaker signals and
- * none of them proves the worker saw *this* opportunity.
+ * A server-validated presentation receipt for this exact attempt, or an explicit decline, counts.
+ * Push delivery, opening an unrelated screen and token registration do not acknowledge an offer.
  */
 async function workerAcknowledged(jobId: string, attemptNumber: number, uid: string): Promise<boolean> {
   const snapshot = await db
@@ -13665,8 +13493,35 @@ async function workerAcknowledged(jobId: string, attemptNumber: number, uid: str
     .get();
   if (!snapshot.exists) return false;
   const declined = snapshot.get("declinedUids");
-  return Array.isArray(declined) && declined.includes(uid);
+  const viewed = snapshot.get("viewedUids");
+  return (Array.isArray(declined) && declined.includes(uid)) || (Array.isArray(viewed) && viewed.includes(uid));
 }
+
+/** Record presentation of this exact offer, never delivery/open of an unrelated notification. */
+export const recordOpportunityViewed = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to view the offer.");
+  const jobId = data?.jobId;
+  const attemptNumber = data?.attemptNumber;
+  if (typeof jobId !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(jobId) ||
+      !Number.isInteger(attemptNumber) || attemptNumber < 1 || attemptNumber > 1000) {
+    throw new functions.https.HttpsError("invalid-argument", "Choose a valid offer.");
+  }
+  const uid = context.auth.uid;
+  const ref = db.collection("dispatch_attempts").doc(`dispatch_${jobId}_${attemptNumber}`);
+  return db.runTransaction(async transaction => {
+    const attempt = await transaction.get(ref);
+    const candidates = attempt.get("candidateUids");
+    if (!attempt.exists || !Array.isArray(candidates) || !candidates.includes(uid)) {
+      throw new functions.https.HttpsError("permission-denied", "This offer is not available to this account.");
+    }
+    if (attempt.get("status") !== "ACTIVE" || (toEpochMs(attempt.get("deadline")) ?? 0) <= Date.now()) {
+      return { recorded: false, reason: "offer_closed" };
+    }
+    const viewed = Array.isArray(attempt.get("viewedUids")) ? attempt.get("viewedUids") as string[] : [];
+    if (!viewed.includes(uid)) transaction.update(ref, {viewedUids: [...viewed, uid]});
+    return { recorded: true };
+  });
+});
 
 /**
  * Resolve an opportunity deep link.
@@ -13828,6 +13683,21 @@ export const getSmsMessagingOverview = functions.runWith(providerCallable({ secr
 
     const today = (await store.get(`sms_cost_daily/${dayKey(now)}`)) as Record<string, unknown> | null;
 
+    const configuration = await reportConfigurationFaults(store, now);
+    // A bounded recent-week sample, never a claim about all historical messages.
+    const sampleWindowStartAt = now - 7 * 24 * 60 * 60_000;
+    const recentSnapshot = await db.collection("sms_messages")
+      .where("createdAt", ">=", sampleWindowStartAt).orderBy("createdAt", "desc").limit(30).get();
+    const recentMessages = recentSnapshot.docs.map(doc => ({
+      id: doc.id, sourceEventId: doc.get("sourceEventId") ?? null,
+      providerMessageId: doc.get("providerMessageId") ?? null,
+      provider: doc.get("provider") ?? null, status: doc.get("status") ?? "unknown",
+      purpose: doc.get("purpose") ?? "unknown", sandbox: doc.get("sandbox") === true,
+      failureKind: doc.get("failureKind") ?? null,
+      createdAt: doc.get("createdAt") ?? null, updatedAt: doc.get("updatedAt") ?? null,
+    }));
+    let alertsAvailable = true;
+
     // The ledger's counters answer "what did today's sends cost"; the funnel answers "what actually
     // reached a handset". Reported side by side rather than reconciled into one number, because the
     // difference between them IS the thing an operator needs to see: a message the provider accepted
@@ -13877,11 +13747,18 @@ export const getSmsMessagingOverview = functions.runWith(providerCallable({ secr
       // composite index (kind ASC, createdAt DESC) is declared in `firestore.indexes.json`; if it has
       // not been deployed yet, Firestore rejects the query with FAILED_PRECONDITION and the rest of the
       // overview is still worth returning.
+      alertsAvailable = false;
       console.warn("SMS alerts unavailable", scrubForLog((error as Error).message));
     }
 
     return {
       configured: Boolean(provider),
+      configuration,
+      recentMessages,
+      sampleLimit: 30,
+      sampleWindowStartAt,
+      alertsAvailable,
+      emergencyBudgetExempt: true,
       wallet,
       alerts,
       monthSpendUgx: spend.monthSpendUgx,
@@ -16190,8 +16067,14 @@ export const clearMyPushTokens = functions.runWith(callable()).https.onCall(asyn
   const token = typeof data?.token === "string" ? data.token.trim() : "";
   try {
     if (token) {
-      await db.collection("users").doc(uid).collection("push_tokens").doc(encodeURIComponent(token)).delete();
-      return { cleared: true, count: 1 };
+      const ref = db.collection("users").doc(uid).collection("push_tokens").doc(encodeURIComponent(token));
+      const count = await db.runTransaction(async transaction => {
+        const snapshot = await transaction.get(ref);
+        if (!snapshot.exists) return 0;
+        transaction.delete(ref);
+        return 1;
+      });
+      return { cleared: true, count };
     }
     const snapshot = await db.collection("users").doc(uid).collection("push_tokens").get();
     for (const doc of snapshot.docs) await doc.ref.delete();
@@ -16896,7 +16779,7 @@ function dispatchPorts(): DispatchPorts {
         }
         await withDispatchContactPermission(db, {
           jobId: input.jobId, workerUid: uid, attemptNumber: input.attemptNumber, channel: "push",
-        }, () => sendUserPush(uid, content.title, content.body, content.data));
+        }, () => sendUserPush(uid, content.title, content.body, { ...content.data, expiresAt: String(input.deadline) }));
       }
 
       // Push has gone out. Now decide who also needs an SMS, and record honestly when nobody could be
@@ -17002,11 +16885,10 @@ async function sendJobAlertFallbackSms(input: {
     // The worker's own row supplies location recency and the push token signal; neither is trusted
     // for eligibility (the dispatcher already gated that) but both decide the channel.
     const providerRow = (await db.collection("providers").doc(uid).get()).data() ?? {};
-    const reachability = assessReachability({
-      hasPushToken: Boolean(user.lastPushTokenAt || user.hasPushToken),
-      lastAppOpenAt: typeof user.lastAppOpenAt === "number" ? user.lastAppOpenAt : undefined,
-      now: Date.now(),
-    });
+    const registrations = await deviceRegistrationsFor(uid);
+    const reachabilityNow = Date.now();
+    const evidence = registrationEvidence(registrations, reachabilityNow);
+    const reachability = assessReachability({ ...evidence, now: reachabilityNow });
 
     const decision = decideChannel({
       worker: {

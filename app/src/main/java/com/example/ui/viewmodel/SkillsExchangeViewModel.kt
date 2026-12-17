@@ -35,9 +35,9 @@ import com.example.data.remote.ReportResolutionOutcome
 import com.example.data.remote.ReportSubmissionOutcome
 import com.example.data.remote.SosDispatchInfo
 import com.example.data.remote.AccountDeletionRules
-import com.example.data.remote.AfricaTalkingService
-import com.example.data.remote.AfricaTalkingService.OtpResponse
-import com.example.data.remote.AfricaTalkingService.VerificationResponse
+import com.example.data.remote.PhoneVerificationService
+import com.example.data.remote.PhoneVerificationService.OtpResponse
+import com.example.data.remote.PhoneVerificationService.VerificationResponse
 import com.example.data.remote.DeletionStep
 import com.example.data.remote.CollectionSettlementBus
 import com.example.data.remote.FirebaseService
@@ -254,9 +254,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     val isOnboardingCompleted = MutableStateFlow(false)
     val isSessionRestored = MutableStateFlow(false)
 
-    // Africa's Talking OTP authentication state
-    private val africaService = AfricaTalkingService()
-    var africaStoredRequestId: String? = null
+    // UgaText OTP authentication state
+    private val phoneVerificationService = PhoneVerificationService()
+    var otpRequestId: String? = null
     private var phoneNumberFromUi by mutableStateOf("")
 
     val selectedProvider = MutableStateFlow<ServiceProviderEntity?>(null)
@@ -336,30 +336,21 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    /** R03-P2-06: the topic the server pushes user-scoped notifications to. */
-    private var pushTopic: String? = null
+    fun refreshPushRegistration() {
+        com.example.data.remote.PushTokenRegistrar.registerCurrentToken(viewModelScope,
+            com.example.util.SystemNotificationHelper.hasNotificationPermission(appContext))
+    }
 
+    /** Register a device address; private account messages never use client-subscribable topics. */
     private fun syncPushTopic(uid: String?) {
-        val messaging = try {
-            com.google.firebase.messaging.FirebaseMessaging.getInstance()
+        if (uid == null) return
+        try {
+            // Migration cleanup only. The server never publishes private payloads to this topic.
+            com.google.firebase.messaging.FirebaseMessaging.getInstance().unsubscribeFromTopic("user_$uid")
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            return
-        }
-        if (uid == null) {
-            pushTopic?.let { messaging.unsubscribeFromTopic(it) }
-            pushTopic = null
-            return
-        }
-        val topic = "user_$uid"
-        if (topic == pushTopic) return
-        messaging.subscribeToTopic(topic)
-        pushTopic?.let { messaging.unsubscribeFromTopic(it) }
-        pushTopic = topic
-        // R05-P2-02: the topic is only a fallback; the real address is this device's token stored
-        // server-side under the authenticated uid. Registered on every sign-in and app start.
-        com.example.data.remote.PushTokenRegistrar.registerCurrentToken(viewModelScope)
+        } catch (_: Exception) { /* Registration below can still report its own failure. */ }
+        com.example.data.remote.PushTokenRegistrar.registerCurrentToken(viewModelScope, com.example.util.SystemNotificationHelper.hasNotificationPermission(appContext))
         // AUTH-002: and keep a local copy so `restoreSession` can show the device's own address
         // before the network answers. This used to live only in an uncalled `onFcmTokenRefreshed`,
         // so nothing ever wrote it while a live read at the top of this class waited for it.
@@ -3481,6 +3472,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * sign-out, so it is deleted while the session can still prove ownership.
      */
     private suspend fun deleteDevicePushToken() {
+        (appContext.getSystemService(android.content.Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager)?.cancelAll()
         val token = fcmToken.value
         firebaseService.clearMyPushTokens(token)
         withContext(Dispatchers.Main) {
@@ -4758,12 +4750,12 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             }
 
             try {
-                val result = africaService.sendOtp(phoneNumber)
+                val result = phoneVerificationService.sendOtp(phoneNumber)
                 when (result) {
                     is OtpResponse.Success -> {
                         authState.value = AuthState.OtpSent
                         phoneError.value = null
-                        africaStoredRequestId = result.requestId
+                        otpRequestId = result.requestId
                         onResult(true, null)
                     }
                     is OtpResponse.Error -> {
@@ -4800,7 +4792,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             }
 
             try {
-                val result = africaService.verifyOtp(phoneNumberFromUi, otpCode, africaStoredRequestId)
+                val result = phoneVerificationService.verifyOtp(phoneNumberFromUi, otpCode, otpRequestId)
                 when (result) {
                     is VerificationResponse.Valid -> {
                         authState.value = AuthState.SignedIn
@@ -4812,7 +4804,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                         sessionManager.saveSession(
                             isAuthenticated = true,
                             phone = phoneNumberFromUi,
-                            userId = result.userId ?: africaStoredRequestId ?: pendingPhoneNumber ?: "",
+                            userId = result.userId ?: otpRequestId ?: pendingPhoneNumber ?: "",
                             deviceId = deviceId
                         )
                         onResult(true, null)

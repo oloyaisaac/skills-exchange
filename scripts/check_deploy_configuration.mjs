@@ -33,6 +33,11 @@
  * Usage: node scripts/check_deploy_configuration.mjs [--selftest]
  */
 import fs from "node:fs";
+import YAML from "yaml";
+import os from "node:os";
+import path from "node:path";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 
 const WORKFLOW = ".github/workflows/deploy.yml";
 const INDEX = "functions/src/index.ts";
@@ -79,6 +84,33 @@ function inspect(indexSource, workflowSource) {
   // The file must not survive into an artefact.
   if (!/rm -f functions\/\.env/.test(workflowSource)) {
     problems.push(`${WORKFLOW} does not remove functions/.env after the deploy`);
+  }
+
+  // Existence alone is insufficient: an early cleanup passed the old guard while deleting the
+  // parameters before Firebase could read them. Inspect actual steps, not their textual mentions.
+  try {
+    const steps = YAML.parse(workflowSource)?.jobs?.deploy?.steps ?? [];
+    const writer = steps.findIndex(step => /printf 'UGATEXT_SENDER_ID=%s/.test(step.run ?? ""));
+    const deploy = steps.findIndex(step => /firebase deploy --only functions/.test(step.run ?? ""));
+    const removals = steps.map((step, i) => /rm -f functions\/\.env/.test(step.run ?? "") ? i : -1).filter(i => i >= 0);
+    if (writer < 0 || deploy <= writer || !removals.length || removals.some(i => i <= deploy)) {
+      problems.push(`${WORKFLOW}: write parameters BEFORE functions deployment and remove them only AFTER it`);
+    }
+    if (removals.some(i => steps[i].if !== "always()")) {
+      problems.push(`${WORKFLOW}: parameter cleanup must run even after a failed deployment`);
+    }
+    const writeStep = steps[writer];
+    for (const key of ["UGATEXT_OTP_ENABLED", "UGATEXT_OTP_SERVICE_ID"]) {
+      if (!writeStep?.run?.includes(`printf '${key}=%s`) ||
+          !Object.values(writeStep?.env ?? {}).some(value => String(value).includes(`vars.${key}`))) {
+        problems.push(`${WORKFLOW}: ${key} must be explicitly carried from repository configuration into functions/.env`);
+      }
+    }
+    if (!writeStep?.run?.includes("printf 'UGATEXT_OTP_TEST_MODE=false")) {
+      problems.push(`${WORKFLOW}: deployment must explicitly disable OTP test mode`);
+    }
+  } catch {
+    problems.push(`${WORKFLOW}: cannot parse deployment step ordering`);
   }
 
   // 3. The job name must not claim a deployment unconditionally.
@@ -132,6 +164,11 @@ function selftest() {
     ["env write removed", index, workflow, null, workflow.replace(/printf 'UGATEXT_SENDER_ID=%s\\n' "\$SENDER_ID"\n/, "")],
     ["empty-value failure removed", index, workflow, null, workflow.replace(/UGATEXT_SENDER_ID is not set/g, "x")],
     ["cleanup removed", index, workflow, null, workflow.replace(/rm -f functions\/\.env/g, "true")],
+    ["cleanup runs too early", index, workflow, null, workflow.replace(
+      "          npx firebase deploy --only functions", "          rm -f functions/.env\n          npx firebase deploy --only functions")],
+    ["OTP enabled flag omitted", index, workflow, null, workflow.replace("printf 'UGATEXT_OTP_ENABLED=%s", "printf 'IGNORED=%s")],
+    ["OTP service omitted", index, workflow, null, workflow.replace("vars.UGATEXT_OTP_SERVICE_ID", "vars.IGNORED")],
+    ["OTP test-mode refusal removed", index, workflow, null, workflow.replace("printf 'UGATEXT_OTP_TEST_MODE=false", "printf 'UGATEXT_OTP_TEST_MODE=true")],
     ["name no longer computed", index, workflow, null, workflow.replace(/needs\.preflight\.outputs\.service_account_present/g, "true")],
     ["preflight removed", index, workflow, null, workflow.replace(/^\s{2}preflight:/m, "  notpreflight:")],
     [
@@ -157,6 +194,38 @@ function selftest() {
     console.error(`check_deploy_configuration --selftest: ${failures.length} mutation(s) went unnoticed:`);
     for (const failure of failures) console.error(`  - ${failure}`);
     process.exit(1);
+  }
+  // Exercise the actual workflow shell with fake values and isolated, disposable directories.
+  // Never inherit repository/service credentials, call Firebase, or touch the real functions/.env.
+  const writeStep = YAML.parse(workflow).jobs.deploy.steps.find(step => step.name === "Write the deployment parameter file");
+  for (const scenario of [
+    { name: "OTP defaults disabled", env: {}, ok: true },
+    { name: "explicit approved OTP configuration", env: { OTP_ENABLED: "true", OTP_SERVICE_ID: "vsvc_test_123" }, ok: true },
+    { name: "sender newline injection", env: { SENDER_ID: "SKILLS\nINJECTED=true" }, ok: false },
+    { name: "unsupported provider", env: { SMS_PROVIDER_EXPECTED: "invalid" }, ok: false },
+    { name: "mistyped OTP switch", env: { OTP_ENABLED: "yes" }, ok: false },
+    { name: "OTP service newline injection", env: { OTP_SERVICE_ID: "vsvc_test\nUGATEXT_OTP_TEST_MODE=true" }, ok: false },
+  ]) {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "ugatext-deploy-selftest-"));
+    try {
+      fs.mkdirSync(path.join(cwd, "functions"));
+      const result = spawnSync("bash", ["-c", writeStep.run], {
+        cwd, encoding: "utf8", env: { PATH: process.env.PATH, SENDER_ID: "SKILLS", ...scenario.env },
+      });
+      assert.equal(result.status === 0, scenario.ok, scenario.name);
+      const envFile = path.join(cwd, "functions/.env");
+      if (scenario.ok) {
+        const contents = fs.readFileSync(envFile, "utf8");
+        assert.ok(contents.includes("UGATEXT_OTP_TEST_MODE=false\n"));
+        assert.ok(contents.includes(`UGATEXT_OTP_ENABLED=${scenario.env.OTP_ENABLED ?? "false"}\n`));
+        assert.equal(contents.trim().split("\n").length, 5);
+      } else {
+        assert.equal(fs.existsSync(envFile), false, "invalid input must not produce a dotenv file");
+      }
+      console.log(`  ok   workflow shell: ${scenario.name}`);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
   }
   console.log("check_deploy_configuration selftest: OK");
 }

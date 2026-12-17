@@ -49,6 +49,8 @@ class CallableContractException(message: String) : IllegalArgumentException(mess
 object CallableContracts {
 
     val ALL: List<CallableContract> = listOf(
+        CallableContract(name = "getSmsMessagingOverview"),
+        CallableContract(name = "recordOpportunityViewed", required = mapOf("jobId" to CallableValueType.STRING, "attemptNumber" to CallableValueType.NUMBER)),
         CallableContract(
             name = "submitQuote",
             required = mapOf("jobId" to CallableValueType.STRING, "proposedRate" to CallableValueType.NUMBER,
@@ -88,19 +90,21 @@ object CallableContracts {
         ),
         CallableContract(
             name = "sendOtp",
-            required = mapOf("phoneNumber" to CallableValueType.STRING)
+            required = mapOf("phoneNumber" to CallableValueType.STRING),
+            optional = mapOf("purpose" to CallableValueType.STRING)
         ),
         CallableContract(
             name = "verifyOtp",
             required = mapOf(
                 "phoneNumber" to CallableValueType.STRING,
                 "code" to CallableValueType.STRING
-            )
+            ),
+            optional = mapOf("purpose" to CallableValueType.STRING)
         ),
         CallableContract(
             name = "registerPushToken",
             required = mapOf("token" to CallableValueType.STRING),
-            optional = mapOf("platform" to CallableValueType.STRING)
+            optional = mapOf("platform" to CallableValueType.STRING, "notificationsAllowed" to CallableValueType.BOOLEAN)
         ),
         CallableContract(
             name = "searchLocalPlaces",

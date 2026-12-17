@@ -41,8 +41,21 @@ import functionsTest from "firebase-functions-test";
 // hand-building a snapshot would test the fixture rather than the code. `dispatchSosIncident` is the
 // trigger's entire body, exported for exactly this reason, so the adapter that remains
 // (`onSosIncidentCreated`) holds no logic and no decision.
-const { dispatchSosIncident, setSmsTransportForTests } = await import("../lib/index.js");
+const { dispatchSosIncident } = await import("../lib/index.js");
 
+const originalFetch = globalThis.fetch;
+let providerSequence = 0;
+function setSmsTransportForTests(transport) {
+  globalThis.fetch = transport === null ? originalFetch : async (url, init) => {
+    assert.ok(String(url).startsWith("https://ugatext.com/api/v1/"), "only UgaText may receive SMS traffic");
+    const body = JSON.parse(init?.body ?? "{}");
+    const result = await transport({ url: String(url), ...body });
+    return new Response(JSON.stringify(result), {status:200,headers:{"content-type":"application/json"}});
+  };
+}
+function accepted() {
+  return {success:true,message_id:`ugt_sos_${++providerSequence}`,status:"queued",segments:1,cost_ugx:25};
+}
 const db = admin.firestore();
 
 /** A complete incident, as the client writes it. */
@@ -132,12 +145,10 @@ beforeEach(async () => {
   // even for users who had one on file.
   await db.collection("users").doc("worker_1").set({ fullName: "Provider" });
   process.env.SOS_DISPATCH_NUMBERS = "+256700111222,+256700333444";
-  // `loadSmsConfig` refuses an api key shorter than 16 characters (`sms.ts:36`). A 8-character
-  // placeholder made the config null, so `sendSmsAlert` returned false before touching the fake
-  // transport and the "delivered" case recorded FAILED. The length is part of the contract, so the
-  // fixture has to satisfy it rather than the check being relaxed for tests.
-  process.env.AFRICASTALKING_API_KEY = "test-key-0000000000";
-  process.env.AFRICASTALKING_USERNAME = "test-user";
+  // Complete test-only UgaText configuration; all outbound sends below are intercepted.
+  process.env.UGATEXT_CLIENT_ID = "client-id-0001";
+  process.env.UGATEXT_CLIENT_SECRET = "secret-0000000000000001";
+  process.env.UGATEXT_SENDER_ID = "SKILLS";
 });
 
 afterEach(() => {
@@ -145,15 +156,16 @@ afterEach(() => {
   delete process.env.SOS_DISPATCH_NUMBERS;
 });
 
-test("a delivered alert records SENT with the real recipient and delivery counts", async () => {
-  setSmsTransportForTests(async () => ({ status: 200, data: { SMSMessageData: { Recipients: [{ status: "Success" }] } } }));
+test("a provider acceptance records SENT without claiming handset delivery", async () => {
+  setSmsTransportForTests(async () => accepted());
   const ref = await raise("sos_sent", incident({ jobId: "job_sent" }));
   const dispatch = await readDispatch(ref);
 
   assert.ok(dispatch, "the trigger must record a dispatch outcome");
   assert.equal(dispatch.status, "SENT", "a delivered alert must be SENT");
   assert.equal(dispatch.recipients, 2, "both platform numbers must be addressed");
-  assert.equal(dispatch.delivered, 2, "both deliveries must be counted");
+  assert.equal(dispatch.accepted, 2, "both provider acceptances must be counted");
+  assert.equal(dispatch.delivered, 0, "provider acceptance is not handset delivery");
 });
 
 test("a failing provider records FAILED and never claims delivery", async () => {
@@ -173,8 +185,7 @@ test("a failing provider records FAILED and never claims delivery", async () => 
 test("a provider that answers but rejects the message is FAILED, not SENT", async () => {
   // A 200 with an error body is the shape that looks successful and is not.
   setSmsTransportForTests(async () => ({
-    status: 200,
-    data: { SMSMessageData: { Recipients: [{ status: "InsufficientBalance" }] } },
+    success:false, error:{code:"INSUFFICIENT_BALANCE"},
   }));
   const ref = await raise("sos_rejected", incident({ jobId: "job_rejected" }));
   const dispatch = await readDispatch(ref);
@@ -214,13 +225,13 @@ test("with no recipients the incident records NO_RECIPIENTS instead of returning
  * The assertion is on the TRANSPORT, not the incident document: the point is that a specific number
  * was actually dialled.
  */
-test("the backup contact the app collects actually receives the SMS", async () => {
+test("the backup contact collected by the app reaches the UgaText transport", async () => {
   await db.collection("users").doc("worker_1").set({
     fullName: "Provider",
     backupContactPhone: "+256700999888",
   });
   process.env.SOS_DISPATCH_NUMBERS = "";
-  // Without a fake transport this test hit the real Africa's Talking endpoint and failed with
+  // Without a fake transport this test hit the real retired SMS gateway endpoint and failed with
   // `provider status 415` -- which is itself the proof the test is honest: it exercises the actual
   // send path rather than something that merely looks like one.
   // Capture the numbers the SENDER is actually asked to dial, rather than trusting the incident
@@ -229,9 +240,9 @@ test("the backup contact the app collects actually receives the SMS", async () =
   // The transport signature is `(url, body, headers)` -- the numbers live in `body.to`, not in the
   // first argument. Capturing the wrong argument would make the assertion pass or fail for reasons
   // unrelated to the fix.
-  setSmsTransportForTests(async (_url, body) => {
-    sentTo.push(...(body.to ?? []));
-    return { status: 200, data: { SMSMessageData: { Recipients: [{ status: "Success" }] } } };
+  setSmsTransportForTests(async (body) => {
+    sentTo.push(body.to);
+    return accepted();
   });
 
   const ref = await raise("sos_backup_contact", incident({ jobId: "job_backup_contact" }));
@@ -246,59 +257,23 @@ test("the backup contact the app collects actually receives the SMS", async () =
   );
 });
 
-/**
- * MSG-020: the SOS alert must go out over UgaText when it is configured.
- *
- * Every test above configures only the Africa's Talking credentials and fakes only the legacy
- * transport, so they all prove the FALLBACK works -- and none of them asks which provider was
- * supposed to send. That is exactly how `onSosIncidentCreated` mounted `AFRICA_TALKING_SECRETS` alone
- * and still passed: the trigger reached `sendSmsAlert`, which prefers UgaText, found no UgaText
- * credentials, fell back, and the suite called it green.
- *
- * This configures UgaText and asserts the legacy transport is never touched -- and, because the
- * provider is constructed from `process.env` inside the trigger, it also pins the deployment claim
- * that a UgaText-only environment has a working SOS path at all.
- */
-test("the SOS alert uses UgaText when it is configured, and does not fall back to the retired provider", async () => {
-  process.env.UGATEXT_CLIENT_ID = "client-id-0001";
-  process.env.UGATEXT_CLIENT_SECRET = "secret-0000000000000001";
-  process.env.UGATEXT_SENDER_ID = "SKILLS";
-
-  let legacyCalls = 0;
-  setSmsTransportForTests(async () => {
-    legacyCalls += 1;
-    return { status: 200, data: { SMSMessageData: { Recipients: [{ status: "Success" }] } } };
-  });
-
-  // The provider reaches the network through `createFetchTransport`, which uses global `fetch`.
-  const originalFetch = globalThis.fetch;
-  const ugatextCalls = [];
-  globalThis.fetch = async (url) => {
-    ugatextCalls.push(String(url));
-    // The FLAT shape the OpenAPI `SendSMSResponse` documents at
-    // docs.ugatext.com/api-reference/sms/send-a-single-sms-message: `success`, `message_id`,
-    // `status` at the top level. NOT the `data`-nested envelope the WEBHOOK uses -- the first
-    // version of this fixture nested it, which correctly failed `parseSendResponse` ("accepted the
-    // message but returned no id"), correctly fell back to Africa's Talking, and correctly failed
-    // this assertion. The lesson is in which wire format belongs to which endpoint.
-    return new Response(
-      JSON.stringify({ success: true, message_id: "msg_sos_1", status: "queued", segments: 1, cost_ugx: 25 }),
-      { status: 200, headers: { "content-type": "application/json" } }
-    );
-  };
-
-  try {
-    const ref = await raise("sos_ugatext", incident({ jobId: "job_ugatext" }));
-    const dispatch = await readDispatch(ref);
-
-    assert.ok(ugatextCalls.some((u) => u.includes("/sms/send")), `UgaText must be called, got ${JSON.stringify(ugatextCalls)}`);
-    assert.equal(legacyCalls, 0, "the retired provider must not be dialled when UgaText is configured");
-    assert.equal(dispatch.status, "SENT", "a UgaText acceptance is a sent SOS");
-  } finally {
-    globalThis.fetch = originalFetch;
-    setSmsTransportForTests(null);
-    delete process.env.UGATEXT_CLIENT_ID;
-    delete process.env.UGATEXT_CLIENT_SECRET;
-    delete process.env.UGATEXT_SENDER_ID;
-  }
+test("SOS UgaText acceptance has a provider message ID and accounting evidence", async () => {
+  const calls=[];
+  setSmsTransportForTests(async request => { calls.push(request); return accepted(); });
+  const ref=await raise("sos_ugatext",incident({jobId:"job_ugatext"}));
+  const dispatch=await readDispatch(ref);
+  assert.equal(dispatch.status,"SENT");
+  assert.equal(calls.length,2);
+  assert.ok(calls.every(call => call.url.endsWith("/sms/send")));
+  const messages=await db.collection("sms_messages").get();
+  assert.ok(messages.docs.some(doc => doc.get("provider")==="ugatext" && doc.get("providerMessageId")));
+});
+test("missing UgaText credentials fail honestly without any outbound call", async () => {
+  delete process.env.UGATEXT_CLIENT_ID;
+  delete process.env.UGATEXT_CLIENT_SECRET;
+  let calls=0;
+  setSmsTransportForTests(async () => { calls++; return accepted(); });
+  const ref=await raise("sos_unconfigured",incident({jobId:"job_unconfigured"}));
+  assert.equal((await readDispatch(ref)).status,"FAILED");
+  assert.equal(calls,0);
 });

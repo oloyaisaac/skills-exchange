@@ -19,6 +19,9 @@ async function fixture({ delayed = false, prefs = {}, job = {}, blocks = {}, use
       category: "Plumbing", latitude: 0.3477, longitude: 32.5826, lastLocationAt: now - 1000,
       geohash: encode({ lat: 0.3477, lng: 32.5826 }, 4) } },
     users: { worker: { phoneNumber: "256700000001", notificationPrefs: prefs, ...user } },
+    // Private pushes require a real registered device. Four-hour-old registration keeps the
+    // uncertain-channel timing exercised below, without the removed profile-only bookkeeping.
+    "users/worker/push_tokens": { device: {token:"fcm_worker_token_0123456789abcdefgh",notificationsAllowed:true,updatedAt:now-4*60*60*1000,createdAt:now-4*60*60*1000} },
     blocked_users: blocks,
     dispatch_attempts: delayed ? { [attemptId]: { jobId: "job", attemptNumber: 1, status: "ACTIVE",
       radiusKm: 5, candidateUids: ["worker"], createdAt: now - 1000, deadline: now + 25000 } } : {},
@@ -302,4 +305,25 @@ test("FULL-053 connected clock: uncertain SMS outcome never creates a new attemp
   assert.notEqual(store.rows("sms_messages").get("jobalert_job_worker_1").status, "sent");
   assert.equal(store.rows("sms_messages").get("jobalert_job_worker_1").idempotencyKey, "jobalert_job_worker_1");
   assert.equal(store.rows("sms_pending").size, 0);
+});
+
+
+test("viewing this exact offer during push suppresses fallback without accepting the job", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: VIRTUAL_NOW });
+  const {lib,admin,store}=await fixture();
+  const {sends}=await transports(t,admin,{sms:true,afterPush:async()=>{
+    await lib.recordOpportunityViewed.run({jobId:"job",attemptNumber:1},{auth:{uid:"worker",token:{}}});
+  }});
+  await lib.sweepDispatchWindows.run({});
+  assert.equal(sends.length,0);
+  assert.equal(store.rows("jobs").get("job").assignedProviderUid,undefined);
+});
+test("a recently registered device no longer receives SMS because profile flags are absent", async t => {
+  const {lib,admin,store}=await fixture();
+  await store.collection("users/worker/push_tokens").doc("device").update({updatedAt:Date.now()});
+  const {sends,pushes}=await transports(t,admin,{sms:true});
+  await lib.sweepDispatchWindows.run({});
+  assert.equal(pushes.length,1);
+  assert.equal(sends.length,0);
+  assert.equal(store.rows("sms_pending").size,0);
 });
