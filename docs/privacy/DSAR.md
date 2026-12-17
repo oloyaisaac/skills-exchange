@@ -100,6 +100,81 @@ this order:
    says deletion did not finish. A deleted identity cannot finish removing its own data, so this
    ordering is the point: the identity is the last thing to go.
 
+### Job lifecycle eligibility (FULL-044 continuation, partial)
+
+Before erasure, deletion inspects jobs scoped to the authenticated subject's `postedByUid` and
+`assignedProviderUid`. It does **not** filter on a list of known active statuses. Each role is paged in
+50-job document-name/snapshot-cursor pages, supporting up to200rows **per role**. Beyond that budget,
+an unavailable first/later page, or any nonterminal/missing/malformed/future status blocks with
+`DELETION_BLOCKED` / `OPEN_JOB`. Exact full pages require a further EOF probe; deleting a cursor
+record does not reset its returned bounds. No caller-supplied UID/job list can narrow this gate.
+
+Only exact recognized terminal strings clear this lifecycle check: `COMPLETED`, `PAYMENT_RELEASED`,
+`RELEASED`, `CANCELLED`, `CANCELED`, `EXPIRED`, defined in the shared backend job vocabulary. No
+coercion/case/whitespace normalization turns corrupt data into terminal evidence. Current cloud
+`REQUESTED`, `QUOTED`, `QUOTE_ACCEPTED`, `ACCEPTED_FUNDED`, local active states and any new state
+remain blocked. Persisted `DRAFT` and unknown states need review rather than silent erasure.
+Generic guidance does not assert that an unreadable/oversized account necessarily has an active job.
+
+These are synchronous **eligibility**, not erasure/retention limits. A terminal lifecycle label does
+not clear payment/refund/dispute/investigation obligations. Historical assignment aliases, former
+participants, concurrent inserts/reassignment and a transactional deletion/write fence remain
+unfinished. The checks are read-only, not an atomic snapshot; assisted clearance remains unimplemented.
+Track rights-request deadlines and escalate; do not force terminal statuses or delete records to bypass
+a gate. FULL-044 remains IMPLEMENTING; FULL-045 actual resumable/discovered erasure is not completed.
+
+### Financial eligibility guard (FULL-044, partial)
+
+After fresh authentication and **before any purge**, the server checks scoped job/dispute/payment/
+refund blockers. The financial guard now probes `payouts` by `workerId` and `clientUid`, legacy
+`momo_payouts` by `workerId`, `clientUid` and `releasedBy`, and `wallet_withdrawals` by `uid`.
+Every probe is equality-only and bounded to one record; no status filter can hide malformed rows.
+Any bound record blocks with `DELETION_BLOCKED` / `PENDING_PAYMENT`, including reserved, unknown,
+failed-looking and successful-looking records. Existing outbound paths quarantine historical records:
+a status label alone proves neither provider outcome nor internal settlement. An existing wallet must
+have a numeric safe-integer zero balance; malformed, negative, fractional or nonzero balances block.
+A missing wallet alone does not block. An unavailable financial read also blocks, with no erasure.
+The UID is from authenticated context, never a client override; no private payment IDs are returned.
+
+This is an interim fail-closed guard, **not a complete deletion workflow or a new retention period**.
+An authorised reconciliation/clearance mechanism is still unimplemented; contacting support does
+not itself clear this gate. Do not delete/overwrite financial evidence to bypass it or claim a
+payment succeeded/failed. Subject/job-linked collections/escrow, historical assignment
+aliases, investigation coverage, missing wallet aggregates with surviving ledger entries and a
+concurrent-write/deletion fence remain unfinished. FULL-044 depends on unfinished FULL-019/FULL-039;
+this independent safety patch does not complete those dependencies. FULL-045 still needs server-
+discovered resumable deletion: the client-supplied 200-job scope and other purge caps remain.
+Full inventory, held-evidence recovery, mandatory durable deletion audit and legal retention approval
+remain required. A blocked request is not fulfilment of an erasure request or permission to retain
+records indefinitely; operators must track the request/deadline and obtain approved handling.
+
+### Customer refund eligibility (FULL-044 continuation, partial)
+
+`requestedBy` on a refund can be an operator, not the customer. Deletion therefore also discovers
+`jobs` where `postedByUid` equals the authenticated subject, in document-name ordered **50-job**
+pages. The caller's `jobIds`, `uid` or `blockers` never choose the eligibility scope. For each discovered
+job, an equality-only `refunds.jobId` existence probe and the exact `refund_reservation_locks/{jobId}`
+document are checked. A refund of any status, a missing-status legacy row, or a reservation lock
+without a surviving refund row blocks with `DELETION_BLOCKED` / `OUTSTANDING_REFUND` before erasure.
+The legacy directly attributed `refunds.requestedBy == uid` check remains, now without a status
+filter. An operator's label or terminal-looking provider status does not clear escrow obligations.
+
+The synchronous guard supports at most **200 discovered customer jobs**. It probes beyond an exact
+page boundary, retains snapshot cursor bounds when a cursor document is deleted, and checks at most
+10 jobs concurrently. More than 200 jobs, a failed discovery page, an unavailable refund query or
+unreadable lock all block rather than treating a scanned prefix as clear. The generic refusal says
+refund eligibility needs review: a technical limit/outage is not proof a refund exists. These are
+technical eligibility limits, **not an erasure scope, retention period or fulfilment claim**. Support-
+assisted clearance/delivery is not implemented; maintain the rights-request deadline and escalate.
+Never delete a lock/refund to bypass the gate or fabricate a payment outcome.
+
+This inventory is customer-job scoped, not all historical financial subjects. Missing/deleted parent
+jobs without direct subject attribution, worker/split-settlement obligations, collection and escrow
+coverage, historical identity aliases, investigations and concurrent inserts/reassignment before
+purge remain unfinished. Discovery is not an atomic snapshot or a deletion/write fence. The actual
+purge still uses caller-provided capped job IDs (FULL-045); **do not describe it as complete erasure**.
+No payment execution, account authorization, retention period or legal-policy approval is changed.
+
 ### What is retained, and why
 
 Retained records are **not** deleted; their direct identifiers are handled as described in

@@ -432,6 +432,9 @@ import {
   deletionRefusalReason,
 } from "./accountDeletion";
 import type { DeletionProgress } from "./accountDeletion";
+import { hasDeletionPaymentBlocker } from "./accountDeletionPayments";
+import { hasDeletionRefundBlocker } from "./accountDeletionRefunds";
+import { hasDeletionJobBlocker } from "./accountDeletionJobs";
 import {
   buildTranscriptionPrompt,
   buildGeminiTranscriptionRequest,
@@ -15820,26 +15823,16 @@ async function purgeStoragePrefix(
 /**
  * The §8 blockers standing between this account and deletion.
  *
- * Four queries rather than one join, because they are four different questions and a single "is there
- * anything?" would tell the person nothing about what to resolve. Each is scoped by uid and by a live
- * state; a terminal one (a COMPLETED job, a RESOLVED dispute) does not block.
+ * Separate scoped probes rather than one join, because these are different questions and a single "is there
+ * anything?" would tell the person nothing about what to resolve. Job lifecycle checks require
+ * recognized terminal states; disputes use live states. Financial clearance is independent.
  *
  * Query failures are treated as a blocker rather than as "nothing found": deleting an account because
  * a read errored is irreversible.
  */
 async function accountDeletionBlockers(uid: string): Promise<DeletionBlocker[]> {
   const blockers: DeletionBlocker[] = [];
-  const jobs = db.collection("jobs");
-  const openJobStatuses = ["POSTED", "QUOTING", "WORKER_SELECTED", "ACCEPTED", "WORKER_EN_ROUTE", "ARRIVED", "IN_PROGRESS"];
-  try {
-    const [posted, working] = await Promise.all([
-      jobs.where("postedByUid", "==", uid).where("status", "in", openJobStatuses).limit(1).get(),
-      jobs.where("assignedProviderUid", "==", uid).where("status", "in", openJobStatuses).limit(1).get(),
-    ]);
-    if (!posted.empty || !working.empty) blockers.push("OPEN_JOB");
-  } catch {
-    blockers.push("OPEN_JOB");
-  }
+  if (await hasDeletionJobBlocker(db, uid)) blockers.push("OPEN_JOB");
 
   try {
     const [reported, reportedAgainst] = await Promise.all([
@@ -15851,30 +15844,13 @@ async function accountDeletionBlockers(uid: string): Promise<DeletionBlocker[]> 
     blockers.push("OPEN_DISPUTE");
   }
 
-  try {
-    // Money that has been collected but not yet paid out or refunded. The wallet balance is the
-    // simplest true statement of "you are still owed something"; a pending payout is a second.
-    const [wallet, payouts] = await Promise.all([
-      db.collection("wallets").doc(uid).get(),
-      db.collection("momo_payouts").where("workerId", "==", uid).where("status", "in", ["PENDING", "PROCESSING"]).limit(1).get(),
-    ]);
-    const balance = Number(wallet.data()?.balanceUgx ?? 0);
-    if ((Number.isFinite(balance) && balance > 0) || !payouts.empty) blockers.push("PENDING_PAYMENT");
-  } catch {
-    blockers.push("PENDING_PAYMENT");
-  }
+  // Modern reservations, ambiguous terminal-looking rows and cashouts remain quarantined until
+  // provider outcome AND internal settlement can be authoritatively reconciled. No client override.
+  if (await hasDeletionPaymentBlocker(db, uid)) blockers.push("PENDING_PAYMENT");
 
-  try {
-    const refunds = await db
-      .collection("refunds")
-      .where("requestedBy", "==", uid)
-      .where("status", "in", ["PENDING", "PROCESSING"])
-      .limit(1)
-      .get();
-    if (!refunds.empty) blockers.push("OUTSTANDING_REFUND");
-  } catch {
-    blockers.push("OUTSTANDING_REFUND");
-  }
+  // Refund requestedBy is an operator on admin-initiated refunds, not necessarily the customer.
+  // Discover customer jobs server-side and fail closed if the bounded inventory is unavailable.
+  if (await hasDeletionRefundBlocker(db, uid)) blockers.push("OUTSTANDING_REFUND");
 
   return blockers;
 }
@@ -15882,11 +15858,11 @@ async function accountDeletionBlockers(uid: string): Promise<DeletionBlocker[]> 
 /** What to tell the person, per blocker. §8 requires that the user is told what must be resolved. */
 function deletionBlockerSentence(blockers: readonly DeletionBlocker[]): string {
   const sentences: Record<DeletionBlocker, string> = {
-    OPEN_JOB: "You have a job in progress. Finish or cancel it first.",
-    PENDING_PAYMENT: "You have money held or a payout in progress. Resolve it first.",
+    OPEN_JOB: "Job eligibility needs review before deletion. Finish or cancel active jobs, or contact support.",
+    PENDING_PAYMENT: "You have payment records or a balance requiring review. Resolve them with support first.",
     OPEN_DISPUTE: "You are part of a dispute that has not been decided. It must be resolved first.",
     ACTIVE_INVESTIGATION: "There is an investigation involving this account.",
-    OUTSTANDING_REFUND: "You have a refund in progress. It must complete first.",
+    OUTSTANDING_REFUND: "Refund eligibility needs review before deletion. Contact support.",
   };
   return blockers.map((b) => sentences[b]).join(" ");
 }

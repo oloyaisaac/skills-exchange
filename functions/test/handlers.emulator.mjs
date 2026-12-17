@@ -2045,6 +2045,35 @@ test("an open job blocks deletion; a finished one does not", async () => {
   );
 });
 
+test("FULL-044 current cloud and unknown job states block both participants before erasure", async () => {
+  await reset();
+  const uid = "job_deletion_subject";
+  const profile = db.collection("users").doc(uid);await profile.set({ fullName: "Keep participant" });
+  const job = db.collection("jobs").doc("deletion_active_job");
+  const message = job.collection("messages").doc("evidence");await message.set({ senderId: uid, text: "Keep conversation" });
+  const refuse = () => assert.rejects(callable.deleteAccount({ jobIds: [], uid: "other", blockers: [] }, freshCaller(uid)), e => {
+    assert.equal(e.code, "failed-precondition");assert.equal(e.details?.code, "DELETION_BLOCKED");
+    assert.deepEqual(e.details?.blockers, ["OPEN_JOB"]);return true;
+  });
+  for (const field of ["postedByUid", "assignedProviderUid"]) {
+    for (const status of ["REQUESTED", "QUOTED", "QUOTE_ACCEPTED", "ACCEPTED_FUNDED", "DISPUTED", "FUTURE_STATE", null, undefined]) {
+      const row = { [field]: uid, ...(status === undefined ? {} : { status }) };
+      await job.set(row);await refuse();assert.deepEqual((await job.get()).data(), row);
+      assert.equal((await profile.get()).get("fullName"), "Keep participant");
+      assert.equal((await message.get()).get("text"), "Keep conversation");
+    }
+  }
+  await job.delete(); // fixture cleanup; the message is deliberately retained
+  const batch = db.batch();
+  for (let i = 0; i < 101; i++) batch.set(db.collection("jobs").doc(`active-tail-${String(i).padStart(3, "0")}`), {
+    assignedProviderUid: uid, status: i === 100 ? "QUOTE_ACCEPTED" : "COMPLETED",
+  });
+  await batch.commit();await refuse();
+  assert.equal((await db.collection("jobs").doc("active-tail-100").get()).get("status"), "QUOTE_ACCEPTED");
+  assert.equal((await profile.get()).exists, true);assert.equal((await message.get()).exists, true);
+  assert.equal((await db.collection("account_deletions").where("uid", "==", uid).get()).empty, true);
+});
+
 test("money still owed blocks deletion", async () => {
   await reset();
   await db.collection("users").doc("worker_1").set({ fullName: "Worker" });
@@ -2057,6 +2086,79 @@ test("money still owed blocks deletion", async () => {
       return true;
     }
   );
+});
+
+test("FULL-044 deletion gate preserves financial evidence for modern, legacy and cashout ambiguity", async () => {
+  await reset();
+  const uid = "deletion_financial_subject";
+  const profile = { fullName: "Keep profile until review" };
+  await db.collection("users").doc(uid).set(profile);
+  await db.collection("jobs").doc("deletion_financial_job").set({ postedByUid: uid, status: "COMPLETED" });
+  const messageRef = db.collection("jobs").doc("deletion_financial_job").collection("messages").doc("evidence");
+  await messageRef.set({ senderId: uid, text: "Keep evidence" });
+  const bindings = [
+    ["payouts", "workerId"], ["payouts", "clientUid"],
+    ["momo_payouts", "workerId"], ["momo_payouts", "clientUid"], ["momo_payouts", "releasedBy"],
+    ["wallet_withdrawals", "uid"],
+  ];
+  const refuse = () => assert.rejects(callable.deleteAccount({ uid: "someone_else", jobIds: [] }, freshCaller(uid)), e => {
+    assert.equal(e.code, "failed-precondition");assert.equal(e.details?.code, "DELETION_BLOCKED");
+    assert.deepEqual(e.details?.blockers, ["PENDING_PAYMENT"]);return true;
+  });
+  for (const [collection, field] of bindings) {
+    const ref = db.collection(collection).doc("deletion_financial_record");
+    for (const status of [undefined, "PAYOUT_RESERVED", "PAYOUT_UNKNOWN", "PROCESSING", "PAYOUT_FAILED", "PAYOUT_SUCCESSFUL"]) {
+      const row = { [field]: uid, ...(status === undefined ? {} : { status }) };
+      await ref.set(row);
+      await refuse();
+      assert.deepEqual((await ref.get()).data(), row, "financial record is never cleared or rewritten");
+      assert.deepEqual((await db.collection("users").doc(uid).get()).data(), profile);
+      assert.equal((await messageRef.get()).get("text"), "Keep evidence");
+    }
+    await ref.delete(); // test fixture cleanup, NOT a supported production clearance mechanism
+  }
+  const wallet = db.collection("wallets").doc(uid);
+  for (const balanceUgx of [null, "0", -1, 0.5, 1]) {
+    await wallet.set({ balanceUgx });await refuse();
+    assert.equal((await wallet.get()).get("balanceUgx"), balanceUgx);
+  }
+  assert.equal((await db.collection("account_deletions").where("uid", "==", uid).get()).empty, true);
+});
+
+test("FULL-044 server-discovered customer jobs protect operator refunds and orphaned reservation locks", async () => {
+  await reset();
+  const uid = "refund_deletion_customer";
+  const profile = db.collection("users").doc(uid);
+  await profile.set({ fullName: "Keep customer" });
+  const batch = db.batch();
+  for (let i = 0; i < 101; i++) batch.set(db.collection("jobs").doc(`refund-delete-${String(i).padStart(3, "0")}`), {
+    postedByUid: uid, status: "CANCELLED",
+  });
+  await batch.commit();
+  const lastJob = db.collection("jobs").doc("refund-delete-100");
+  const message = lastJob.collection("messages").doc("evidence");
+  await message.set({ senderId: uid, text: "Preserve refund evidence" });
+  const refund = db.collection("refunds").doc("private-refund-delete");
+  const refuse = () => assert.rejects(callable.deleteAccount({ jobIds: [], uid: "someone_else", blockers: [] }, freshCaller(uid)), e => {
+    assert.equal(e.code, "failed-precondition");assert.equal(e.details?.code, "DELETION_BLOCKED");
+    assert.deepEqual(e.details?.blockers, ["OUTSTANDING_REFUND"]);
+    assert.equal(e.message.includes("private-refund-delete"), false);return true;
+  });
+  for (const status of [undefined, "RESERVED", "UNKNOWN", "FAILED", "SUCCESS"]) {
+    const row = { jobId: lastJob.id, actor: "refund_operator", requestedBy: "refund_operator", ...(status === undefined ? {} : { status }) };
+    await refund.set(row);await refuse();
+    assert.deepEqual((await refund.get()).data(), row);
+    assert.equal((await profile.get()).get("fullName"), "Keep customer");
+    assert.equal((await message.get()).get("text"), "Preserve refund evidence");
+    assert.equal((await lastJob.get()).exists, true);
+  }
+  await refund.delete(); // fixture cleanup, not production clearance
+  const lock = db.collection("refund_reservation_locks").doc(lastJob.id);
+  await lock.set({ version: 1 });await refuse();
+  assert.deepEqual((await lock.get()).data(), { version: 1 });
+  assert.equal((await profile.get()).exists, true);
+  assert.equal((await message.get()).exists, true);
+  assert.equal((await db.collection("account_deletions").where("uid", "==", uid).get()).empty, true);
 });
 
 test("several blockers are all reported, not just the first", async () => {

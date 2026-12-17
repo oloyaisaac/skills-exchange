@@ -77,3 +77,16 @@ export function isOpenToWorkers(raw: unknown): boolean {
 export function isClosed(raw: unknown): boolean {
   return CLOSED_STATUSES.has(normaliseStatus(raw));
 }
+
+/**
+ * FULL-044: only these exact terminal spellings clear the JOB lifecycle deletion check. Unknown,
+ * missing, display-only and future states require review instead of disappearing from an `in` query.
+ * This does NOT clear any payment, refund, dispute or investigation obligation on a finished job.
+ */
+export const DELETION_TERMINAL_STATUSES: ReadonlySet<string> = new Set([
+  ...CLOSED_STATUSES, "COMPLETED", "PAYMENT_RELEASED", "RELEASED",
+]);
+
+export function isTerminalForAccountDeletion(raw: unknown): boolean {
+  return typeof raw === "string" && DELETION_TERMINAL_STATUSES.has(raw);
+}
