@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import admin from "firebase-admin";
 import { firestoreStore, sendOne, applyDeliveryObservation } from "../../lib/messaging/service.js";
+import { SmsProviderError } from "../../lib/messaging/smsProvider.js";
 import { claimSosDispatch } from "../../lib/sosDispatchClaim.js";
 import { DEFAULT_COST_LIMITS, dayKey } from "../../lib/messaging/deliveryTracking.js";
 import { startBudgetedOtp } from "../../lib/messaging/otpAccounting.js";
@@ -24,17 +25,42 @@ async function fixture(t, month, budget=300000, providerCost=25) {
   const store=firestoreStore({doc:path=>db.doc(path),collection:name=>db.collection(name),
     runTransaction:operation=>db.runTransaction(tx=>operation({get:ref=>tx.get(ref),set:(ref,data,options)=>{touched.add(ref.path);return options?tx.set(ref,data,options):tx.set(ref,data);}}))}), provider={name:"ugatext",send:async()=>{calls++;return {providerMessageId:`ugt_test_${randomUUID()}`,status:"queued",segments:1,cost:providerCost,currency:"UGX",sandbox:false};}};
   const prefix=randomUUID();
+  const messageId=id=>`${prefix}_${id}`;
   const limits={...DEFAULT_COST_LIMITS,monthlyBudgetUgx:budget,maxSmsPerDay:0,maxSmsPerWorkerPerDay:0,maxSmsPerClientPerDay:0,maxSmsPerJob:0,minWalletBalanceUgx:0};
   const counters={monthSpendUgx:0,todayCount:0,workerTodayCount:0,clientTodayCount:0,jobCount:0};
-  const send=(id,purpose="job_alert")=>sendOne({store,provider,limits,now,counters,
-    message:{id:`${prefix}_${id}`,notificationId:`${prefix}_${id}`,purpose,to:"+256772123456",body:"Test opportunity. Open the app."}});
-  return {store,send,now,day,monthKey,limits,counters,calls:()=>calls};
+  const send=(id,purpose="job_alert",overrides={})=>{
+    const {limits:limitOverrides={},counters:counterOverrides={},now:sendNow,...message}=overrides;
+    return sendOne({store,provider,limits:{...limits,...limitOverrides},now:sendNow??now,counters:{...counters,...counterOverrides},
+      message:{id:messageId(id),notificationId:messageId(id),purpose,to:message.to??"+256772123456",
+        body:message.body??"Test opportunity. Open the app.",...(message.workerUid?{workerUid:message.workerUid}:{}),
+        ...(message.clientId?{clientId:message.clientId}:{}),...(message.jobId?{jobId:message.jobId}:{})}});
+  };
+  return {store,provider,send,messageId,now,day,monthKey,limits,counters,calls:()=>calls};
 }
 test("Firestore transactions reserve the last SMS budget slot once across competing sends",async t=>{
   const f=await fixture(t,0,25);const results=await Promise.all([f.send("a"),f.send("b")]);
   assert.equal(results.filter(x=>x.ok).length,1);assert.equal(f.calls(),1);
   assert.equal((await db.doc(`sms_cost_month/${f.monthKey}`).get()).get("costUgx"),25);
   assert.equal((await db.doc(`sms_spend_windows/month_${f.monthKey}`).get()).get("heldUgx"),0);
+});
+test("Firestore transactions serialize daily, recipient, worker, client and job caps",async t=>{
+  const cases=[
+    {cap:"maxSmsPerDay",reason:"daily_cap",first:{to:"+256772111111"},second:{to:"+256752222222"}},
+    {cap:"maxSmsPerWorkerPerDay",reason:"recipient_cap",first:{to:"+256772111111",workerUid:"w_a"},second:{to:"+256772111111",workerUid:"w_b"}},
+    {cap:"maxSmsPerWorkerPerDay",reason:"worker_cap",first:{to:"+256772111111",workerUid:"w_shared"},second:{to:"+256752222222",workerUid:"w_shared"}},
+    {cap:"maxSmsPerClientPerDay",reason:"client_cap",first:{to:"+256772111111",clientId:"c_shared"},second:{to:"+256752222222",clientId:"c_shared"}},
+    {cap:"maxSmsPerJob",reason:"job_cap",first:{to:"+256772111111",jobId:"j_shared"},second:{to:"+256752222222",jobId:"j_shared"}},
+  ];
+  for(let i=0;i<cases.length;i++){
+    const policy=cases[i],f=await fixture(t,6+i),limits={[policy.cap]:1};
+    const results=await Promise.all([
+      f.send(`scope_${i}_a`,"job_alert",{...policy.first,limits}),
+      f.send(`scope_${i}_b`,"job_alert",{...policy.second,limits}),
+    ]);
+    assert.equal(results.filter(result=>result.ok).length,1,policy.reason);
+    assert.equal(results.find(result=>!result.ok).refusal,policy.reason);
+    assert.equal(f.calls(),1,policy.reason);
+  }
 });
 test("Firestore retries cannot send or account for one logical SMS event twice",async t=>{
   const f=await fixture(t,1);await Promise.all([f.send("same"),f.send("same")]);await f.send("same");
@@ -69,6 +95,34 @@ test("Firestore price overruns open a durable circuit; alert acknowledgement can
   await assert.rejects(startBudgetedOtp({store:f.store,service:otpService,phone:"+256772123456",messageId:`otp_${randomUUID()}`,
     now:f.now+2000,limits:f.limits,counters:f.counters}),error=>error.kind==="PHONE_RATE_LIMITED");
   assert.equal(f.calls(),1);assert.equal(otpCalls,0);
+});
+
+test("Firestore repairs an accepted SMS after bookkeeping failure without sending twice",async t=>{
+  const f=await fixture(t,11),realAtomic=f.store.atomic;let transactions=0;
+  f.store.atomic=operation=>{if(++transactions===2)throw new Error("simulated ledger commit failure");return realAtomic(operation);};
+  await assert.rejects(f.send("accepted_repair"),/simulated ledger commit failure/);
+  const messagePath=`sms_messages/${f.messageId("accepted_repair")}`,first=await db.doc(messagePath).get();
+  assert.equal(first.get("status"),"queued");assert.ok(first.get("providerMessageId"));
+  assert.equal((await db.doc(`sms_spend_windows/month_${f.monthKey}`).get()).get("heldUgx"),25);
+  assert.equal((await db.doc(`sms_cost_month/${f.monthKey}`).get()).exists,false);
+  f.store.atomic=realAtomic;
+  const repaired=await f.send("accepted_repair");
+  assert.equal(repaired.ok,true);assert.equal(f.calls(),1);
+  assert.equal((await db.doc(`sms_cost_month/${f.monthKey}`).get()).get("costUgx"),25);
+  assert.equal((await db.doc(`sms_spend_windows/month_${f.monthKey}`).get()).get("heldUgx"),0);
+});
+
+test("Firestore preserves an unresolved timeout hold and refuses a blind retry",async t=>{
+  const f=await fixture(t,12);let attempts=0;
+  f.provider.send=async()=>{attempts++;throw new SmsProviderError("TIMEOUT","provider outcome unknown");};
+  const first=await f.send("unresolved");
+  assert.equal(first.ok,false);assert.equal(first.record.status,"unknown");
+  assert.equal((await db.doc(`sms_spend_windows/month_${f.monthKey}`).get()).get("heldUgx"),25);
+  const retry=await f.send("unresolved","job_alert",{now:f.now+86400000});
+  assert.equal(retry.ok,false);assert.equal(retry.refusal,"unresolved_prior_attempt");
+  assert.equal(retry.record.providerMessageId,undefined);assert.equal(attempts,1);
+  assert.equal((await db.doc(`sms_spend_windows/month_${f.monthKey}`).get()).get("heldUgx"),25);
+  assert.equal((await db.doc(`sms_cost_month/${f.monthKey}`).get()).exists,false);
 });
 
 test("Firestore SOS claims serialize duplicate jobs without suppressing every alarm",async t=>{
