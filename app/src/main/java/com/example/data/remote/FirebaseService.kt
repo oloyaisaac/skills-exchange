@@ -2944,46 +2944,26 @@ class FirebaseService(private val context: Context? = null) {
      * R04-P2-05: returns whether the mirror actually landed. It used to return Unit and swallow the
      * failure, so "mirrored" could not be recorded and nothing could retry it.
      */
-    suspend fun syncSosIncidentToFirestore(incident: SosIncidentEntity): Boolean {
-        val db = firestore ?: return false
-        try {
-            // AUDIT-A-SOS: `postedByUid` here is the JOB OWNER, not the raiser (see raiseSos). The
-            // create rule used to require `postedByUid == request.auth.uid`, so the mirror was
-            // denied -- and retried forever -- whenever the WORKER raised the alarm, which is the
-            // likeliest case. `jobOwnerUid` is now sent explicitly and the rule binds the raiser
-            // through `isJobParticipant`, so both parties' alarms mirror correctly.
-            val incidentData = mapOf(
-                "id" to incident.id,
-                "jobId" to incident.jobId,
-                "postedByUid" to incident.postedByUid,
-                "jobOwnerUid" to incident.postedByUid,
-                // REM-012: `?: ""` for the same reason the job mirror does it -- a Kotlin null in
-                // this map used to reach Firestore as a null FIELD, and a rule that compares a null
-                // does not get `false`, it gets an EVALUATION ERROR, which denies the whole write.
-                // An unassigned job has no provider uid, which is the commonest moment to press
-                // panic, so the owner's alarm was the one most likely to be refused.
-                "assignedProviderId" to (incident.assignedProviderId ?: ""),
-                "assignedProviderUid" to (incident.assignedProviderUid ?: ""),
-                "status" to incident.status,
-                "latitude" to incident.latitude,
-                "longitude" to incident.longitude,
-                "district" to incident.district,
-                "raisedAt" to incident.raisedAt,
-                "acknowledgedAt" to incident.acknowledgedAt,
-                "clearedAt" to incident.clearedAt,
-                "clearedBy" to incident.clearedBy,
-                "firestoreMirrored" to incident.firestoreMirrored
-            )
-            db.collection("sosIncidents")
-                .document(incident.id)
-                .set(incidentData)
-                .await()
-            Log.d("FirebaseService", "Successfully synced sos incident ${incident.id} to Firestore")
-            return true
+    suspend fun syncSosIncidentToFirestore(incident: SosIncidentEntity, raiserUid: String? = null): Boolean {
+        val sessionUid = auth?.currentUser?.uid ?: return false
+        if (raiserUid != null && (raiserUid.isBlank() || raiserUid != sessionUid)) return false
+        // Local ACK/CLEAR is not authority to mutate the server. Those actions have their own
+        // role-gated callables; a reconciliation pass must never replay a lifecycle overwrite.
+        return try {
+            val request = CallableContracts.payload("raiseSosIncident",
+                "sessionUid" to sessionUid, "incidentId" to incident.id, "jobId" to incident.jobId,
+                "latitude" to incident.latitude, "longitude" to incident.longitude,
+                "originMode" to if (raiserUid != null) "authenticated_raise" else "legacy_mirror",
+                "expectedStatus" to incident.status)
+            if (auth?.currentUser?.uid != sessionUid) return false
+            val result = functions.getHttpsCallable("raiseSosIncident").call(request).await().data as? Map<*, *>
+            // A callable result acknowledges an existing immutable intake too. Never replace its
+            // server dispatch, lifecycle, first raiser or provider evidence with the local row.
+            auth?.currentUser?.uid == sessionUid && result?.get("recorded") == true
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("FirebaseService", "Firestore sync sos incident notice: ${CrashSafeReporting.message(e)}")
+            Log.d("FirebaseService", "SOS intake unconfirmed: ${e.javaClass.simpleName}")
             return false
         }
     }

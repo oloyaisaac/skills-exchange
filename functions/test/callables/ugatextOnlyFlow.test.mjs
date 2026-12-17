@@ -126,3 +126,19 @@ test("a provider-marked sandbox challenge cannot become a live login",async()=>{
   configure();const {lib}=await fixture();capture({verification_id:"sandbox_v",mode:"sandbox"});
   await assert.rejects(lib.sendOtp.run({phoneNumber:PHONE},{}),e=>e.code==="failed-precondition");
 });
+
+test("parallel approved checks consume a verification challenge only once",async()=>{
+  configure();const {lib,admin,fake}=await fixture({otp_challenges:{[PHONE.slice(1)]:challenge()}});const issued=mockAuth(admin);
+  let arrive=0;let release;const barrier=new Promise(resolve=>release=resolve);
+  globalThis.fetch=async()=>{arrive++;if(arrive===2)release();await barrier;return new Response(JSON.stringify({status:"approved"}),{status:200});};
+  const payload={phoneNumber:PHONE,code:"123456",purpose:"reauth"};
+  const results=await Promise.allSettled([lib.verifyOtp.run(payload,OWNER),lib.verifyOtp.run(payload,OWNER)]);
+  assert.equal(results.filter(x=>x.status==="fulfilled").length,1);
+  assert.deepEqual(issued,["owner"]);assert.equal(fake.rows("otp_challenges").get(PHONE.slice(1)).attempts,2);
+});
+test("a challenge replaced during provider verification cannot authorize the replacement",async()=>{
+  configure();const {lib,admin,fake}=await fixture({otp_challenges:{[PHONE.slice(1)]:challenge()}});const issued=mockAuth(admin);
+  globalThis.fetch=async()=>{await fake.collection("otp_challenges").doc(PHONE.slice(1)).set(challenge({requestId:"new_session"}));return new Response(JSON.stringify({status:"approved"}),{status:200});};
+  await assert.rejects(lib.verifyOtp.run({phoneNumber:PHONE,code:"123456",purpose:"reauth"},OWNER),e=>e.code==="failed-precondition");
+  assert.deepEqual(issued,[]);assert.equal(fake.rows("otp_challenges").get(PHONE.slice(1)).verified,false);
+});

@@ -168,6 +168,8 @@ export interface SmsReceipt {
   readonly segments: number;
   /** Provider-reported cost, in minor units of `currency`. */
   readonly cost: number;
+  /** False when an accepted send omitted or returned an invalid charge; retain its budget hold. */
+  readonly costConfirmed?: boolean;
   readonly currency: string;
   /** True when the provider handled this in sandbox mode and nothing was really sent. */
   readonly sandbox: boolean;

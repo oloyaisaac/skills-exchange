@@ -52,9 +52,12 @@ export { webhookDedupeKey, dayKey, balanceAlertDecision, balanceAlertId };
 import type { DeliveryObservation, SmsErrorKind, SmsProvider, SmsReceipt } from "./smsProvider.js";
 import { optOutBlocks } from "./optOut.js";
 import { smsWordingViolations } from "./notificationPolicy.js";
+import { estimateSmsCost, reserveSmsSpend, settleSmsSpend, hasSmsSpendReservation } from "./spending.js";
 
 /** The minimum Firestore surface this module needs, so it can be exercised without the Admin SDK. */
 export interface MessagingStore {
+  /** Production adapters provide serializable, all-or-nothing multi-document operations. */
+  atomic?<T>(operation: (store: MessagingStore) => Promise<T>): Promise<T>;
   get(path: string): Promise<Record<string, unknown> | null>;
   set(path: string, data: object, merge?: boolean): Promise<void>;
   /** Atomic increment, so two concurrent sends cannot lose a count. */
@@ -160,8 +163,7 @@ export async function sendOne(input: {
       },
       { kind: "INVALID_NUMBER", reason: "not a Ugandan mobile number", attempts: 0, at: input.now, definitive: true }
     );
-    await input.store.set(`sms_messages/${input.message.id}`, record, true);
-    return { ok: false, record, refusal: "invalid_number", errorKind: "INVALID_NUMBER" };
+    return saveLocalRefusal(input.store, record, "invalid_number", "INVALID_NUMBER");
   }
 
   // MSG-013: the wording guard, applied to the text ACTUALLY being sent.
@@ -214,31 +216,18 @@ export async function sendOne(input: {
         definitive: true,
       }
     );
-    await input.store.set(`sms_messages/${input.message.id}`, record, true);
     // The violations are returned, but never the body: a refusal recorded in a log must not become the
     // copy of the PII it just refused to send.
-    return { ok: false, record, refusal: "unsafe_content", errorKind: "UNSAFE_CONTENT" };
+    return saveLocalRefusal(input.store, record, "unsafe_content", "UNSAFE_CONTENT");
   }
 
-  const refusal = costRefusal(
-    { ...input.counters, estimatedCostUgx: input.estimatedCostUgx ?? 25 },
-    input.limits
-  );
-  if (refusal) {
-    const record = recordFailed(
-      {
-        id: input.message.id,
-        notificationId: input.message.notificationId,
-        provider: input.provider.name,
-        recipientMasked: maskMsisdn(msisdn),
-        purpose: input.message.purpose,
-        idempotencyKey: input.message.id,
-        createdAt: input.now,
-      },
-      { kind: "COST_REFUSED", reason: refusal, attempts: 0, at: input.now, definitive: true }
-    );
-    await input.store.set(`sms_messages/${input.message.id}`, record, true);
-    return { ok: false, record, refusal, errorKind: "COST_REFUSED" };
+  const contact = await canContact(input.store, msisdn, input.message.purpose);
+  if (!contact.allowed) {
+    const record = recordFailed({ id: input.message.id, notificationId: input.message.notificationId,
+      provider: input.provider.name, recipientMasked: maskMsisdn(msisdn), purpose: input.message.purpose,
+      idempotencyKey: input.message.id, createdAt: input.now },
+      { kind: "SUPPRESSED", reason: contact.reason ?? "opted_out", attempts: 0, at: input.now, definitive: true });
+    return { ok: false, record, refusal: contact.reason, errorKind: "SUPPRESSED" };
   }
 
   const base = {
@@ -255,56 +244,108 @@ export async function sendOne(input: {
     ...(input.message.clientId ? { clientId: input.message.clientId } : {}),
   };
 
-  // Written before the call, so a timeout or a crash leaves a record with status `unknown`.
-  await input.store.set(`sms_messages/${input.message.id}`, recordFailed(base, {
-    kind: "IN_FLIGHT",
-    reason: "send attempted",
-    attempts: 1,
-    at: input.now,
-  }), true);
-
-  try {
-    const receipt: SmsReceipt = await input.provider.send({
-      to: msisdn,
-      message: input.message.body,
-      idempotencyKey: input.message.id,
-      notificationId: input.message.notificationId,
+  const inFlight = recordFailed(base, { kind: "IN_FLIGHT", reason: "send attempted", attempts: 1, at: input.now });
+  let reservedRefusal: string | undefined;
+  if (input.store.atomic) {
+    const reservation = await reserveSmsSpend(input.store, {
+      ...input.message, id: input.message.id, recipient: msisdn, now: input.now,
+      estimateUgx: Math.max(input.estimatedCostUgx ?? 0, estimateSmsCost(input.message.body)),
+      limits: input.limits, counters: input.counters, initialRecord: inFlight,
     });
-    const record = recordAccepted(base, receipt);
-    await input.store.set(`sms_messages/${input.message.id}`, record, true);
-
-    // Indexed HERE, not by the caller.
-    //
-    // The webhook finds a message by provider id, and the provider can deliver a receipt before the
-    // sending function has finished. Three call sites used to do this themselves in the right order by
-    // convention -- which is a rule the fourth caller would not know. Doing it inside `sendOne`, one
-    // step after the status write, makes "a message with a provider id is always indexed" true by
-    // construction; the webhook's retry path then only has to cover the microseconds between the
-    // provider's response and this write.
-    if (record.providerMessageId) {
-      await indexProviderMessage(input.store, record.providerMessageId, record.id);
+    if (!reservation.allowed) {
+      if (reservation.existing) {
+        const record = reservation.existing;
+        const accepted = Boolean(record.providerMessageId);
+        if (accepted && reservation.repair) await finishAcceptedSend(input.store, record);
+        return { ok: accepted, record, ...(accepted ? {} : { refusal: "unresolved_prior_attempt", errorKind: "TIMEOUT" as const }) };
+      }
+      reservedRefusal = reservation.refusal;
     }
+  }
+  const refusal = input.store.atomic ? reservedRefusal : costRefusal(
+    { ...input.counters, estimatedCostUgx: Math.max(input.estimatedCostUgx ?? 0, estimateSmsCost(input.message.body)) },
+    input.limits
+  );
+  if (refusal) {
+    const record = recordFailed(
+      {
+        id: input.message.id,
+        notificationId: input.message.notificationId,
+        provider: input.provider.name,
+        recipientMasked: maskMsisdn(msisdn),
+        purpose: input.message.purpose,
+        idempotencyKey: input.message.id,
+        createdAt: input.now,
+      },
+      { kind: "COST_REFUSED", reason: refusal, attempts: 0, at: input.now, definitive: true }
+    );
+    return saveLocalRefusal(input.store, record, refusal, "COST_REFUSED");
+  }
 
-    // Cost is only recorded for a real send. A sandbox receipt costs nothing and must not appear as
-    // spend, or the monthly budget would drift every time somebody ran the test suite.
-    if (!receipt.sandbox) {
-      await recordCost(input.store, record);
-    }
-    return { ok: true, record };
+
+  // Transactional adapters have already written this alongside the hold.
+  if (!input.store.atomic) await input.store.set(`sms_messages/${input.message.id}`, inFlight, true);
+  let receipt: SmsReceipt;
+  try {
+    receipt = await input.provider.send({
+      to: msisdn, message: input.message.body,
+      idempotencyKey: input.message.id, notificationId: input.message.notificationId,
+    });
   } catch (error: unknown) {
     const kind = error instanceof SmsProviderError ? error.kind : "SERVER";
+    const definitive = error instanceof SmsProviderError &&
+      !["NETWORK", "TIMEOUT", "SERVER"].includes(kind);
     const reason = error instanceof Error ? error.message : "send failed";
-    const record = recordFailed(base, { kind, reason, attempts: 1, at: input.now });
-    await input.store.set(`sms_messages/${input.message.id}`, record, true);
+    const record = recordFailed(base, { kind, reason, attempts: 1, at: input.now, definitive });
+    const fail = async (store: MessagingStore) => {
+      await store.set(`sms_messages/${input.message.id}`, record, true);
+      if (definitive) await settleSmsSpend(store, record, false);
+    };
+    if (input.store.atomic) await input.store.atomic(fail); else await fail(input.store);
     return { ok: false, record, errorKind: kind };
   }
+  const record = recordAccepted(base, receipt);
+  // Never reinterpret a database failure AFTER provider acceptance as a provider rejection.
+  // Persist its id first. A later invocation repairs accounting without sending another SMS.
+  await input.store.set(`sms_messages/${input.message.id}`, record, true);
+  await finishAcceptedSend(input.store, record);
+  return { ok: true, record };
+}
+
+/** A changed or malformed retry must never overwrite evidence of an earlier provider attempt. */
+async function saveLocalRefusal(store: MessagingStore, record: SmsMessageRecord,
+  refusal: string, errorKind: SendOutcome["errorKind"]): Promise<SendOutcome> {
+  if (store.atomic) return store.atomic(tx => saveLocalRefusal(tx, record, refusal, errorKind));
+  const existing = await store.get(`sms_messages/${record.id}`) as unknown as SmsMessageRecord | null;
+  if (existing) return { ok: Boolean(existing.providerMessageId), record: existing,
+    ...(existing.providerMessageId ? {} : { refusal: "unresolved_prior_attempt", errorKind: "TIMEOUT" as const }) };
+  await store.set(`sms_messages/${record.id}`, record);
+  return { ok: false, record, refusal, errorKind };
+}
+
+async function finishAcceptedSend(store: MessagingStore, record: SmsMessageRecord): Promise<void> {
+  if (store.atomic) return store.atomic(tx => finishAcceptedSend(tx, record));
+  // A repair may have been queued before a delivery/cost revision committed. Always use the
+  // canonical transaction snapshot, never the stale record passed by the original sender.
+  record = await store.get(`sms_messages/${record.id}`) as unknown as SmsMessageRecord ?? record;
+  if (record.providerMessageId) await indexProviderMessage(store, record.providerMessageId, record.id);
+  if (record.costConfirmed === false && !record.sandbox) return;
+  if (!record.sandbox) await recordCost(store, record);
+  await settleSmsSpend(store, record, true);
 }
 
 /** Fold a message into the daily ledger, keyed by UTC day. */
 export async function recordCost(store: MessagingStore, record: SmsMessageRecord): Promise<void> {
+  if (store.atomic) return store.atomic(tx => recordCost(tx, record));
   const key = dayKey(record.createdAt);
+  const postingPath = `sms_cost_postings/${record.id}`;
+  if (await store.get(postingPath)) return;
   const current = (await store.get(`sms_cost_daily/${key}`)) as ReturnType<typeof addToDay> | null;
+  const monthPath = `sms_cost_month/${key.slice(0, 7)}`;
+  const month = await store.get(monthPath);
   await store.set(`sms_cost_daily/${key}`, addToDay(current ?? undefined, record), false);
+  await store.set(monthPath, { costUgx: Number(month?.costUgx ?? 0) + (record.sandbox ? 0 : record.cost) }, true);
+  await store.set(postingPath, { messageId: record.id, createdAt: record.createdAt }, false);
 }
 
 /**
@@ -332,6 +373,7 @@ export async function applyDeliveryObservation(input: {
    */
   readonly notYetIndexed?: boolean;
 }> {
+  if (input.store.atomic) return input.store.atomic(store => applyDeliveryObservation({ ...input, store }));
   // ORDER MATTERS, and the first version of this function had it backwards.
   //
   // It wrote the `sms_webhook_events/{eventKey}` row first, then looked up the index and returned
@@ -350,6 +392,11 @@ export async function applyDeliveryObservation(input: {
   if (!existing) return { applied: false, duplicate: false, notYetIndexed: true };
 
   const record = existing as unknown as SmsMessageRecord;
+  // The status sweeper can install an index before a failed acceptance commit is repaired.
+  // Post the base before its delta, in this same transaction. Historical rows already had a
+  // ledger before posting markers existed, so do not invent a second base for those rows.
+  const reserved = await hasSmsSpendReservation(input.store, record.id);
+  if (reserved) await finishAcceptedSend(input.store, record);
   const next = applyObservation(record, input.observation);
   if (!next) {
     // Nothing to change. Either this event was already applied (a duplicate), or it is a redundant
@@ -369,6 +416,13 @@ export async function applyDeliveryObservation(input: {
 
   await input.store.set(`sms_messages/${messageId}`, next as unknown as Record<string, unknown>, false);
 
+  if (reserved && record.costConfirmed === false) {
+    // No base was posted for an unconfirmed charge. Post the complete revised record, not a
+    // delivery/cost delta against zero, and settle only when a charge is actually known.
+    await finishAcceptedSend(input.store, next);
+    return { applied: true, duplicate: false };
+  }
+
   // The ledger. Doing this here, and only after the message write, means a retried handler updates the
   // message idempotently and the day total is derived from a transition that can only happen once.
   const dayPath = `sms_cost_daily/${dayKey(next.createdAt)}`;
@@ -378,6 +432,13 @@ export async function applyDeliveryObservation(input: {
     await input.store.set(dayPath, updatedDay as unknown as Record<string, unknown>, false);
   }
 
+  const costDelta = (next.sandbox ? 0 : next.cost) - (record.sandbox ? 0 : record.cost);
+  if (costDelta !== 0) {
+    const monthPath = `sms_cost_month/${dayKey(record.createdAt).slice(0, 7)}`;
+    const month = await input.store.get(monthPath);
+    await input.store.set(monthPath, { costUgx: Math.max(0, Number(month?.costUgx ?? 0) + costDelta) }, true);
+  }
+  if (reserved) await settleSmsSpend(input.store, next, true);
   return { applied: true, duplicate: false };
 }
 
@@ -505,6 +566,10 @@ export async function canContact(
 ): Promise<{ allowed: boolean; reason?: string }> {
   const normalised = normaliseUgandanMsisdn(msisdn);
   if (!normalised) return { allowed: false, reason: "invalid_number" };
+  const preference = await store.get(`sms_user_preferences/${normalised.replace(/^\+/, "")}`);
+  if (preference?.enabled === false && optOutBlocks({ purpose, suppressionActive: true })) {
+    return { allowed: false, reason: "account_settings_opt_out" };
+  }
   const row = await store.get(`sms_suppressions/${normalised.replace(/^\+/, "")}`);
   if (row && row.active === true) {
     // A marketing/job-alert opt-out must not block a code the worker themselves requested. The brief
@@ -539,6 +604,39 @@ export function firestoreStore(firestore: {
   };
 }): MessagingStore {
   return {
+    async atomic(operation) {
+      return firestore.runTransaction(async transaction => {
+        const pending = new Map<string, Record<string, unknown>>();
+        const snapshots = new Map<string, Record<string, unknown> | null>();
+        const txStore: MessagingStore = {
+          async get(path) {
+            if (pending.has(path)) return pending.get(path)!;
+            if (!snapshots.has(path)) {
+              const snapshot = await transaction.get(firestore.doc(path));
+              snapshots.set(path, snapshot.exists ? snapshot.data() ?? {} : null);
+            }
+            return snapshots.get(path)!;
+          },
+          async set(path, data, merge = false) {
+            const previous = merge ? await txStore.get(path) : null;
+            pending.set(path, { ...previous, ...data });
+          },
+          async create(path, data) {
+            if (await txStore.get(path)) return false;
+            await txStore.set(path, data);
+            return true;
+          },
+          async increment(path, field, by) {
+            const current = await txStore.get(path);
+            await txStore.set(path, { ...current, [field]: Number(current?.[field] ?? 0) + by });
+          },
+          async list() { throw new Error("Collection enumeration is not supported inside a messaging transaction"); },
+        };
+        const result = await operation(txStore);
+        for (const [path, data] of pending) transaction.set(firestore.doc(path), data);
+        return result;
+      });
+    },
     async get(path) {
       const snapshot = await firestore.doc(path).get();
       return snapshot.exists ? (snapshot.data() ?? null) : null;

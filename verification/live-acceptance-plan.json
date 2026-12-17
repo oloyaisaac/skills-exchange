@@ -1,0 +1,191 @@
+{
+  "version": 1,
+  "purpose": "Outstanding acceptance evidence; this file never authorizes sends, payments, deployment or enablement.",
+  "overallStatus": "not_verified",
+  "evidenceRules": [
+    "A green build, emulator result or fake provider response is not carrier, handset or live-money evidence.",
+    "Record only redacted correlation IDs, test run IDs and outcomes. Never put OTP values, full phone numbers, credentials or private financial/customer data in this file.",
+    "Require explicit operational authorization, a test budget, account approval and a rollback owner before live effects.",
+    "A timeout remains unknown until authoritative provider evidence resolves it. Do not create a second payout or refund to test recovery.",
+    "Keep financial enablement off until the critical payment acceptance cases and reconciliation are approved."
+  ],
+  "requiredExternalInputs": [
+    "UgaText account owner confirms approved sender and Verify service, wallet funding and current segment pricing through the provider console.",
+    "Authorized operator confirms secret bindings and production webhook signing configuration without sharing secret values in chat or source.",
+    "Two available Android test devices with identified MTN/Airtel SIM coverage and notification permissions under tester control.",
+    "Approved payment account/category, authorized test counterparties and a bounded live test budget.",
+    "Named support route, incident owner, privacy/retention decisions and release rollback owner."
+  ],
+  "cases": [
+    {
+      "id": "sms-mtn-otp",
+      "status": "not_run",
+      "check": "MTN OTP arrives on the intended handset; authenticate with a fresh requested code; reject wrong, expired and reused codes."
+    },
+    {
+      "id": "sms-airtel-otp",
+      "status": "not_run",
+      "check": "Repeat the OTP acceptance on Airtel without changing the SMS provider or manufacturing delivery evidence."
+    },
+    {
+      "id": "sms-alert-correlation",
+      "status": "not_run",
+      "check": "On both networks correlate a real authorized business event to the internal message, actual UgaText SMS ID, signed receipt and read-only admin display. Acceptance is not delivery."
+    },
+    {
+      "id": "sms-opt-out",
+      "status": "not_run",
+      "check": "Confirm in-app job-SMS opt-out stops both queued and immediate eligible job alerts. Requested OTP/security are separate. Enabling app preferences must not clear a provider STOP. Validate any advertised reply route through UgaText before advertising it."
+    },
+    {
+      "id": "sms-budget-concurrency",
+      "status": "not_run_on_emulator",
+      "check": "Race distinct and identical events across function instances; enforce month, day, worker, recipient, client and job capacity. Simulate accepted-send bookkeeping failure and unresolved send. Confirm the provider-side price/wallet ceiling separately. Also verify the overrun circuit blocks all new SMS/Verify reservations and that alert acknowledgement cannot reset it. Race canonical SOS actor windows and same-job incident claims on real Firestore."
+    },
+    {
+      "id": "push-permission-lifecycle",
+      "status": "not_run",
+      "check": "Grant, deny, revoke and restore permission in Android Settings; resume the app; verify server reachability evidence and fallback behaviour, including global notification disablement."
+    },
+    {
+      "id": "push-account-privacy",
+      "status": "not_run",
+      "check": "Switch accounts and sign out during token retrieval, message receipt and notification tap. Old-account private notifications must not display or navigate under the new account."
+    },
+    {
+      "id": "offer-deadline",
+      "status": "not_run",
+      "check": "Test delayed/offline messages, short offer expiry, visible-offer acknowledgement and competing acceptance. Never extend a server offer deadline to fit transport."
+    },
+    {
+      "id": "push-background",
+      "status": "not_run",
+      "check": "Exercise foreground, background, Doze, force-stop, process death, network loss and supported mixed app versions. Verify recovery rather than claiming guaranteed FCM delivery."
+    },
+    {
+      "id": "payment-collection",
+      "status": "not_run",
+      "check": "Authorized live collection: distinguish pending, authoritative provider success, internal settlement and escrow application. Reconcile callbacks, timeouts, duplicates and crash recovery before enabling finance."
+    },
+    {
+      "id": "payment-payout-refund",
+      "status": "not_run",
+      "check": "Approved live payout/refund: verify exact whole-UGX amount and approved fees, authoritative result, durable reservation and reconciliation. Unknown outcomes, disputes and already-used escrow must block new money movement."
+    },
+    {
+      "id": "client-recovery",
+      "status": "not_run",
+      "check": "Two-device client quote/status consistency; pending payment distinctions; recoverable cancel/refund; offline chat/process death; notification recovery and governed export/deletion."
+    },
+    {
+      "id": "worker-acceptance",
+      "status": "not_run",
+      "check": "Server eligibility, availability/location recency, consistent assignment, KYC/training/activation gates, payout truth, stale alerts and offline/account-switch privacy."
+    },
+    {
+      "id": "admin-investigation",
+      "status": "not_run",
+      "check": "Role-scoped investigations, incapacity/disputes, financial exceptions and reconciliation; SMS failure/uncertainty and budget alerts; no body or destination disclosures in SMS Operations."
+    },
+    {
+      "id": "privacy-erasure",
+      "status": "not_run",
+      "check": "Deletion blockers, resumable erasure, attributable audit, export completeness, retention/legal holds and deadlines. Review unresolved SMS holds and pseudonymous counters before defining their retention or purge policy."
+    },
+    {
+      "id": "release-operations",
+      "status": "not_run",
+      "check": "Confirm monitoring destinations, support response, configuration snapshots, approved rollout and rollback. A merged PR does not establish production deployment or live readiness. Circuit reset requires a privileged, attributable operational change after pricing/reconciliation review; there is no client reset API."
+    }
+  ],
+  "localVerification": {
+    "backendRegression": {
+      "status": "passed",
+      "tests": 2897,
+      "failed": 0,
+      "skipped": 0,
+      "command": "npm --prefix functions test"
+    },
+    "pureCoreCoverage": {
+      "status": "passed",
+      "tests": 2308,
+      "linePercent": 95.93,
+      "branchPercent": 91.19,
+      "functionPercent": 95.34,
+      "scope": "Pure-core suite only, not the whole backend or emulator acceptance"
+    },
+    "sourceAndContractGates": {
+      "status": "passed",
+      "checks": 254
+    },
+    "coverageScopeEvidence": {
+      "status": "passed",
+      "command": "node scripts/report_coverage_transparency.mjs --check-docs",
+      "compiledIndexLines": 15346,
+      "compiledTotalLines": 39404,
+      "compiledIndexPercent": 38.9
+    },
+    "deploymentTargetSelftests": {
+      "status": "passed",
+      "scope": "Real workflow shell with synthetic aliases; no deployment performed"
+    },
+    "androidCompilation": {
+      "status": "not_run",
+      "reason": "Java/Gradle toolchains are unavailable in this workspace"
+    },
+    "firestoreEmulatorAcceptance": {
+      "status": "not_run",
+      "reason": "No Java runtime; fake-store concurrency tests are not a substitute"
+    },
+    "deployment": {
+      "status": "not_performed",
+      "reason": "No deployment authorization; latest inspected post-merge job reports missing FIREBASE_SERVICE_ACCOUNT"
+    },
+    "liveSmsAndPayments": {
+      "status": "not_run",
+      "financialEnablementChanged": false
+    },
+    "sosDispatchConcurrency": {
+      "status": "passed_on_fake_store_only",
+      "tests": 8,
+      "emulatorAcceptanceTestsAdded": 2,
+      "emulatorStatus": "not_run",
+      "scope": "Atomic incident claim, canonical job participants, shared actor windows, same-job dedupe, rollback and corrupt-state refusal"
+    },
+    "spendingEscalation": {
+      "status": "passed_on_fake_store_only",
+      "scope": "Overrun opens a durable server-owned circuit, including late price corrections; normal/security SMS and OTP reservation paths stop; acknowledging an alert does not reset the circuit. Previously authorized in-flight effects cannot be recalled."
+    },
+    "sosIntakeAttribution": {
+      "status": "passed_on_fake_store_only",
+      "tests": 13,
+      "scope": "Eight pure fake-store intake/claim tests and five compiled callable auth/session/legacy-attribution tests; no Firestore emulator evidence"
+    },
+    "callableRegression": {
+      "status": "passed",
+      "tests": 589,
+      "scope": "Callable fake-boundary regression only; not live Firebase acceptance"
+    },
+    "sosDispatchUnconfirmedStatus": {
+      "status": "passed_on_fake_store_only",
+      "tests": 1,
+      "scope": "Fake store executes the compiled dispatch path through an injected transport timeout; writes UNCONFIRMED/unknown and preserves the spend hold; no carrier/device delivery evidence"
+    },
+    "androidSosMirrorReconciliation": {
+      "status": "tests_added_not_run",
+      "tests": 5,
+      "scope": "Room retry payload durably binds a new SOS to its authenticated raiser; legacy mirror remains unattributed; server-applied admin lifecycle transitions do not replay participant intake. Android/Robolectric execution remains unverified because Java/Gradle toolchains are unavailable."
+    }
+  },
+  "knownImplementationLimitations": [
+    "The application reservation estimate is not a verified provider-side price ceiling. An overrun now opens a transactional circuit blocking new reservations, but already authorized in-flight effects and the first higher provider charge cannot be recalled. A verified provider-side wallet/price ceiling remains necessary to guarantee the financial ceiling.",
+    "A provider acceptance followed by failure to persist its SMS ID remains an unresolved hold. There is no automatic release or blind resend, and no new operator reconciliation workflow that can prove the missing provider outcome.",
+    "Accepted SMS or Verify sessions with missing charges retain reservations until authoritative charge evidence is available. Verify session IDs are not SMS IDs; no automatic Verify-charge reconciliation is implemented.",
+    "Historical recipient-scope usage before the new reservation windows may lack a complete migration baseline. Validate rollout accounting and counter migration before enabling production traffic.",
+    "Provider STOP resubscription, unresolved-reservation retention, and incident ownership require an approved operational policy. Enabling the local preference does not clear a provider STOP.",
+    "Source and fake-store tests do not establish Android lifecycle behaviour, real Firestore contention, carrier delivery, payment approval, legal retention policy or role acceptance on devices.",
+    "Legacy SOS payloads do not attest which participant raised the alarm. Contact selection uses canonical job participants and is labelled as legacy attribution, not a verified raiser. End-to-end acceptance must address reliable persisted actor attribution across account switches and offline retries.",
+    "An interrupted durable SOS dispatch claim remains ATTEMPTING and becomes visibly unconfirmed/stale. It is never evidence of delivery; no automatic claim expiry, blind re-page or operator recovery workflow has been introduced.",
+    "New SOS claim and job-deduplication records are server-only. Retention and erasure policy for these pseudonymous operational records must be approved; do not automatically expire evidence needed to prevent repeated side effects."
+  ]
+}

@@ -44,6 +44,7 @@ export interface SmsMessageRecord {
   readonly status: SmsDeliveryStatus;
   readonly segments: number;
   readonly cost: number;
+  readonly costConfirmed?: boolean;
   readonly currency: string;
   readonly sandbox: boolean;
   readonly idempotencyKey: string;
@@ -85,6 +86,7 @@ export function recordAccepted(message: NewSmsMessage, receipt: SmsReceipt): Sms
     status: receipt.status,
     segments: receipt.segments,
     cost: receipt.cost,
+    ...(receipt.costConfirmed === undefined ? {} : { costConfirmed: receipt.costConfirmed }),
     currency: receipt.currency,
     sandbox: receipt.sandbox,
     attempts: 1,
@@ -137,7 +139,10 @@ export function applyObservation(
   }
 
   const nextStatus = advanceStatus(record.status, observation.status);
-  const nextCost = observation.cost !== undefined && observation.cost > 0 ? observation.cost : record.cost;
+  const observedCost = observation.cost !== undefined && Number.isSafeInteger(observation.cost) && observation.cost >= 0 &&
+    (observation.currency === undefined || observation.currency === "UGX");
+  const nextCost = observedCost ? observation.cost! : record.cost;
+  const confirmsCost = observedCost && record.costConfirmed === false;
   const nextSegments =
     observation.segments !== undefined && observation.segments > 0 ? observation.segments : record.segments;
   const nextFailure = observation.failureReason ?? record.failureReason;
@@ -146,7 +151,7 @@ export function applyObservation(
     nextStatus === record.status &&
     nextCost === record.cost &&
     nextSegments === record.segments &&
-    nextFailure === record.failureReason;
+    nextFailure === record.failureReason && !confirmsCost;
 
   if (unchanged) return null;
 
@@ -154,6 +159,7 @@ export function applyObservation(
     ...record,
     status: nextStatus,
     cost: nextCost,
+    ...(confirmsCost ? { costConfirmed: true } : {}),
     segments: nextSegments,
     ...(nextFailure !== undefined ? { failureReason: nextFailure } : {}),
     updatedAt: Math.max(record.updatedAt, observation.occurredAt),
@@ -358,8 +364,10 @@ export function costRefusal(
 /** Read limits from the environment, falling back to the documented defaults. */
 export function costLimitsFromEnv(env: Record<string, string | undefined>): CostLimits {
   const read = (name: string, fallback: number): number => {
-    const value = Number(env[name]);
-    return Number.isFinite(value) && value >= 0 ? value : fallback;
+    const raw = env[name]?.trim();
+    if (!raw) return fallback;
+    const value = Number(raw);
+    return Number.isSafeInteger(value) && value >= 0 ? value : fallback;
   };
   return {
     monthlyBudgetUgx: read("SMS_MONTHLY_BUDGET_UGX", DEFAULT_COST_LIMITS.monthlyBudgetUgx),
@@ -369,6 +377,14 @@ export function costLimitsFromEnv(env: Record<string, string | undefined>): Cost
     maxSmsPerClientPerDay: read("SMS_MAX_PER_CLIENT_DAY", DEFAULT_COST_LIMITS.maxSmsPerClientPerDay),
     maxSmsPerDay: read("SMS_MAX_PER_DAY", DEFAULT_COST_LIMITS.maxSmsPerDay),
   };
+}
+
+/** Security shares the monetary ceiling, with a separate per-recipient abuse threshold. */
+export function securityLimitsFromEnv(env: Record<string, string | undefined>): CostLimits {
+  const limits = costLimitsFromEnv(env);
+  const configured = Number(env.SMS_SECURITY_MAX_PER_RECIPIENT_DAY);
+  return { ...limits, maxSmsPerWorkerPerDay: Number.isSafeInteger(configured) && configured > 0 ? configured : 20,
+    maxSmsPerClientPerDay: 0, maxSmsPerJob: 0 };
 }
 
 /**

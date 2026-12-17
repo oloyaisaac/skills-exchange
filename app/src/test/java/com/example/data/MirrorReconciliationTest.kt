@@ -8,6 +8,7 @@ import com.example.data.db.SosIncidentEntity
 import com.example.data.remote.FirebaseService
 import com.example.data.repository.SkillsExchangeRepository
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -155,6 +156,99 @@ class MirrorReconciliationTest {
 
         assertTrue(report.succeeded >= 1)
         assertTrue(db.sosIncidentDao().getSosIncidentById("sos_d")!!.firestoreMirrored)
+    }
+
+    @Test
+    fun `an offline raise persists its actual actor before the first network attempt`() = runBlocking {
+        job("job_h")
+
+        val result = repository.triggerSosAlertInternal("job_h", "user_1")
+
+        assertTrue(result is SkillsExchangeRepository.SosRaiseResult.Success)
+        val action = db.pendingActionDao().getActionById("sync_sos_sos_job_h")!!
+        val payload = JSONObject(action.payloadJson)
+        assertEquals("sos_job_h", payload.getString("incidentId"))
+        assertEquals("user_1", payload.getString("raiserUid"))
+        assertEquals("PENDING", action.status)
+        assertFalse(db.sosIncidentDao().getSosIncidentById("sos_job_h")!!.firestoreMirrored)
+
+        // Reconciliation retries under the same persisted identity; it does not replace it with the
+        // account that happens to be active when the queue is drained.
+        repository.reconcilePendingMirrors { false }
+        val retried = db.pendingActionDao().getActionById("sync_sos_sos_job_h")!!
+        assertEquals("user_1", JSONObject(retried.payloadJson).getString("raiserUid"))
+    }
+
+    @Test
+    fun `a later uploader cannot add attribution to a legacy retry`() = runBlocking {
+        job("job_j")
+        db.sosIncidentDao().insertSosIncident(incident("sos_job_j", "job_j"))
+        db.pendingActionDao().insertAction(
+            com.example.data.db.PendingActionEntity(
+                id = "sync_sos_sos_job_j",
+                actionType = "SYNC_SOS_INCIDENT",
+                payloadJson = "sos_job_j"
+            )
+        )
+
+        repository.triggerSosAlertInternal("job_j", "user_1")
+
+        val action = db.pendingActionDao().getActionById("sync_sos_sos_job_j")!!
+        assertEquals("sos_job_j", action.payloadJson)
+    }
+
+    @Test
+    fun `legacy mirror retries retain unknown raiser attribution`() = runBlocking {
+        job("job_i")
+        db.sosIncidentDao().insertSosIncident(incident("sos_i", "job_i"))
+
+        repository.reconcilePendingMirrors { false }
+
+        val action = db.pendingActionDao().getActionById("sync_sos_sos_i")!!
+        // Old-format payloads contain only the incident id, so no current uploader is promoted.
+        assertEquals("sos_i", action.payloadJson)
+    }
+
+    @Test
+    fun `server-applied lifecycle state is never retried through participant intake`() = runBlocking {
+        job("job_f")
+        db.sosIncidentDao().insertSosIncident(incident("sos_f", "job_f"))
+        // Model a failed raise-mirror retry that was already queued before the operator's
+        // server-first acknowledge callable succeeded.
+        repository.reconcilePendingMirrors { false }
+        db.sosIncidentDao().updateSosIncidentStatus(
+            "sos_f", SosIncidentEntity.STATUS_ACKNOWLEDGED, 123L, 0L, null
+        )
+
+        var intakeCalls = 0
+        assertTrue(repository.mirrorSosIncidentState("sos_f") {
+            intakeCalls++
+            false
+        })
+        assertEquals(0, intakeCalls)
+        assertTrue(db.sosIncidentDao().getSosIncidentById("sos_f")!!.firestoreMirrored)
+
+        // Drain the pre-existing action without calling participant intake again.
+        val report = repository.reconcilePendingMirrors {
+            intakeCalls++
+            false
+        }
+        assertEquals(0, intakeCalls)
+        assertEquals(1, report.succeeded)
+        assertTrue(db.pendingActionDao().getPendingActionsList().isEmpty())
+    }
+
+    @Test
+    fun `active incident mirror failure schedules a durable retry`() = runBlocking {
+        job("job_g")
+        db.sosIncidentDao().insertSosIncident(incident("sos_g", "job_g"))
+
+        assertFalse(repository.mirrorSosIncidentState("sos_g") { false })
+
+        assertFalse(db.sosIncidentDao().getSosIncidentById("sos_g")!!.firestoreMirrored)
+        val action = db.pendingActionDao().getPendingActionsList().single()
+        assertEquals("sync_sos_sos_g", action.id)
+        assertEquals("PENDING", action.status)
     }
 
     @Test

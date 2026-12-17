@@ -573,3 +573,11 @@ test("the SMS send loop stops on every batch-fatal kind, including the two it us
   assert.equal(isBatchFatal("UNSAFE_CONTENT"), false, "one unsafe message must not halt the others");
   assert.equal(isBatchFatal("INVALID_NUMBER"), false, "one bad number must not halt the others");
 });
+
+test("accepted SMS distinguishes a missing or malformed charge from confirmed free delivery",()=>{
+  const parse=fields=>parseSendResponse(200,{},JSON.stringify({success:true,message_id:"ugt_charge",status:"queued",...fields}),"+256772123456");
+  for(const fields of [{},{cost_ugx:null},{cost_ugx:""},{cost_ugx:" "},{cost_ugx:false},{cost_ugx:-1},{cost_ugx:0.5},{cost_ugx:"invalid"},{cost_ugx:25,currency:"USD"}]){
+    const receipt=parse(fields);assert.equal(receipt.costConfirmed,false,JSON.stringify(fields));assert.equal(receipt.cost,0);
+  }
+  assert.equal(parse({cost_ugx:0}).costConfirmed,true);assert.equal(parse({cost_ugx:"25"}).cost,25);
+});

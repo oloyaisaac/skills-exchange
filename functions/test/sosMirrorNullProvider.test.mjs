@@ -86,24 +86,18 @@ test("no sosIncidents rule compares a field that the client may write as null", 
   assert.match(createRule, /exists\(/);
 });
 
-test("the client mirror does not send a null provider uid", () => {
+test("the client SOS intake never transmits a nullable provider identity or overwrites dispatch", () => {
   const source = read("app/src/main/java/com/example/data/remote/FirebaseService.kt");
   const start = source.indexOf("suspend fun syncSosIncidentToFirestore");
-  assert.notEqual(start, -1, "the SOS mirror is gone; re-point these tests");
-  const body = source.slice(start, source.indexOf("// ----", start) > start ? source.indexOf("// ----", start) : undefined);
-
-  for (const field of ["assignedProviderUid", "assignedProviderId"]) {
-    assert.match(
-      body,
-      new RegExp(`"${field}"\\s+to\\s+\\(incident\\.${field}\\s*\\?:\\s*""\\)`),
-      `the mirror must send ${field} as "" when absent, matching syncJobToFirestore`
-    );
-    assert.doesNotMatch(
-      body,
-      new RegExp(`"${field}"\\s+to\\s+incident\\.${field}\\s*[,)]`),
-      `${field} must not be sent raw: a Kotlin null reaches Firestore as a null field`
-    );
-  }
+  assert.notEqual(start, -1, "the SOS gateway is gone; re-point these tests");
+  const body = source.slice(start, source.indexOf("\n    /**", start));
+  assert.match(body, /getHttpsCallable\("raiseSosIncident"\)/);
+  assert.match(body, /"sessionUid" to sessionUid/);
+  assert.match(body, /raiserUid != sessionUid/);
+  assert.doesNotMatch(body, /"assignedProvider(?:Uid|Id)"/,
+    "the server must derive nullable identities from the job rather than accepting a client assertion");
+  assert.doesNotMatch(body, /\.set\(|transaction\.set\(/,
+    "a retry must not overwrite immutable server attribution, lifecycle or dispatch evidence");
 });
 
 test("an unassigned job is a possible input, so the null case is reachable", () => {

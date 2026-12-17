@@ -1,3 +1,43 @@
+## Published f2da1b2 — investigation guard and bounded incapacity recovery verified
+
+PR243 OPEN https://github.com/oloyaisaac/skills-exchange/pull/243 ; exact published
+f2da1b276dc1f22a2b676692d9657d584fa9fa10. PR CI49989560890/Android49989560750 and push
+CI49989553305/Android49989553325 all SUCCESS(first attempts at this head). All current checks pass:
+2803backend tests,290real-Firestore handlers(investigation refusal+injected incapacity read recovery
+and existing same/different-party races),215executable rules,Auth/SOS,Android debug/JVM/lint/JaCoCo/
+releaseR8,documentation/supply-chain/secrets. No local emulator/device/provider/production claim.
+
+Added moderation subject/reporter and exact wallet-case ACTIVE_INVESTIGATION guard before purge.
+50-row snapshot-cursor pages,200reports per role;unknown states/overflow/read failures require review.
+Terminal-looking wallet case labels are not clearance;no closure workflow exists. Current report
+terminal decisions clear only moderation,not financial obligations. No atomic deletion/write fence.
+
+Observed duplicate push ab8623d CI49987801718 failure retained(log/tmp/investigation-push-handler-
+failure.log): existing same-party incapacity test11,288pass1fail. Earlier74d6ae0 different-party
+invalid/closed query failure also retained. Implemented max3whole-transaction restart ONLY for exact
+numeric gRPC3 invalid/closed duplicate QUERY READ, before staged writes. Rechecks roles/reportability/
+history,stable report ID,atomic report/freeze/audit. No commit-stage/timeout/arbitrary/payment retry.
+Exhaustion surfaces original error;application/duplicate refusal is not manufactured success. Existing
+race assertions unchanged. New5core+3callable+1real-injection regressions pass at latest head;this is
+not universal concurrency/determinism acceptance or proof of provider outcomes.
+
+Local build+2803backend(0fail/skip),8investigation cases/5rejected mutations,255documentation checks,
+unchanged core floor and transparency pass. Core95.79/90.69/95.36;entry54.76/68.44/60.40;
+whole80.75/86.22/87.53 line/branch/function. Checkout safely reconciled to actual branch history,
+1183preexisting file contents/missing paths hash-verified unchanged;75coverage deletions excluded.
+
+User need not supply anything for continued code work. External launch requirements remain:
+authorised provider integration scope/test environment with secrets configured in server secret
+management(not chat),approved legal retention/erasure policy,and real two-device/mixed-version/
+offline/reconnect/process-death acceptance. No deployment or financial enablement requested/performed.
+FULL-044 remains IMPLEMENTING,403IDs/history intact,all six risks PARTIAL,NOT READY. Next safe work:
+remaining collection/escrow/financial-subject investigations,historical/former assignments,missing-
+parent records,authoritative clearance,deletion/write fencing and actual FULL-045resumable erasure;
+lifecycle/chat/offline device acceptance remains open. FULL-047 legal approval externally blocked.
+
+Final evidence-only handoff updates saved locally and on PR243 without changing exact green source
+head. Earlier pending/failing-run narratives remain as history,not erased by current success.
+
 ## Incapacity contention follow-up — bounded pre-write query restart (CI pending)
 
 Investigation ab8623d PR CI49987849958/Android49987849933 and push Android49987802485 SUCCESS,

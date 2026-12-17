@@ -214,7 +214,7 @@ jobs:
     environment: production
     outputs:
       deployed: ${{ steps.deploy.outcome == 'success' }}
-      reason: ${{ steps.credential.outputs.present == 'true' && 'deployed' || 'missing_service_account' }}
+      reason: ${{ steps.deploy.outcome == 'success' && 'deployed' || (steps.credential.outputs.present == 'true' && 'deployment_not_completed' || 'missing_service_account') }}
     # The workflow default is read-only, but the diagnostics step below force-pushes a record to
     # `ci-logs` on failure (this sandbox cannot read Actions log blobs). Without this grant the push
     # exits 128 and the failure arrives with no explanation -- see `ci.yml`, which documents the same
@@ -359,7 +359,7 @@ jobs:
         run: |
           set -euo pipefail
           project="$(node -e "
-            const rc = require('./.firebaserc');
+            const rc = JSON.parse(require('node:fs').readFileSync('.firebaserc', 'utf8'));
             const env = process.env.DEPLOY_ENV;
             const id = (rc.projects || {})[env];
             if (!id) { console.error('no alias named ' + env + ' in .firebaserc'); process.exit(1); }
@@ -374,6 +374,7 @@ jobs:
           echo "Deploying to $DEPLOY_ENV ($project)"
 
       - name: Deploy
+        id: deploy
         if: steps.credential.outputs.present == 'true'
         env:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ github.workspace }}/.firebase-service-account.json

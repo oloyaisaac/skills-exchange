@@ -20,6 +20,8 @@ export interface OtpChallenge {
   /** True when the provider is in sandbox/test mode: no real SMS, and `123456` always passes. */
   readonly testMode: boolean;
   readonly costUgx: number;
+  /** False means the response omitted a valid charge: zero is not evidence of a free live send. */
+  readonly costConfirmed?: boolean;
 }
 
 export type OtpCheckResult =
@@ -139,14 +141,17 @@ export function parseStartResponse(
   // against everything and would make an expired code look valid).
   const expiry = Date.parse(String(parsed.expires_at ?? ""));
   const resend = Date.parse(String(parsed.resend_after ?? ""));
-  const amount = Number(parsed.cost_ugx ?? 0);
+  const amount = Number(parsed.cost_ugx);
+  const costConfirmed = (typeof parsed.cost_ugx === "number" ||
+    (typeof parsed.cost_ugx === "string" && /^\d+$/.test(parsed.cost_ugx))) && Number.isSafeInteger(amount) && amount >= 0;
 
   return {
     verificationId,
     expiresAt: Number.isFinite(expiry) ? expiry : now + 5 * 60 * 1000,
     resendAfter: Number.isFinite(resend) ? resend : now + 60 * 1000,
     testMode: parsed.test_mode === true || String(parsed.mode ?? "") === "sandbox",
-    costUgx: Number.isFinite(amount) ? amount : 0,
+    costUgx: costConfirmed ? amount : 0,
+    costConfirmed,
   };
 }
 

@@ -1128,12 +1128,20 @@
     <string name="sms_operations_unavailable">SMS monitoring could not be loaded. Status is unknown, not healthy.</string>
     <string name="sms_operations_configuration">Configured: %1$s · Faults: %2$s</string>
     <string name="sms_operations_wallet">Wallet: %1$s · Balance: UGX %2$s</string>
-    <string name="sms_operations_spend">Month spend: UGX %1$s</string>
-    <string name="sms_operations_emergency_budget">Emergency/security SMS bypass normal budget caps but remain recorded and costed. Monitor these sends for abuse.</string>
+    <string name="sms_operations_spend">Month spend: UGX %1$s · Reserved/uncertain: UGX %2$s</string>
+    <string name="sms_operations_emergency_budget">Security and SOS SMS share the monthly budget and have recipient abuse caps. Held funds include uncertain sends. Provider price and wallet ceilings still require verification. Always call emergency services directly when needed.</string>
     <string name="sms_operations_sample">Latest %1$s message records, not a complete delivery history.</string>
     <string name="sms_operations_no_sample">No message records in this sample. This is not proof of successful delivery.</string>
     <string name="sms_operations_message">%1$s\nProvider ID: %2$s\nState: %3$s · Failure: %4$s · Sandbox: %5$s</string>
     <string name="sms_operations_alerts_unavailable">Operator alerts are unavailable. Do not treat the missing list as a clear queue.</string>
     <string name="sms_operations_alert">Operator alert: %1$s · %2$s</string>
     <string name="sms_operations_refresh">Refresh evidence</string>
+    <string name="sms_preference_title">Job alert SMS</string>
+    <string name="sms_preference_scope">Choose whether to receive job opportunities by SMS. Requested OTP and security/SOS messages are separate. Changes take effect after server confirmation; a message already sent cannot be recalled.</string>
+    <string name="sms_preference_provider_block">A provider or reply-based opt-out is still active. Enabling this preference cannot remove it. Ask support for the approved re-subscription route.</string>
+    <string name="sms_preference_failure">Could not confirm the SMS preference. Check your connection and verified phone number, then refresh. No successful change is being claimed.</string>
+    <string name="sms_preference_on">Job SMS preference enabled</string>
+    <string name="sms_preference_off">Job SMS preference disabled</string>
+    <string name="sms_preference_unknown">SMS preference not yet confirmed</string>
+    <string name="sms_operations_circuit_open">SMS safety circuit is open. New SMS and OTP sends are blocked pending an authorized investigation. Acknowledging an alert does not reopen sending.</string>
 </resources>

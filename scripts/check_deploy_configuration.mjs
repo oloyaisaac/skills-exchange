@@ -92,6 +92,11 @@ function inspect(indexSource, workflowSource) {
     const steps = YAML.parse(workflowSource)?.jobs?.deploy?.steps ?? [];
     const writer = steps.findIndex(step => /printf 'UGATEXT_SENDER_ID=%s/.test(step.run ?? ""));
     const deploy = steps.findIndex(step => /firebase deploy --only functions/.test(step.run ?? ""));
+    if (steps[deploy]?.id !== "deploy") problems.push(`${WORKFLOW}: deployment outcome outputs reference a step without id: deploy`);
+    const targetStep = steps.find(step => step.id === "target");
+    if (!targetStep?.run?.includes("JSON.parse") || !targetStep.run.includes("readFileSync('.firebaserc'")) {
+      problems.push(`${WORKFLOW}: parse .firebaserc as JSON; require() treats its unknown extension as JavaScript`);
+    }
     const removals = steps.map((step, i) => /rm -f functions\/\.env/.test(step.run ?? "") ? i : -1).filter(i => i >= 0);
     if (writer < 0 || deploy <= writer || !removals.length || removals.some(i => i <= deploy)) {
       problems.push(`${WORKFLOW}: write parameters BEFORE functions deployment and remove them only AFTER it`);
@@ -164,6 +169,8 @@ function selftest() {
     ["env write removed", index, workflow, null, workflow.replace(/printf 'UGATEXT_SENDER_ID=%s\\n' "\$SENDER_ID"\n/, "")],
     ["empty-value failure removed", index, workflow, null, workflow.replace(/UGATEXT_SENDER_ID is not set/g, "x")],
     ["cleanup removed", index, workflow, null, workflow.replace(/rm -f functions\/\.env/g, "true")],
+    ["missing deployment outcome step id", index, workflow, null, workflow.replace("        id: deploy\n", "")],
+    ["target JSON parsing removed", index, workflow, null, workflow.replace("JSON.parse(require('node:fs').readFileSync('.firebaserc', 'utf8'))", "require('./.firebaserc')")],
     ["cleanup runs too early", index, workflow, null, workflow.replace(
       "          npx firebase deploy --only functions", "          rm -f functions/.env\n          npx firebase deploy --only functions")],
     ["OTP enabled flag omitted", index, workflow, null, workflow.replace("printf 'UGATEXT_OTP_ENABLED=%s", "printf 'IGNORED=%s")],
@@ -226,6 +233,27 @@ function selftest() {
     } finally {
       fs.rmSync(cwd, { recursive: true, force: true });
     }
+  }
+  const targetStep = YAML.parse(workflow).jobs.deploy.steps.find(step => step.id === "target");
+  for (const scenario of [
+    { name: "production alias", selected: "production", projects: { production: "skills-exchange-f9189", staging: "demo-separated-staging" }, expected: "skills-exchange-f9189" },
+    { name: "separate staging alias", selected: "staging", projects: { production: "skills-exchange-f9189", staging: "demo-separated-staging" }, expected: "demo-separated-staging" },
+    { name: "staging must not resolve production", selected: "staging", projects: { staging: "skills-exchange-f9189" } },
+    { name: "missing selected alias", selected: "staging", projects: { production: "skills-exchange-f9189" } },
+    { name: "malformed alias JSON", selected: "production", malformed: true },
+  ]) {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "ugatext-target-selftest-"));
+    try {
+      fs.writeFileSync(path.join(cwd, ".firebaserc"), scenario.malformed ? "not json" : JSON.stringify({ projects: scenario.projects }));
+      const output = path.join(cwd, "outputs");
+      const result = spawnSync("bash", ["-c", targetStep.run], {
+        cwd, encoding: "utf8", env: { PATH: process.env.PATH, DEPLOY_ENV: scenario.selected, GITHUB_OUTPUT: output },
+      });
+      assert.equal(result.status === 0, Boolean(scenario.expected), scenario.name);
+      if (scenario.expected) assert.equal(fs.readFileSync(output, "utf8").trim(), `project=${scenario.expected}`);
+      else assert.equal(fs.existsSync(output), false, "invalid targets must not be exported to Firebase deploy");
+      console.log(`  ok   target shell: ${scenario.name}`);
+    } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
   }
   console.log("check_deploy_configuration selftest: OK");
 }

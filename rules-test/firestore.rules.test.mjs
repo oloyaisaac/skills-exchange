@@ -2051,6 +2051,16 @@ test("daily and monthly cost rows are not client-readable", async () => {
   await assertFails(getDoc(doc(as(WORKER, {}), "sms_cost_daily", "2026-11-24")));
   await assertFails(getDoc(doc(as(OWNER, {}), "sms_cost_month", "2026-11")));
   await assertFails(setDoc(doc(as(WORKER, {}), "sms_cost_month", "2026-11"), { costUgx: 0 }));
+  // Reservation/rollup documents use the default-deny boundary: no mobile caller may forge a
+  // release, reset a cap, inspect a recipient hash, or pre-claim an accounting posting.
+  for (const collection of ["sms_spend_reservations", "sms_spend_windows", "sms_cost_postings", "sms_user_preferences", "sos_dispatch_claims", "sos_dispatch_jobs"]) {
+    await seed(collection, collection, "test_1", { heldUgx: 25 });
+    for (const caller of [as(WORKER, {}), as(OWNER, {}), as(STRANGER, {admin:true})]) {
+      await assertFails(getDoc(doc(caller, collection, "test_1")));
+      await assertFails(setDoc(doc(caller, collection, "test_1"), { heldUgx: 0 }));
+      await assertFails(deleteDoc(doc(caller, collection, "test_1")));
+    }
+  }
 });
 
 test("wallet alerts are admin-callable only, not client-readable or forgeable", async () => {
@@ -4729,4 +4739,23 @@ test("FULL-039: nested verification keeps owner and identity-reviewer reads with
     await assertSucceeds(updateDoc(ref, { status: "APPROVED" }));
     await assertSucceeds(deleteDoc(ref));
   });
+});
+
+
+test("a job participant cannot prepopulate server SOS dispatch evidence", async () => {
+  for (const extra of [{dispatch:{attemptedAt:1,status:"SENT"}}, {dispatch:{}}]) {
+    await assertFails(setDoc(doc(as(WORKER), "sosIncidents", "sos_forged_evidence"), {
+      postedByUid:OWNER,jobOwnerUid:OWNER,jobId:JOB_LIVE,status:"ACTIVE",...extra,
+    }));
+  }
+});
+
+test("a forged historical SOS owner field cannot grant another household read access", async () => {
+  await env.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(),"sosIncidents","sos_bad_owner"), {
+      postedByUid:STRANGER,jobOwnerUid:STRANGER,jobId:JOB_LIVE,status:"ACTIVE",
+    });
+  });
+  await assertFails(getDoc(doc(as(STRANGER),"sosIncidents","sos_bad_owner")));
+  await assertSucceeds(getDoc(doc(as(OWNER),"sosIncidents","sos_bad_owner")));
 });

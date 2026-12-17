@@ -627,11 +627,13 @@ fun ProfileSettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             SheetHeader(Icons.Outlined.ManageAccounts, "PROFILE PHOTO & BACKUP CONTACT")
+            SmsPreferenceCard(accountUid = userProfile?.id)
 
             // --- REG-004: Profile photo ---
             SheetSectionLabel("PROFILE PHOTO")

@@ -230,7 +230,9 @@ export function parseSendResponse(
 
   const status = mapStatus(parsed.status);
   const segments = Number(parsed.segments ?? parsed.units_used ?? 1);
-  const cost = Number(parsed.cost_ugx ?? parsed.estimated_cost ?? 0);
+  const rawCost = parsed.cost_ugx ?? parsed.estimated_cost;
+  const cost = typeof rawCost === "number" || (typeof rawCost === "string" && rawCost.trim() !== "") ? Number(rawCost) : NaN;
+  const costConfirmed = Number.isSafeInteger(cost) && cost >= 0 && String(parsed.currency ?? "UGX") === "UGX";
   const cacheHeader = String(headers["x-cache-lookup"] ?? "").toLowerCase();
 
   return {
@@ -239,7 +241,8 @@ export function parseSendResponse(
     status: status === "unknown" ? "unknown" : status,
     recipient: String(parsed.recipient ?? parsed.phone ?? requestedTo),
     segments: Number.isFinite(segments) && segments > 0 ? segments : 1,
-    cost: Number.isFinite(cost) ? cost : 0,
+    cost: costConfirmed ? cost : 0,
+    costConfirmed,
     currency: String(parsed.currency ?? "UGX"),
     sandbox: String(parsed.mode ?? "") === "sandbox",
     replayed: cacheHeader.includes("hit"),

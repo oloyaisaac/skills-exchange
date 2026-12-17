@@ -55,6 +55,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
 
 class SkillsExchangeRepository(
     private val db: AppDatabase,
@@ -2744,14 +2745,21 @@ class SkillsExchangeRepository(
             district = incidentDistrict,
             raisedAt = System.currentTimeMillis()
         )
-        db.sosIncidentDao().insertSosIncident(incident)
-        // Best-effort mirror — a network failure must never roll back the local incident, but the
-        // outcome is now recorded and the sync is queued for retry instead of being forgotten
-        // (R04-P2-05: Room and Firestore used to diverge with nothing to reconcile them).
-        val mirrored = firebaseService.syncSosIncidentToFirestore(incident)
+        // Persist the incident and the actor-bound retry atomically before making a network call.
+        // If the process dies after the local raise, reconciliation can retry only as this actor;
+        // a later account on the device is never treated as the historical raiser.
+        val persistedRaiserUid = db.withTransaction {
+            db.sosIncidentDao().insertSosIncident(incident)
+            enqueueMirrorRetry(incident.id, actorUid)
+        }
+        // Best-effort mirror — a network failure never rolls back the local incident. The durable
+        // action already exists, so an uncertain response or process death cannot lose attribution.
+        val mirrored = firebaseService.syncSosIncidentToFirestore(incident, raiserUid = persistedRaiserUid)
         db.sosIncidentDao().setFirestoreMirrored(incident.id, mirrored)
-        if (!mirrored) {
-            enqueueMirrorRetry(incident.id)
+        if (mirrored) {
+            // Keep mark-before-delete ordering: if the process dies between them the idempotent
+            // action still carries the same immutable actor and can safely acknowledge the server.
+            db.pendingActionDao().deleteAction("sync_sos_${incident.id}")
         }
 
         if (sendSms) {
@@ -2926,19 +2934,24 @@ class SkillsExchangeRepository(
     }
 
     /**
-     * AUDIT-A-SOS: after the admin desk moves an incident, mirror the new state.
+     * AUDIT-A-SOS: after the admin desk moves an incident, record that the server already owns it.
      *
-     * The lifecycle used to stop at the Room row. The server copy stayed `ACTIVE` forever, so the
-     * page the operator acted on was still sitting in `getSosQueue` and `getSafetyMetrics` counted a
-     * resolved emergency as open. `syncSosIncidentToFirestore` is an id-based `set()` and therefore an
-     * UPDATE for an incident that already exists, which `firestore.rules` permits for an admin -- the
-     * same rule that refused the non-admin retry the reconciler used to attempt (audit F-21.1).
+     * The ViewModel calls the server callable first (`acknowledgeSos` / `resolveSosIncident`), which
+     * updates the server incident and writes the append-only audit line. This function runs only after
+     * that callable succeeded, so a non-ACTIVE local row is already server-applied. It must NOT call
+     * the participant-only intake callable: an operator is not a job participant, and replaying intake
+     * would either fail or, worse, overwrite dispatch evidence. Marking the local row mirrored here is
+     * the honest acknowledgement that the server transition landed.
      */
     internal suspend fun mirrorSosIncidentState(
         incidentId: String,
         sync: suspend (SosIncidentEntity) -> Boolean = { firebaseService.syncSosIncidentToFirestore(it) }
     ): Boolean {
         val incident = db.sosIncidentDao().getSosIncidentById(incidentId) ?: return false
+        if (incident.status != SosIncidentEntity.STATUS_ACTIVE) {
+            db.sosIncidentDao().setFirestoreMirrored(incidentId, true)
+            return true
+        }
         val mirrored = sync(incident)
         db.sosIncidentDao().setFirestoreMirrored(incidentId, mirrored)
         if (!mirrored) {
@@ -3773,6 +3786,34 @@ class SkillsExchangeRepository(
     private val ACTION_SYNC_SOS = "SYNC_SOS_INCIDENT"
 
     /**
+     * The identity attached to a newly raised incident is durable retry data, not a property of the
+     * account currently signed in when the worker next drains the queue. Older queue rows contain
+     * only the incident id; those remain explicitly unattributed rather than inheriting an uploader.
+     */
+    private data class SosMirrorRetryPayload(val incidentId: String, val raiserUid: String?)
+
+    private fun encodeSosMirrorPayload(incidentId: String, raiserUid: String?): String {
+        val knownRaiser = raiserUid?.takeIf { it.isNotBlank() } ?: return incidentId
+        return JSONObject().put("incidentId", incidentId).put("raiserUid", knownRaiser).toString()
+    }
+
+    private fun decodeSosMirrorPayload(payloadJson: String): SosMirrorRetryPayload {
+        return try {
+            val json = JSONObject(payloadJson)
+            val incidentId = json.optString("incidentId", "")
+            if (incidentId.isBlank()) SosMirrorRetryPayload(payloadJson, null)
+            else SosMirrorRetryPayload(
+                incidentId,
+                json.optString("raiserUid", "").takeIf { it.isNotBlank() }
+            )
+        } catch (_: Exception) {
+            // Legacy rows stored the bare incident id. Never derive the missing actor from the
+            // current Firebase session or from the incident uploader.
+            SosMirrorRetryPayload(payloadJson, null)
+        }
+    }
+
+    /**
      * F-24.1: a job mirror the server refused, retried through the same capped queue.
      *
      * Two paths told the user "it will be retried" and nothing retried them, because the queue's
@@ -3813,19 +3854,40 @@ class SkillsExchangeRepository(
     @Deprecated("Use fileDispute; legacy pending mirrors require reconciliation")
     suspend fun createDisputeWithRetry(dispute: DisputeEntity): Boolean = false
 
-    private suspend fun enqueueMirrorRetry(incidentId: String) {
+    private suspend fun enqueueMirrorRetry(incidentId: String, raiserUid: String? = null): String? {
+        val dao = db.pendingActionDao()
         val actionId = "sync_sos_$incidentId"
-        val existing = db.pendingActionDao().getPendingActionsList()
-            .any { it.id == actionId || (it.actionType == ACTION_SYNC_SOS && it.payloadJson == incidentId) }
-        if (existing) return
-        db.pendingActionDao().insertAction(
+        val existing = dao.getActionById(actionId)
+            ?: dao.getPendingActionsList().firstOrNull { action ->
+                action.actionType == ACTION_SYNC_SOS && decodeSosMirrorPayload(action.payloadJson).incidentId == incidentId
+            }
+        if (existing != null) {
+            check(existing.actionType == ACTION_SYNC_SOS) { "SOS mirror action id is owned by another action type" }
+            val payload = decodeSosMirrorPayload(existing.payloadJson)
+            check(payload.incidentId == incidentId) { "SOS mirror action id does not match its incident" }
+            // An existing origin is immutable. A legacy row with no raiser stays unattributed;
+            // passing a later uploader here must not convert it into a verified origin.
+            val persistedRaiserUid = payload.raiserUid
+            val updatedPayload = encodeSosMirrorPayload(incidentId, persistedRaiserUid)
+            val replacement = if (existing.status == "PENDING") {
+                existing.copy(payloadJson = updatedPayload)
+            } else {
+                existing.copy(payloadJson = updatedPayload, retryCount = 0, status = "PENDING", createdAt = System.currentTimeMillis())
+            }
+            if (replacement != existing) dao.insertAction(replacement)
+            return persistedRaiserUid
+        }
+
+        val knownRaiser = raiserUid?.takeIf { it.isNotBlank() }
+        dao.insertAction(
             PendingActionEntity(
                 id = actionId,
                 actionType = ACTION_SYNC_SOS,
-                payloadJson = incidentId,
+                payloadJson = encodeSosMirrorPayload(incidentId, knownRaiser),
                 status = "PENDING"
             )
         )
+        return knownRaiser
     }
 
     /**
@@ -3842,13 +3904,19 @@ class SkillsExchangeRepository(
      * production default is the real gateway.
      */
     internal suspend fun reconcilePendingMirrors(
-        sync: suspend (SosIncidentEntity) -> Boolean = { firebaseService.syncSosIncidentToFirestore(it) }
+        sync: (suspend (SosIncidentEntity) -> Boolean)? = null
     ): MirrorReconciliationReport {
         // 1. ADOPT
         var adopted = 0
         for (incident in db.sosIncidentDao().getUnmirroredIncidents()) {
+            if (incident.status != SosIncidentEntity.STATUS_ACTIVE) {
+                // Server lifecycle callable already applied this transition; do not enqueue intake.
+                db.sosIncidentDao().setFirestoreMirrored(incident.id, true)
+                continue
+            }
             val before = db.pendingActionDao().getPendingActionsList()
-                .any { it.actionType == ACTION_SYNC_SOS && it.payloadJson == incident.id }
+                .any { action -> action.actionType == ACTION_SYNC_SOS &&
+                    decodeSosMirrorPayload(action.payloadJson).incidentId == incident.id }
             if (!before) {
                 enqueueMirrorRetry(incident.id)
                 adopted++
@@ -3863,9 +3931,24 @@ class SkillsExchangeRepository(
         val queue = db.pendingActionDao().getPendingActionsList()
             .filter { it.actionType == ACTION_SYNC_SOS }
         for (action in queue) {
-            val incident = db.sosIncidentDao().getSosIncidentById(action.payloadJson)
+            val payload = decodeSosMirrorPayload(action.payloadJson)
+            val incident = db.sosIncidentDao().getSosIncidentById(payload.incidentId)
             attempted++
-            val ok = incident != null && sync(incident)
+            // A non-ACTIVE local row only exists after the server lifecycle callable succeeded
+            // (the ViewModel is server-first). Replaying participant intake for it would fail for an
+            // operator and could overwrite dispatch evidence, so clear the stale retry instead.
+            // For active raises, retry with the actor stored before the first network call. A bare
+            // legacy payload deliberately uses legacy mode; the currently signed-in user is never
+            // substituted for an unknown historical raiser.
+            val ok = when {
+                incident == null -> false
+                incident.status != SosIncidentEntity.STATUS_ACTIVE -> true
+                sync != null -> sync(incident)
+                else -> {
+                    val syncResult = firebaseService.syncSosIncidentToFirestore(incident, raiserUid = payload.raiserUid)
+                    syncResult
+                }
+            }
             when {
                 ok -> {
                     db.sosIncidentDao().setFirestoreMirrored(incident!!.id, true)
@@ -3901,7 +3984,7 @@ class SkillsExchangeRepository(
      * "how much is still queued", which the UI now shows.
      */
     internal suspend fun drainPendingActionQueue(
-        syncIncident: suspend (SosIncidentEntity) -> Boolean = { firebaseService.syncSosIncidentToFirestore(it) },
+        syncIncident: (suspend (SosIncidentEntity) -> Boolean)? = null,
         // Inside the drain the action row is what owns the retry, so the sync must NOT re-enqueue
         // on failure -- that would reset the row it is already stepping toward its cap.
         syncJob: suspend (JobPostEntity) -> Boolean = { firebaseService.syncJobToFirestore(it) }

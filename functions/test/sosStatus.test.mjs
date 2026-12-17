@@ -54,6 +54,20 @@ test("sos: no recipients is stated plainly, with the fix", () => {
   assert.doesNotMatch(description.message, /on the way|help is coming|delivered/i);
 });
 
+test("sos: an unconfirmed provider outcome is unknown, never failed or delivered", () => {
+  const description = describeSosDispatch(
+    { status: "UNCONFIRMED", recipients: 2, accepted: 1, uncertain: 1, delivered: 0, attemptedAt: NOW - 1000 },
+    NOW
+  );
+  assert.equal(description.state, "UNKNOWN");
+  assert.equal(description.accepted, 1);
+  assert.equal(description.delivered, 0);
+  assert.match(description.message, /outcome of 1 emergency SMS attempt\(s\) is unconfirmed/);
+  assert.match(description.message, /Do not assume failure, delivery or operator response/);
+  assert.equal(description.adviseDirectCall, true);
+  assert.equal(shouldKeepChecking(description), false);
+});
+
 test("sos: a failed dispatch never reads as success", () => {
   const description = describeSosDispatch({ status: "FAILED", recipients: 2, delivered: 0, attemptedAt: NOW }, NOW);
   assert.equal(description.state, "FAILED");
@@ -71,6 +85,12 @@ test("sos: absent dispatch is pending while fresh, unconfirmed when stale", () =
   const fresh = describeSosDispatch({ attemptedAt: NOW - 1000 }, NOW);
   assert.equal(fresh.state, "PENDING");
   assert.equal(shouldKeepChecking(fresh), true);
+  assert.equal(fresh.adviseDirectCall, true);
+  assert.match(fresh.message, /call the police or an ambulance/i);
+  const attempting = describeSosDispatch({status:"ATTEMPTING",attemptedAt:NOW-DISPATCH_STALE_MS-1},NOW);
+  assert.equal(attempting.state,"STALE");assert.equal(attempting.adviseDirectCall,true);
+  const invalid = describeSosDispatch({status:"SUPPRESSED",suppressed:"INVALID_JOB",attemptedAt:NOW},NOW);
+  assert.match(invalid.message,/could not validate/i);assert.doesNotMatch(invalid.message,/Too many|earlier alert stands/i);
 
   const stale = describeSosDispatch({ attemptedAt: NOW - DISPATCH_STALE_MS - 1 }, NOW);
   assert.equal(stale.state, "STALE");

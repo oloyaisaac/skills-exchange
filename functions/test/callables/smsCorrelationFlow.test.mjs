@@ -13,13 +13,15 @@ test("one SOS event correlates UgaText acceptance, signed delivery receipt and a
     const prior=process.env[key];process.env[key]=value;
     t.after(()=>prior===undefined?delete process.env[key]:process.env[key]=prior);
   }
-  const fake=new FakeFirestore({jobs:{job_1:{postedByUid:"owner"}},sosIncidents:{incident_1:{status:"ACTIVE",jobId:"job_1",postedByUid:"owner",district:"Kira"}},
+  const fake=new FakeFirestore({jobs:{job_1:{postedByUid:"owner"}},sosIncidents:{incident_1:{status:"ACTIVE",jobId:"job_1",postedByUid:"owner",assignedProviderUid:"forged-profile",district:"Kira"}},
+    users:{"forged-profile":{backupContactPhone:"+256752999888"}},
     sms_messages:{old_message:{id:"old_message",createdAt:Date.now()-8*24*60*60_000,status:"queued",providerMessageId:"ugt_old"}}});
   const {lib,admin}=await loadBackendWithFakeFirestore(fake);
   const descriptor=Object.getOwnPropertyDescriptor(admin,"messaging");
   Object.defineProperty(admin,"messaging",{configurable:true,get:()=>()=>({send:async()=>"fake-fcm"})});
   t.after(()=>descriptor?Object.defineProperty(admin,"messaging",descriptor):delete admin.messaging);
-  t.mock.method(globalThis,"fetch",async(url)=>{
+  t.mock.method(globalThis,"fetch",async(url,init)=>{
+    assert.notEqual(JSON.parse(init?.body??"{}").to,"+256752999888","copied incident identity must not choose an emergency profile");
     assert.ok(String(url).startsWith("https://ugatext.com/api/v1/"));
     return new Response(JSON.stringify(String(url).endsWith("/sms/balance")
       ?{balance_ugx:5000,currency:"UGX"}
@@ -33,6 +35,7 @@ test("one SOS event correlates UgaText acceptance, signed delivery receipt and a
   assert.equal(record.providerMessageId,"ugt_correlated");
   assert.equal(record.status,"queued");
   assert.equal((await ref.get()).get("dispatch").accepted,1);
+  assert.equal((await ref.get()).get("dispatch").contactSubjectUid,"owner");
   assert.equal((await ref.get()).get("dispatch").delivered,0);
 
   const raw=JSON.stringify({event:"sms.delivered",event_id:"evt_correlated",data:{message_id:"ugt_correlated",status:"delivered",delivered_at:new Date().toISOString()}});

@@ -89,6 +89,7 @@ function incident(overrides = {}) {
  */
 async function raise(incidentId, data) {
   const ref = db.collection("sosIncidents").doc(incidentId);
+  await db.collection("jobs").doc(data.jobId).set({postedByUid:"owner_1",assignedProviderUid:"worker_1"});
   await ref.set(data);
   // A real emulator document behind the three-member surface the Firestore snapshot exposes, so
   // every read the body makes (the raiser's profile) and every write it makes (`dispatch`) goes to
@@ -129,7 +130,7 @@ beforeEach(async () => {
     const limits = await user.ref.collection("sosRateLimits").get();
     for (const limit of limits.docs) await limit.ref.delete();
   }
-  for (const name of ["sosIncidents", "users", "jobs"]) {
+  for (const name of ["sosIncidents", "users", "jobs", "sos_dispatch_claims", "sos_dispatch_jobs", "sms_spend_windows", "sms_spend_reservations", "sms_cost_postings", "sms_cost_daily", "sms_cost_month", "sms_messages", "sms_provider_index"]) {
     const snap = await db.collection(name).get();
     for (let i = 0; i < snap.docs.length; i += 450) {
       const batch = db.batch();
