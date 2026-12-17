@@ -184,9 +184,9 @@ follow-up, and it should be raised only against a measured number.
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
-   ({PERCENT} %) and sits at 57.63 % lines, which is why the whole-codebase figure is 81.82 % against a
-   95.72 % pure-core gate. The 290 handler tests and 540 callable tests exercise the safety and money
-   callables; of the 127 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
+   ({PERCENT} %) and sits at 57.71 % lines, which is why the whole-codebase figure is 81.82 % against a
+   95.72 % pure-core gate. The 290 handler tests and 573 callable tests exercise the safety and money
+   callables; of the 128 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
    test. (Figures remeasured in continuation iteration14 after PR #234 by running all three coverage scopes with
    --experimental-test-coverage; prior PR #234 figures agreed with its CI annotation; the iteration7 code is locally verified only. The
    previous text quoted 33.19 / 74.03 / 97.66 / 98 / 85 / 55 and every one of them had gone stale;
