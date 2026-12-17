@@ -89,6 +89,7 @@ function incident(overrides = {}) {
  */
 async function raise(incidentId, data) {
   const ref = db.collection("sosIncidents").doc(incidentId);
+  await db.collection("jobs").doc(data.jobId).set({postedByUid:"owner_1",assignedProviderUid:"worker_1"});
   await ref.set(data);
   // A real emulator document behind the three-member surface the Firestore snapshot exposes, so
   // every read the body makes (the raiser's profile) and every write it makes (`dispatch`) goes to
@@ -124,12 +125,25 @@ beforeEach(async () => {
   // parent `users` documents are deleted: reading the subcollection afterwards finds nothing,
   // because the parent is already gone — which is why the first attempt at this fix changed
   // nothing and the fourth case still recorded SUPPRESSED.
-  const usersBefore = await db.collection("users").get();
-  for (const user of usersBefore.docs) {
-    const limits = await user.ref.collection("sosRateLimits").get();
+  const actorUids = new Set(["owner_1", "worker_1"]);
+  const [usersBefore, jobsBefore] = await Promise.all([
+    db.collection("users").get(),
+    db.collection("jobs").get(),
+  ]);
+  for (const user of usersBefore.docs) actorUids.add(user.id);
+  for (const job of jobsBefore.docs) {
+    for (const field of ["postedByUid", "clientId", "assignedProviderUid"]) {
+      const uid = job.get(field);
+      if (typeof uid === "string" && uid.length > 0) actorUids.add(uid);
+    }
+  }
+  // Rate-limit subcollections can exist without a parent users/{uid} document. Enumerate canonical
+  // actors from jobs as well as profile documents, then clear each bucket before removing fixtures.
+  for (const uid of actorUids) {
+    const limits = await db.collection("users").doc(uid).collection("sosRateLimits").get();
     for (const limit of limits.docs) await limit.ref.delete();
   }
-  for (const name of ["sosIncidents", "users", "jobs"]) {
+  for (const name of ["sosIncidents", "users", "jobs", "sos_dispatch_claims", "sos_dispatch_jobs", "sms_spend_windows", "sms_spend_reservations", "sms_cost_postings", "sms_cost_daily", "sms_cost_month", "sms_messages", "sms_provider_index"]) {
     const snap = await db.collection(name).get();
     for (let i = 0; i < snap.docs.length; i += 450) {
       const batch = db.batch();
@@ -168,18 +182,19 @@ test("a provider acceptance records SENT without claiming handset delivery", asy
   assert.equal(dispatch.delivered, 0, "provider acceptance is not handset delivery");
 });
 
-test("a failing provider records FAILED and never claims delivery", async () => {
-  // The branch that had no test: this is REM-034's "never fabricate success".
+test("an ambiguous network outcome records UNCONFIRMED rather than FAILED or SENT", async () => {
   setSmsTransportForTests(async () => {
     throw new Error("network down");
   });
-  const ref = await raise("sos_failed", incident({ jobId: "job_failed" }));
+  const ref = await raise("sos_uncertain", incident({ jobId: "job_uncertain" }));
   const dispatch = await readDispatch(ref);
 
-  assert.ok(dispatch, "a failed dispatch must still be recorded, not swallowed");
-  assert.equal(dispatch.status, "FAILED", "a failing provider must never read as SENT");
-  assert.equal(dispatch.delivered, 0, "nothing was delivered, so the count must be zero");
-  assert.equal(dispatch.recipients, 2, "the attempt still addressed two numbers");
+  assert.ok(dispatch, "an uncertain dispatch must still be recorded, not swallowed");
+  assert.equal(dispatch.status, "UNCONFIRMED", "a timeout or network failure may follow provider acceptance");
+  assert.equal(dispatch.accepted, 0);
+  assert.equal(dispatch.uncertain, 2, "both platform recipients have an ambiguous provider outcome");
+  assert.equal(dispatch.delivered, 0, "no handset delivery has been confirmed");
+  assert.equal(dispatch.recipients, 2, "the attempt addressed both platform numbers");
 });
 
 test("a provider that answers but rejects the message is FAILED, not SENT", async () => {

@@ -1999,12 +1999,11 @@ service cloud.firestore {
       // be written by the raiser. A missing or null field is never compared.
       allow read: if canReadIncidents() ||
         (isAuthenticated() && (
-          isJobParticipant(resource.data.jobId) ||
-          resource.data.get('postedByUid', '') == request.auth.uid ||
-          resource.data.get('jobOwnerUid', '') == request.auth.uid));
+          isJobParticipant(resource.data.jobId)));
       allow create: if isAuthenticated() &&
         request.resource.data.jobId is string &&
         request.resource.data.status == 'ACTIVE' &&
+        !request.resource.data.keys().hasAny(['dispatch']) &&
         exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId)) &&
         isJobParticipant(request.resource.data.jobId);
       // Only admins may mutate lifecycle state (ack/cleared). No client may rewrite actor/job/id/

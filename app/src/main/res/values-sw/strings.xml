@@ -1605,12 +1605,20 @@
     <string name="sms_operations_unavailable">Ufuatiliaji wa SMS haukupatikana. Hali haijulikani; haimaanishi mfumo uko sawa.</string>
     <string name="sms_operations_configuration">Imesanidiwa: %1$s · Hitilafu: %2$s</string>
     <string name="sms_operations_wallet">Salio: %1$s · Kiasi: UGX %2$s</string>
-    <string name="sms_operations_spend">Matumizi ya mwezi: UGX %1$s</string>
-    <string name="sms_operations_emergency_budget">SMS za dharura/usalama hazizuiwi na ukomo wa kawaida wa bajeti lakini hurekodiwa pamoja na gharama. Fuatilia matumizi mabaya.</string>
+    <string name="sms_operations_spend">Matumizi ya mwezi: UGX %1$s · Iliyohifadhiwa/isiyothibitishwa: UGX %2$s</string>
+    <string name="sms_operations_emergency_budget">SMS za usalama na SOS zinatumia bajeti ya mwezi na ukomo wa mpokeaji. Fedha zilizohifadhiwa zinajumuisha ujumbe usiothibitishwa. Bei na ukomo wa pochi wa mtoa huduma bado vinahitaji uthibitisho. Piga simu moja kwa moja kwa huduma za dharura inapohitajika.</string>
     <string name="sms_operations_sample">Rekodi %1$s za hivi karibuni, si historia kamili ya uwasilishaji.</string>
     <string name="sms_operations_no_sample">Hakuna rekodi katika sampuli hii. Huu si ushahidi wa uwasilishaji uliofanikiwa.</string>
     <string name="sms_operations_message">%1$s\nKitambulisho cha mtoa huduma: %2$s\nHali: %3$s · Hitilafu: %4$s · Majaribio: %5$s</string>
     <string name="sms_operations_alerts_unavailable">Arifa za mwendeshaji hazipatikani. Orodha kukosekana haimaanishi hakuna tatizo.</string>
     <string name="sms_operations_alert">Arifa ya mwendeshaji: %1$s · %2$s</string>
     <string name="sms_operations_refresh">Onyesha ushahidi upya</string>
+    <string name="sms_preference_title">SMS za nafasi za kazi</string>
+    <string name="sms_preference_scope">Chagua kupokea nafasi za kazi kwa SMS. OTP ulizoomba na ujumbe wa usalama/SOS ni tofauti. Mabadiliko yanaanza baada ya seva kuthibitisha; ujumbe uliotumwa hauwezi kurejeshwa.</string>
+    <string name="sms_preference_provider_block">Kujiondoa kupitia mtoa huduma au jibu la SMS bado kunatumika. Kuwasha chaguo hili hakuwezi kukiondoa. Uliza usaidizi kuhusu njia iliyoidhinishwa ya kujisajili tena.</string>
+    <string name="sms_preference_failure">Chaguo la SMS halijathibitishwa. Angalia muunganisho na nambari iliyothibitishwa, kisha onyesha upya. Hatusemi mabadiliko yamefanikiwa.</string>
+    <string name="sms_preference_on">Chaguo la SMS za kazi limewashwa</string>
+    <string name="sms_preference_off">Chaguo la SMS za kazi limezimwa</string>
+    <string name="sms_preference_unknown">Chaguo la SMS bado halijathibitishwa</string>
+    <string name="sms_operations_circuit_open">Kizuizi cha usalama wa SMS kimewashwa. SMS mpya na OTP zimesimamishwa hadi uchunguzi ulioidhinishwa ukamilike. Kukiri tahadhari hakuruhusu utumaji tena.</string>
 </resources>

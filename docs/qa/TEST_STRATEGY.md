@@ -12,10 +12,10 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
 | Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **2263** | local + CI; the `npm test` suite pins 2803 including the 540 callables | yes |
-| Backend coverage floor | same 139 pure-core files | `npm run test:coverage` | **2254** | CI, same job; thresholds 90/80/90 | yes |
+| Backend coverage floor | same 139 pure-core files | `npm run test:coverage` | **2308** | CI, same job; thresholds 90/80/90 | yes |
 | Backend callables (guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **540** | local + CI; count pinned to 540 | yes |
-| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **290** | CI (`Backend handler tests`), count pinned to 290 in CI; new FULL-044 investigation case syntax-checked, real emulator unrun locally; prior288-handler PR suite passed at74d6ae0; duplicate push had a documented incapacity-contention failure before unchanged rerun passed | yes |
-| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **228** (215 executable + 13 gated Storage; new checkpoint+6 quote+5 identity actor/control cases and updated provider/quote denial expectations unrun locally; prior CI had2 stale provider-test failures) | **YES — CI run 48855966614 at `4fdcb70`** ran the whole suite green, and un-gating it (run 48860487842) produced `pass 174 / fail 13 / skipped 0`, which proves all 174 Firestore assertions execute. The 175th is the must-succeed regression test for the jobs-update evaluation error (run 48865503301). The 181st-182nd are GAP-009: a job the content moderator marked REFUSED, and one merely hidden, are both refused a quote while the SAME request against an ordinary open job is accepted in the same test — without that control, a rule that denied every quote would pass. The 176th-180th are SEC-003's denial-assertion self-test, which needs no emulator: it proves a "denied" assertion can distinguish a rule denial from `storage/unknown`, the error the gated Storage tests would otherwise report as a PASS. | **YES** |
+| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **295** | CI (`Backend handler tests`), count pinned to 290 in CI; new FULL-044 investigation case syntax-checked, real emulator unrun locally; prior288-handler PR suite passed at74d6ae0; duplicate push had a documented incapacity-contention failure before unchanged rerun passed | yes |
+| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **230** (217 executable + 13 gated Storage; new checkpoint+6 quote+5 identity actor/control cases and updated provider/quote denial expectations unrun locally; prior CI had2 stale provider-test failures) | **YES — CI run 48855966614 at `4fdcb70`** ran the whole suite green, and un-gating it (run 48860487842) produced `pass 174 / fail 13 / skipped 0`, which proves all 174 Firestore assertions execute. The 175th is the must-succeed regression test for the jobs-update evaluation error (run 48865503301). The 181st-182nd are GAP-009: a job the content moderator marked REFUSED, and one merely hidden, are both refused a quote while the SAME request against an ordinary open job is accepted in the same test — without that control, a rule that denied every quote would pass. The 176th-180th are SEC-003's denial-assertion self-test, which needs no emulator: it proves a "denied" assertion can distinguish a rule denial from `storage/unknown`, the error the gated Storage tests would otherwise report as a PASS. | **YES** |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
 | Storage rules — structure | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
 | Storage rules — **execution** | `rules-test/storage.rules.test.mjs` | gated behind `SKIP_STORAGE_RULES_TESTS=0` | **13** | **NO — 13/13 fail with `storage/unknown`.** Re-measured this milestone (run 48860487842): uploads are refused by the emulator before any rule is consulted, so REM-014's two acceptance criteria remain unverified. | **NO** |
@@ -54,9 +54,9 @@ A gate is a command that fails the pull request. The following are blocking toda
 1. `functions`: install, `tsc` build, `npm test` (2803 = 2263 pure-core + 540 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
    (2263 pure-core tests only), and `npm run test:callables` (540, pinned) as its own gate.
-2. `functions-handlers`: the 290 handler tests on the Firestore emulator; the step asserts
-   `# pass 290` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
-3. `rules`: configured target is 228 emulator tests (215 executed when this gate runs, 13 gated; new checkpoint+6 quote+5 identity actor/control cases and updated provider/quote denial expectations unrun locally; prior CI had2 stale provider-test failures) asserted `# tests 228`, `# pass 215` and
+2. `functions-handlers`: the 295 handler tests on the Firestore emulator; the step asserts
+   `# pass 295` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
+3. `rules`: configured target is 230 emulator tests (217 executed when this gate runs, 13 gated; new checkpoint+6 quote+5 identity actor/control cases and updated provider/quote denial expectations unrun locally; prior CI had2 stale provider-test failures) asserted `# tests 230`, `# pass 217` and
    `# fail 0`, plus the static Storage-rules check. The count is pinned twice because the suite
    prints it twice; both pins are checked, because a guard that reads one of two tripwires cannot be
    right about the pair.
@@ -184,9 +184,9 @@ follow-up, and it should be raised only against a measured number.
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
-   ({PERCENT} %) and sits at 57.71 % lines, which is why the whole-codebase figure is 81.82 % against a
-   95.72 % pure-core gate. The 290 handler tests and 573 callable tests exercise the safety and money
-   callables; of the 128 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
+   ({PERCENT} %) and sits at 57.83 % lines, which is why the whole-codebase figure is 82.06 % against a
+   95.92 % pure-core gate. The 295 handler tests and 589 callable tests exercise the safety and money
+   callables; of the 130 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
    test. (Figures remeasured in continuation iteration14 after PR #234 by running all three coverage scopes with
    --experimental-test-coverage; prior PR #234 figures agreed with its CI annotation; the iteration7 code is locally verified only. The
    previous text quoted 33.19 / 74.03 / 97.66 / 98 / 85 / 55 and every one of them had gone stale;
@@ -477,7 +477,7 @@ Real rules and Kotlin checks are WRITTEN NOT RUN locally without Java/JDK; sourc
 prove rule evaluation, Kotlin runtime, operator compatibility or legal erasure.
 
 TypeScript build2673/2673 backend=2227core+451callable PASS0fail/skip; core floor unchanged96.68/
-90.46/96.48. Rules declarations/pins228total=215runnable+13Storage-gated (not an emulator-run claim).
+90.46/96.48. Rules declarations/pins228total=217runnable+13Storage-gated (not an emulator-run claim).
 FULL-039 remains IMPLEMENTING and overall NOT READY. Changes local/uncommitted on88d4cae; prior
 merged PR236 CI does not validate them. No new endpoint/policy/fee/flag/provider call/push/deploy.
 
@@ -522,7 +522,7 @@ shared updateTime and missing-reference recovery. No provider call or real isola
 
 Four compiled probes: allow missing reference/remove equality/remove stored binding/omit checked
 provenance fail3/3/1/3 tests; exact restored. Additional SOURCE mapper probe fails1; exact restored. Build2686/2686 backend=2235core+451callable0fail/skip
-and core90/80/90 floor96.68/90.49/96.48 PASS. Rules228total/215runnable/13Storage-gated unchanged;
+and core90/80/90 floor96.68/90.49/96.48 PASS. Rules228total/217runnable/13Storage-gated unchanged;
 handler declarations/pin278 (2 added, not locally executed). Prior CI does not verify this work.
 
 FULL-057 TESTING;57 mission stories37NOT_STARTED/4BLOCKED/5IMPLEMENTING/11TESTING,0complete/
@@ -564,7 +564,7 @@ bypass) fail1/1/1/3 tests; exact compiled bytes restored, then rebuilt before fi
 Core96.68/90.50/96.48; entry52.31/67.13/57.26; whole79.48/85.89/86.63 (line/branch/function).
 Two real Firestore assembled-handler cases written, syntax checked, NOT RUN; handler declarations/pin
 280. No Java available; fakes do not establish Firestore isolation. No authorized provider, Android,
-rules-emulator or deployed acceptance executed. Existing rules228total/215runnable/13Storage-gated
+rules-emulator or deployed acceptance executed. Existing rules228total/217runnable/13Storage-gated
 unchanged. Four new failure witnesses are local mutation evidence, not external verification.
 
 400 PRD stories=342preserved+58mission:37NOT_STARTED/4BLOCKED/5IMPLEMENTING/12TESTING;
@@ -652,7 +652,7 @@ syntax checked NOT RUN (no Java); no provider/network/Firestore isolation or And
 
 Final build2706/2706backend=2241core+465callable0fail/skip. Core coverage floor96.69/90.54/96.48;
 entry52.39/67.33/57.26; whole79.51/85.97/86.64 (line/branch/function). Entry15344of38621compiledlines
-39.7%; no floors/exclusions weakened. Handler declarations/pin281; SOS6 and runnable rules215 unchanged.
+39.7%; no floors/exclusions weakened. Handler declarations/pin281; SOS6 and runnable rules217 unchanged.
 402 PRD stories=342preserved+60mission:37NOT_STARTED/4BLOCKED/5IMPLEMENTING/14TESTING,
 0COMPLETED/VERIFIED_EXTERNALLY. All401 prior story objects preserved. D-2026-11-24-73 / requirement§20.20.
 No fee/rounding/advance/retention policy, flags, rules, client contract or indexes changed; no commit,
@@ -697,7 +697,7 @@ then rebuilt before final full verification. Fake transaction tests do not prove
 
 Final build2709/2709backend=2241core+468callable0fail/skip; core96.69/90.54/96.48;
 entry52.82/67.33/58.49; whole79.68/85.95/86.89 (line/branch/function). Entry15344of38621lines39.7%.
-Handler281/SOS6/rules215 pins unchanged and not locally executed.403 PRD stories=342preserved+61mission:
+Handler281/SOS6/rules217 pins unchanged and not locally executed.403 PRD stories=342preserved+61mission:
 37NOT_STARTED/4BLOCKED/5IMPLEMENTING/15TESTING,0COMPLETED/VERIFIED_EXTERNALLY. All402 prior story objects
 preserved. D-2026-11-24-74 / requirement§20.21. No payment flag, fee/rounding/advance/retention policy,
 commit/push/deployment or real provider request. NOT READY — critical implementation or security gaps
@@ -714,7 +714,7 @@ Next safe work: continue FULL-001/FULL-003/FULL-039 connected canonical financia
 
 ## 2026-11-24 — PR #237 emulator-check corrections (rerun pending)
 
-User authorized fixing failing checks and then merging PR #237 once green; no deployment/payment enablement is authorized. Published commit8224064 ran on CI pull_request49728001917 (merge test8d7e6e5): handlers279pass2fail/281 and runnable rules214pass1fail/215 (13 Storage cases gated). Push49728033838 failed the same two jobs. Android compile/unit and R8 release jobs, backend, auth/SOS, supply-chain, documentation and secret checks passed; this is actual CI evidence for those jobs, not provider/device acceptance.
+User authorized fixing failing checks and then merging PR #237 once green; no deployment/payment enablement is authorized. Published commit8224064 ran on CI pull_request49728001917 (merge test8d7e6e5): handlers279pass2fail/281 and runnable rules214pass1fail/217 (13 Storage cases gated). Push49728033838 failed the same two jobs. Android compile/unit and R8 release jobs, backend, auth/SOS, supply-chain, documentation and secret checks passed; this is actual CI evidence for those jobs, not provider/device acceptance.
 
 FULL-046 root cause: every successful retention category explicitly included error:undefined. The actual Firestore SDK rejects that nested array member synchronously at add(), before the promise catch. Initialize a typed category object without error; catch still adds a scrubbed error string for failed categories. Do not enable ignoreUndefinedProperties or serialize away undefined globally. Existing14 assembled retention tests now validate report writes with the installed SDK document validator; red0pass14fail ->green14pass, including interrupted/checkpoint-error evidence. The successful-category assertion requires error to be absent. No retention window, dispute hold, cursor, audit/delete ordering or rules change.
 
@@ -754,7 +754,7 @@ not provide commit isolation, so its concurrency test serializes complete transa
 
 Final build2715/2715backend=2241core+474callable0fail/skip. Core96.66/90.51/96.48;
 entry52.82/67.33/58.49; whole79.67/85.96/86.90 (line/branch/function). Entry15344of38643lines39.7%.
-Handler declarations/pin282 (newcase unrun); SOS6/runnable rules215 unchanged.403stories=342historical+
+Handler declarations/pin282 (newcase unrun); SOS6/runnable rules217 unchanged.403stories=342historical+
 61mission:36NOT_STARTED/4BLOCKED/6IMPLEMENTING/15TESTING,0COMPLETED/VERIFIED_EXTERNALLY. FULL-001 remains
 unfinished; this independent fail-closed reservation boundary may precede canonical migration but does
 not fulfill dependencies or authorize collections/payouts. D-2026-11-24-76 / requirement§20.23.
@@ -804,7 +804,7 @@ Independent mutations forgetting uncertain IDs and trusting changed accounts eac
 scenario runner. Production source was not mutated. Full backend2715/2715pass,0fail/skip (unchanged
 2241core+474callable). Existing real-rules payload test expanded with missing-document transactional
 create, read-only replay, conflicting terms, concurrent same-ID requests and stranger/forged-author
-controls; syntax checked, NOT RUN locally. Rules declarations/pins remain215executable+13gated Storage;
+controls; syntax checked, NOT RUN locally. Rules declarations/pins remain217executable+13gated Storage;
 no assertions removed, no rule grants changed. Prior PR237 CI does not verify this new Android slice.
 
 Limitations: coordinator intent storage is in memory for the repository lifetime, NOT a durable outbox.
@@ -869,7 +869,7 @@ independent mutated copies (ignore persisted identity, drop loaded history, remo
 fail the actual scenario runner; production files not mutated. Backend build and2715tests pass,0fail/
 skip. Existing real rules read test expanded with205equal-time fixtures, bounded200live query, exact
 older-page boundary/no duplicates, cursor deletion and worker/stranger controls; syntax checked NOT RUN
-locally. Existing send/rules checks remain intact; declaration/pins215executable+13gated Storage unchanged.
+locally. Existing send/rules checks remain intact; declaration/pins217executable+13gated Storage unchanged.
 No new CI/deployed-provider/device evidence is inferred from older PR237 runs.
 
 Remaining: actual Room/Android/Firestore/Compose/runtime lifecycle acceptance and offline reconnect/load

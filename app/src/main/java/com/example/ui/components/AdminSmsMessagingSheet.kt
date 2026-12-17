@@ -80,8 +80,19 @@ fun AdminSmsMessagingSheet(
                         data["configured"].toString(), configuration?.get("faults").toString()))
                     Text(stringResource(R.string.sms_operations_wallet,
                         wallet?.get("level").toString(), wallet?.get("balance")?.toString() ?: "—"))
-                    Text(stringResource(R.string.sms_operations_spend, data["monthSpendUgx"].toString()))
-                    Text(stringResource(R.string.sms_operations_emergency_budget))
+                    val budget = data["budgetControls"] as? Map<*, *>
+                    Text(stringResource(R.string.sms_operations_spend, data["monthSpendUgx"].toString(),
+                        budget?.get("monthHeldUgx")?.toString() ?: "—"))
+                    if (budget?.get("spendingCircuitOpen") == true) {
+                        Text(stringResource(R.string.sms_operations_circuit_open))
+                    }
+                    if (data["emergencyBudgetExempt"] == false && budget != null) {
+                        Text(stringResource(R.string.sms_operations_emergency_budget))
+                    } else {
+                        // Older servers do not enforce the new policy. Never present our current
+                        // explanatory copy as proof that an older deployment applies these caps.
+                        Text(stringResource(R.string.sms_operations_unavailable))
+                    }
                     Text(stringResource(R.string.sms_operations_sample, data["sampleLimit"].toString()))
                     val messages = (data["recentMessages"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
                     if (messages.isEmpty()) Text(stringResource(R.string.sms_operations_no_sample))
@@ -98,7 +109,11 @@ fun AdminSmsMessagingSheet(
                         val alerts = (data["alerts"] as? List<*>)?.mapNotNull { it as? Map<*, *> }.orEmpty()
                         alerts.forEach { alert ->
                             Text(stringResource(R.string.sms_operations_alert,
-                                alert["kind"].toString(), alert["id"].toString()))
+                                listOfNotNull(alert["kind"] as? String, alert["severity"] as? String,
+                                    (alert["reason"] as? String)?.takeIf { reason -> reason in setOf(
+                                        "monthly_budget_exhausted", "wallet_below_minimum", "daily_cap", "worker_cap",
+                                        "recipient_cap", "client_cap", "job_cap", "sms_budget_at_least_80_percent",
+                                        "provider_cost_exceeded_reservation", "sms_spending_circuit_open") }).joinToString(" / "), alert["id"].toString()))
                         }
                     }
                 }

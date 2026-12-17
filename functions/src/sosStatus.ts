@@ -100,8 +100,9 @@ export function describeSosDispatch(dispatch: unknown, now: number): SosDispatch
       message:
         reason === "DUPLICATE"
           ? "This alarm repeats one already open on this job, so this duplicate was not sent. Do not assume the earlier message was delivered. " + DIRECT_CALL
-          : "Too many alerts were raised from this account in the last hour, so this one was not " +
-            "sent to operators. The earlier alert stands. " + DIRECT_CALL,
+          : reason === "THROTTLED"
+            ? "Too many alerts were raised for this job participant in the last hour, so this one was not sent to operators. Earlier delivery is not confirmed. " + DIRECT_CALL
+            : "The platform could not validate this emergency dispatch, so no new message was sent. " + DIRECT_CALL,
       recipients: 0,
       delivered: 0,
       attemptedAt,
@@ -132,6 +133,14 @@ export function describeSosDispatch(dispatch: unknown, now: number): SosDispatch
     };
   }
 
+  if (status === "UNCONFIRMED") {
+    const accepted = asCount(record.accepted);
+    return { state: "UNKNOWN", recipients, accepted, delivered: asCount(record.deliveryConfirmed), attemptedAt,
+      adviseDirectCall: true,
+      message: `The outcome of ${asCount(record.uncertain)} emergency SMS attempt(s) is unconfirmed. ` +
+        `${accepted} provider acceptance(s) were recorded. Do not assume failure, delivery or operator response. ` + DIRECT_CALL };
+  }
+
   if (status === "FAILED") {
     return {
       state: "FAILED",
@@ -148,14 +157,14 @@ export function describeSosDispatch(dispatch: unknown, now: number): SosDispatch
   if (age === null || age < 0 || age <= DISPATCH_STALE_MS) {
     return {
       state: "PENDING",
-      message: "Your alert reached the platform. Confirming that contacts were messaged…",
+      message: "Your alert reached the platform, but contact and operator response are not confirmed. " + DIRECT_CALL,
       recipients,
       delivered,
       attemptedAt,
-      adviseDirectCall: false,
+      adviseDirectCall: true,
     };
   }
-  if (status === "" || status === "PENDING") {
+  if (status === "" || status === "PENDING" || status === "ATTEMPTING") {
     return {
       state: "STALE",
       message:

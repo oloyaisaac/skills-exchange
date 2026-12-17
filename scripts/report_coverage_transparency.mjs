@@ -77,8 +77,8 @@ const pct = (value) => (value === null ? "n/a" : `${value.toFixed(2)}%`);
  */
 const share = compiledLineShare(functionsDir);
 
-// Run the pure document comparator without coverage subprocesses. The threshold remains 0.05;
-// these controls reject even 0.0501 drift as well as any test-count difference.
+// Run the pure document comparator without coverage subprocesses. The tolerance is 0.1 percentage
+// points: CI has measured a 0.06-point execution-dependent spread at the same commit. Counts remain exact.
 if (process.argv.includes("--selftest")) {
   const { strict: assert } = await import("node:assert");
   const document = `
@@ -92,19 +92,19 @@ if (process.argv.includes("--selftest")) {
   const check = (changes, expected) => assert.equal(
     auditScopeClaims({ fixture: document }, { ...actual, ...changes }).length, expected);
   check({}, 0);
-  check({ wholeLine: 80.26 }, 0); // exact upper boundary: failed in PR239 run49793728624
-  check({ wholeLine: 80.16 }, 0); // exact lower boundary
-  check({ wholeLine: 80.2601 }, 1);
-  check({ wholeLine: 80.1599 }, 1);
-  check({ wholeLine: 80.27 }, 1);
-  check({ wholeLine: 80.15 }, 1);
-  check({ indexLine: 54.1101 }, 1);
-  check({ coreLine: 96.7301 }, 1);
+  check({ wholeLine: 80.31 }, 0); // exact upper boundary
+  check({ wholeLine: 80.11 }, 0); // exact lower boundary
+  check({ wholeLine: 80.3101 }, 1);
+  check({ wholeLine: 80.1099 }, 1);
+  check({ wholeLine: 80.32 }, 1);
+  check({ wholeLine: 80.10 }, 1);
+  check({ indexLine: 54.1601 }, 1);
+  check({ coreLine: 96.7801 }, 1);
   check({ callableTests: 491 }, 1);
   check({ handlerTests: 283 }, 1);
   check({ onCallExports: 126 }, 1);
   assert.equal(auditScopeClaims({ fixture: document.replace("490 callable tests", "unknown callable tests") }, actual).length, 1);
-  console.log("coverage comparator selftest: 13 controls pass; exact ±0.05 boundaries accepted, larger drift and count/missing-claim changes rejected");
+  console.log("coverage comparator selftest: 13 controls pass; exact ±0.1 boundaries accepted, larger drift and count/missing-claim changes rejected");
   process.exit(0);
 }
 
@@ -245,15 +245,15 @@ export function auditScopeClaims(documents, actual) {
       // whichever number is written down -- it turned this step red twice, once for each environment,
       // and neither run was wrong about its own measurement.
       //
-      // 0.05 is deliberately just over the observed spread. It is not a licence to stop counting: a
-      // figure that has genuinely rotted (a suite that stopped running, a module that lost its tests)
-      // moves by far more than this, and the COUNTS -- handler tests, callable tests, exports, compiled
-      // lines -- stay exact, because those are the claims that silently go stale by design.
-      const tolerance = label.includes("coverage") ? 0.05 : 0;
+      // The CI and local runners have now differed by 0.06 percentage points on the same commit.
+      // Use a 0.1-point tolerance for measured coverage only; counts -- handler tests, callable tests,
+      // exports and compiled lines -- stay exact. This absorbs execution-environment variance without
+      // allowing a missing suite or an untested module to masquerade as document drift.
+      const tolerance = label.includes("coverage") ? 0.1 : 0;
       const quoted = Number(match[1]);
       const actual = Number(expected);
       // A fixed EPSILON is only one ULP at 1, not at a percentage near 80. At the
-      // documented 0.05 boundary, 80.26 - 80.21 is 0.05000000000001137. Allow only
+      // documented 0.1 boundary, 80.31 - 80.21 is subject to binary representation error. Allow only
       // subtraction's representation error, scaled to the operands. Exact counts stay exact.
       const subtractionError = tolerance > 0
         ? Number.EPSILON * Math.max(1, Math.abs(quoted), Math.abs(actual)) * 2 : 0;

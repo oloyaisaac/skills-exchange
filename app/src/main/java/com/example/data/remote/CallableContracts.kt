@@ -50,6 +50,12 @@ object CallableContracts {
 
     val ALL: List<CallableContract> = listOf(
         CallableContract(name = "getSmsMessagingOverview"),
+        CallableContract(name = "raiseSosIncident", required = mapOf(
+            "sessionUid" to CallableValueType.STRING, "incidentId" to CallableValueType.STRING,
+            "jobId" to CallableValueType.STRING, "latitude" to CallableValueType.NUMBER,
+            "longitude" to CallableValueType.NUMBER, "originMode" to CallableValueType.STRING,
+            "expectedStatus" to CallableValueType.STRING)),
+        CallableContract(name = "updateMySmsPreference", required = mapOf("sessionUid" to CallableValueType.STRING), optional = mapOf("enabled" to CallableValueType.BOOLEAN)),
         CallableContract(name = "recordOpportunityViewed", required = mapOf("jobId" to CallableValueType.STRING, "attemptNumber" to CallableValueType.NUMBER)),
         CallableContract(
             name = "submitQuote",

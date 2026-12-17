@@ -1,3 +1,4 @@
+import { startBudgetedOtp } from "./messaging/otpAccounting";
 import { privatePushEnvelope, registrationEvidence } from "./pushDelivery";
 import { collectSubjectExport, assertExportResponseFits } from "./subjectExport";
 import { hasNoJobLevelMoneyMovementEvidence } from "./pricingSafety";
@@ -211,13 +212,12 @@ import {
 import { buildLicenceQueueRows, validateLicenceSubmission, requiresLicence } from "./tradeLicensing";
 import { quoteContactIsBlocked } from "./blockEnforcement";
 import type { SmsTransport as ProviderSmsTransport } from "./messaging/ugatextProvider";
-import { planSosDispatch, selectSosRecipients, buildSosMessage } from "./sosDispatch";
+import { selectSosRecipients, buildSosMessage } from "./sosDispatch";
+import { claimSosDispatch } from "./sosDispatchClaim";
+import { recordAuthenticatedSos, SosIntakeError } from "./sosIntake";
 import { buildCollectionSettlementPush } from "./collectionStatusPush";
 import {
-  SOS_RATE_COLLECTION,
   buildSosAuditEntry,
-  evaluateSosRate,
-  isDuplicateSos,
   planAdminSosTransition,
   refusalForSosTransition,
 } from "./sosAbuse";
@@ -512,8 +512,8 @@ import {
   jobStopReason,
   jobAlertMessageId,
 } from "./messaging/notificationPolicy";
-import { costLimitsFromEnv } from "./messaging/deliveryTracking";
-import { canContact, countTodaySends, incrementMonthSpend, readDeliveryFunnel, sendOne } from "./messaging/service";
+import { costLimitsFromEnv, securityLimitsFromEnv } from "./messaging/deliveryTracking";
+import { canContact, countTodaySends, readDeliveryFunnel, sendOne } from "./messaging/service";
 import {
   configurationAlertId,
   describeConfigurationFaults,
@@ -5466,7 +5466,8 @@ export const onJobCreated = functions.runWith({
     // to it must be able to stop this district-wide one without a code change. See `sendSmsAlert`.
     if (job.dispatchEnabled !== true && districtAlertAllowed(process.env as Record<string, string | undefined>)) {
       for (const phone of phones) {
-        if (await sendSmsAlert(phone, message, "job_district_alert", context.params.jobId)) delivered += 1;
+        if (await sendSmsAlert(phone, message, "job_district_alert", context.params.jobId,
+          { jobId: context.params.jobId, clientId: String(job.postedByUid ?? job.clientId ?? "") })) delivered += 1;
       }
     } else {
       console.info("District job alert suppressed by SMS_DISTRICT_ALERT_ENABLED=false", { district });
@@ -5516,36 +5517,25 @@ function ugatextOtpFromSecrets(
   );
 }
 
-/**
- * MSG-029: the cost gate's "unlimited" setting, used by the alert path.
- *
- * Every field is zero, and `costRefusal` reads zero as "no limit". This is deliberate and narrow: the
- * alert path carries SOS and security notifications, and refusing one because the advertising budget is
- * spent would trade a safety feature for a reporting nicety. It is a *limits* exemption only -- the
- * send is still recorded, still costed, and still counted against the month by `sendOne`. What it does
- * not do is let a configuration mistake route around the gate, because no configuration is consulted
- * here at all.
- */
-const ALERT_SEND_LIMITS: CostLimits = {
-  monthlyBudgetUgx: 0,
-  minWalletBalanceUgx: 0,
-  maxSmsPerWorkerPerDay: 0,
-  maxSmsPerJob: 0,
-  maxSmsPerClientPerDay: 0,
-  maxSmsPerDay: 0,
-};
-
 /** Submit an accounted, idempotent alert through UgaText only. Acceptance is not delivery. */
 async function sendSmsAlert(
+  phoneNumber: string, message: string, purpose: string, eventId: string,
+  scope: { jobId?: string; clientId?: string } = {}
+): Promise<boolean> {
+  return (await sendSmsAlertAttempt(phoneNumber, message, purpose, eventId, scope)).sent;
+}
+
+async function sendSmsAlertAttempt(
   phoneNumber: string,
   message: string,
   purpose: string,
-  eventId: string
-): Promise<boolean> {
+  eventId: string,
+  scope: { jobId?: string; clientId?: string } = {}
+): Promise<{ sent: boolean; uncertain: boolean }> {
   const msisdn = normaliseUgandanMsisdn(phoneNumber);
   if (!msisdn) {
     console.error("SMS not sent: not a Ugandan mobile number", { phone: maskPhone(phoneNumber) });
-    return false;
+    return { sent: false, uncertain: false };
   }
 
   const provider = ugatextProviderFromSecrets();
@@ -5554,14 +5544,14 @@ async function sendSmsAlert(
   if (!provider) {
     await reportConfigurationFaults(store, now);
     console.error("UgaText is not configured; alert not sent", { phone: maskPhone(phoneNumber) });
-    return false;
+    return { sent: false, uncertain: false };
   }
-  if (!(await canContact(store, msisdn, purpose)).allowed) return false;
+  if (!(await canContact(store, msisdn, purpose)).allowed) return { sent: false, uncertain: false };
   const attempt = await sendTraceableAlert({
     store, provider, msisdn, message, purpose, eventId,
-    key: alertIdempotencyKey(msisdn, purpose, eventId), now,
+    key: alertIdempotencyKey(msisdn, purpose, eventId), now, scope,
   });
-  return attempt.sent;
+  return { sent: attempt.sent, uncertain: attempt.uncertain === true };
 }
 
 /**
@@ -5581,21 +5571,16 @@ async function sendTraceableAlert(input: {
   readonly eventId: string;
   readonly key: string;
   readonly now: number;
-}): Promise<{ readonly sent: boolean; readonly outcome: ModernOutcome }> {
-  // The alert path is deliberately exempt from the cost gate: `sendSmsAlert` serves SOS and security
-  // alerts, and refusing to send one because the SMS budget is spent would be the wrong trade. The
-  // limits are therefore `unlimited`, while the *accounting* still happens inside `sendOne`.
+  readonly scope?: { jobId?: string; clientId?: string };
+}): Promise<{ readonly sent: boolean; readonly uncertain?: boolean; readonly outcome: ModernOutcome }> {
+  // Security SMS must not bypass monetary controls. Dedicated recipient limits prevent one
+  // destination exhausting the desk, while existing SOS actor/job throttles still apply first.
   const emergency = input.purpose === "security_alert";
-  const spend = emergency ? {monthSpendUgx:0,todayCount:0} : await readSpend(input.store, input.now);
+  const spend = await readSpend(input.store, input.now);
   const outcome = await sendOne({
     store: input.store,
     provider: input.provider,
-    limits: emergency ? ALERT_SEND_LIMITS : costLimitsFromEnv(process.env),
-    // Every limit is zero, so these are never consulted -- and they are deliberately not *read* either:
-    // an alert send must not add two Firestore round trips per recipient to the SOS path, whose budget
-    // is measured in seconds. The cost this send records still reaches `sms_cost_daily` through
-    // `sendOne`, which is what makes the monthly budget honest; it is the counters that carry no
-    // meaning under an unlimited gate.
+    limits: emergency ? securityLimitsFromEnv(process.env) : costLimitsFromEnv(process.env),
     counters: {
       monthSpendUgx: spend.monthSpendUgx,
       walletBalanceUgx: undefined,
@@ -5609,6 +5594,7 @@ async function sendTraceableAlert(input: {
       notificationId: input.key,
       purpose: input.purpose,
       sourceEventId: input.eventId,
+      ...input.scope,
       to: input.msisdn,
       body: input.message,
     },
@@ -5627,7 +5613,7 @@ async function sendTraceableAlert(input: {
     kind,
     refusal: outcome.refusal,
   });
-  return { sent: false, outcome: { attempted: true, status: "failed", kind } };
+  return { sent: false, uncertain: outcome.record.status === "unknown", outcome: { attempted: true, status: "failed", kind } };
 }
 
 /**
@@ -5645,6 +5631,21 @@ async function sendTraceableAlert(input: {
  * the trigger — the logic lives here behind a tiny interface, and the trigger below is a
  * one-statement adapter. The test calls `dispatchSosIncident` with a real emulator document.
  */
+/** Authenticated intake writes the immutable origin alongside the incident before dispatch fires. */
+export const raiseSosIncident = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to raise an emergency incident.");
+  if (data?.sessionUid !== context.auth.uid) throw new functions.https.HttpsError("permission-denied", "The signed-in account changed.");
+  try {
+    return await recordAuthenticatedSos(firestoreStore(db as any), context.auth.uid, {
+      incidentId: data?.incidentId, jobId: data?.jobId, latitude: data?.latitude,
+      longitude: data?.longitude, originMode: data?.originMode, expectedStatus: data?.expectedStatus,
+    }, Date.now());
+  } catch (error) {
+    if (error instanceof SosIntakeError) throw new functions.https.HttpsError(error.code, error.message);
+    throw error;
+  }
+});
+
 export interface SosIncidentRef {
   id: string;
   data(): Record<string, unknown> | undefined;
@@ -5653,77 +5654,20 @@ export interface SosIncidentRef {
 
 export async function dispatchSosIncident(snapshot: SosIncidentRef): Promise<void> {
     const data = (snapshot.data() || {}) as Record<string, unknown>;
-    if (!planSosDispatch(data).shouldDispatch) return;
+    if (data.status !== "ACTIVE") return;
 
-    // REM-038: THROTTLE AND DEDUPLICATE BEFORE ANY DELIVERY.
-    //
-    // Every check below this line costs money and pages a human. The order matters: the rate check is
-    // a read and a write on one document, the duplicate check is a read, and only then does an SMS
-    // leave the platform. Doing it the other way round -- alert first, decide afterwards -- is how
-    // the desk learns to ignore the alerts.
-    const raiserUidForLimits = String(data.assignedProviderUid || data.postedByUid || "");
-    const now = Date.now();
-    if (raiserUidForLimits) {
-      const rateRef = db
-        .collection("users")
-        .doc(raiserUidForLimits)
-        .collection(SOS_RATE_COLLECTION)
-        .doc("sos");
-      const rateRecord = (await rateRef.get()).data() as { windowStart?: number; count?: number } | undefined;
-      const rate = evaluateSosRate(rateRecord, now);
-      if (!rate.allowed) {
-        // Recorded on the incident so the admin queue can tell a throttled raise from a quiet one,
-        // and so the person who pressed the button is not left believing help is coming.
-        await snapshot.set(
-          { dispatch: { suppressed: "THROTTLED", attemptedAt: now, status: "SUPPRESSED" } },
-          { merge: true }
-        );
-        return;
-      }
-      await rateRef.set(rate.next, { merge: true });
-    }
-
-    // The duplicate check reads the incident that this one would repeat. It is keyed by job, not by
-    // raiser, because the client's document id is `sos_<jobId>`: a retry from a second device lands
-    // on the same id and would otherwise re-page the desk.
-    const jobIdForDedup = String(data.jobId || "");
-    if (jobIdForDedup) {
-      const siblings = await db
-        .collection("sosIncidents")
-        .where("jobId", "==", jobIdForDedup)
-        .where("status", "==", "ACTIVE")
-        .limit(5)
-        .get();
-      const earlier = siblings.docs
-        .filter((doc) => doc.id !== snapshot.id)
-        .map((doc) => doc.data() as { jobId?: unknown; status?: unknown; raisedAt?: unknown })
-        .find((candidate) => isDuplicateSos(candidate, { jobId: jobIdForDedup, now }).duplicate);
-      if (earlier) {
-        await snapshot.set(
-          { dispatch: { suppressed: "DUPLICATE", attemptedAt: now, status: "SUPPRESSED" } },
-          { merge: true }
-        );
-        return;
-      }
-    }
-
-    // WHO RAISED THIS?
-    //
-    // `postedByUid` is the JOB OWNER. Either party may raise an SOS (see `isSosRaiseAuthorized`),
-    // so using it to pick whose emergency contact to alert meant a WORKER's alarm paged the
-    // resident's contact -- and the worker is the likeliest person to press the button.
-    //
-    // The raiser is not stored on the incident (a client-column change would need a Room migration
-    // and a hand-written schema), but it is derivable: `firestore.rules` only accepts a create from
-    // a participant of the job, and the incident carries both identities (`postedByUid` and
-    // `assignedProviderUid`). If the provider was dispatched, the alarm is most plausibly theirs;
-    // otherwise it is the owner's. Attribution is therefore explicit and logged rather than silently
-    // assumed, and it is only used to choose which EMERGENCY CONTACT to alert -- never an
-    // authorization decision, which stays with `getSosQueue` / `resolveSosIncident`.
-    const incidentOwnerUid = String(data.postedByUid || "");
-    const assignedProviderUid = String(data.assignedProviderUid || "");
-    const raiserUid = assignedProviderUid || incidentOwnerUid;
-    const profile = await db.collection("users").doc(raiserUid).get();
+    // The claim, canonical identities, both participant rate windows and job dedupe are atomic.
+    // A crashed claim stays visible as ATTEMPTING; it is not proof of delivery or safe to re-page.
+    const claim = await claimSosDispatch(firestoreStore(db as any), snapshot.id, Date.now());
+    if (!claim.allowed) return;
+    const canonical = claim.data;
+    const incidentOwnerUid = String(canonical.postedByUid || "");
+    const assignedProviderUid = String(canonical.assignedProviderUid || "");
+    // Legacy incident payloads do not attest which participant pressed SOS. Record the contact
+    // subject honestly rather than labelling the assigned participant as a verified raiser.
+    const verifiedRaiserUid = typeof canonical.verifiedRaiserUid === "string" ? canonical.verifiedRaiserUid : "";
+    const contactSubjectUid = verifiedRaiserUid || assignedProviderUid || incidentOwnerUid;
+    const profile = await db.collection("users").doc(contactSubjectUid).get();
     // REM-040: this read the WRONG FIELD, and the mistake was invisible because it produced the
     // most plausible-looking result possible -- an empty string, which reads as "no contact on
     // file". The app has collected a backup contact since REG-003/REG-004: ProfileSettingsSheet
@@ -5740,21 +5684,27 @@ export async function dispatchSosIncident(snapshot: SosIncidentRef): Promise<voi
       process.env.SOS_DISPATCH_NUMBERS,
       emergencyContactPhone
     );
-    const message = buildSosMessage(data);
+    const message = buildSosMessage(canonical);
     let accepted = 0;
+    let uncertain = 0;
     for (const phone of recipients) {
-      if (await sendSmsAlert(phone, message, "security_alert", snapshot.id)) accepted += 1;
+      const attempt = await sendSmsAlertAttempt(phone, message, "security_alert", snapshot.id,
+        { jobId: String(canonical.jobId), clientId: incidentOwnerUid });
+      if (attempt.sent) accepted += 1;
+      if (attempt.uncertain) uncertain += 1;
     }
 
     await snapshot.set(
       {
         dispatch: {
           attemptedAt: Date.now(),
-          raiserUid,
+          contactSubjectUid,
+          raiserAttribution: verifiedRaiserUid ? "authenticated_callable" : "not_recorded_legacy_client",
           jobOwnerUid: incidentOwnerUid,
-          status: recipients.length === 0 ? "NO_RECIPIENTS" : accepted > 0 ? "SENT" : "FAILED",
+          status: recipients.length === 0 ? "NO_RECIPIENTS" : uncertain > 0 ? "UNCONFIRMED" : accepted > 0 ? "SENT" : "FAILED",
           recipients: recipients.length,
           accepted,
+          uncertain,
           delivered: 0,
           deliveryConfirmed: 0,
           emergencyContactOnFile: typeof emergencyContactPhone === "string" && emergencyContactPhone.length > 0,
@@ -12624,13 +12574,18 @@ export const sendOtp = functions.runWith(providerCallable({ secrets: UGATEXT_OTP
       if (modernOtp.testMode && process.env.FUNCTIONS_EMULATOR !== "true") {
         throw new functions.https.HttpsError("failed-precondition", "Phone verification is in test mode. Contact support.");
       }
-      const challenge = await modernOtp.start({ phone, externalReference: otpDocId(phone) });
+      const store = firestoreStore(db as any);
+      const smsMessageId = `otp_${crypto.randomUUID()}`;
+      const challenge = await startBudgetedOtp({ store, service: modernOtp, phone, messageId: smsMessageId, now,
+        limits: securityLimitsFromEnv(process.env), counters: { ...await readSpend(store, now),
+          walletBalanceUgx: undefined, workerTodayCount: 0, clientTodayCount: 0, jobCount: 0 } });
       if (challenge.testMode && process.env.FUNCTIONS_EMULATOR !== "true") {
         throw new functions.https.HttpsError("failed-precondition", "A test verification cannot authorize a live account.");
       }
       await challengeRef.set(
         {
           requestId: challenge.verificationId,
+          smsMessageId,
           // Recorded so `verifyOtp` knows which provider issued this challenge. Without it, flipping
           // the flag between a send and a check would send the code to the wrong provider — and the
           // user would be told their correct code is wrong.
@@ -12715,8 +12670,17 @@ export const verifyOtp = functions.runWith(providerCallable({ secrets: UGATEXT_O
   if (process.env.FUNCTIONS_EMULATOR !== "true" && challenge?.otpTestMode !== false) {
     throw new functions.https.HttpsError("failed-precondition", "Request a new live verification code.");
   }
-  // Count the attempt before calling the provider so a hung request cannot be retried freely.
-  await challengeRef.set({ attempts: decision.next.attempts, updatedAt: now }, { merge: true });
+  // Re-read under a transaction: parallel requests must not overwrite the same attempts value,
+  // and a replacement challenge must never consume attempts or approval from the earlier one.
+  await db.runTransaction(async transaction => {
+    const latest = (await transaction.get(challengeRef)).data() as OtpRateRecord | undefined;
+    if (!latest || latest.requestId !== challenge?.requestId || latest.purpose !== challenge?.purpose) {
+      throw new functions.https.HttpsError("failed-precondition", "Request a new verification code.");
+    }
+    const rate = evaluateVerifyRate(latest, now);
+    if (!rate.allowed) throw new functions.https.HttpsError("failed-precondition", "This code is no longer available. Request a new one.");
+    transaction.set(challengeRef, { attempts: rate.next.attempts, updatedAt: now }, { merge: true });
+  });
 
   // Verify against the provider that ISSUED the challenge, not the one currently configured. Flipping
   // the flag between send and check must not invalidate a code the user is holding, and must not send
@@ -12763,7 +12727,13 @@ export const verifyOtp = functions.runWith(providerCallable({ secrets: UGATEXT_O
     );
   }
 
-  await challengeRef.set({ verified: true, verifiedAt: now }, { merge: true });
+  await db.runTransaction(async transaction => {
+    const latest = (await transaction.get(challengeRef)).data() as OtpRateRecord | undefined;
+    if (!latest || latest.requestId !== challenge?.requestId || latest.verified === true) {
+      throw new functions.https.HttpsError("failed-precondition", "This code was already used or replaced. Request a new one.");
+    }
+    transaction.set(challengeRef, { verified: true, verifiedAt: now }, { merge: true });
+  });
 
   const user = purpose === "reauth"
     ? { uid: context.auth!.uid, isNewUser: false }
@@ -13398,7 +13368,7 @@ export const sendPendingSms = functions
           walletBalanceUgx: undefined,
           todayCount: spend.todayCount + sent,
           workerTodayCount: dayCounts.forWorker(pending.workerUid),
-          clientTodayCount: dayCounts.forClient(String(jobData.clientId ?? "")),
+          clientTodayCount: dayCounts.forClient(String(jobData.postedByUid ?? jobData.clientId ?? "")),
           jobCount: 0,
         },
         message: {
@@ -13408,6 +13378,7 @@ export const sendPendingSms = functions
           to: phone,
           body: pending.body,
           workerUid: pending.workerUid,
+          ...((jobData.postedByUid ?? jobData.clientId) ? { clientId: String(jobData.postedByUid ?? jobData.clientId) } : {}),
           jobId: pending.jobId,
         },
         now: Date.now(),
@@ -13422,7 +13393,6 @@ export const sendPendingSms = functions
       if (outcome.ok) {
         await doc.ref.set({ status: "sent", updatedAt: Date.now() }, { merge: true });
         sent += 1;
-        await incrementMonthSpend(store, Date.now(), outcome.record.cost, outcome.record.sandbox);
         if (outcome.record.providerMessageId) {
           await indexProviderMessage(store, outcome.record.providerMessageId, pending.messageId);
         }
@@ -13758,7 +13728,16 @@ export const getSmsMessagingOverview = functions.runWith(providerCallable({ secr
       sampleLimit: 30,
       sampleWindowStartAt,
       alertsAvailable,
-      emergencyBudgetExempt: true,
+      emergencyBudgetExempt: false,
+      budgetControls: {
+        limits: costLimitsFromEnv(process.env),
+        securityLimits: securityLimitsFromEnv(process.env),
+        monthHeldUgx: Number((await store.get(`sms_spend_windows/month_${dayKey(now).slice(0, 7)}`))?.heldUgx ?? 0),
+        todayHeldCount: Number((await store.get(`sms_spend_windows/day_${dayKey(now)}`))?.held ?? 0),
+        estimatePerSegmentUgx: 25,
+        providerPriceCeilingVerified: false,
+        spendingCircuitOpen: (await store.get("sms_spend_windows/control"))?.open === true,
+      },
       wallet,
       alerts,
       monthSpendUgx: spend.monthSpendUgx,
@@ -16059,6 +16038,38 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
  * Called before sign-out, because once the session is gone the client can no longer prove it owns
  * the token record and the phone would keep receiving another person's notifications.
  */
+/** Self-service job-SMS control. Auth phone is authoritative; a payload cannot name another phone.
+ * Enabling local preferences never clears a provider/inbound STOP suppression.
+ */
+export const updateMySmsPreference = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to manage SMS preferences.");
+  const uid = context.auth.uid;
+  if (data?.sessionUid !== uid) throw new functions.https.HttpsError("permission-denied", "The signed-in account changed. Reopen settings.");
+  if (data?.enabled !== undefined && typeof data.enabled !== "boolean") {
+    throw new functions.https.HttpsError("invalid-argument", "Choose whether job SMS is enabled.");
+  }
+  const account = await admin.auth().getUser(uid);
+  const phone = !account.disabled && normaliseUgandanMsisdn(account.phoneNumber);
+  if (!phone) throw new functions.https.HttpsError("failed-precondition", "Verify this account phone number before changing SMS preferences.");
+  const key = suppressionId(phone);
+  const pref = db.collection("sms_user_preferences").doc(key);
+  const suppression = db.collection("sms_suppressions").doc(key);
+  const ledger = db.collection("consent_ledger").doc();
+  const now = Date.now();
+  return db.runTransaction(async transaction => {
+    const [current, blocked] = await Promise.all([transaction.get(pref), transaction.get(suppression)]);
+    const wasEnabled = current.data()?.enabled !== false;
+    const enabled = typeof data.enabled === "boolean" ? data.enabled : wasEnabled;
+    if (enabled !== wasEnabled) {
+      transaction.set(pref, { enabled, updatedAt: now }, { merge: true });
+      transaction.set(ledger, { uid, kind: enabled ? "sms_opt_in" : "sms_opt_out", mechanism: "account_settings",
+        recordedAt: now, createdAt: now });
+    }
+    const providerSuppressed = blocked.data()?.active === true;
+    return { enabled, effectiveEnabled: enabled && !providerSuppressed, providerSuppressed };
+  });
+});
+
 export const clearMyPushTokens = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to clear push tokens.");
@@ -16989,7 +17000,7 @@ async function sendJobAlertFallbackSms(input: {
         // writes its record before the next iteration reads. `todayCount` is the different, platform
         // wide counter and keeps its `+ sent` for that reason.
         workerTodayCount: dayCounts.forWorker(uid),
-        clientTodayCount: dayCounts.forClient(String(job.clientId ?? "")),
+        clientTodayCount: dayCounts.forClient(String(job.postedByUid ?? job.clientId ?? "")),
         jobCount: sent,
       },
       message: {
@@ -16998,7 +17009,7 @@ async function sendJobAlertFallbackSms(input: {
         purpose: "job_alert",
         to: phone,
         body,
-        ...(job.clientId ? { clientId: String(job.clientId) } : {}),
+        ...((job.postedByUid ?? job.clientId) ? { clientId: String(job.postedByUid ?? job.clientId) } : {}),
         workerUid: uid,
         jobId: input.jobId,
       },
@@ -17012,7 +17023,6 @@ async function sendJobAlertFallbackSms(input: {
 
     if (outcome.ok) {
       sent += 1;
-      await incrementMonthSpend(store, Date.now(), outcome.record.cost, outcome.record.sandbox);
       if (outcome.record.providerMessageId) {
         await indexProviderMessage(store, outcome.record.providerMessageId, messageId);
       }
