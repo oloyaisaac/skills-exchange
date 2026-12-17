@@ -564,3 +564,48 @@ test("cancellation rechecks a pause committed after preliminary checks and allow
     }
   }
 });
+
+test("closed transactional incapacity query restarts all checks and commits evidence exactly once", async () => {
+  const { fake, load } = withBackend();const { lib } = await load();const original = fake.runTransaction.bind(fake);
+  let attempts = 0;let injected = false;
+  fake.runTransaction = fn => original(async tx => {
+    attempts++;const get = tx.get.bind(tx);
+    tx.get = async ref => {
+      if (ref.collectionPath === "worker_incapacity_reports" && !injected) {
+        injected = true;throw Object.assign(Error("3 INVALID_ARGUMENT: Transaction is invalid or closed."), { code: 3 });
+      }
+      return get(ref);
+    };return fn(tx);
+  });
+  const result = await lib.reportWorkerIncapacity.run({ jobId: "job_1", note: "The worker fell" }, RESIDENT);
+  assert.equal(result.success, true);assert.equal(injected, true);assert.equal(attempts, 2);
+  assert.equal(fake.rows("worker_incapacity_reports").size, 1);assert.equal(fake.rows("admin_audit").size, 1);
+  assert.equal(fake.rows("jobs").get("job_1").incapacityReportId, result.reportId);
+});
+test("closed incapacity query retries revalidate participation instead of freezing an unrelated job", async () => {
+  const { fake, load } = withBackend();const { lib } = await load();const original = fake.runTransaction.bind(fake);let injected = false;
+  fake.runTransaction = fn => original(async tx => {
+    const get = tx.get.bind(tx);tx.get = async ref => {
+      if (ref.collectionPath === "worker_incapacity_reports" && !injected) {
+        injected = true;await fake.collection("jobs").doc("job_1").update({ assignedProviderUid: "replacement" });
+        throw Object.assign(Error("Transaction is invalid or closed."), { code: 3 });
+      }
+      return get(ref);
+    };return fn(tx);
+  });
+  await assert.rejects(lib.reportWorkerIncapacity.run({ jobId: "job_1", note: "The worker fell" }, WORKER), e => e.code === "permission-denied");
+  assert.equal(injected, true);assert.equal(fake.rows("worker_incapacity_reports").size, 0);
+  assert.equal(fake.rows("admin_audit").size, 0);assert.notEqual(fake.rows("jobs").get("job_1").moneyMovementFrozen, true);
+});
+test("repeated closed incapacity queries fail bounded with no report freeze audit or manufactured success", async () => {
+  const { fake, load } = withBackend();const { lib } = await load();const original = fake.runTransaction.bind(fake);
+  const failure = Object.assign(Error("Transaction is invalid or closed."), { code: 3 });let attempts = 0;
+  fake.runTransaction = fn => original(async tx => {
+    attempts++;const get = tx.get.bind(tx);tx.get = async ref => {
+      if (ref.collectionPath === "worker_incapacity_reports") throw failure;return get(ref);
+    };return fn(tx);
+  });
+  await assert.rejects(lib.reportWorkerIncapacity.run({ jobId: "job_1", note: "The worker fell" }, RESIDENT), e => e === failure);
+  assert.equal(attempts, 3);assert.equal(fake.rows("worker_incapacity_reports").size, 0);assert.equal(fake.rows("admin_audit").size, 0);
+  assert.notEqual(fake.rows("jobs").get("job_1").moneyMovementFrozen, true);
+});

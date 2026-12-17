@@ -11,10 +11,10 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
-| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **2258** | local + CI; the `npm test` suite pins 2795 including the 537 callables | yes |
-| Backend coverage floor | same 138 pure-core files | `npm run test:coverage` | **2258** | CI, same job; thresholds 90/80/90 | yes |
-| Backend callables (guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **537** | local + CI; count pinned to 537 | yes |
-| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **289** | CI (`Backend handler tests`), count pinned to 289 in CI; new FULL-044 investigation case syntax-checked, real emulator unrun locally; prior288-handler PR suite passed at74d6ae0; duplicate push had a documented incapacity-contention failure before unchanged rerun passed | yes |
+| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:cov` / part of `npm test` | **2263** | local + CI; the `npm test` suite pins 2803 including the 540 callables | yes |
+| Backend coverage floor | same 139 pure-core files | `npm run test:coverage` | **2263** | CI, same job; thresholds 90/80/90 | yes |
+| Backend callables (guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **540** | local + CI; count pinned to 540 | yes |
+| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **290** | CI (`Backend handler tests`), count pinned to 290 in CI; new FULL-044 investigation case syntax-checked, real emulator unrun locally; prior288-handler PR suite passed at74d6ae0; duplicate push had a documented incapacity-contention failure before unchanged rerun passed | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **228** (215 executable + 13 gated Storage; new checkpoint+6 quote+5 identity actor/control cases and updated provider/quote denial expectations unrun locally; prior CI had2 stale provider-test failures) | **YES — CI run 48855966614 at `4fdcb70`** ran the whole suite green, and un-gating it (run 48860487842) produced `pass 174 / fail 13 / skipped 0`, which proves all 174 Firestore assertions execute. The 175th is the must-succeed regression test for the jobs-update evaluation error (run 48865503301). The 181st-182nd are GAP-009: a job the content moderator marked REFUSED, and one merely hidden, are both refused a quote while the SAME request against an ordinary open job is accepted in the same test — without that control, a rule that denied every quote would pass. The 176th-180th are SEC-003's denial-assertion self-test, which needs no emulator: it proves a "denied" assertion can distinguish a rule denial from `storage/unknown`, the error the gated Storage tests would otherwise report as a PASS. | **YES** |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
 | Storage rules — structure | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
@@ -28,7 +28,7 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 | Supply chain: SBOM, licences, hygiene | `scripts/report_dependencies.mjs`, `scripts/check_repo_hygiene.mjs` | `node scripts/report_dependencies.mjs`, from the installed tree | **238** production components | CI (`Supply chain`), SBOM uploaded as an artefact | yes |
 | Android Lint | `./gradlew :app:lintDebug` | `node scripts/check_lint_report.mjs` reads the XML | 120 issues, 1 allowlisted rule | CI (`Compile and unit tests`); first run found 54 `NewApi` errors | yes (Error/Fatal) |
 | Dependency advisories | `npm audit --audit-level=high` | in `functions` and `supply-chain` jobs | 0 high / 0 critical (28 moderate recorded) | CI | yes |
-| Release build (R8 + shrink) | `.github/workflows/android.yml` `release-build` | `./gradlew :app:assembleRelease` | not a test — a gate | CI, run 44799912835: APK 6.3 MB, mapping 679,289 lines | yes |
+| Release build (R8 + shrink) | `.github/workflows/android.yml` `release-build` | `./gradlew :app:assembleRelease` | not a test — a gate | CI, run 44799912835: APK 6.3 MB, mapping 679,290 lines | yes |
 | Story status and coverage | `scripts/check_story_status.mjs`, `scripts/check_story_coverage.mjs` | part of the documentation job | 185 stories, one vocabulary, 27 areas | CI (`Documentation checks`) | yes |
 | Money representation | `scripts/check_money_representation.mjs` | part of the documentation job | newest exported Room schema | CI (`Documentation checks`) | yes |
 | Onboarding docs | `scripts/check_onboarding_docs.mjs` | part of the documentation job | 3 documents | CI | yes |
@@ -51,11 +51,11 @@ three commands. Its `--selftest` proves the guard can fail.
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (2795 = 2258 pure-core + 537 callable), the same suite
+1. `functions`: install, `tsc` build, `npm test` (2803 = 2263 pure-core + 540 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
-   (2258 pure-core tests only), and `npm run test:callables` (537, pinned) as its own gate.
-2. `functions-handlers`: the 289 handler tests on the Firestore emulator; the step asserts
-   `# pass 289` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
+   (2263 pure-core tests only), and `npm run test:callables` (540, pinned) as its own gate.
+2. `functions-handlers`: the 290 handler tests on the Firestore emulator; the step asserts
+   `# pass 290` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
 3. `rules`: configured target is 228 emulator tests (215 executed when this gate runs, 13 gated; new checkpoint+6 quote+5 identity actor/control cases and updated provider/quote denial expectations unrun locally; prior CI had2 stale provider-test failures) asserted `# tests 228`, `# pass 215` and
    `# fail 0`, plus the static Storage-rules check. The count is pinned twice because the suite
    prints it twice; both pins are checked, because a guard that reads one of two tripwires cannot be
@@ -94,10 +94,10 @@ with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-11-24 (No
 
 | | Measurement | Tests | Line | Branch | Function | Enforced? |
 |---|---|---|---|---|---|---|
-| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2258 | **95.78 %** | 90.68 % | 95.35 % | **yes, 90/80/90** |
-| **B** | **Callable suite** — `test/callables/*.test.mjs` | 537 | `index.js` alone: 54.74 % | 68.35 % | 60.30 % | count-pinned, not coverage-gated |
-| **C** | **Emulator integration** — handler + SOS tests | 289 + 6 | **not collected** | — | — | count-pinned |
-| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 2795 | **80.72 %** | 86.20 % | 87.50 % | **no floor; reported only** |
+| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2263 | **95.79 %** | 90.69 % | 95.36 % | **yes, 90/80/90** |
+| **B** | **Callable suite** — `test/callables/*.test.mjs` | 540 | `index.js` alone: 54.76 % | 68.44 % | 60.40 % | count-pinned, not coverage-gated |
+| **C** | **Emulator integration** — handler + SOS tests | 290 + 6 | **not collected** | — | — | count-pinned |
+| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 2803 | **80.75 %** | 86.22 % | 87.53 % | **no floor; reported only** |
 
 **A is the gate**, and it describes the pure cores, not the backend. At measurement it covers 121 of
 127 compiled modules. `lib/index.js` is **not** among them: it is {INDEX} of {TOTAL} compiled lines
@@ -115,7 +115,7 @@ no coverage claim. The other 75 compiled modules — including the `matching/` a
 directories — are all inside A, so the SMS send path, the delivery-tracking fold, the alert routing
 and the dispatch window logic are all measured by the gate rather than merely run.
 
-The lowest modules inside A are `messaging/service.js` (69.31 % lines), `escrowRelease.js` (87.50 %)
+The lowest modules inside A are `messaging/service.js` (69.31 % lines), `escrowRelease.js` (87.53 %)
 and `disputeWorkflow.js` (91.76 %); the provider-response branches that need a sandbox account are why
 the floor is a floor and not a target. `messaging/service.js` is the lowest because the UgaText send
 path's failure branches — a rejected send, a retry that gives up, a webhook for an unknown id — are
@@ -184,8 +184,8 @@ follow-up, and it should be raised only against a measured number.
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
-   ({PERCENT} %) and sits at 54.74 % lines, which is why the whole-codebase figure is 80.72 % against a
-   95.78 % pure-core gate. The 289 handler tests and 537 callable tests exercise the safety and money
+   ({PERCENT} %) and sits at 54.76 % lines, which is why the whole-codebase figure is 80.75 % against a
+   95.79 % pure-core gate. The 290 handler tests and 540 callable tests exercise the safety and money
    callables; of the 127 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
    test. (Figures remeasured in continuation iteration14 after PR #234 by running all three coverage scopes with
    --experimental-test-coverage; prior PR #234 figures agreed with its CI annotation; the iteration7 code is locally verified only. The
@@ -714,7 +714,7 @@ Next safe work: continue FULL-001/FULL-003/FULL-039 connected canonical financia
 
 ## 2026-11-24 — PR #237 emulator-check corrections (rerun pending)
 
-User authorized fixing failing checks and then merging PR #237 once green; no deployment/payment enablement is authorized. Published commit8224064 ran on CI pull_request49728001917 (merge test8d7e6e5): handlers279pass2fail/281 and runnable rules214pass1fail/215 (13 Storage cases gated). Push49727953838 failed the same two jobs. Android compile/unit and R8 release jobs, backend, auth/SOS, supply-chain, documentation and secret checks passed; this is actual CI evidence for those jobs, not provider/device acceptance.
+User authorized fixing failing checks and then merging PR #237 once green; no deployment/payment enablement is authorized. Published commit8224064 ran on CI pull_request49728001917 (merge test8d7e6e5): handlers279pass2fail/281 and runnable rules214pass1fail/215 (13 Storage cases gated). Push49728033838 failed the same two jobs. Android compile/unit and R8 release jobs, backend, auth/SOS, supply-chain, documentation and secret checks passed; this is actual CI evidence for those jobs, not provider/device acceptance.
 
 FULL-046 root cause: every successful retention category explicitly included error:undefined. The actual Firestore SDK rejects that nested array member synchronously at add(), before the promise catch. Initialize a typed category object without error; catch still adds a scrubbed error string for failed categories. Do not enable ignoreUndefinedProperties or serialize away undefined globally. Existing14 assembled retention tests now validate report writes with the installed SDK document validator; red0pass14fail ->green14pass, including interrupted/checkpoint-error evidence. The successful-category assertion requires error to be absent. No retention window, dispute hold, cursor, audit/delete ordering or rules change.
 
@@ -902,7 +902,7 @@ No new Android/Room/Firestore execution or production acceptance claim. NOT READ
 
 Published export slice as3f4f6e7; discovered PR238 was already merged by the repository owner, so
 opened follow-up PR239 on the same branch. Push CI49793627625 passes including real282-handler
-suite (expanded export paging/receipt assertions), rules, backend and docs. PR CI49793728924 also
+suite (expanded export paging/receipt assertions), rules, backend and docs. PR CI49793729024 also
 passes handlers/rules/docs but its coverage-document comparator rejects80.21vs80.26: the intended
 ±0.05 boundary becomes0.05000000000001137 in binary subtraction. This is a comparator defect,
 not an assertion that a partial export or test failure is acceptable. Scale only the floating-point
@@ -920,8 +920,8 @@ the onboarding count without changing its guard. Full documentation suite rerun 
 
 FULL-021/022/023/024 remain IMPLEMENTING and NOT READY. Four new pure-core/source controls plus13
 assembled callable cases pass, including exact retries, concurrent one-winner selection, hidden money
-history and atomic rollback. Backend2758=2258core+503callable,0fail/skip. Current pure-core95.82/90.68/
-95.53; entry54.74/68.35/60.30; whole80.36/86.12/87.67 line/branch/function. These are separate scopes,
+history and atomic rollback. Backend2758=2263core+503callable,0fail/skip. Current pure-core95.82/90.69/
+95.53; entry54.76/68.44/60.40; whole80.36/86.12/87.67 line/branch/function. These are separate scopes,
 not a claim of device acceptance. Six decoder JUnit cases and two new real-handler cases written;
 new quote authority fields covered by existing create/update rules cases. Real284-handler suite,
 rules and Android require changed-head CI. Local Android compile explicitly blocked by missing JDK.

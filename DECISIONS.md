@@ -1,3 +1,29 @@
+## Incapacity contention follow-up — bounded pre-write query restart (CI pending)
+
+Investigation ab8623d PR CI49987849958/Android49987849933 and push Android49987802485 SUCCESS,
+including289real handlers. Duplicate push CI49987801718 FAILED288/289: existing same-party
+incapacity test11 expected2already-exists refusals,received1. Earlier74d6ae0 failed different-party
+case12 with invalid/closed transaction. Saved matching run/head log at
+/tmp/investigation-push-handler-failure.log; no rerun-as-fix or suppressed assertion.
+
+Implemented narrowly tagged numeric gRPC3 exact invalid/closed DUPLICATE QUERY READ recovery:
+restart entire incapacity transaction max3attempts, rechecking current roles/reportability/history.
+No writes have been staged before this marked failure. Stable report ID and atomic report/job-freeze/
+audit preserved. Commit errors,timeouts,other queries/application rejections are NOT retried by this
+helper; exhausted read restarts throw original failure. This is not general payment retry or proof all
+concurrency is resolved. Existing same/different-party emulator assertions remain unchanged.
+
+Added5pure+3compiled-callable cases: exact signature,bounds,no commit/timeout retry,fresh duplicate
+refusal,one durable report/freeze/audit,role mutation on restart,exhaustion with no writes. New real
+Firestore injected-read case syntax checked,execution pending. Fresh build+2803/2803backend tests
+pass(0fail/skip);core95.79/90.69/95.36,entry54.76/68.44/60.40,whole80.75/86.22/87.53. Target direct
+run from repository root hit an existing cwd-dependent contract-file lookup; normal functions cwd
+full suite passes unchanged. No existing assertion weakened. New CI/guards pending.
+
+FULL-044 still IMPLEMENTING;this CI-discovered concurrency repair supports the user's explicit
+production-risk request,not completion of dependencies or all six risks. No deployment/financial
+flags/rules/retention-period changes. Next publish only targeted recovery patch and run real CI.
+
 ## FULL-044 investigation patch — publication baseline safely reconciled; local checks pass
 
 Resolved restored-checkout mismatch without changing any source/user file: verified no staged edits,

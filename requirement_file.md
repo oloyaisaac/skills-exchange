@@ -1992,3 +1992,15 @@ eligibility is review, not proof a live investigation exists. Add real-Firestore
 Not full coverage of financial-subject cases, legal/safety holds or former/historical participants.
 No atomic deletion/write fence, assisted clearance, completed erasure or approved retention policy.
 Rights deadlines still apply; never delete evidence/force decisions/retain indefinitely as a bypass.
+
+
+## Incapacity transaction contention — bounded pre-write query recovery
+
+Repeated real emulator failures in same/different-party incapacity filing must not be hidden by
+reruns or weakened assertions. Restart the whole transaction at most3times ONLY when its duplicate
+query read returns numeric gRPC3 with exact Transaction is invalid or closed message. Re-read job
+participation/reportability and duplicate history, preserve report ID, and commit report/freeze/audit
+atomically once. No commit-stage,timeout,arbitrary/application error or money call may be retried by
+this recovery. Exhaustion surfaces the original failure; retries must not manufacture success.
+Keep existing same/different-party race tests unchanged and inject the query-read error in a real
+Firestore transaction regression. No financial execution or broader lifecycle-readiness claim.

@@ -601,6 +601,33 @@ test("incapacity filing rechecks changed job state in the Firestore transaction"
   }
 });
 
+test("closed incapacity transaction query restarts before writes and commits one report freeze audit", async () => {
+  await reset();await seedJob({ status: "IN_PROGRESS" });
+  const original = db.runTransaction;let injected = false;let attempts = 0;
+  db.runTransaction = function(fn, ...args) {
+    return original.call(this, async tx => {
+      attempts++;const get = tx.get.bind(tx);
+      tx.get = async (...readArgs) => {
+        const ref = readArgs[0];
+        if (!injected && ref?.constructor?.name === "Query") {
+          injected = true;throw Object.assign(Error("3 INVALID_ARGUMENT: Transaction is invalid or closed."), { code: 3 });
+        }
+        return get(...readArgs);
+      };
+      return fn(tx);
+    }, ...args);
+  };
+  let result;
+  try { result = await callable.reportWorkerIncapacity({ jobId: "job_1", note: "The worker fell" }, WORKER); }
+  finally { db.runTransaction = original; }
+  assert.equal(injected, true);assert.ok(attempts >= 2);assert.equal(result.success, true);
+  const reports = await db.collection("worker_incapacity_reports").get();assert.equal(reports.size, 1);
+  assert.equal((await db.collection("admin_audit").get()).size, 1);
+  const job = await db.collection("jobs").doc("job_1").get();
+  assert.equal(job.get("incapacityReportId"), reports.docs[0].id);
+  assert.equal(job.get("moneyMovementFrozen"), true);assert.equal(job.get("timersSuspended"), true);
+});
+
 test("concurrent same-party incapacity filings create one report and one audit", async () => {
   for (const actor of [{ auth: { uid: "owner_1" } }, WORKER]) {
     await reset();
