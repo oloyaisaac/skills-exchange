@@ -13,7 +13,8 @@ test("one SOS event correlates UgaText acceptance, signed delivery receipt and a
     const prior=process.env[key];process.env[key]=value;
     t.after(()=>prior===undefined?delete process.env[key]:process.env[key]=prior);
   }
-  const fake=new FakeFirestore({jobs:{job_1:{postedByUid:"owner"}},sosIncidents:{incident_1:{status:"ACTIVE",jobId:"job_1",postedByUid:"owner",district:"Kira"}}});
+  const fake=new FakeFirestore({jobs:{job_1:{postedByUid:"owner"}},sosIncidents:{incident_1:{status:"ACTIVE",jobId:"job_1",postedByUid:"owner",district:"Kira"}},
+    sms_messages:{old_message:{id:"old_message",createdAt:Date.now()-8*24*60*60_000,status:"queued",providerMessageId:"ugt_old"}}});
   const {lib,admin}=await loadBackendWithFakeFirestore(fake);
   const descriptor=Object.getOwnPropertyDescriptor(admin,"messaging");
   Object.defineProperty(admin,"messaging",{configurable:true,get:()=>()=>({send:async()=>"fake-fcm"})});
@@ -27,7 +28,7 @@ test("one SOS event correlates UgaText acceptance, signed delivery receipt and a
   const ref=fake.collection("sosIncidents").doc("incident_1");
   const initial=await ref.get();
   await lib.dispatchSosIncident({id:ref.id,data:()=>initial.data(),set:(data,options)=>ref.set(data,options)});
-  const [record]=fake.rows("sms_messages").values();
+  const record=[...fake.rows("sms_messages").values()].find(row=>row.providerMessageId==="ugt_correlated");
   assert.equal(record.sourceEventId,"incident_1");
   assert.equal(record.providerMessageId,"ugt_correlated");
   assert.equal(record.status,"queued");
@@ -45,6 +46,9 @@ test("one SOS event correlates UgaText acceptance, signed delivery receipt and a
   assert.equal(response.body.duplicate,true);
 
   const overview=await lib.getSmsMessagingOverview.run({},OPERATOR);
+  assert.equal(overview.sampleLimit,30);
+  assert.ok(overview.sampleWindowStartAt >= Date.now()-7*24*60*60_000-5000);
+  assert.equal(overview.recentMessages.some(row=>row.id==="old_message"),false,"the admin sample is limited to its declared recent-week window");
   const row=overview.recentMessages.find(row=>row.providerMessageId==="ugt_correlated");
   assert.equal(row.sourceEventId,"incident_1");
   assert.equal(row.status,"delivered");

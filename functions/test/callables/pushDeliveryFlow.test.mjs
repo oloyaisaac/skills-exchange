@@ -16,6 +16,12 @@ test("registering the same token on another account removes its previous owner a
   await lib.registerPushToken.run({token:TOKEN,uid:"account_a"},B);
   assert.equal(fake.rows("users/account_a/push_tokens").size,0);
   assert.equal(fake.rows("users/account_b/push_tokens").size,1);
+  const previousOwner = await lib.clearMyPushTokens.run({token:TOKEN,uid:"account_b"},A);
+  assert.deepEqual(previousOwner,{cleared:true,count:0},"a transferred token is no longer owned by the previous account");
+  assert.equal(fake.rows("users/account_b/push_tokens").size,1,"previous owner cannot clear the new owner's token");
+  assert.deepEqual(await lib.clearMyPushTokens.run({token:TOKEN},B),{cleared:true,count:1});
+  assert.equal(fake.rows("users/account_b/push_tokens").size,0);
+  assert.deepEqual(await lib.clearMyPushTokens.run({token:TOKEN},B),{cleared:true,count:0},"repeating clear does not invent another deleted registration");
 });
 test("same-account registration preserves createdAt and refreshes server evidence",async()=>{
   const {lib,fake}=await fixture({"users/account_a/push_tokens":{[encodeURIComponent(TOKEN)]:{token:TOKEN,createdAt:123,updatedAt:123}}});

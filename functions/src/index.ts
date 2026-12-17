@@ -13684,7 +13684,10 @@ export const getSmsMessagingOverview = functions.runWith(providerCallable({ secr
     const today = (await store.get(`sms_cost_daily/${dayKey(now)}`)) as Record<string, unknown> | null;
 
     const configuration = await reportConfigurationFaults(store, now);
-    const recentSnapshot = await db.collection("sms_messages").orderBy("createdAt", "desc").limit(30).get();
+    // A bounded recent-week sample, never a claim about all historical messages.
+    const sampleWindowStartAt = now - 7 * 24 * 60 * 60_000;
+    const recentSnapshot = await db.collection("sms_messages")
+      .where("createdAt", ">=", sampleWindowStartAt).orderBy("createdAt", "desc").limit(30).get();
     const recentMessages = recentSnapshot.docs.map(doc => ({
       id: doc.id, sourceEventId: doc.get("sourceEventId") ?? null,
       providerMessageId: doc.get("providerMessageId") ?? null,
@@ -13753,6 +13756,7 @@ export const getSmsMessagingOverview = functions.runWith(providerCallable({ secr
       configuration,
       recentMessages,
       sampleLimit: 30,
+      sampleWindowStartAt,
       alertsAvailable,
       emergencyBudgetExempt: true,
       wallet,
@@ -16063,8 +16067,14 @@ export const clearMyPushTokens = functions.runWith(callable()).https.onCall(asyn
   const token = typeof data?.token === "string" ? data.token.trim() : "";
   try {
     if (token) {
-      await db.collection("users").doc(uid).collection("push_tokens").doc(encodeURIComponent(token)).delete();
-      return { cleared: true, count: 1 };
+      const ref = db.collection("users").doc(uid).collection("push_tokens").doc(encodeURIComponent(token));
+      const count = await db.runTransaction(async transaction => {
+        const snapshot = await transaction.get(ref);
+        if (!snapshot.exists) return 0;
+        transaction.delete(ref);
+        return 1;
+      });
+      return { cleared: true, count };
     }
     const snapshot = await db.collection("users").doc(uid).collection("push_tokens").get();
     for (const doc of snapshot.docs) await doc.ref.delete();
