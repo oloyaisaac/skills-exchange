@@ -175,10 +175,10 @@
       "financialEnablementChanged": false
     },
     "sosDispatchConcurrency": {
-      "status": "passed_on_fake_store_only",
+      "status": "partial_ci_emulator_evidence",
       "tests": 8,
       "emulatorAcceptanceTestsAdded": 2,
-      "scope": "Atomic incident claim, canonical job participants, shared actor windows, same-job dedupe, rollback and corrupt-state refusal",
+      "scope": "Eight fake-store tests cover atomic incident claims, canonical job participants, shared actor windows, same-job dedupe, rollback and corrupt-state refusal; the CI emulator tests exercise same-job claims and shared-participant windows, but the authorized real Firestore environment remains untested.",
       "ciEmulatorAcceptance": {
         "status": "passed",
         "tests": 2,
@@ -191,8 +191,16 @@
       "localReason": "Java runtime is unavailable in this workspace; the separately recorded CI emulator run is not live Firestore acceptance."
     },
     "spendingEscalation": {
-      "status": "passed_on_fake_store_only",
-      "scope": "Overrun opens a durable server-owned circuit, including late price corrections; normal/security SMS and OTP reservation paths stop; acknowledging an alert does not reset the circuit. Previously authorized in-flight effects cannot be recalled."
+      "status": "partial_ci_emulator_evidence",
+      "scope": "Fake-store tests cover late price revisions and circuit logic. The CI Firestore emulator test verifies an initial simulated provider overrun opens the durable circuit, records the actual charge, keeps the circuit open after a simulated alert acknowledgement, and blocks subsequent job/security SMS and Verify reservations before transport. Previously authorized in-flight effects cannot be recalled.",
+      "ciEmulatorEvidence": {
+        "status": "passed",
+        "runId": 50044359753,
+        "headSha": "0d5ea2e65d203f8b7f0933d7c323db4a881e1d8a",
+        "suite": "Backend handler tests (Firestore emulator)",
+        "suiteTestsPassed": 299,
+        "scopeLimit": "Fake provider/service and simulated alert acknowledgement only; no live UgaText charge, admin UI acknowledgement flow, or privileged circuit reset was performed."
+      }
     },
     "sosIntakeAttribution": {
       "status": "passed_on_fake_store_only",
@@ -225,7 +233,7 @@
     "Accepted SMS or Verify sessions with missing charges retain reservations until authoritative charge evidence is available. Verify session IDs are not SMS IDs; no automatic Verify-charge reconciliation is implemented.",
     "Historical recipient-scope usage before the new reservation windows may lack a complete migration baseline. Validate rollout accounting and counter migration before enabling production traffic.",
     "Provider STOP resubscription, unresolved-reservation retention, and incident ownership require an approved operational policy. Enabling the local preference does not clear a provider STOP.",
-    "Source and fake-store tests do not establish Android lifecycle behaviour, real Firestore contention, carrier delivery, payment approval, legal retention policy or role acceptance on devices.",
+    "Source, fake-store and Firestore-emulator tests do not establish Android lifecycle behaviour, production Firestore/deployed multi-instance contention, carrier delivery, payment approval, legal retention policy or role acceptance on devices.",
     "Legacy SOS payloads do not attest which participant raised the alarm. Contact selection uses canonical job participants and is labelled as legacy attribution, not a verified raiser. End-to-end acceptance must address reliable persisted actor attribution across account switches and offline retries.",
     "An interrupted durable SOS dispatch claim remains ATTEMPTING and becomes visibly unconfirmed/stale. It is never evidence of delivery; no automatic claim expiry, blind re-page or operator recovery workflow has been introduced.",
     "New SOS claim and job-deduplication records are server-only. Retention and erasure policy for these pseudonymous operational records must be approved; do not automatically expire evidence needed to prevent repeated side effects."
