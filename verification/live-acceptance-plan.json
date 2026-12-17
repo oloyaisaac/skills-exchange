@@ -150,7 +150,14 @@
       "tests": 8,
       "emulatorAcceptanceTestsAdded": 2,
       "emulatorStatus": "not_run",
-      "scope": "Atomic incident claim, canonical job participants, shared actor windows, same-job dedupe, rollback and corrupt-state refusal"
+      "scope": "Atomic incident claim, canonical job participants, shared actor windows, same-job dedupe, rollback and corrupt-state refusal",
+      "ciEmulatorAcceptance": {
+        "status": "passed",
+        "tests": 2,
+        "suite": "Backend handler tests (Firestore emulator)",
+        "suiteTestsPassed": 295,
+        "runId": 50034099167
+      }
     },
     "spendingEscalation": {
       "status": "passed_on_fake_store_only",
@@ -172,9 +179,12 @@
       "scope": "Fake store executes the compiled dispatch path through an injected transport timeout; writes UNCONFIRMED/unknown and preserves the spend hold; no carrier/device delivery evidence"
     },
     "androidSosMirrorReconciliation": {
-      "status": "tests_added_not_run",
+      "status": "passed_in_github_actions",
       "tests": 5,
-      "scope": "Room retry payload durably binds a new SOS to its authenticated raiser; legacy mirror remains unattributed; server-applied admin lifecycle transitions do not replay participant intake. Android/Robolectric execution remains unverified because Java/Gradle toolchains are unavailable."
+      "runId": 50034099741,
+      "localExecutionStatus": "not_run",
+      "localReason": "Java/Gradle toolchains are unavailable in this workspace; the Android CI compile and unit-test job passed.",
+      "scope": "Room retry payload binds a new SOS to its authenticated raiser; legacy mirror remains unattributed; server-applied admin lifecycle transitions do not replay participant intake."
     }
   },
   "knownImplementationLimitations": [
@@ -187,5 +197,52 @@
     "Legacy SOS payloads do not attest which participant raised the alarm. Contact selection uses canonical job participants and is labelled as legacy attribution, not a verified raiser. End-to-end acceptance must address reliable persisted actor attribution across account switches and offline retries.",
     "An interrupted durable SOS dispatch claim remains ATTEMPTING and becomes visibly unconfirmed/stale. It is never evidence of delivery; no automatic claim expiry, blind re-page or operator recovery workflow has been introduced.",
     "New SOS claim and job-deduplication records are server-only. Retention and erasure policy for these pseudonymous operational records must be approved; do not automatically expire evidence needed to prevent repeated side effects."
-  ]
+  ],
+  "ciVerification": {
+    "status": "passed",
+    "pullRequest": 245,
+    "headSha": "d620a1399b83202d8fa73851211b4c180a4635ff",
+    "runs": [
+      {
+        "workflow": "CI",
+        "event": "pull_request",
+        "runId": 50034099167,
+        "status": "passed",
+        "checks": {
+          "backendRegression": {
+            "status": "passed",
+            "tests": 2897
+          },
+          "backendHandlerFirestoreEmulator": {
+            "status": "passed",
+            "tests": 295
+          },
+          "firestoreRulesEmulator": {
+            "status": "passed",
+            "passing": 217,
+            "total": 230
+          },
+          "sosDispatchTriggerEmulator": {
+            "status": "passed",
+            "tests": 7
+          },
+          "authEmulator": "passed",
+          "documentation": "passed",
+          "secretScan": "passed",
+          "supplyChain": "passed"
+        }
+      },
+      {
+        "workflow": "Android build",
+        "event": "pull_request",
+        "runId": 50034099741,
+        "status": "passed",
+        "checks": {
+          "compileAndUnitTests": "passed",
+          "releaseBuildWithR8": "passed"
+        }
+      }
+    ],
+    "scopeLimit": "GitHub Actions compile, unit and emulator evidence only; no live carrier/handset/payment acceptance, deployment or financial enablement."
+  }
 }
