@@ -175,6 +175,29 @@ purge remain unfinished. Discovery is not an atomic snapshot or a deletion/write
 purge still uses caller-provided capped job IDs (FULL-045); **do not describe it as complete erasure**.
 No payment execution, account authorization, retention period or legal-policy approval is changed.
 
+### Investigation eligibility (FULL-044 continuation, partial)
+
+Before any purge, `ACTIVE_INVESTIGATION` is now supplied from scoped moderation and wallet-case
+records. For `reports.subjectUid == authenticated uid` and `reports.reportedBy == uid`, inspect
+50-row document-name/snapshot-cursor pages, up to200reports per role. Only exact `ACTIONED` or
+`DISMISSED` decisions clear this moderation predicate. Open/triaging/missing/malformed/future states,
+oversize histories and unreadable pages require review. Exact full pages need an EOF probe; deleted
+cursor bounds remain usable. Unrelated reports do not block or disclose their contents.
+
+A `reconciliation_cases` row with exact `subjectType=WALLET` and `subjectId=uid` also requires review.
+There is no implemented reconciliation closure/clearance workflow, so a manually written CLOSED or
+RESOLVED label is not proof of clearance. Other subject types with an equal string ID are not treated
+as the person's wallet. This does not resolve collections/payout/refund-subject investigations or all
+legal/safety holds; those still need authoritative subject binding/inventory. Do not delete cases or
+force terminal decisions as a bypass. Reporter identity/evidence is protected as well as the subject.
+
+Any failed investigation read blocks before erasure with generic review guidance; a technical failure
+is not proof an investigation exists. These are synchronous eligibility limits, not statutory periods,
+permission for indefinite retention or fulfilled erasure. Track deadlines and escalate. No new
+operator trust, client override, financial mutation, legal-policy approval or atomic deletion/write
+fence is introduced. Concurrent inserts/reassignment and unlisted investigation categories remain
+unfinished. Actual capped-client-job purge and resumable/audit recovery are still FULL-045 work.
+
 ### What is retained, and why
 
 Retained records are **not** deleted; their direct identifiers are handled as described in

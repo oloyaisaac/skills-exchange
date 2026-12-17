@@ -13970,7 +13970,9 @@
         "functions/src/accountDeletionJobs.ts",
         "functions/src/matching/jobStatusVocabulary.ts",
         "functions/test/accountDeletionJobStatus.test.mjs",
-        "functions/test/callables/accountDeletionJobs.test.mjs"
+        "functions/test/callables/accountDeletionJobs.test.mjs",
+        "functions/src/accountDeletionInvestigations.ts",
+        "functions/test/callables/accountDeletionInvestigations.test.mjs"
       ],
       "implementation": [
         "Server-derived subject probes modern payouts workerId/clientUid, legacy momo_payouts workerId/clientUid/releasedBy and wallet_withdrawals uid using equality-only limit(1) existence queries before purge.",
@@ -13980,7 +13982,9 @@
         "Customer refund subject discovery follows postedByUid jobs in50-document snapshot-cursor pages, independent of caller jobIds. For up to200jobs, probe refunds.jobId and refund_reservation_locks/{jobId}; any status/lock requires review. Legacy requestedBy direct guard remains without status exclusion.",
         "Exact-page EOF is probed; deleted cursor bounds retained;10jobs checked concurrently. Inventory overflow or any discovery/refund/lock read failure blocks OUTSTANDING_REFUND before purge, never clears a prefix. Generic review guidance does not assert a refund exists on technical failure.",
         "Lifecycle guard inspects canonical postedByUid/assignedProviderUid jobs without an active-status filter. Shared exact terminal predicate accepts COMPLETED/PAYMENT_RELEASED/RELEASED/CANCELLED/CANCELED/EXPIRED only; all active/missing/malformed/future states require review. No terminal financial clearance is inferred.",
-        "50-row snapshot-cursor pages up to200rows per role. Exact full pages probed to EOF, deleted cursor bounds retained; overflow or read failure blocks OPEN_JOB before purge. No caller override, normalization-based clearance, mutation or deletion/write fence."
+        "50-row snapshot-cursor pages up to200rows per role. Exact full pages probed to EOF, deleted cursor bounds retained; overflow or read failure blocks OPEN_JOB before purge. No caller override, normalization-based clearance, mutation or deletion/write fence.",
+        "Connected ACTIVE_INVESTIGATION guard scans reports by authenticated subjectUid/reportedBy in50-row snapshot-cursor pages,200per role; only exact ACTIONED/DISMISSED clears moderation predicate. Missing/future/corrupt status,overflow or any failed page requires review before purge.",
+        "Exact WALLET reconciliation subjectId==uid existence blocks; no implemented closure/clearance means a manually written CLOSED/RESOLVED label is insufficient. Other payment subject types with an equal string ID are not wallet aliases. No client override or financial/evidence mutation."
       ],
       "acceptance_criteria": [
         "Deletion blockers works through the authoritative connected workflow, including authorized Android callers where applicable.",
@@ -13993,12 +13997,15 @@
         "Nine refund compiled-callable/helper regressions: operator/actor-only and direct legacy rows across11status values, orphaned/corrupt locks,101st-job refund, exact200/201overflow, foreign controls, discovery/refund/lock failures,8concurrent refusals, auth-before-read and deleted cursors with later refund/lock.",
         "Six refund-helper mutations rejected: status filter, ignore lock, first-page-only, clear on overflow, fail open on read error and discover worker instead of customer.",
         "Three new core cases cover exact terminal strings, current13Android enum members/9cloud mapping arms and malformed/future values. Eight callable/helper cases cover both canonical participants across16active and9invalid states, controls,101st-job tail, per-role200/201limits, page failures, deleted cursor,8concurrent refusals and auth-before-discovery.",
-        "Six lifecycle mutations rejected: omit worker, legacy-active-only predicate, first-page-only, overflow clears, read-error clears and coercion of corrupt terminal evidence. Restored11target cases pass."
+        "Six lifecycle mutations rejected: omit worker, legacy-active-only predicate, first-page-only, overflow clears, read-error clears and coercion of corrupt terminal evidence. Restored11target cases pass.",
+        "Eight compiled-callable/helper investigation cases: both roles across10live/invalid statuses;wallet cases across5statuses and foreign-type controls;terminal report controls;101st-row tail;exact200/201overflow;first/later/async outages;deleted cursors;8concurrent refusals and auth-before-probe.",
+        "Five isolated compiled-helper mutations rejected: omit reporter,ignore wallet case,first-page-only,overflow clears,read-error clears. Restored target cases and full2795backend suite pass."
       ],
       "integration_tests": [
         "Real Firestore handler table regression added: six binding fields x6 statuses, malformed wallets, exact preserved profile/payment/message evidence, no deletion audit. Executed successfully in real-Firestore CI49884157170 at68e2835;286/286handler cases pass.",
         "Added real-Firestore handler case with101customer jobs, operator refund on last job across5statuses and orphaned lock; preserves profile/job/message/refund/lock, emits no deletion audit. Executed successfully in PR CI49888110382 at46ce4aa;287/287real-Firestore handlers pass.",
-        "Added real-Firestore lifecycle handler regression: both participant fields with current/unknown/missing states, preserves identity/job/chat and no audit, plus101st-job active worker tail. Syntax checked; remote execution pending."
+        "Added real-Firestore lifecycle handler regression: both participant fields with current/unknown/missing states, preserves identity/job/chat and no audit, plus101st-job active worker tail. Executed in PR CI49891207807 at74d6ae0;288/288real handlers pass. Duplicate push run initially failed existing incapacity contention case12, rerun passes with no changes; failure preserved.",
+        "Added real-Firestore investigation handler case: both report roles/current+unknown+missing states and wallet case; preserves identity/job/message/report/case,no deletion audit. Syntax checked only in this turn; no real emulator/remote execution claim."
       ],
       "security_tests": [
         "Authenticated UID only despite supplied uid/blockers; no payment IDs in refusal, no writes before blocked response, unauthenticated/stale auth cannot probe financial records."
@@ -14010,7 +14017,12 @@
         "Local fresh TypeScript build +2776/2776backend tests(0fail/skip),9refund target tests and6refund mutations rejected/restored. Core95.78/90.68/95.34;entry54.75/68.24/60.30;whole80.67/86.11/87.46 line/branch/function. New287-handler/521-callable pins await real CI.",
         "Exact published46ce4aa7550eb5a13e94416c05d8a5dea2decf70: PR CI49888110382/Android49888110297 and push CI49888091667/Android49888091708 SUCCESS.2776backend,287real handlers,215rules/Auth/SOS,Android debug/JVM/lint/JaCoCo/releaseR8 and documentation/supply-chain/secrets pass. No merge/deployment/provider/device/legal approval claim.",
         "Fresh TypeScript build and2787/2787backend tests(0fail/skip) pass.11new lifecycle target cases and6rejected mutations. Initial new source-parity test expected14enum/10mapping arms; verified actual13/9 and corrected to exact full-source counts, no existing assertion weakened.",
-        "Coverage core95.78/90.68/95.35;entry54.73/68.35/60.30;whole80.70/86.16/87.48 line/branch/function. Lifecycle real emulator and new remote CI pending."
+        "Coverage core95.78/90.68/95.35;entry54.73/68.35/60.30;whole80.70/86.16/87.48 line/branch/function. Lifecycle real emulator and new remote CI pending.",
+        "74d6ae0 PR CI49891207807/Android49891207801 and push Android49891195166 SUCCESS. PR288real handlers pass. Duplicate push CI49891195167 initially287pass1fail in preexisting concurrent incapacity case12: emulator INVALID_ARGUMENT Transaction is invalid or closed. Log preserved; one failed-job rerun pending, no assertions/source/pins weakened; initial failure not a pass.",
+        "Exact74d6ae0354b6f6851ba1ecc18a6c6f4ac715342d PR CI49891207807/Android49891207801 and push Android49891195166 SUCCESS. Push CI49891195167 attempt2 SUCCESS; initial existing incapacity contention failure retained, no determinism claim or assertion weakening. Current2787backend/288handler/215rules/Auth/SOS and Android debug/JVM/lint/JaCoCo/releaseR8/documentation/supply-chain/secrets pass.",
+        "Restored checkout Git HEAD unexpectedly3a40682 with prior74d6ae0 source represented as198tracked-file/large untracked cumulative patch; preserved all existing work. PR242 externally MERGED. No broad staging/reset/commit/push or new remote CI performed.",
+        "Installed locked functions dependencies after initial missing tsc. Fresh TypeScript build+2795/2795backend(0fail/skip),8investigation target cases,5rejected mutations. Core95.78/90.68/95.35;entry54.74/68.35/60.30;whole80.72/86.20/87.50 line/branch/function. Local guards pending; no production/provider/Android acceptance claim.",
+        "Safely reconciled restored Git HEAD/index to fetched existing active remote74d6ae0 using mixed reset after verifying no staged edits/index backup. SHA256manifest proves all1183preexisting file contents/missing paths unchanged;75generated coverage deletions preserved/excluded. All255local documentation/safety commands,coverage gate/transparency,story/suite/query/index/CI-integrity/secrets pass. New remote CI pending."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
@@ -14018,13 +14030,16 @@
         "No authoritative outbound reconciliation/clearance workflow exists yet; historical successful-looking/failed-looking rows are not safe to clear automatically or delete as a bypass.",
         "No concurrent-write/deletion fence, full inventory, resumable erasure or mandatory durable deletion audit added. Client job-list/purge caps and moderation-hold gaps remain FULL-045 work. FULL-019/FULL-039 dependencies not completed.",
         "Refund discovery is not an atomic snapshot or deletion/write fence. Beyond200customer jobs the synchronous eligibility check fails closed; support-assisted clearance remains unimplemented. Actual erasure still has caller-supplied job/purge caps.",
-        "Lifecycle eligibility is canonical current-participant scoped, not all historical/former assignments. Max200rows per role is a synchronous review budget, not erasure scope. Terminal job labels do not discharge finance/dispute/investigation obligations."
+        "Lifecycle eligibility is canonical current-participant scoped, not all historical/former assignments. Max200rows per role is a synchronous review budget, not erasure scope. Terminal job labels do not discharge finance/dispute/investigation obligations.",
+        "Duplicate push74d6ae0 emulator run initially failed concurrent incapacity filings with invalid/closed transaction; independent PR run and failed-job rerun pass unchanged. Existing contention/emulator robustness remains follow-up, not a deterministic/full acceptance claim.",
+        "Investigation check covers current reports and exact wallet subjects only, not collection/payout/refund-case subject resolution,all legal/safety holds or historical participants. No closure/assisted clearance or deletion/write fence added.",
+        "Restored checkout originally had base HEAD with cumulative uncommitted patch; safely reconciled HEAD/index only to actual active remote74d6ae0,all1183file contents/missing paths verified unchanged. Publish only new delta;75generated coverage deletions excluded."
       ],
       "depends_on": [
         "FULL-019",
         "FULL-039"
       ],
-      "verification_note": "IMPLEMENTING: payout/refund guards have green46ce4aaCI. Current lifecycle/unknown-state job gate now connected before purge;2787backend tests and6lifecycle mutations pass, new real emulator CI pending. Collection/escrow/investigation inventory, deletion fence, clearance and dependency acceptance remain open. NOT READY.",
+      "verification_note": "IMPLEMENTING: previous lifecycle/payment/refund74d6ae0CI evidence preserved. Moderation/wallet-case investigation guard connected locally;2795backend,5mutations,255docs and coverage guards pass. Checkout baseline safely reconciled with1183file hashes unchanged. New emulator/remoteCI pending;full inventory,fence,clearance/dependency acceptance open. NOT READY.",
       "blocker": null
     },
     {

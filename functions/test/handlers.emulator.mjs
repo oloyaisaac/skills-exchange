@@ -2074,6 +2074,31 @@ test("FULL-044 current cloud and unknown job states block both participants befo
   assert.equal((await db.collection("account_deletions").where("uid", "==", uid).get()).empty, true);
 });
 
+test("FULL-044 investigation subjects and reporters cannot erase identity or held evidence", async () => {
+  await reset();
+  const uid = "investigation_deletion_subject";
+  const user = db.collection("users").doc(uid);await user.set({ fullName: "Keep investigated identity" });
+  const job = db.collection("jobs").doc("investigation-deletion-job");await job.set({ postedByUid: uid, status: "COMPLETED" });
+  const message = job.collection("messages").doc("held-evidence");await message.set({ senderId: uid, text: "Keep evidence" });
+  const report = db.collection("reports").doc("investigation-deletion-report");
+  const refuse = () => assert.rejects(callable.deleteAccount({ jobIds: [], uid: "other", blockers: [] }, freshCaller(uid)), e => {
+    assert.equal(e.code, "failed-precondition");assert.equal(e.details?.code, "DELETION_BLOCKED");
+    assert.deepEqual(e.details?.blockers, ["ACTIVE_INVESTIGATION"]);return true;
+  });
+  for (const field of ["subjectUid", "reportedBy"]) for (const status of ["OPEN", "TRIAGING", "FUTURE_STATE", undefined]) {
+    const row = { [field]: uid, ...(status === undefined ? {} : { status }) };
+    await report.set(row);await refuse();assert.deepEqual((await report.get()).data(), row);
+    assert.equal((await user.get()).exists, true);assert.equal((await message.get()).get("text"), "Keep evidence");
+  }
+  await report.delete(); // fixture cleanup, not production clearance
+  const walletCase = db.collection("reconciliation_cases").doc("investigation-wallet-case");
+  await walletCase.set({ subjectType: "WALLET", subjectId: uid, status: "AWAITING_EVIDENCE" });
+  await refuse();assert.equal((await walletCase.get()).get("status"), "AWAITING_EVIDENCE");
+  assert.equal((await user.get()).exists, true);assert.equal((await job.get()).exists, true);
+  assert.equal((await message.get()).exists, true);
+  assert.equal((await db.collection("account_deletions").where("uid", "==", uid).get()).empty, true);
+});
+
 test("money still owed blocks deletion", async () => {
   await reset();
   await db.collection("users").doc("worker_1").set({ fullName: "Worker" });
