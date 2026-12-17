@@ -52,7 +52,7 @@ function runScan() {
   }
 }
 
-/** A syntactically valid but fake Africa's Talking key. Never a real credential. */
+/** A syntactically valid but fake historical SMS key. Never a real credential. */
 const FAKE_FULL_KEY = `atsk_${"probe".repeat(7).slice(0, 34)}`;
 
 /** A PARTIAL key: the shape a careless report quotes. Built at runtime so this file does not itself

@@ -1,3 +1,4 @@
+import { parseStartResponse, parseCheckResponse } from "../lib/messaging/otpProvider.js";
 /**
  * REM-011 / REM-022: tests for the server-side OTP policy.
  *
@@ -13,8 +14,6 @@ import {
   maskPhone,
   evaluateSendRate,
   evaluateVerifyRate,
-  parseSendOtpResponse,
-  parseVerifyOtpResponse,
   OTP_SEND_COOLDOWN_MS,
   OTP_MAX_SENDS_PER_HOUR,
   OTP_TTL_MS,
@@ -98,23 +97,19 @@ test("verification counts attempts and stops at the maximum", () => {
   assert.equal(exhausted.reason, "attempts_exhausted");
 });
 
-test("send response parsing accepts wrapped and flat provider shapes", () => {
-  assert.deepEqual(parseSendOtpResponse(200, { data: { requestId: "abc", expiresIn: 300 } }), {
-    statusCode: 200,
-    requestId: "abc",
-    expiresIn: 300,
-    valid: true,
-    message: "",
-  });
-  assert.equal(parseSendOtpResponse(200, { requestId: "flat" }).requestId, "flat");
-  assert.equal(parseSendOtpResponse(500, { requestId: "abc" }).valid, false);
-  assert.equal(parseSendOtpResponse(200, {}).valid, false);
+test("UgaText send parsing requires a verification session", () => {
+  assert.equal(parseStartResponse(200, JSON.stringify({verification_id:"v_abc"}), NOW).verificationId,"v_abc");
+  assert.throws(() => parseStartResponse(500, JSON.stringify({verification_id:"v_abc"}), NOW));
+  assert.throws(() => parseStartResponse(200, "{}", NOW));
+});
+test("UgaText verify parsing requires explicit success", () => {
+  assert.equal(parseCheckResponse(200, JSON.stringify({status:"approved"})).status,"approved");
+  assert.notEqual(parseCheckResponse(200, JSON.stringify({status:"pending"})).status,"approved");
+  assert.throws(() => parseCheckResponse(500, "{}"));
 });
 
-test("verify response parsing requires an explicit valid=true", () => {
-  assert.equal(parseVerifyOtpResponse(200, { data: { valid: true } }).valid, true);
-  assert.equal(parseVerifyOtpResponse(200, { valid: true }).valid, true);
-  assert.equal(parseVerifyOtpResponse(200, { data: { valid: "true" } }).valid, false);
-  assert.equal(parseVerifyOtpResponse(400, { valid: true }).valid, false);
-  assert.equal(parseVerifyOtpResponse(200, {}).valid, false);
+test("a failure HTTP response cannot approve an OTP even with an approved body",()=>{
+  assert.throws(()=>parseCheckResponse(500,JSON.stringify({status:"approved"})));
+  assert.notEqual(parseCheckResponse(401,JSON.stringify({status:"approved"})).status,"approved");
+  assert.notEqual(parseCheckResponse(200,JSON.stringify({success:false,status:"approved"})).status,"approved");
 });

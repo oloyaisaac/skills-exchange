@@ -57,25 +57,16 @@ test("THE S-1 DEFECT: credentials present, sender ID absent, intent declared is 
   assert.ok(description.includes("sender_id_not_set"));
 });
 
-test("the same deployment WITHOUT declared intent is a state, not a fault", () => {
-  // An un-migrated deployment must keep working unchanged: this is the behaviour the current live
-  // environment relies on, and conflating it with the case above is what would make the alert useless.
-  const report = inspect({ senderId: "" });
-  assert.equal(report.inconsistent, false);
-  assert.equal(report.providerAvailable, false);
-  assert.deepEqual(report.faults, ["sender_id_not_set"]);
-  assert.equal(describeConfigurationFaults(report), null);
+test("missing sender is a fault even without an intent variable", () => {
+  const report = inspect({senderId:""});
+  assert.equal(report.inconsistent,true);
+  assert.equal(report.expectUgaText,true);
+  assert.ok(describeConfigurationFaults(report).includes("UGATEXT_SENDER_ID"));
 });
-
-test("a deployment that expects Africa's Talking and cannot build UgaText is consistent", () => {
-  const report = inspect({
-    env: { SMS_PROVIDER_EXPECTED: "africastalking" },
-    clientId: "",
-    clientSecret: "",
-    senderId: "",
-  });
-  assert.equal(report.inconsistent, false, "the un-migrated deployment is working as designed");
-  assert.equal(report.expectUgaText, false);
+test("a different configured provider is rejected, never selected", () => {
+  const report = inspect({env:{SMS_PROVIDER_EXPECTED:"unsupported"}});
+  assert.equal(report.inconsistent,true);
+  assert.deepEqual(report.faults,["provider_unknown"]);
 });
 
 test("both credentials absent is distinguished from a half-written pair", () => {

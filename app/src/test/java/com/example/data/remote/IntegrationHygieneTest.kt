@@ -13,7 +13,7 @@ import org.junit.runners.JUnit4
  *
  * REM-033 — Airtel Money and card were selectable payment channels with no integration behind them:
  * choosing one wrote an escrow record claiming a provider that was never called.
- * REM-052 — the Africa's Talking client used to create `CoroutineScope(Dispatchers.IO).async(...)`
+ * REM-052 — the UgaText client used to create `CoroutineScope(Dispatchers.IO).async(...)`
  * per call, so a cancelled screen kept the request alive. It is now suspend-only.
  *
  * Both are static assertions over source: they prove the shape of the code, not provider behaviour.
@@ -187,8 +187,8 @@ class IntegrationHygieneTest {
     }
 
     @Test
-    fun `the Africa's Talking client is suspend-only`() {
-        val source = read("app/src/main/java/com/example/data/remote/AfricaTalkingService.kt")
+    fun `the UgaText client is suspend-only`() {
+        val source = read("app/src/main/java/com/example/data/remote/PhoneVerificationService.kt")
         assertFalse("no ad-hoc coroutine scopes", source.contains("CoroutineScope("))
         assertTrue("sendOtp is a suspend function", source.contains("suspend fun sendOtp("))
         assertTrue("verifyOtp is a suspend function", source.contains("suspend fun verifyOtp("))
@@ -197,7 +197,7 @@ class IntegrationHygieneTest {
     @Test
     fun `every integration client goes through the typed callable contracts`() {
         val clients = listOf(
-            "app/src/main/java/com/example/data/remote/AfricaTalkingService.kt",
+            "app/src/main/java/com/example/data/remote/PhoneVerificationService.kt",
             "app/src/main/java/com/example/data/remote/FirebaseService.kt",
             "app/src/main/java/com/example/data/remote/GeminiAudioTranscriptionService.kt",
             "app/src/main/java/com/example/data/remote/GeminiMapsGroundingService.kt",

@@ -79,15 +79,18 @@ class SkillsExchangeMessagingService : FirebaseMessagingService() {
         // R05-P2-02: the token is a device credential — never log it. It goes to the backend,
         // which stores it under the authenticated uid.
         Log.d(TAG, "FCM token refreshed; registering ${PushTokenRegistrar.redacted(token)}")
-        PushTokenRegistrar.registerInBackground(token, serviceScope)
+        PushTokenRegistrar.registerInBackground(token, serviceScope, com.example.util.SystemNotificationHelper.hasNotificationPermission(this))
     }
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
         super.onMessageReceived(remoteMessage)
         Log.d(TAG, "FCM message received from: ${remoteMessage.from}")
 
-        // NOTIF-002: Persist notification locally
         val notificationData = remoteMessage.data
+        val currentUid = com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid
+        if (currentUid == null || notificationData["recipientUid"] != currentUid) return
+        val expiresAt = notificationData["expiresAt"]?.toLongOrNull()
+        if (expiresAt != null && expiresAt <= System.currentTimeMillis()) return
         // R05-P2-02: sender-controlled data is sanitised before it reaches an Intent or the shade.
         val type = PushPayloadSanitiser.sanitiseType(notificationData["type"])
         val title = PushPayloadSanitiser.clip(
@@ -124,7 +127,7 @@ class SkillsExchangeMessagingService : FirebaseMessagingService() {
         }
 
         // Show notification
-        showNotification(title, body, jobId, type, attemptNumber)
+        showNotification(title, body, jobId, type, attemptNumber, currentUid)
     }
 
     private fun showNotification(
@@ -132,12 +135,19 @@ class SkillsExchangeMessagingService : FirebaseMessagingService() {
         body: String,
         jobId: String,
         type: String,
-        attemptNumber: Int? = null
+        attemptNumber: Int? = null,
+        recipientUid: String
     ) {
+        if (Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(
+                this, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        if (com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid != recipientUid) return
         createNotificationChannel()
 
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            // Extras do not distinguish PendingIntents. A unique URI preserves each tap's target.
+            data = android.net.Uri.parse("skillsexchange://notification/${java.util.UUID.randomUUID()}")
+            putExtra("recipientUid", recipientUid)
             putExtra("jobId", jobId)
             putExtra("notificationType", type)
             // Only set when the push actually named an attempt; an absent extra is how MainActivity

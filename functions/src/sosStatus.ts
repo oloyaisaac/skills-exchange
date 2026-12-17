@@ -30,6 +30,7 @@ export interface SosDispatchDescription {
   message: string;
   recipients: number;
   delivered: number;
+  accepted?: number;
   attemptedAt: number | null;
   /** True when the person should be told to call emergency services themselves. */
   adviseDirectCall: boolean;
@@ -69,26 +70,22 @@ export function describeSosDispatch(dispatch: unknown, now: number): SosDispatch
   const attemptedAtRaw = Number(record.attemptedAt);
   const attemptedAt = Number.isFinite(attemptedAtRaw) && attemptedAtRaw > 0 ? attemptedAtRaw : null;
 
-  if (status === "SENT" || (status === "PARTIAL" && delivered > 0)) {
-    if (delivered > 0 && recipients > delivered) {
-      return {
-        state: "PARTIAL",
-        message:
-          `Emergency SMS reached ${delivered} of ${recipients} contacts. Some contacts were not reached — ` +
-          DIRECT_CALL,
-        recipients,
-        delivered,
-        attemptedAt,
-        adviseDirectCall: true,
-      };
-    }
+  if (status === "SENT" || status === "PARTIAL") {
+    // Old records misnamed provider acceptance `delivered`. Never promote that to handset proof.
+    const accepted = asCount(record.accepted ?? record.delivered);
+    const confirmed = asCount(record.deliveryConfirmed);
+    const partial = accepted > 0 && recipients > accepted;
     return {
-      state: "SENT",
-      message: `Emergency SMS delivered to ${delivered} contact${delivered === 1 ? "" : "s"}. Operators have been alerted.`,
+      state: accepted > 0 ? (partial ? "PARTIAL" : "SENT") : "UNKNOWN",
+      message: accepted > 0
+        ? `UgaText accepted emergency SMS for ${partial ? `${accepted} of ${recipients}` : accepted} contact${accepted === 1 ? "" : "s"}. ` +
+          "Handset delivery and operator response are not confirmed. " + DIRECT_CALL
+        : "The platform has not confirmed any emergency SMS acceptance. " + DIRECT_CALL,
       recipients,
-      delivered,
+      accepted,
+      delivered: confirmed,
       attemptedAt,
-      adviseDirectCall: false,
+      adviseDirectCall: true,
     };
   }
 
@@ -102,8 +99,7 @@ export function describeSosDispatch(dispatch: unknown, now: number): SosDispatch
       state: "SUPPRESSED",
       message:
         reason === "DUPLICATE"
-          ? "This alarm repeats one already open on this job and already sent to operators, so no " +
-            "second message was sent. " + DIRECT_CALL
+          ? "This alarm repeats one already open on this job, so this duplicate was not sent. Do not assume the earlier message was delivered. " + DIRECT_CALL
           : "Too many alerts were raised from this account in the last hour, so this one was not " +
             "sent to operators. The earlier alert stands. " + DIRECT_CALL,
       recipients: 0,

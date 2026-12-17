@@ -9,12 +9,12 @@ import kotlinx.coroutines.tasks.await
 /**
  * REM-011 / REM-022: phone verification now runs entirely in Cloud Functions.
  *
- * The Africa's Talking credential lives in the Functions environment, so nothing secret is
+ * The UgaText credential lives in the Functions environment, so nothing secret is
  * compiled into the APK. `sendOtp` asks the backend to send a code; `verifyOtp` asks the backend
  * to verify it and returns a Firebase custom token, which is exchanged here with
  * `signInWithCustomToken`. A successful verification therefore produces a real Firebase UID.
  */
-class AfricaTalkingService(
+class PhoneVerificationService(
     private val functions: FirebaseFunctions = FirebaseFunctions.getInstance(),
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
 ) {
@@ -35,7 +35,7 @@ class AfricaTalkingService(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("AfricaTalkingService", "sendOtp failed: ${CrashSafeReporting.message(e)}")
+            Log.d("PhoneVerificationService", "sendOtp failed: ${CrashSafeReporting.message(e)}")
             OtpResponse.Error(e.userMessage("Could not send the verification code"))
         }
     }  
@@ -67,7 +67,7 @@ class AfricaTalkingService(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            Log.d("AfricaTalkingService", "verifyOtp failed: ${CrashSafeReporting.message(e)}")
+            Log.d("PhoneVerificationService", "verifyOtp failed: ${CrashSafeReporting.message(e)}")
             VerificationResponse.Error(e.userMessage("That code is not valid"))
         }
     }

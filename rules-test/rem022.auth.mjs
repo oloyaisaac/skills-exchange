@@ -12,7 +12,7 @@
  *
  *   1. the Admin SDK creates the account and mints a custom token for its uid — exactly what
  *      `verifyOtp` does at `functions/src/index.ts:4574`;
- *   2. a CLIENT SDK (the same `signInWithCustomToken` call `AfricaTalkingService.kt:65` makes)
+ *   2. a CLIENT SDK (the same `signInWithCustomToken` call `PhoneVerificationService.kt:65` makes)
  *      exchanges that token;
  *   3. `auth.currentUser` is then non-null and its uid equals the uid the server minted;
  *   4. and a token is NOT a session for somebody else — a second uid's token resolves to that uid,
@@ -155,7 +155,7 @@ test("a server-minted token becomes a real signed-in UID on the client", { skip 
   const token = await adminAuth.createCustomToken(user.uid);
   assert.ok(token.length > 0, "the server must mint a non-empty custom token");
 
-  // Step 2 — what `AfricaTalkingService.verifyOtp` does with it (`:65`).
+  // Step 2 — what `PhoneVerificationService.verifyOtp` does with it (`:65`).
   assert.equal(clientAuth.currentUser, null, "a clean client has no user before the exchange");
   const { signInWithCustomToken } = await import("firebase/auth");
   const credential = await signInWithCustomToken(clientAuth, token);

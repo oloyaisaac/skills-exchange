@@ -33,12 +33,10 @@ import com.example.ui.theme.SkillsExchangeTheme
 import com.example.ui.viewmodel.SkillsExchangeViewModel
 
 class MainActivity : ComponentActivity() {
+  private var notificationIntent by mutableStateOf<android.content.Intent?>(null)
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    // C2-1: Firebase Phone Auth needs a live Activity for its Play-Integrity/reCAPTCHA
-    // fallback. Registering here is what allows real SMS code verification to run instead of
-    // the previous placeholder that accepted any six-digit code.
-    FirebaseService.attachPhoneAuthActivity(this)
+    notificationIntent = intent
     // REM-059: enable crash collection before anything else can fail.
     //
     // Crashlytics is off until this is called on a first run, so a build that never reaches here
@@ -53,6 +51,17 @@ class MainActivity : ComponentActivity() {
     setContent {
       var showIntro by rememberSaveable { mutableStateOf(true) }
       val viewModel: SkillsExchangeViewModel = viewModel()
+      // Permission may change in Android Settings while the activity is paused. Refresh the
+      // server evidence on resume, not only after our own permission dialog grants access.
+      androidx.compose.runtime.DisposableEffect(viewModel) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+          if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+            viewModel.refreshPushRegistration()
+          }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+      }
 
       // MATCH-011: act on the notification the user tapped.
       //
@@ -62,7 +71,7 @@ class MainActivity : ComponentActivity() {
       //
       // Read once per Intent, keyed on the Intent itself: a reconfiguration must not re-trigger the
       // load, and a second notification while the app is open must.
-      val launchIntent = this.intent
+      val launchIntent = notificationIntent
       androidx.compose.runtime.LaunchedEffect(launchIntent) {
         // An SMS link arrives as an ACTION_VIEW intent; a push arrives as extras. Both land here, and
         // they are handled in that order of specificity: a VIEW intent is the user having tapped a link
@@ -79,6 +88,10 @@ class MainActivity : ComponentActivity() {
         if (linkReference != null) {
           viewModel.openOpportunityLink(linkReference)
         } else {
+          val recipientUid = launchIntent?.getStringExtra("recipientUid")
+          if (recipientUid != null && recipientUid != com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.uid) {
+            return@LaunchedEffect
+          }
           val attemptNumber = launchIntent?.getIntExtra("attemptNumber", 0)?.takeIf { it > 0 }
           val jobId = launchIntent?.getStringExtra("jobId").orEmpty()
           if (attemptNumber != null && jobId.isNotBlank()) {
@@ -135,12 +148,8 @@ class MainActivity : ComponentActivity() {
   override fun onNewIntent(intent: android.content.Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    notificationIntent = intent
   }
 
-  override fun onDestroy() {
-    // C2-1: never keep a destroyed Activity referenced by the phone-auth holder.
-    FirebaseService.detachPhoneAuthActivity(this)
-    super.onDestroy()
-  }
 }
 

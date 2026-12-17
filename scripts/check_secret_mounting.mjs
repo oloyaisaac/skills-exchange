@@ -32,11 +32,12 @@ const SOURCE = join(ROOT, "functions", "src", "index.ts");
 
 /** Helpers that read a Secret Manager value. Reaching one requires the secret to be mounted. */
 const SECRET_READERS = [
+  { name: "ugatextOtpFromSecrets", needs: "UGATEXT_CLIENT_ID / UGATEXT_CLIENT_SECRET for Verify", satisfiedBy: ["UGATEXT_OTP_SECRETS", "UGATEXT_SECRETS"] },
   {
     name: "ugatextProviderFromSecrets",
     needs: "UGATEXT_CLIENT_ID / UGATEXT_CLIENT_SECRET",
     // MSG-020: the bundle that actually satisfies this reader. `mountsAnySecret` accepted ANY
-    // `SECRET_CONSTANTS` entry, so a trigger that mounted only `AFRICA_TALKING_SECRETS` and then
+    // `SECRET_CONSTANTS` entry, so a trigger that mounted only `GEMINI_SECRETS` and then
     // called this passed the check while being exactly the bug the check exists to find.
     satisfiedBy: ["UGATEXT_SECRETS"],
   },
@@ -54,7 +55,7 @@ const SECRET_READERS = [
   },
 ];
 
-const SECRET_CONSTANTS = ["UGATEXT_SECRETS", "UGATEXT_WEBHOOK_SECRETS", "AFRICA_TALKING_SECRETS", "GEMINI_SECRETS"];
+const SECRET_CONSTANTS = ["UGATEXT_OTP_SECRETS", "UGATEXT_SECRETS", "UGATEXT_WEBHOOK_SECRETS", "GEMINI_SECRETS"];
 
 /**
  * Split `index.ts` into exported trigger blocks and top-level helper functions.
@@ -213,10 +214,10 @@ function ugatextProviderFromSecrets() { return null; }`,
     {
       // MSG-020: the case the guard could not see. A trigger that mounts SOME secret used to satisfy
       // `mountsAnySecret` and skip the check entirely -- which is how `onJobCreated` and
-      // `onSosIncidentCreated` mounted only `AFRICA_TALKING_SECRETS` and reached UgaText for three
+      // `onSosIncidentCreated` mounted only `GEMINI_SECRETS` and reached UgaText for three
       // commits without a red build.
       name: "mounting a DIFFERENT secret is still a missing mount",
-      src: `export const t = functions.runWith({ secrets: AFRICA_TALKING_SECRETS }).https.onCall(async () => { useIt(); });
+      src: `export const t = functions.runWith({ secrets: GEMINI_SECRETS }).https.onCall(async () => { useIt(); });
 function useIt() { return ugatextProviderFromSecrets(); }
 function ugatextProviderFromSecrets() { return null; }`,
       expect: 1,

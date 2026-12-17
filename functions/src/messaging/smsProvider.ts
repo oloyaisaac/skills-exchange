@@ -1,37 +1,4 @@
-/**
- * The provider-independent SMS seam.
- *
- * Everything above this file — job alerts, OTP, delivery tracking, cost accounting — talks to
- * `SmsProvider` and never to a vendor URL. That is the whole point of the migration: Africa's Talking
- * and UgaText disagree about authentication, request shape, status vocabulary and error codes, and
- * those differences must stop exactly here.
- *
- * ## Why an interface and not a wrapper function
- *
- * The brief warns against over-engineering "if a messaging service already exists". What exists is
- * `functions/src/sms.ts`, and it is already shaped like this: `createSmsSender(config, transport, now)`
- * with an injectable transport so tests make no network call. That pattern is kept. What is missing is
- * a *second* implementation and a *shared vocabulary*, because a caller currently cannot tell
- * "not enough credit" from "wrong number" — `parseSmsResponse` collapses both into `ok: false`.
- *
- * So this file adds vocabulary, not architecture:
- *
- *   1. `SmsErrorKind` — a closed set of failure kinds with different *reactions*. The distinction that
- *      pays for itself is transient vs. permanent: retrying an invalid number burns credit and delays
- *      the job alert 30 seconds for nothing, while NOT retrying a timeout loses a message that would
- *      have delivered.
- *   2. `SmsReceipt` — what the provider actually promised. `status: "queued"` is deliberately not
- *      success-by-another-name; see `isDelivered`.
- *   3. `E164_UG` normalisation, shared by every caller, so `+2567…` is the only shape that reaches a
- *      provider.
- *
- * ## The one rule that matters most
- *
- * **Acceptance is not delivery.** UgaText returns 200 with `status: "queued"`. Africa's Talking
- * returned `Success`. Both mean "we have it", neither means the handset showed it. `isDelivered`
- * exists so no caller can accidentally equate the two, and the delivery state machine in
- * `deliveryTracking.ts` is the only thing allowed to advance a message to `delivered`.
- */
+
 
 /** The failure kinds a provider can report, each with a different reaction. */
 export type SmsErrorKind =
@@ -234,15 +201,9 @@ export interface DeliveryObservation {
   readonly eventId?: string;
 }
 
-/**
- * What every caller sees.
- *
- * Deliberately small. A provider that cannot do something (Africa's Talking had no balance endpoint
- * that this codebase used) returns `undefined` from the optional members rather than throwing, so the
- * absence of a capability never fails a send.
- */
+
 export interface SmsProvider {
-  /** Stable provider name for logs and the audit trail: `"ugatext"`, `"africastalking"`. */
+
   readonly name: string;
 
   /** Send one message. Throws `SmsProviderError` on failure. */

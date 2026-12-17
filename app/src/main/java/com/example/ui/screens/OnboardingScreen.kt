@@ -37,8 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.data.remote.AfricaTalkingService.OtpResponse
-import com.example.data.remote.AfricaTalkingService.VerificationResponse
+import com.example.data.remote.PhoneVerificationService.OtpResponse
+import com.example.data.remote.PhoneVerificationService.VerificationResponse
 import com.example.ui.a11y.announcementLiveRegion
 import com.example.ui.a11y.sectionHeading
 import com.example.ui.theme.*

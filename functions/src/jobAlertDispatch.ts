@@ -22,7 +22,7 @@
  * `firestore.rules` states that the synced fields "contain no phone number, NIN or payout data",
  * and queueing personal numbers in a world-readable-to-signed-in-users collection is exactly the
  * exfiltration path REM-010 closed. Instead the catalogue carries a per-district dispatch topic
- * name, and the phone numbers live in the notification provider (Africa's Talking), which is what
+ * name, and the phone numbers live in the notification provider (retired SMS gateway), which is what
  * a topic is for. Category-consistent workers are still the audience; the topic is only addressed
  * per district so a Kampala job does not wake Gulu.
  *

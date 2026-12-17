@@ -64,7 +64,7 @@ fun MainScreen(
     val isFilterDrawerOpen by viewModel.isFilterDrawerOpen.collectAsStateWithLifecycle()
     // REG-007: read now, not just written. `setFilterDrawerOpen` was called from two places and the
     // flag was read from none, so the filter button opened nothing.
-    
+
     val providers by viewModel.providers.collectAsStateWithLifecycle()
     val jobs by viewModel.jobs.collectAsStateWithLifecycle()
 
@@ -323,6 +323,14 @@ fun MainScreen(
     // boundary -- each is rendered from the capability list `getAdminAccess` returned, which is computed
     // with the same table `requireCapability` consults.
     val adminAccess by viewModel.adminAccess.collectAsStateWithLifecycle()
+    var isSmsOperationsOpen by remember(currentUserProfile?.id) { mutableStateOf(false) }
+    AdminSmsMessagingSheet(
+        isOpen = isSmsOperationsOpen,
+        accountUid = currentUserProfile?.id,
+        canReadAudit = isAdminUnlocked && adminAccess.has(com.example.data.remote.AdminCapability.AUDIT_READ),
+        onDismiss = { isSmsOperationsOpen = false }
+    )
+
     // `dispute.read` and `dispute.decide` are separate capabilities held by different roles on purpose:
     // a support officer investigates, a dispute investigator decides. Collapsing them into one flag would
     // hand the investigator's power to whoever can read the file.
@@ -1432,6 +1440,7 @@ fun MainScreen(
         adminAccess = adminAccess,
         adminPendingCount = adminQueue.size,
         onOpenAdminQueue = { isAdminQueueOpen = true },
+        onOpenSmsOperations = { isSmsOperationsOpen = true },
         onOpenLicenceQueue = {
             isLicenceQueueOpen = true
             viewModel.loadLicenceQueue()
@@ -1760,9 +1769,7 @@ fun MainScreen(
     PermissionRationaleDialog(
         isOpen = isPermissionRationaleOpen,
         onDismiss = { isPermissionRationaleOpen = false },
-        onPermissionGranted = {
-            // Notifications active
-        }
+        onPermissionGranted = { viewModel.refreshPushRegistration() }
     )
 
     // T43: Report a Bug. The backend (submitBugReport + triageBugReports + the diagnostics allowlist and

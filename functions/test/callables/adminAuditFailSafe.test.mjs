@@ -431,7 +431,7 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // null, which is what the test exists to prove.
   // Re-verified after MSG-029 removed three now-dead imports from `index.ts` (`loadSmsConfig`,
   // `createSmsSender`, `SmsProviderError`) and replaced the import line with a three-line comment
-  // explaining why the call sites moved into `messaging/legacyProvider.ts`. +2, uniform again, and
+  // explaining why the call sites moved into `messaging/ugatextProvider.ts`. +2, uniform again, and
   // each of the five was walked with `enclosingTry`: every one still re-throws through
   // `adminAuditUnavailable` (or re-throws an existing HttpsError verbatim). No call site added,
   // removed or reordered.

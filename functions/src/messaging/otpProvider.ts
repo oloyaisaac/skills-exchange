@@ -1,50 +1,4 @@
-/**
- * Phone verification against UgaText Verify.
- *
- * ## Why this is a migration and not a rewrite
- *
- * The existing flow in `functions/src/index.ts` (`sendOtp` / `verifyOtp`) already has the parts that
- * are hard to get right, and they are *provider-independent*:
- *
- *   - per-phone send cooldown and hourly cap (`otp.ts:evaluateSendRate`)
- *   - per-attempt accounting before the provider call, so a hung request cannot be retried freely
- *     (`evaluateVerifyRate`, and the deliberate ordering in `verifyOtp`)
- *   - per-IP throttle (`OTP_IP_MAX_SENDS` in an hour)
- *   - a hashed challenge document keyed by phone, not by session
- *   - `findOrCreateUserByPhone` + custom token issuance
- *   - `verifyOtpDestinationFields` writing `phoneVerified` / `momoNumberUpdatedAt`
- *
- * All of that stays. What changes is the two provider calls in the middle, and they map almost
- * one-to-one onto Africa's Talking's OTP API:
- *
- *   AT `POST /version1/otps`                 -> UgaText `POST /verify/start`
- *   AT `POST /version1/otps/{requestId}/verify` -> UgaText `POST /verify/check`
- *
- * Africa's Talking returned a `requestId`; UgaText returns a `verification_id`. Both are carried into
- * the challenge document under the existing `requestId` field so the stored shape, and every reader of
- * it, is unchanged.
- *
- * ## What UgaText gives us that AT did not
- *
- * From `https://docs.ugatext.com/sms/otp-verification` (2026-11-24): codes are generated from CSPRNG
- * bytes and stored HMAC-SHA256-hashed with a per-session salt; comparison is constant-time; units are
- * reserved before send and automatically refunded on `SMS_DELIVERY_FAILED`; and the server enforces a
- * per-phone cooldown (default 60 s), 5 OTPs/hour per phone, 30 requests/minute per IP and 300/minute
- * per account.
- *
- * That last set matters for the brief's "abuse protection" requirement: it is defence *in depth*, not
- * a replacement. This platform's own limits stay exactly where they are, because the provider's limits
- * are per-account-per-phone and ours are per-IP-per-phone on our own endpoint, and neither sees the
- * other's counters.
- *
- * ## The blocker rule
- *
- * The brief is explicit: do not disable working auth until the replacement passes, and if OTP cannot
- * migrate safely, isolate it and report it. So this module never *replaces* the call site by deleting
- * the old one. It produces a provider that a feature flag can select, and `selectOtpProvider` returns
- * `null` when UgaText is not fully configured — which is the signal to stay on the current path rather
- * than to fail registration for everybody.
- */
+
 
 import { type SmsErrorKind, maskMsisdn } from "./smsProvider.js";
 import {
@@ -216,7 +170,8 @@ export function parseCheckResponse(status: number, body: string): OtpCheckResult
   const code = String(error.code ?? "");
   const verifiedAt = Date.parse(String(parsed.verified_at ?? ""));
 
-  if (rawStatus === "approved" || rawStatus === "verified") {
+  if (status >= 200 && status < 300 && parsed.success !== false &&
+      (rawStatus === "approved" || rawStatus === "verified")) {
     return { status: "approved", verifiedAt: Number.isFinite(verifiedAt) ? verifiedAt : Date.now() };
   }
   if (rawStatus === "invalid" || code === "INVALID_CODE") {
@@ -306,13 +261,7 @@ export function createUgaTextOtp(
   };
 }
 
-/**
- * Choose the OTP provider, or `null` to stay on the existing path.
- *
- * This is the isolation the brief asks for. Returning `null` is not an error: it means "do not switch",
- * which keeps registration and login working exactly as they do today while UgaText OTP approval is
- * pending. The call site must treat `null` as "use the current provider", never as "fail".
- */
+
 export function selectOtpProvider(
   env: Record<string, string | undefined>,
   transport: SmsTransport | undefined

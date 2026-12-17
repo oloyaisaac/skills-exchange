@@ -28,7 +28,7 @@ import * as crypto from "crypto";
 //   "CM 90012345678 AB"   -> unredacted
 //   "+256 772 198 420"    -> unredacted
 //
-// `scrubForLog` is the last line of defence on provider error bodies (MTN, Africa's Talking, Gemini),
+// `scrubForLog` is the last line of defence on provider error bodies (MTN, retired SMS gateway, Gemini),
 // which echo the submitted number or ID back verbatim. A miss here writes a national ID or a phone
 // number to the operator log, which is the exact outcome the masking exists to prevent.
 // The optional separator is positioned carefully. It is allowed only BETWEEN the letter prefix and

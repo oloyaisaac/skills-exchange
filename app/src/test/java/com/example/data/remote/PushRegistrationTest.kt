@@ -84,7 +84,7 @@ class PushRegistrationTest {
         // REM-052: the call now passes the service's own scope, which `onDestroy` cancels. Both
         // halves are asserted, because passing a scope and never cancelling it is exactly the
         // ad-hoc-scope defect this change removed.
-        assertTrue(source.contains("PushTokenRegistrar.registerInBackground(token, serviceScope)"))
+        assertTrue(source.contains("PushTokenRegistrar.registerInBackground(token, serviceScope, com.example.util.SystemNotificationHelper.hasNotificationPermission(this))"))
         assertTrue(
             "the service must own a scope it can cancel, not borrow a singleton's",
             source.contains("private val serviceScope = CoroutineScope(")

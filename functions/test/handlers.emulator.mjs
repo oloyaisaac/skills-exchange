@@ -3704,16 +3704,22 @@ test("signing out deletes only this account's tokens, and only the stated device
   await callable.registerPushToken({ token: mine }, resident);
   await callable.registerPushToken({ token: other }, resident);
   await callable.registerPushToken({ token: mine }, WORKER);
+  const afterTransfer = await db.collection("users").doc("resident_1").collection("push_tokens").get();
+  assert.deepEqual(afterTransfer.docs.map(doc => doc.data().token), [other], "transfer removes the old owner");
 
   // A uid in the payload must not redirect the delete, for the same reason it must not redirect the
   // write: it would let a signed-in account clear somebody else's notifications.
   const one = await callable.clearMyPushTokens({ token: mine, uid: "worker_1" }, resident);
   assert.equal(one.cleared, true);
-  assert.equal(one.count, 1);
+  assert.equal(one.count, 0, "this device already transferred to the other account");
   const residentLeft = await db.collection("users").doc("resident_1").collection("push_tokens").get();
-  assert.deepEqual(residentLeft.docs.map((doc) => doc.data().token), [other], "only the named device goes");
+  assert.deepEqual(residentLeft.docs.map((doc) => doc.data().token), [other], "the remaining device stays registered");
   const workerLeft = await db.collection("users").doc("worker_1").collection("push_tokens").get();
-  assert.equal(workerLeft.size, 1, "another account's identical token is untouched");
+  assert.equal(workerLeft.size, 1, "the new owner is untouched by the previous owner signing out");
+
+  const exact = await callable.clearMyPushTokens({ token: other }, resident);
+  assert.equal(exact.count, 1, "the currently owned named device is removed");
+  await callable.registerPushToken({ token: other }, resident);
 
   // No token means "every device on this account", which is what a sign-out sends when the device does
   // not know its own token.

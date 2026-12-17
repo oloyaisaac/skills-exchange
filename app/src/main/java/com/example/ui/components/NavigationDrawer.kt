@@ -100,6 +100,7 @@ fun AppNavigationDrawer(
     adminAccess: com.example.data.remote.AdminAccess = com.example.data.remote.AdminAccess.Loading,
     adminPendingCount: Int = 0,
     onOpenAdminQueue: () -> Unit = {},
+    onOpenSmsOperations: () -> Unit = {},
     // REM-040: SOS desk. The count is shown so an active emergency is visible from the drawer,
     // not hidden one tap deeper — an operator who has to guess whether someone needs help is
     // the failure mode this story exists to remove.
@@ -751,6 +752,15 @@ fun AppNavigationDrawer(
                             color = Slate500,
                             letterSpacing = 0.8.sp,
                             modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+                        )
+
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.Notifications,
+                            title = stringResource(R.string.sms_operations_title),
+                            subtitle = if (adminAccess.has(com.example.data.remote.AdminCapability.AUDIT_READ))
+                                stringResource(R.string.sms_operations_subtitle)
+                            else stringResource(R.string.sms_operations_locked),
+                            onClick = { onDismiss(); onOpenSmsOperations() }
                         )
 
                         // REM-040: the SOS desk. Distinct from the verification queue on purpose:

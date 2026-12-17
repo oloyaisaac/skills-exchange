@@ -11,6 +11,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import kotlinx.coroutines.tasks.await
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -46,6 +47,22 @@ fun OpportunityCard(
     modifier: Modifier = Modifier,
 ) {
     val responding = OpportunityPresentation.canRespond(state)
+    val openOffer = state as? OpportunityState.Open
+    androidx.compose.runtime.LaunchedEffect(openOffer?.jobId, openOffer?.attemptNumber) {
+        if (openOffer != null) {
+            try {
+                com.google.firebase.functions.FirebaseFunctions.getInstance()
+                    .getHttpsCallable("recordOpportunityViewed")
+                    .call(com.example.data.remote.CallableContracts.payload("recordOpportunityViewed",
+                        "jobId" to openOffer.jobId, "attemptNumber" to openOffer.attemptNumber)).await()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // No acknowledgement is assumed: fallback remains eligible when the receipt is lost.
+            }
+        }
+    }
+
 
     Surface(
         modifier = modifier.fillMaxWidth(),

@@ -60,13 +60,16 @@ export type Reachability = "push_reliable" | "push_uncertain" | "push_stale" | "
 export function assessReachability(input: {
   readonly hasPushToken: boolean;
   readonly lastAppOpenAt?: number;
+  /** Server timestamp of token registration; reachability evidence, not proof of viewing a push. */
+  readonly lastTokenRegistrationAt?: number;
   readonly now: number;
   readonly thresholds?: FreshnessThresholds;
 }): Reachability {
   const thresholds = input.thresholds ?? DEFAULT_FRESHNESS;
   if (!input.hasPushToken) return "unknown";
-  if (input.lastAppOpenAt === undefined || !Number.isFinite(input.lastAppOpenAt)) return "unknown";
-  const age = input.now - input.lastAppOpenAt;
+  const lastSeen = input.lastTokenRegistrationAt ?? input.lastAppOpenAt;
+  if (lastSeen === undefined || !Number.isFinite(lastSeen)) return "unknown";
+  const age = input.now - lastSeen;
   if (age < 0) return "unknown";
   if (age <= thresholds.pushFreshMs) return "push_reliable";
   if (age <= thresholds.pushStaleMs) return "push_uncertain";

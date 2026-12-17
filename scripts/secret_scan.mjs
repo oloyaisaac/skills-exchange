@@ -3,7 +3,7 @@
  * High-confidence secret scan used by CI and locally.
  *
  * This is not a replacement for a provider-backed scanner (GitHub secret scanning); it catches the
- * credential shapes that have actually appeared in this repository: Africa's Talking keys, Google
+ * credential shapes that have actually appeared in this repository: historical SMS keys, Google
  * API keys, GitHub tokens and private-key blocks.
  */
 import fs from "node:fs";
@@ -12,14 +12,14 @@ import path from "node:path";
 const ROOT = process.cwd();
 const SKIP_DIRS = new Set(["node_modules", ".git", "build", ".gradle", "lib", "dist", "coverage"]);
 const PATTERNS = [
-  // A FULL key. `atsk_` + 32 or more characters is the shape Africa's Talking issues.
-  ["Africa's Talking key", /atsk_[A-Za-z0-9]{32,}/g],
+  // A FULL key. `atsk_` + 32 or more characters is a historically exposed credential shape.
+  ["historical SMS key", /atsk_[A-Za-z0-9]{32,}/g],
   // A PARTIAL key, which is a different failure and used to slip through. A document that quotes
   // the first four and last four characters of a real key -- `atsk_b3bc...aeb8` -- is reporting a
   // credential it should have elided. It is not itself usable, but it identifies which key leaked,
   // and a report is the one place a value gets copy-pasted out of. The allowance for the elided
   // form (`atsk_...`) is deliberate: naming the PROVIDER is not leaking the key.
-  ["Africa's Talking key fragment", /atsk_(?![.…*]{3})[A-Za-z0-9]{4,}/g],
+  ["historical SMS key fragment", /atsk_(?![.…*]{3})[A-Za-z0-9]{4,}/g],
   ["Google API key", /AIza[0-9A-Za-z_-]{35}/g],
   ["GitHub token", /gh[pousr]_[A-Za-z0-9]{30,}/g],
   ["Private key block", /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g],

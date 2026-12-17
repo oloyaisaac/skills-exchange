@@ -1,43 +1,4 @@
-/**
- * MSG-028: production configuration is either correct or loudly wrong. There is no third state.
- *
- * ## The defect this exists for
- *
- * `ugatextProviderFromSecrets()` returns `null` when any part of the provider configuration is
- * missing, and every caller treats `null` as an ordinary, expected condition:
- *
- *   - `sendJobAlertFallbackSms` logs `"Job alert SMS skipped: UgaText not configured"` and returns.
- *   - `sendSmsAlert` falls through to Africa's Talking and reports success.
- *   - `monitorSmsWallet`, `sweepSmsStatus` and `sendPendingSms` each `console.info` and return.
- *
- * That is the right behaviour *during a migration*, and it is exactly the wrong behaviour *at launch*.
- * A deployment with a funded wallet, approved sender ID and valid credentials that nonetheless has one
- * variable missing looks identical, in every log and every dashboard, to a deployment that has not
- * migrated yet. The failure is silent, unbounded in time, and indistinguishable from the intended
- * state. On the one metric anybody watches -- "are alerts going out?" -- it reads as zero either way.
- *
- * So this module answers a different question from `loadUgaTextConfig`. `loadUgaTextConfig` asks
- * *"can I build a provider?"*; this asks *"was this deployment supposed to have one, and does it?"*
- * The two disagree precisely in the case that caused the incident, and the disagreement is the signal.
- *
- * ## Why the intent is explicit rather than inferred
- *
- * `selectOtpProvider` already uses an explicit opt-in (`UGATEXT_OTP_ENABLED === "true"`) for the same
- * reason: a half-set variable must not be read as "on". The same principle is applied here. A deployment
- * declares that it intends to run messaging (`SMS_PROVIDER_EXPECTED=ugatext`), and if it declares that
- * intention and cannot honour it, that is a *fault*, not a state. Absent the declaration, "not
- * configured" stays exactly as benign as it is today, so nothing about the current un-migrated
- * deployment changes.
- *
- * ## Where the complaint goes
- *
- * Nowhere that only exists while a human happens to be reading logs. An inconsistency is written to
- * `sms_admin_alerts` -- the same server-only collection `monitorSmsWallet` already uses, which the admin
- * overview reads -- keyed by day and reason so a scheduled sweep cannot write it a hundred times. It is
- * never thrown into the caller: refusing to send a job alert must not fail the push that accompanies
- * it, and a dispatch tick that throws is retried by Pub/Sub into the same failure.
- */
-
+/** UgaText-only configuration validation. Missing credentials or sender are faults, not fallback signals. */
 /** Why a declared-intent deployment cannot send. Each maps to a different fix, so each is distinct. */
 export type ConfigurationFault =
   /** Both credentials absent. Nothing was ever set: the deployment has not been migrated. */
@@ -91,7 +52,7 @@ export function inspectConfiguration(input: {
   readonly clientSecret: string;
   readonly senderId: string;
 }): ConfigurationReport {
-  const expected = (input.env.SMS_PROVIDER_EXPECTED ?? "").trim().toLowerCase();
+  const expected = (input.env.SMS_PROVIDER_EXPECTED ?? "ugatext").trim().toLowerCase();
   const faults: ConfigurationFault[] = [];
 
   // The same floors `loadUgaTextConfig` uses. Duplicated deliberately: this must be able to explain
@@ -108,18 +69,16 @@ export function inspectConfiguration(input: {
 
   const providerAvailable = hasId && hasSecret && isValidSenderId(sender);
 
-  // `expected` names a provider this build cannot provide. Only `ugatext` and `africastalking` are
   // meaningful; anything else is a typo worth surfacing.
-  if (expected !== "" && expected !== "ugatext" && expected !== "africastalking") {
+  if (expected !== "" && expected !== "ugatext") {
     faults.push("provider_unknown");
   }
 
   const expectUgaText = expected === "ugatext";
 
   // The one condition that is a fault rather than a state: the deployment said it would send over
-  // UgaText, and it cannot. Note that a deployment which declared `africastalking` and cannot build
   // UgaText is NOT inconsistent -- that is the un-migrated deployment working as designed.
-  const inconsistent = expectUgaText && (faults.length > 0 || !providerAvailable);
+  const inconsistent = faults.length > 0 || !providerAvailable;
 
   return { expected, expectUgaText, providerAvailable, faults, inconsistent };
 }
@@ -137,7 +96,7 @@ export function describeConfigurationFaults(report: ConfigurationReport): string
     sender_id_malformed:
       "UGATEXT_SENDER_ID is not 3-11 alphanumeric characters, which is the shape an approved UgaText Sender ID has",
     provider_unknown:
-      "SMS_PROVIDER_EXPECTED names a provider this build does not implement; expected `ugatext` or `africastalking`",
+      "SMS_PROVIDER_EXPECTED names a provider this build does not implement; expected `ugatext`",
   };
   const detail = report.faults.map((fault) => `${fault}: ${fixes[fault]}`).join("; ");
   return `SMS_PROVIDER_EXPECTED=${report.expected} but the deployment cannot send (${detail})`;

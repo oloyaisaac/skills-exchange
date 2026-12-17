@@ -140,6 +140,7 @@ export async function sendOne(input: {
     readonly clientId?: string;
     readonly workerUid?: string;
     readonly jobId?: string;
+    readonly sourceEventId?: string;
   };
   readonly now: number;
   readonly estimatedCostUgx?: number;
@@ -248,6 +249,7 @@ export async function sendOne(input: {
     purpose: input.message.purpose,
     idempotencyKey: input.message.id,
     createdAt: input.now,
+    ...(input.message.sourceEventId ? { sourceEventId: input.message.sourceEventId } : {}),
     // MSG-027: the recipient identity the per-recipient caps are counted from.
     ...(input.message.workerUid ? { workerUid: input.message.workerUid } : {}),
     ...(input.message.clientId ? { clientId: input.message.clientId } : {}),
