@@ -5,6 +5,7 @@ import admin from "firebase-admin";
 import { firestoreStore, sendOne, applyDeliveryObservation } from "../../lib/messaging/service.js";
 import { claimSosDispatch } from "../../lib/sosDispatchClaim.js";
 import { DEFAULT_COST_LIMITS, dayKey } from "../../lib/messaging/deliveryTracking.js";
+import { startBudgetedOtp } from "../../lib/messaging/otpAccounting.js";
 
 // No default credentials, production project or actual SMS transport is permitted in these tests.
 assert.ok(process.env.FIRESTORE_EMULATOR_HOST,"Run this suite through the Firestore emulator");
@@ -13,20 +14,21 @@ assert.ok(projectId.startsWith("demo-"),"Only a demo project may run SMS spendin
 const app=admin.initializeApp({projectId},`sms-spending-${randomUUID()}`);
 const db=app.firestore();
 test.after(()=>app.delete());
-async function fixture(t, month, budget=300000) {
+async function fixture(t, month, budget=300000, providerCost=25) {
   const now=Date.UTC(2100,month,1,12), day=dayKey(now), monthKey=day.slice(0,7);
-  // Reset only this suite's artificial future windows, not any real user's collections.
-  for(const path of [`sms_cost_daily/${day}`,`sms_cost_month/${monthKey}`,`sms_spend_windows/day_${day}`,`sms_spend_windows/month_${monthKey}`]) await db.doc(path).delete();
+  // Reset only this suite's artificial future windows and global circuit in the demo emulator.
+  for(const path of [`sms_cost_daily/${day}`,`sms_cost_month/${monthKey}`,`sms_spend_windows/day_${day}`,`sms_spend_windows/month_${monthKey}`,"sms_spend_windows/control"]) await db.doc(path).delete();
   let calls=0;
   const touched=new Set();
   t.after(async()=>{for(const path of touched) await db.doc(path).delete();});
   const store=firestoreStore({doc:path=>db.doc(path),collection:name=>db.collection(name),
-    runTransaction:operation=>db.runTransaction(tx=>operation({get:ref=>tx.get(ref),set:(ref,data,options)=>{touched.add(ref.path);return options?tx.set(ref,data,options):tx.set(ref,data);}}))}), provider={name:"ugatext",send:async()=>{calls++;return {providerMessageId:`ugt_test_${randomUUID()}`,status:"queued",segments:1,cost:25,currency:"UGX",sandbox:false};}};
+    runTransaction:operation=>db.runTransaction(tx=>operation({get:ref=>tx.get(ref),set:(ref,data,options)=>{touched.add(ref.path);return options?tx.set(ref,data,options):tx.set(ref,data);}}))}), provider={name:"ugatext",send:async()=>{calls++;return {providerMessageId:`ugt_test_${randomUUID()}`,status:"queued",segments:1,cost:providerCost,currency:"UGX",sandbox:false};}};
   const prefix=randomUUID();
   const limits={...DEFAULT_COST_LIMITS,monthlyBudgetUgx:budget,maxSmsPerDay:0,maxSmsPerWorkerPerDay:0,maxSmsPerClientPerDay:0,maxSmsPerJob:0,minWalletBalanceUgx:0};
-  const send=id=>sendOne({store,provider,limits,now,counters:{monthSpendUgx:0,todayCount:0,workerTodayCount:0,clientTodayCount:0,jobCount:0},
-    message:{id:`${prefix}_${id}`,notificationId:`${prefix}_${id}`,purpose:"job_alert",to:"+256772123456",body:"Test opportunity. Open the app."}});
-  return {store,send,now,day,monthKey,calls:()=>calls};
+  const counters={monthSpendUgx:0,todayCount:0,workerTodayCount:0,clientTodayCount:0,jobCount:0};
+  const send=(id,purpose="job_alert")=>sendOne({store,provider,limits,now,counters,
+    message:{id:`${prefix}_${id}`,notificationId:`${prefix}_${id}`,purpose,to:"+256772123456",body:"Test opportunity. Open the app."}});
+  return {store,send,now,day,monthKey,limits,counters,calls:()=>calls};
 }
 test("Firestore transactions reserve the last SMS budget slot once across competing sends",async t=>{
   const f=await fixture(t,0,25);const results=await Promise.all([f.send("a"),f.send("b")]);
@@ -48,6 +50,26 @@ test("Firestore receipt status, dedupe marker and delivery totals survive concur
   assert.equal((await db.doc(`sms_messages/${sent.record.id}`).get()).get("status"),"delivered");
 });
 
+test("Firestore price overruns open a durable circuit; alert acknowledgement cannot reset SMS or Verify reservations",async t=>{
+  const f=await fixture(t,5,300000,50);const accepted=await f.send("overrun");
+  assert.equal(accepted.ok,true);assert.equal(accepted.record.cost,50);
+  assert.equal((await db.doc(`sms_cost_month/${f.monthKey}`).get()).get("costUgx"),50);
+  assert.equal((await db.doc(`sms_spend_windows/month_${f.monthKey}`).get()).get("heldUgx"),0);
+  const controlPath="sms_spend_windows/control",control=await db.doc(controlPath).get();
+  assert.equal(control.get("open"),true);assert.equal(control.get("reason"),"provider_cost_exceeded_reservation");
+  const alerts=await db.collection("sms_admin_alerts").where("messageId","==",accepted.record.id).get();
+  assert.equal(alerts.size,1);assert.equal(alerts.docs[0].get("acknowledgedAt"),null);
+  await alerts.docs[0].ref.update({acknowledgedAt:f.now+1000});
+  assert.equal((await db.doc(controlPath).get()).get("open"),true);
+  assert.equal((await f.send("blocked_job")).refusal,"sms_spending_circuit_open");
+  assert.equal((await f.send("blocked_security","security_alert")).refusal,"sms_spending_circuit_open");
+  let otpCalls=0;
+  const otpService={testMode:false,start:async()=>{otpCalls++;return {verificationId:"verify_emulator",expiresAt:f.now+300000,
+    resendAfter:f.now+60000,testMode:false,costUgx:25};}};
+  await assert.rejects(startBudgetedOtp({store:f.store,service:otpService,phone:"+256772123456",messageId:`otp_${randomUUID()}`,
+    now:f.now+2000,limits:f.limits,counters:f.counters}),error=>error.kind==="PHONE_RATE_LIMITED");
+  assert.equal(f.calls(),1);assert.equal(otpCalls,0);
+});
 
 test("Firestore SOS claims serialize duplicate jobs without suppressing every alarm",async t=>{
   const f=await fixture(t,3);const jobId=`sos_job_${randomUUID()}`;

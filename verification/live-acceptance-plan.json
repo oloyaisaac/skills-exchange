@@ -39,8 +39,28 @@
     },
     {
       "id": "sms-budget-concurrency",
-      "status": "not_run_on_emulator",
-      "check": "Race distinct and identical events across function instances; enforce month, day, worker, recipient, client and job capacity. Simulate accepted-send bookkeeping failure and unresolved send. Confirm the provider-side price/wallet ceiling separately. Also verify the overrun circuit blocks all new SMS/Verify reservations and that alert acknowledgement cannot reset it. Race canonical SOS actor windows and same-job incident claims on real Firestore."
+      "status": "partial_ci_emulator_evidence",
+      "check": "Race distinct and identical events across function instances; enforce month, day, worker, recipient, client and job capacity. Simulate accepted-send bookkeeping failure and unresolved send. Confirm the provider-side price/wallet ceiling separately. Also verify the overrun circuit blocks all new SMS/Verify reservations and that alert acknowledgement cannot reset it. Race canonical SOS actor windows and same-job incident claims on real Firestore.",
+      "ciEmulatorEvidence": {
+        "status": "passed",
+        "runId": 50037637046,
+        "headSha": "7970f8176363c611d71c8e55ed4143aa179e1d36",
+        "suite": "Backend handler tests (Firestore emulator)",
+        "suiteTestsPassed": 295,
+        "relevantCoverage": [
+          "Firestore transactions reserve a single final monthly SMS budget slot across competing sends.",
+          "Repeated delivery of one logical SMS event calls the provider and records spend once.",
+          "Concurrent delivery callbacks are deduplicated and update receipt and delivery totals atomically.",
+          "Same-job SOS claims serialize and shared-participant SOS throttles enforce their windows."
+        ],
+        "scopeLimit": "CI Firestore emulator evidence only. The SMS subset covers a last-monthly-budget-slot race, duplicate logical event and concurrent receipt deduplication; day/worker/recipient/client/job-cap races, accepted-send commit failure and unresolved-send behavior remain fake-store-only. SOS claims and actor windows were emulator-tested, not against the authorized real Firestore environment. This does not establish deployed multi-instance contention or provider-side wallet/pricing limits. Overrun/OTP circuit and alert-ack behavior remains fake-store-only; live carrier and handset acceptance remains outstanding."
+      },
+      "remainingEvidence": [
+        "Verify the overrun circuit and alert acknowledgement behavior against Firestore, including that both SMS and OTP reservations remain blocked until an authorized reset.",
+        "Validate the canonical SOS claim and actor-window race against the authorized real Firestore environment; emulator evidence is not production evidence.",
+        "Confirm the provider-side wallet or price ceiling with the provider account owner; the application reservation estimate is not such a ceiling.",
+        "Complete separately authorized carrier/device acceptance; no live SMS was sent."
+      ]
     },
     {
       "id": "push-permission-lifecycle",
@@ -135,11 +155,15 @@
     },
     "firestoreEmulatorAcceptance": {
       "status": "not_run",
-      "reason": "No Java runtime; fake-store concurrency tests are not a substitute"
+      "reason": "No Java runtime in this workspace, so local emulator execution was not possible; CI Firestore emulator results are recorded separately under ciVerification. Neither CI nor local emulator evidence substitutes for live/production acceptance."
     },
     "deployment": {
       "status": "not_performed",
-      "reason": "No deployment authorization; latest inspected post-merge job reports missing FIREBASE_SERVICE_ACCOUNT"
+      "reason": "No deployment authorization. Post-merge Deploy workflow run 50037637180 completed verification/configuration checks but selected NOT DEPLOYED (FIREBASE_SERVICE_ACCOUNT missing). A successful workflow conclusion does not mean a deployment occurred.",
+      "workflowRunId": 50037637180,
+      "workflowConclusion": "success",
+      "deployJob": "NOT DEPLOYED (FIREBASE_SERVICE_ACCOUNT missing)",
+      "deployOutcome": "not_performed"
     },
     "liveSmsAndPayments": {
       "status": "not_run",
@@ -149,15 +173,17 @@
       "status": "passed_on_fake_store_only",
       "tests": 8,
       "emulatorAcceptanceTestsAdded": 2,
-      "emulatorStatus": "not_run",
       "scope": "Atomic incident claim, canonical job participants, shared actor windows, same-job dedupe, rollback and corrupt-state refusal",
       "ciEmulatorAcceptance": {
         "status": "passed",
         "tests": 2,
         "suite": "Backend handler tests (Firestore emulator)",
         "suiteTestsPassed": 295,
-        "runId": 50034099167
-      }
+        "runId": 50037637046,
+        "headSha": "7970f8176363c611d71c8e55ed4143aa179e1d36"
+      },
+      "localEmulatorStatus": "not_run",
+      "localReason": "Java runtime is unavailable in this workspace; the separately recorded CI emulator run is not live Firestore acceptance."
     },
     "spendingEscalation": {
       "status": "passed_on_fake_store_only",
@@ -181,10 +207,11 @@
     "androidSosMirrorReconciliation": {
       "status": "passed_in_github_actions",
       "tests": 5,
-      "runId": 50034099741,
+      "runId": 50037637200,
       "localExecutionStatus": "not_run",
       "localReason": "Java/Gradle toolchains are unavailable in this workspace; the Android CI compile and unit-test job passed.",
-      "scope": "Room retry payload binds a new SOS to its authenticated raiser; legacy mirror remains unattributed; server-applied admin lifecycle transitions do not replay participant intake."
+      "scope": "Room retry payload binds a new SOS to its authenticated raiser; legacy mirror remains unattributed; server-applied admin lifecycle transitions do not replay participant intake.",
+      "headSha": "7970f8176363c611d71c8e55ed4143aa179e1d36"
     }
   },
   "knownImplementationLimitations": [
@@ -201,12 +228,55 @@
   "ciVerification": {
     "status": "passed",
     "pullRequest": 245,
-    "headSha": "d620a1399b83202d8fa73851211b4c180a4635ff",
+    "headSha": "7970f8176363c611d71c8e55ed4143aa179e1d36",
     "runs": [
       {
         "workflow": "CI",
         "event": "pull_request",
-        "runId": 50034099167,
+        "runId": 50035672482,
+        "status": "passed",
+        "checks": {
+          "backendRegression": {
+            "status": "passed",
+            "tests": 2897
+          },
+          "backendHandlerFirestoreEmulator": {
+            "status": "passed",
+            "tests": 295
+          },
+          "firestoreRulesEmulator": {
+            "status": "passed",
+            "passing": 217,
+            "total": 230
+          },
+          "sosDispatchTriggerEmulator": {
+            "status": "passed",
+            "tests": 7
+          },
+          "authEmulator": "passed",
+          "documentation": "passed",
+          "secretScan": "passed",
+          "supplyChain": "passed"
+        },
+        "headSha": "3d35c253c6852ed0196d0049d9b46b578bf86af3"
+      },
+      {
+        "workflow": "Android build",
+        "event": "pull_request",
+        "runId": 50035672473,
+        "status": "passed",
+        "checks": {
+          "compileAndUnitTests": "passed",
+          "releaseBuildWithR8": "passed"
+        },
+        "headSha": "3d35c253c6852ed0196d0049d9b46b578bf86af3"
+      },
+      {
+        "workflow": "CI",
+        "event": "push",
+        "runId": 50037637046,
+        "headBranch": "main",
+        "headSha": "7970f8176363c611d71c8e55ed4143aa179e1d36",
         "status": "passed",
         "checks": {
           "backendRegression": {
@@ -234,8 +304,10 @@
       },
       {
         "workflow": "Android build",
-        "event": "pull_request",
-        "runId": 50034099741,
+        "event": "push",
+        "runId": 50037637200,
+        "headBranch": "main",
+        "headSha": "7970f8176363c611d71c8e55ed4143aa179e1d36",
         "status": "passed",
         "checks": {
           "compileAndUnitTests": "passed",
@@ -243,6 +315,8 @@
         }
       }
     ],
-    "scopeLimit": "GitHub Actions compile, unit and emulator evidence only; no live carrier/handset/payment acceptance, deployment or financial enablement."
+    "scopeLimit": "GitHub Actions compile, unit and emulator evidence only; no live carrier/handset/payment acceptance, deployment or financial enablement.",
+    "pullRequestHeadSha": "3d35c253c6852ed0196d0049d9b46b578bf86af3",
+    "mergeCommit": "7970f8176363c611d71c8e55ed4143aa179e1d36"
   }
 }
