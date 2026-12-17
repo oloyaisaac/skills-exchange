@@ -1973,3 +1973,34 @@ vocabulary; active/missing/malformed/future states; terminal/unrelated controls;
 terminal jobs; exact200/201overflow per role; first/later-page outages; deleted cursor; concurrent
 refusals and auth-before-discovery. Preserve account/job/chat evidence on refusal. Real Firestore
 handler regression required. Historical/former assignments and a deletion/write fence remain open.
+
+
+## FULL-044 continuation — investigation deletion eligibility
+
+Supply ACTIVE_INVESTIGATION from connected persisted records before any erasure, rather than leaving
+it only in pure policy. Inspect reports by authenticated subjectUid and reportedBy in50-row ordered
+snapshot-cursor pages,200per role. Only exact ACTIONED/DISMISSED clears this moderation predicate;
+unknown/malformed/missing states need review. Wallet reconciliation cases use exact WALLET type and
+subjectId==uid, not an unrelated payment ID or case author. No implemented closure workflow means
+terminal-looking manually assigned case labels do not authorize clearance. No financial mutation.
+
+Require no writes before blocked response; preserve identity/job/chat/report/case evidence. Test both
+roles/statuses, terminal/foreign controls,101st-row tail,exact200/201overflow,EOF probes,first/later/
+async read failures,deleted cursors,concurrent refusals and auth-before-read. Failed/budget-limited
+eligibility is review, not proof a live investigation exists. Add real-Firestore handler coverage.
+
+Not full coverage of financial-subject cases, legal/safety holds or former/historical participants.
+No atomic deletion/write fence, assisted clearance, completed erasure or approved retention policy.
+Rights deadlines still apply; never delete evidence/force decisions/retain indefinitely as a bypass.
+
+
+## Incapacity transaction contention — bounded pre-write query recovery
+
+Repeated real emulator failures in same/different-party incapacity filing must not be hidden by
+reruns or weakened assertions. Restart the whole transaction at most3times ONLY when its duplicate
+query read returns numeric gRPC3 with exact Transaction is invalid or closed message. Re-read job
+participation/reportability and duplicate history, preserve report ID, and commit report/freeze/audit
+atomically once. No commit-stage,timeout,arbitrary/application error or money call may be retried by
+this recovery. Exhaustion surfaces the original failure; retries must not manufacture success.
+Keep existing same/different-party race tests unchanged and inject the query-read error in a real
+Firestore transaction regression. No financial execution or broader lifecycle-readiness claim.

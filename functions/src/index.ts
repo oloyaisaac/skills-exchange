@@ -435,6 +435,8 @@ import type { DeletionProgress } from "./accountDeletion";
 import { hasDeletionPaymentBlocker } from "./accountDeletionPayments";
 import { hasDeletionRefundBlocker } from "./accountDeletionRefunds";
 import { hasDeletionJobBlocker } from "./accountDeletionJobs";
+import { hasDeletionInvestigationBlocker } from "./accountDeletionInvestigations";
+import { runIncapacityTransaction, restartClosedIncapacityQuery } from "./incapacityTransaction";
 import {
   buildTranscriptionPrompt,
   buildGeminiTranscriptionRequest,
@@ -9617,7 +9619,7 @@ export const reportWorkerIncapacity = functions.runWith(callable()).https.onCall
     const reportRef = db.collection("worker_incapacity_reports").doc(reportId);
     const jobRef = db.collection("jobs").doc(jobId);
     const otherPartyUid = participantUidsOf(jobData).find((participant) => participant !== uid) ?? "";
-    await db.runTransaction(async (transaction) => {
+    await runIncapacityTransaction(() => db.runTransaction(async (transaction) => {
       // The preliminary checks precede risk lookups and may already be stale. Bind the eventual
       // report and audit target to the same job version that the freeze writes. A retry rechecks it.
       const currentJob = await transaction.get(jobRef);
@@ -9644,7 +9646,7 @@ export const reportWorkerIncapacity = functions.runWith(callable()).https.onCall
         .where("reportedByUid", "==", uid)
         .where("createdAt", ">=", now - DUPLICATE_WINDOW_MS)
         .where("createdAt", "<=", now + DUPLICATE_WINDOW_MS)
-        .limit(100));
+        .limit(100)).catch(restartClosedIncapacityQuery);
       const duplicate = isDuplicateOf(
         { jobId, reportedByUid: uid, createdAt: now },
         recent.docs.map(doc => ({ jobId: String(doc.get("jobId") ?? ""),
@@ -9682,7 +9684,7 @@ export const reportWorkerIncapacity = functions.runWith(callable()).https.onCall
         after: { reportId, jobId, reporterRole: role, moneyMovementFrozen: handling.freezeMoneyMovement },
         transaction,
       });
-    });
+    }));
 
     // `statusForReporter` already carries the emergency notice and the state; spreading it first and adding
     // the extras keeps one source for those two values rather than two that can drift.
@@ -15852,6 +15854,8 @@ async function accountDeletionBlockers(uid: string): Promise<DeletionBlocker[]> 
   // Discover customer jobs server-side and fail closed if the bounded inventory is unavailable.
   if (await hasDeletionRefundBlocker(db, uid)) blockers.push("OUTSTANDING_REFUND");
 
+  if (await hasDeletionInvestigationBlocker(db, uid)) blockers.push("ACTIVE_INVESTIGATION");
+
   return blockers;
 }
 
@@ -15861,7 +15865,7 @@ function deletionBlockerSentence(blockers: readonly DeletionBlocker[]): string {
     OPEN_JOB: "Job eligibility needs review before deletion. Finish or cancel active jobs, or contact support.",
     PENDING_PAYMENT: "You have payment records or a balance requiring review. Resolve them with support first.",
     OPEN_DISPUTE: "You are part of a dispute that has not been decided. It must be resolved first.",
-    ACTIVE_INVESTIGATION: "There is an investigation involving this account.",
+    ACTIVE_INVESTIGATION: "Investigation eligibility needs review before deletion. Contact support.",
     OUTSTANDING_REFUND: "Refund eligibility needs review before deletion. Contact support.",
   };
   return blockers.map((b) => sentences[b]).join(" ");

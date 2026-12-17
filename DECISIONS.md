@@ -1,3 +1,137 @@
+## Incapacity contention follow-up — bounded pre-write query restart (CI pending)
+
+Investigation ab8623d PR CI49987849958/Android49987849933 and push Android49987802485 SUCCESS,
+including289real handlers. Duplicate push CI49987801718 FAILED288/289: existing same-party
+incapacity test11 expected2already-exists refusals,received1. Earlier74d6ae0 failed different-party
+case12 with invalid/closed transaction. Saved matching run/head log at
+/tmp/investigation-push-handler-failure.log; no rerun-as-fix or suppressed assertion.
+
+Implemented narrowly tagged numeric gRPC3 exact invalid/closed DUPLICATE QUERY READ recovery:
+restart entire incapacity transaction max3attempts, rechecking current roles/reportability/history.
+No writes have been staged before this marked failure. Stable report ID and atomic report/job-freeze/
+audit preserved. Commit errors,timeouts,other queries/application rejections are NOT retried by this
+helper; exhausted read restarts throw original failure. This is not general payment retry or proof all
+concurrency is resolved. Existing same/different-party emulator assertions remain unchanged.
+
+Added5pure+3compiled-callable cases: exact signature,bounds,no commit/timeout retry,fresh duplicate
+refusal,one durable report/freeze/audit,role mutation on restart,exhaustion with no writes. New real
+Firestore injected-read case syntax checked,execution pending. Fresh build+2803/2803backend tests
+pass(0fail/skip);core95.79/90.69/95.36,entry54.76/68.44/60.40,whole80.75/86.22/87.53. Target direct
+run from repository root hit an existing cwd-dependent contract-file lookup; normal functions cwd
+full suite passes unchanged. No existing assertion weakened. New CI/guards pending.
+
+FULL-044 still IMPLEMENTING;this CI-discovered concurrency repair supports the user's explicit
+production-risk request,not completion of dependencies or all six risks. No deployment/financial
+flags/rules/retention-period changes. Next publish only targeted recovery patch and run real CI.
+
+## FULL-044 investigation patch — publication baseline safely reconciled; local checks pass
+
+Resolved restored-checkout mismatch without changing any source/user file: verified no staged edits,
+backed up Git index, fetched the existing active branch(remote74d6ae0), then reset ONLY HEAD/index
+with git reset --mixed to origin/arena/15535ed2-skills-exchange. No branch switch or hard reset.
+SHA256manifest verifies all1183preexisting file contents/missing paths identical before/after.
+Earlier no-reset/publish-blocked notes below describe initial caution and are superseded by this
+verified non-destructive reconciliation. Initial large restored patch is now properly recognized as
+already published work;75generated coverage deletions remain untouched/excluded. PR242 MERGED.
+
+Fresh build+2795backend(0fail/skip),8new investigation target cases,5rejected mutations,core coverage
+floor and transparency --check-docs pass. All255documentation/safety commands passed locally;
+story/suite/query/index/CI-integrity/secrets pass. Exact new handler syntax checked; real emulator,
+new remote CI and Android not yet executed for this continuation. No success/readiness fabrication.
+
+Next: commit/push ONLY new investigation source/tests/docs plus preserved final lifecycle evidence,
+open follow-up PR from current branch, run actual CI. No financial flags/rules/fees/legal-period
+changes or deployment. FULL-044 and dependencies unfinished, all six risks PARTIAL, NOT READY.
+
+## FULL-044 — investigation eligibility connected locally; publication baseline changed
+
+User authorised continued code fixes and asked what they must supply. No credentials needed in chat.
+External requirements: authorised provider sandbox/production outcome evidence and contract scope,
+legal approval of retention policy, physical-device/mixed-version/network acceptance. Do not fabricate
+those approvals or enable money paths to bypass them. All six risks remain PARTIAL, overall NOT READY.
+
+IMPORTANT checkout change: current branch still arena/15535ed2-skills-exchange but HEAD3a40682(original
+base), not prior published74d6ae0. Prior implementation is present as huge cumulative uncommitted
+patch(198tracked modifications initially,721status entries incl untracked; baseline saved
+/tmp/investigation-start-status). PR242 now externally MERGED. Preserve all existing work; no reset,
+broad staging,commit/push,branch switch or remoteCI claim. Current delta source backups under
+/tmp/investigation-baseline. Safe publication requires isolating new delta against actual remote
+active-branch history; do not commit/push the restored cumulative patch wholesale.
+
+Connected pre-purge ACTIVE_INVESTIGATION guard: reports by subjectUid/reportedBy,50-row snapshot-
+cursor pages,200per role. Only exact ACTIONED/DISMISSED clears moderation predicate; unknown/live/
+missing/malformed states,oversize/unavailable pages block. Exact WALLET reconciliation subjectId==uid
+also blocks; no implemented closure so manually terminal-looking labels are not clearance. Other
+subject types with equal string IDs are not wallet aliases. No client override,financial mutation,
+new legal retention period or deletion/write fence. Generic review message does not assert an actual
+investigation from technical failure. Identity/report/chat/case evidence remains untouched on refusal.
+
+Installed locked functions dependencies after initial missing tsc; fresh TypeScript build and
+2795/2795backend tests pass(0fail/skip).8new investigation cases cover both roles/statuses,wallet/type
+controls,terminal/foreign controls,tail after100rows,exact200/201limits,EOF,cursor deletion,first/later/
+async outages,8concurrent refusals and auth-before-read.5isolated compiled-helper mutations rejected;
+restored target and full suites pass. New real-Firestore handler case syntax checked only,NOT executed.
+Core95.78/90.68/95.35;entry54.74/68.35/60.30;whole80.72/86.20/87.50 line/branch/function.
+
+FULL-044 IMPLEMENTING,403story IDs/history/dependencies preserved. Remaining: financial-subject
+investigation resolution,all legal/safety holds,aliases/former assignments,collection/escrow and split
+obligations,missing-parent refunds/wallet aggregates,clearance and deletion/write fencing. Actual
+capped-client-job purge/resumable/audit recovery FULL-045 unfinished;FULL-047 legal approval blocked.
+Track rights deadlines; no indefinite retention/deleting cases/forcing terminal statuses as bypass.
+Next: finish guards, preserve targeted patch and resolve publication baseline before real remoteCI.
+
+## FULL-044 — current job lifecycle gate verified at74d6ae0
+
+Published74d6ae0354b6f6851ba1ecc18a6c6f4ac715342d; PR242 OPEN, active branch unchanged.
+Exact-head PR CI49891207807 and Android49891207801 SUCCESS; push Android49891195166 SUCCESS.
+Push CI49891195167 attempt2 SUCCESS after one failed-job rerun. All current reported checks pass:
+2787backend tests,288real-Firestore handlers(new lifecycle table/tail case included),215executable
+rules,Auth/SOS,Android debug/APK/JVM/lint/JaCoCo/releaseR8,documentation/supply-chain/secrets.
+
+IMPORTANT: push CI attempt1 was287pass/1fail in existing concurrent different-party incapacity
+filings(test12), emulator INVALID_ARGUMENT Transaction is invalid or closed at transactional query.
+Saved /tmp/deletion-jobs-push-handlers-failure.log and ci-logs-handlers(run/head verified). PR full
+suite passed first attempt and failed-job rerun passed without source/assertion/pin changes. Initial
+failure is NOT erased or a pass; concurrency/emulator flakiness remains a follow-up, no determinism
+or production-acceptance claim. PR comment7784026477 records initial failure.
+
+Implemented canonical current-participant lifecycle scans(postedByUid/assignedProviderUid),50-row
+snapshot-cursor pages,200rows per role. Exact shared terminal strings only clear JOB lifecycle:
+COMPLETED,PAYMENT_RELEASED,RELEASED,CANCELLED,CANCELED,EXPIRED. All current active/cloud/quote,
+unknown/missing/malformed/future states block OPEN_JOB before purge. Exact-page EOF, deleted cursor,
+overflow/failure guards and generic review copy verified. No terminal money clearance is inferred.
+
+Local fresh build+2787backend(0fail/skip),11new lifecycle cases(3core+8callable),6rejected mutations,
+255documentation checks, core coverage gate and transparency pass. Core95.78/90.68/95.35;
+entry54.73/68.35/60.30;whole80.70/86.16/87.48 line/branch/function. No assertion/floor weakened.
+All403IDs/history retained; FULL-044 IMPLEMENTING, dependencies FULL-019/FULL-039 unfinished,
+all six risks PARTIAL, overall NOT READY. No merge/deploy/financial enablement/retention-period change.
+
+Next safe work: historical/former assignment aliases; investigation-subject blocker inventory
+(ACTIVE_INVESTIGATION still not supplied by connected gate); collection/escrow and worker/split
+obligations, missing-parent refunds/wallet aggregates; authoritative clearance and deletion/write
+fencing. Actual erasure still uses capped client job IDs; FULL-045 resumable/discovered purge/hold/
+audit recovery unfinished. FULL-047 legal-policy approval and provider evidence remain external.
+Budget overflow needs assisted review (clearance not implemented), not indefinite retention or forced
+terminal/deleted evidence. Track rights-request deadlines. Investigate repeated incapacity contention.
+
+Final evidence-only handoff saved locally and posted on PR242 to retain the exact verified source
+head.75preexisting generated coverage deletions untouched and excluded. Earlier pending notes below
+record their point in time; the rerun outcome above supersedes pending status, not initial failure.
+
+## FULL-044 lifecycle CI verification — initial duplicate-run failure preserved
+
+Exact published74d6ae0354b6f6851ba1ecc18a6c6f4ac715342d: PR CI49891207807 and
+Android49891207801 SUCCESS; push Android49891195166 SUCCESS. PR real-Firestore handlers288/288
+pass, including new lifecycle regression. Duplicate push CI49891195167 initially287pass/1fail in
+pre-existing test12(concurrent different-party incapacity filings), INVALID_ARGUMENT: Transaction
+is invalid or closed at transactional query lib/index.js:8209, before new lifecycle tests. Complete
+log /tmp/deletion-jobs-push-handlers-failure.log; published ci-logs-handlers README matches run/head.
+All deletion regressions passed in both runs. No assertion/pin/source workaround or suppressed error.
+One failed-job rerun requested; outcome PENDING. This is not a clean-first-run/determinism claim or
+an all-six/readiness pass. Existing incapacity concurrency robustness needs follow-up if repeated.
+PR comment7784026477 records exact evidence; do not substitute earlier46ce4aa green for new code.
+
 ## FULL-044 continuation — current job lifecycle deletion eligibility (local pass; CI pending)
 
 PR242 OPEN at46ce4aa before this continuation; preserved previous local evidence and75generated

@@ -601,6 +601,33 @@ test("incapacity filing rechecks changed job state in the Firestore transaction"
   }
 });
 
+test("closed incapacity transaction query restarts before writes and commits one report freeze audit", async () => {
+  await reset();await seedJob({ status: "IN_PROGRESS" });
+  const original = db.runTransaction;let injected = false;let attempts = 0;
+  db.runTransaction = function(fn, ...args) {
+    return original.call(this, async tx => {
+      attempts++;const get = tx.get.bind(tx);
+      tx.get = async (...readArgs) => {
+        const ref = readArgs[0];
+        if (!injected && ref?.constructor?.name === "Query") {
+          injected = true;throw Object.assign(Error("3 INVALID_ARGUMENT: Transaction is invalid or closed."), { code: 3 });
+        }
+        return get(...readArgs);
+      };
+      return fn(tx);
+    }, ...args);
+  };
+  let result;
+  try { result = await callable.reportWorkerIncapacity({ jobId: "job_1", note: "The worker fell" }, WORKER); }
+  finally { db.runTransaction = original; }
+  assert.equal(injected, true);assert.ok(attempts >= 2);assert.equal(result.success, true);
+  const reports = await db.collection("worker_incapacity_reports").get();assert.equal(reports.size, 1);
+  assert.equal((await db.collection("admin_audit").get()).size, 1);
+  const job = await db.collection("jobs").doc("job_1").get();
+  assert.equal(job.get("incapacityReportId"), reports.docs[0].id);
+  assert.equal(job.get("moneyMovementFrozen"), true);assert.equal(job.get("timersSuspended"), true);
+});
+
 test("concurrent same-party incapacity filings create one report and one audit", async () => {
   for (const actor of [{ auth: { uid: "owner_1" } }, WORKER]) {
     await reset();
@@ -2071,6 +2098,31 @@ test("FULL-044 current cloud and unknown job states block both participants befo
   await batch.commit();await refuse();
   assert.equal((await db.collection("jobs").doc("active-tail-100").get()).get("status"), "QUOTE_ACCEPTED");
   assert.equal((await profile.get()).exists, true);assert.equal((await message.get()).exists, true);
+  assert.equal((await db.collection("account_deletions").where("uid", "==", uid).get()).empty, true);
+});
+
+test("FULL-044 investigation subjects and reporters cannot erase identity or held evidence", async () => {
+  await reset();
+  const uid = "investigation_deletion_subject";
+  const user = db.collection("users").doc(uid);await user.set({ fullName: "Keep investigated identity" });
+  const job = db.collection("jobs").doc("investigation-deletion-job");await job.set({ postedByUid: uid, status: "COMPLETED" });
+  const message = job.collection("messages").doc("held-evidence");await message.set({ senderId: uid, text: "Keep evidence" });
+  const report = db.collection("reports").doc("investigation-deletion-report");
+  const refuse = () => assert.rejects(callable.deleteAccount({ jobIds: [], uid: "other", blockers: [] }, freshCaller(uid)), e => {
+    assert.equal(e.code, "failed-precondition");assert.equal(e.details?.code, "DELETION_BLOCKED");
+    assert.deepEqual(e.details?.blockers, ["ACTIVE_INVESTIGATION"]);return true;
+  });
+  for (const field of ["subjectUid", "reportedBy"]) for (const status of ["OPEN", "TRIAGING", "FUTURE_STATE", undefined]) {
+    const row = { [field]: uid, ...(status === undefined ? {} : { status }) };
+    await report.set(row);await refuse();assert.deepEqual((await report.get()).data(), row);
+    assert.equal((await user.get()).exists, true);assert.equal((await message.get()).get("text"), "Keep evidence");
+  }
+  await report.delete(); // fixture cleanup, not production clearance
+  const walletCase = db.collection("reconciliation_cases").doc("investigation-wallet-case");
+  await walletCase.set({ subjectType: "WALLET", subjectId: uid, status: "AWAITING_EVIDENCE" });
+  await refuse();assert.equal((await walletCase.get()).get("status"), "AWAITING_EVIDENCE");
+  assert.equal((await user.get()).exists, true);assert.equal((await job.get()).exists, true);
+  assert.equal((await message.get()).exists, true);
   assert.equal((await db.collection("account_deletions").where("uid", "==", uid).get()).empty, true);
 });
 
