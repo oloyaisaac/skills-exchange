@@ -52,9 +52,9 @@ These are records the verifier will not edit (a verifier that fixes what it veri
 | VC-01 | Implementation agent | `prd.json` REM-001 is `VERIFICATION_PENDING` although CI compiles and tests every push — cite the run id and move to `DONE`. REM-004 is `NOT_STARTED` although the duplicate manifest and dead `ActiveJobScreen.kt` are gone and guarded. | R01, caveat B |
 | VC-02 | Implementation agent | The god-class roadmap (D-2026-11-20-1) has no slice started; `SkillsExchangeRepository.kt` and `SkillsExchangeViewModel.kt` grew to 3,357 and 3,429 lines. REM-003 is correctly `NOT_STARTED`; the roadmap must not be cited as decomposition. | R01, caveat A |
 | VC-04 | Implementation agent | `functions/src/index.ts:2215` still says `firestore.indexes.json` "is not part of the project"; four indexes are declared and wired. Stale comment. | R03, §7 |
-| **VC-05** | Implementation agent / owner policy | **Implementation authorized; gate remains open.** The owner selected exact-only conversion of all 16 v35 REAL money fields to minor units and kept condition 6 unchanged (D-2026-11-24-52). Current source declares v36 and includes migration, entities, DAO guards, and remote-boundary edits; the checked-in schema export still stops at v35, and no Android build, migration execution, or dependent-flow suite has run. Keep VC-05 open pending generated v36 export, complete build/tests/CI, evidence review and independent R04 re-verification. Do not clear wallet quarantine or authorize affected cashouts; see the implementation checkpoint in `verification/reports/VERIFICATION_04.md` §13. | R04 §3, §6; owner decision D-2026-11-24-52 |
+| **VC-05** | Implementation agent / owner policy | **Implementation authorized; R04 gate remains open.** The owner selected exact-only conversion of all 16 v35 REAL money fields to minor units and kept condition 6 unchanged (D-2026-11-24-79). The tracked compiler-generated v36 schema and 11→36 migration test are present. On SHA `793dbb3`, Android run 50372930236 passed compile, debug assembly, JVM tests, lint, coverage, and release assembly; CI run 50372930261 passed backend build/tests, handlers, rules, auth/SOS emulators, supply-chain checks, and secret scan. Its Documentation job stopped on the duplicate D-52 heading, now renumbered to D-79 in this follow-up; rerun remains pending. Keep VC-05 open until all CI checks are green, evidence is reviewed, and R04 is independently re-verified. Do not clear wallet quarantine or authorize affected cashouts; see `verification/reports/VERIFICATION_04.md` §13. | R04 §3, §6; owner decision D-2026-11-24-79 |
 | **VC-06** | Implementation agent | **Partly closed 2026-11-24.** The guard exists, `--selftest` passes, and it is CI-wired. VERIFICATION_04 §8's specific criticism — that an unclassified TEXT money field went undetected — is **fixed and regression-tested** (`check_money_representation.mjs:272`). It remains a **lexical heuristic**: nested/raw/dynamic SQL, indirect flows and `JobMoney.splitProbe` provenance are unenforced, so a green run is still not evidence for condition 6. | R04 §6 |
-| VC-07 | Implementation agent | **Historical correction complete; version wording now needs v36 alignment.** The migration-chain assertion and README were updated for the v35 checkpoint, then the active `AppDatabase` declaration advanced to v36. The current README and export directory must explicitly distinguish the v36 source from the last checked-in v35 snapshot; this remains documentation/export follow-through, not independent R04 evidence. | R04 §6; current v36 implementation checkpoint |
+| VC-07 | Implementation agent | **Schema/export follow-through complete; not independent R04 evidence.** `AppDatabase` declares v36, tracked `36.json` records the Room entity contract, the schema README documents the current version, and the migration-chain test covers 11→36. The local schema-export guard passes. This closes only the version-documentation/export task; R04 condition 6 remains open pending complete CI evidence and independent review. | R04 §6; current v36 implementation checkpoint |
 | VC-03 | Implementation agent | `EscrowAndProofSheet.kt:1430` says "Payout Dispatched" / "Funds sent to … via Mobile Money" while the server has only an accepted `PAYOUT_PENDING` request. Reachable only after server confirmation, so the gate holds; the wording overstates settlement. | R02, §7 |
 
 ## 4. Instruction-file deletion policy (decided)
@@ -803,7 +803,7 @@ quarantined is blocked from cashout permanently, with no supported way to clear 
 versus an authorised reconciliation path is an owner policy decision; the standing rule in this file already
 says to await the user's decision before changing financial outcomes.
 
-**Position at this checkpoint (before D-2026-11-24-52):** R04 remained the current reviewer and
+**Position at this checkpoint (before D-2026-11-24-79):** R04 remained the current reviewer and
 **PARTIALLY VERIFIED — NOT APPROVED**. Condition 6 still failed and R05 remained closed. The earlier
 “do the recommended” response was then interpreted as no-change deferral for VC-05 and preservation of the
 fail-closed wallet state for VC-08. The owner later explicitly authorized exact-only conversion in D-52; that
@@ -900,7 +900,7 @@ behavior, wallet values, quarantine behavior or deployment state was changed by 
 
 In response to the VC-05/VC-08 choice, the owner selected the full-conversion path and kept existing
 wallet quarantine. This supersedes the earlier conservative interpretation of “do the recommended”
-as a no-change deferral. D-2026-11-24-52 records the authorization.
+as a no-change deferral. D-2026-11-24-79 records the authorization.
 
 - Keep R04 condition 6 unchanged; convert all 16 money-shaped REAL fields in Room v35 to the integer
   minor-unit representation. Convert only exact values. Preserve unrepresentable original SQLite

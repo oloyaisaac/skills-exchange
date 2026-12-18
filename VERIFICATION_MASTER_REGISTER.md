@@ -35,14 +35,14 @@ Status vocabulary: **VERIFIED COMPLETED** · **PARTIALLY VERIFIED** · **FAILED 
 Verdict unchanged: **PARTIALLY VERIFIED — NOT APPROVED**, condition 6 unmet on storage, R04-P2-04 open. PR #54
 being merged is not approval. `reviewers/DATA_REVIEWER.md` retained. R05 not opened.
 
-**Current active-source snapshot (implementation checkpoint; not full gate re-verification):** The active
-`AppDatabase` source declares version 36 and asserts migration coverage 11→36. The checked-in Room exports
-still stop at v35, which contains 16 legacy REAL money fields alongside four INTEGER minor-unit fields.
-Source now includes an exact-only v35→v36 migration and typed recovery, but the v36 schema export, Android
-build, migration execution, and dependent-flow tests have not been produced/run. The Functions TypeScript
-build and focused quote-workflow tests passed; the full Functions suite has two failures in
-`jobDispatchLocation.test.mjs` (2,895/2,897 pass), unrelated to money conversion. The owner authorized this conversion without
-changing condition 6 (D-2026-11-24-52); authorization and source edits are not evidence of correctness. See
+**Current active-source snapshot (implementation checkpoint; not full gate re-verification):** The
+active `AppDatabase` source declares v36; the generated `36.json` is tracked, and
+`DatabaseMigrationChainTest` covers 11→36. On SHA `793dbb3`, Android run 50372930236 passed compile,
+debug assembly, JVM unit tests, lint, coverage, and release assembly. CI run 50372930261 passed backend
+build/tests, handler tests, Firestore rules, auth/SOS emulators, supply-chain checks, and secret scan;
+its Documentation job stopped at the duplicate D-2026-11-24-52 decision ID, now renumbered to D-79 in
+this follow-up and awaiting rerun. The owner authorized exact-only conversion without changing
+condition 6 (D-2026-11-24-79); authorization and source edits are not evidence of R04 approval. See
 `VERIFICATION_EXECUTION_STATE.md` and `verification/reports/VERIFICATION_04.md` §13.
 R04 remains **PARTIALLY VERIFIED — NOT APPROVED**; condition 6 and VC-08 remain open, and R05 remains closed.
 

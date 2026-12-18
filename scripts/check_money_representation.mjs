@@ -38,7 +38,7 @@ export const DISPLAY_MIRRORS = [
   "user_profiles.walletBalanceDisplay", "service_providers.walletBalanceDisplay", // v30-v35
 ];
 
-/** The 16 v35 columns authorized for exact-only conversion by D-2026-11-24-52. */
+/** The 16 v35 columns authorized for exact-only conversion by D-2026-11-24-79. */
 export const V36_MINOR_MONEY = [
   "job_posts.budgetMinor", "job_posts.materialsCostMinor", "job_posts.safetyFeeMinor",
   "job_posts.laborRateMinor", "job_posts.laborTotalMinor", "job_posts.materialsSubtotalMinor",

@@ -4475,7 +4475,7 @@ Previous local253guards passed; new selftest makes254. No production code/fee/ru
 change in this correction. Updated head CI and Android still pending; overall NOT READY. PR239
 is OPEN; no merge/deployment by this agent. Same75preexisting generated coverage deletions unstaged.
 
-### D-2026-11-24-52 - Convert remaining Room money values without repricing history
+### D-2026-11-24-79 - Convert remaining Room money values without repricing history
 
 **Owner authorization.** The R04 owner explicitly selected the full-conversion path for VC-05 and kept
 R04 condition 6 unchanged. Convert all 16 money-shaped REAL columns present in Room v35 to the
