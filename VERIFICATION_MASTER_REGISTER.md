@@ -37,13 +37,14 @@ being merged is not approval. `reviewers/DATA_REVIEWER.md` retained. R05 not ope
 
 **Current active-source snapshot (implementation checkpoint; not full gate re-verification):** The
 active `AppDatabase` source declares v36; the generated `36.json` is tracked, and
-`DatabaseMigrationChainTest` covers 11→36. On SHA `793dbb3`, Android run 50372930236 passed compile,
-debug assembly, JVM unit tests, lint, coverage, and release assembly. CI run 50372930261 passed backend
-build/tests, handler tests, Firestore rules, auth/SOS emulators, supply-chain checks, and secret scan;
-its Documentation job stopped at the duplicate D-2026-11-24-52 decision ID, now renumbered to D-79 in
-this follow-up and awaiting rerun. The owner authorized exact-only conversion without changing
-condition 6 (D-2026-11-24-79); authorization and source edits are not evidence of R04 approval. See
-`VERIFICATION_EXECUTION_STATE.md` and `verification/reports/VERIFICATION_04.md` §13.
+`DatabaseMigrationChainTest` covers 11→36 and the direct 35→36 conversion. At current PR HEAD
+`3b17a0b`, CI run 50374427491 and Android build run 50374427579 both passed: backend and callable
+tests, Firestore/Auth/SOS emulators, documentation, supply-chain and secret checks, Android compile,
+JVM tests, lint, coverage, and release assembly. The duplicate D-52 heading found by an earlier
+documentation check was disambiguated as D-79; the current checks are green. The owner authorized
+exact-only conversion without changing condition 6 (D-2026-11-24-79); authorization, source changes,
+and green CI do not constitute independent R04 approval. See `VERIFICATION_EXECUTION_STATE.md` and
+`verification/reports/VERIFICATION_04.md` §13.
 R04 remains **PARTIALLY VERIFIED — NOT APPROVED**; condition 6 and VC-08 remain open, and R05 remains closed.
 
 **Deleted instruction files:** `reviewers/ARCHITECTURE_REVIEWER.md` (R01, 2026-11-20) — text in

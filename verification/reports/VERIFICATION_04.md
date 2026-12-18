@@ -1301,10 +1301,11 @@ not approve R04. The v35 schema still contains 16 REAL and four INTEGER money-sh
 35→36 and complete Android/Firestore field conversion, rollback/migration tests, CI, and independent
 re-verification are still required. R05 remains closed.
 
-## 13. Implementation checkpoint — exact-only money conversion in progress — 2026-11-24
+## 13. Implementation checkpoint — exact-only money conversion — 2026-11-24
 
-This section records implementation source changes only. It is not a migration result, a Room schema
-validation, a CI result, an independent R04 re-verification, or approval.
+This section records implementation and CI evidence added after the independent review. It is not an
+independent R04 re-verification or approval; condition 6 remains open pending independent evidence
+review against the original requirements.
 
 ### Source delta recorded
 
@@ -1315,12 +1316,12 @@ validation, a CI result, an independent R04 re-verification, or approval.
   unrepresentable quote rate is marked `AMOUNT_REVIEW_REQUIRED`.
 - Entity properties and primary DAO writers/readers have been renamed to nullable `Long` minor units.
   Source updates add recovery-aware quote/job/provider/profile upsert protections and SQL-side null/recovery
-  guards on job money writes. Remote major-unit quote/pricing contracts are being converted at explicit
-  edges with exact round-trip validation. The client and quote callable now share the quote constraints:
-  an hourly rate must be exactly representable in minor units and rate × hours must be a positive whole-UGX
-  total; previews and legacy Room paths reject fractional totals, and readback marks mismatched terms for
-  review. This remains source/test evidence only and still needs a complete writer/reader/server-contract
-  audit.
+  guards on job money writes. Remote major-unit quote/pricing contracts convert at explicit edges with exact
+  round-trip validation. The client and quote callable share the quote constraints: an hourly rate must be
+  exactly representable in minor units and rate × hours must be a positive whole-UGX total; previews and
+  legacy Room paths reject fractional totals, and readback marks mismatched terms for review. These are
+  implementation and test results; a complete independent writer/reader/server-contract audit remains
+  outstanding for R04 condition 6.
 - Emergency add-on and material-advance request inputs now reject non-exact minor-unit values instead
   of first rounding to whole shillings. Decision/status writes preserve the requested amount and reason.
   Material-advance responses carry minor units; malformed or ambiguous server responses are
@@ -1329,21 +1330,29 @@ validation, a CI result, an independent R04 re-verification, or approval.
   quote review state, preservation of the listed dependent rows, foreign-key integrity, and existing
   wallet quarantine. Other quote/UI fixture assertions were moved to minor units.
 
-### Evidence still missing
+### Build, schema and migration evidence now available
 
-The working tree contains no `36.json`; the checked-in Room snapshots stop at v35. The Functions TypeScript
-build passed, and the focused quote-workflow suite passed **4/4**. The full Functions suite ran **2,897**
-tests: **2,895 passed and 2 failed**, both in `jobDispatchLocation.test.mjs` because the Android Firestore
-mirror source did not satisfy that suite's latitude/longitude assertions. This is not a money-migration
-verification and the full suite is not green.
+- `app/schemas/com.example.data.db.AppDatabase/36.json` is tracked. `check_room_schema_export.mjs`
+  confirms Room schema export is enabled, the declared v36 file exists and is tracked, and the live
+  version documentation agrees. The migration-chain test opens v11→v36 and separately exercises the
+  direct v35→v36 conversion.
+- At PR HEAD `3b17a0b2d46c3f5abbd12cd9b275bec7d71edacd`, Android build run **50374427579** passed
+  Kotlin compilation, debug assembly, JVM unit tests, lint, JaCoCo coverage, and release R8 assembly.
+  The executed `DatabaseMigrationChainTest` includes the v35→v36 exact-conversion case: exact minor-unit
+  values, typed recovery for unrepresentable REAL/TEXT data, quote review state, dependent-row and
+  foreign-key preservation, and retained wallet quarantine.
+- CI run **50374427491** on the same HEAD passed backend build/unit/handler tests, Firestore rules,
+  Auth and SOS emulator tests, documentation checks, supply-chain checks, and secret scanning. An
+  earlier documentation failure found a duplicate decision ID; the money authorization heading and
+  references were disambiguated as D-2026-11-24-79, and the current documentation job passes.
 
-No Java/JDK or Android SDK is installed in this environment, so no Kotlin compile, Room migration
-execution, Android unit test, rollback test, or v36 schema export has run. The added migration test and all
-entity/DAO/remote/UI edits remain uncompiled. The implementation also has not yet passed an independent
-call-site audit for every writer, reader, DAO query, and remote contract. Static searches and the handwritten
-DDL are not proof of Room compatibility or end-to-end money safety.
+Local Gradle remains unavailable because this workspace has no Java installation; the Android CI run
+provides the compile and test execution evidence above. These automated results establish that the
+tracked schema, migration tests, and dependent builds pass, but they do not replace an independent
+review of every money writer, reader, DAO query, remote contract, and end-to-end flow. The static
+money-representation check is explicitly heuristic, not a proof of condition 6.
 
 Wallet quarantine remains fail-closed; no wallet balance, cashout authority, or quarantine record was
-cleared or enabled. The separate time representation was not changed or authorized. **R04 remains
-PARTIALLY VERIFIED — NOT APPROVED; condition 6 remains open pending implementation evidence and
-independent re-verification. R05 remains closed.**
+cleared or enabled. No rounding, clamping, zero substitution, or historical repricing was authorized.
+The separate time representation was not changed. **R04 remains PARTIALLY VERIFIED — NOT APPROVED;
+condition 6 remains open pending independent re-verification. R05 remains closed.**
