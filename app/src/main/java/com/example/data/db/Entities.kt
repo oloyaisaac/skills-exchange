@@ -384,7 +384,7 @@ data class JobPostEntity(
     var recurringProposalStatus: String = "NONE" // "NONE", "PENDING", "ACCEPTED", "REJECTED"
 ) {
     /** Any NULL here is an unconverted or absent legacy price; money-sensitive actions must refuse. */
-    @Ignore
+    @get:Ignore
     val hasRepresentableMoneyFields: Boolean
         get() = listOf(
             budgetMinor, materialsCostMinor, safetyFeeMinor, laborRateMinor, laborTotalMinor,

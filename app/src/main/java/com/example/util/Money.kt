@@ -97,7 +97,7 @@ object Money {
     fun toMajorUnitsExact(minorUnits: Long): Double? {
         if (minorUnits !in -MAX_SAFE_MINOR_UNITS..MAX_SAFE_MINOR_UNITS) return null
         val major = toMajorUnits(minorUnits)
-        return major.takeIf { toMinorUnitsExact(it) == minor }
+        return major.takeIf { toMinorUnitsExact(it) == minorUnits }
     }
 
     /** `1234567` -> `"12,345.67"`. Deterministic, locale-independent. */

@@ -3,7 +3,7 @@ package com.example.data.db
 import android.database.Cursor
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.migration.Migration
-import com.example.util.Money
+import java.math.BigDecimal
 
 /**
  * R04 35→36 migration. Every legacy major-unit REAL field becomes nullable INTEGER minor units.
@@ -138,6 +138,33 @@ internal object MoneySchemaMigration {
         }
     }
 
+    private const val MAX_SAFE_MINOR_UNITS = 9_007_199_254_740_991L
+    private const val MINOR_UNITS_PER_MAJOR = 100
+
+    /** Exact SQLite legacy conversion belongs at the schema boundary, not in a higher app layer. */
+    private fun toMinorUnitsExact(amount: Double): Long? {
+        if (!amount.isFinite()) return null
+        val minor = try {
+            BigDecimal.valueOf(amount)
+                .movePointRight(MINOR_UNITS_PER_MAJOR)
+                .longValueExact()
+        } catch (_: ArithmeticException) {
+            return null
+        }
+        return minor.takeIf { it in -MAX_SAFE_MINOR_UNITS..MAX_SAFE_MINOR_UNITS }
+    }
+
+    private fun toMinorUnitsExact(amount: Long): Long? {
+        val minor = try {
+            BigDecimal.valueOf(amount)
+                .movePointRight(MINOR_UNITS_PER_MAJOR)
+                .longValueExact()
+        } catch (_: ArithmeticException) {
+            return null
+        }
+        return minor.takeIf { it in -MAX_SAFE_MINOR_UNITS..MAX_SAFE_MINOR_UNITS }
+    }
+
     private data class MoneyField(val legacyName: String, val minorName: String)
 
     private fun backupTable(table: String) = "r04_money_backup_$table"
@@ -229,12 +256,12 @@ internal object MoneySchemaMigration {
                     Cursor.FIELD_TYPE_FLOAT -> {
                         originalReal = cursor.getDouble(2)
                         check(valueType == "real") { "SQLite type mismatch for $sourceTable.$sourceColumn/$sourceId" }
-                        Money.toMinorUnitsExact(originalReal)
+                        toMinorUnitsExact(originalReal)
                     }
                     Cursor.FIELD_TYPE_INTEGER -> {
                         originalInteger = cursor.getLong(2)
                         check(valueType == "integer") { "SQLite type mismatch for $sourceTable.$sourceColumn/$sourceId" }
-                        Money.toMinorUnitsExact(originalInteger)
+                        toMinorUnitsExact(originalInteger)
                     }
                     Cursor.FIELD_TYPE_STRING -> {
                         originalText = cursor.getString(2)

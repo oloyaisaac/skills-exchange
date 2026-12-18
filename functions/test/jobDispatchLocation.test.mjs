@@ -23,6 +23,15 @@ import { readFileSync } from "node:fs";
 
 const read = (relative) => readFileSync(new URL(`../../${relative}`, import.meta.url), "utf8");
 
+function sliceKotlinMethod(source, signature) {
+  const start = source.indexOf(signature);
+  assert.ok(start >= 0, `missing Kotlin method: ${signature}`);
+  // Bound by the next method KDoc, not a character count: long security comments must not hide
+  // fields that are already inside the method under test.
+  const end = source.indexOf("\n    /**", start + signature.length);
+  return source.slice(start, end < 0 ? source.length : end);
+}
+
 test("a job can carry pinned coordinates", () => {
   const entities = read("app/src/main/java/com/example/data/db/Entities.kt");
   const job = entities.slice(entities.indexOf("data class JobPostEntity"), entities.indexOf("data class JobPostEntity") + 6000);
@@ -41,14 +50,14 @@ test("job creation persists the coordinates it was given", () => {
 
 test("the Firestore mirror writes them to the job document", () => {
   const service = read("app/src/main/java/com/example/data/remote/FirebaseService.kt");
-  const sync = service.slice(service.indexOf("suspend fun syncJobToFirestore"), service.indexOf("suspend fun syncJobToFirestore") + 4000);
+  const sync = sliceKotlinMethod(service, "suspend fun syncJobToFirestore");
   assert.match(sync, /"latitude" to/, "the dispatcher reads jobs.latitude; the mirror must write it");
   assert.match(sync, /"longitude" to/, "the dispatcher reads jobs.longitude; the mirror must write it");
 });
 
 test("an absent fix is written as absent, never as zero", () => {
   const service = read("app/src/main/java/com/example/data/remote/FirebaseService.kt");
-  const sync = service.slice(service.indexOf("suspend fun syncJobToFirestore"), service.indexOf("suspend fun syncJobToFirestore") + 4000);
+  const sync = sliceKotlinMethod(service, "suspend fun syncJobToFirestore");
   // resolveCentre rejects null; it would ACCEPT 0.0 and dispatch around the Gulf of Guinea.
   assert.match(sync, /job\.latitude \?: null/, "a missing latitude must reach Firestore as null, not 0.0");
   assert.match(sync, /job\.longitude \?: null/, "a missing longitude must reach Firestore as null, not 0.0");

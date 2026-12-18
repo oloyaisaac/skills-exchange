@@ -17,6 +17,7 @@ data class QuoteWorkflowState(
 object QuoteWorkflowDecoder {
     private const val CURRENT_WORKFLOW_VERSION = "server-quote-v1"
     private const val WORKER_DEDUCTED_POLICY = "worker-deducted-v1"
+    private const val MAX_SAFE_MINOR = 9_007_199_254_740_991L
 
     /** The decision response contains a quote plus the server's job projection. */
     fun decision(raw: Any?): Pair<JobQuoteEntity, Map<String, Any?>> {
@@ -309,7 +310,4 @@ object QuoteWorkflowDecoder {
         return number
     }
 
-    private companion object {
-        const val MAX_SAFE_MINOR = 9_007_199_254_740_991L
-    }
 }
