@@ -767,25 +767,51 @@ class DatabaseMigrationChainTest {
                 assertTrue(cursor.moveToFirst())
                 assertEquals("row lost from $table", 1, cursor.getInt(0))
             }
-            val query = when (table) {
-                "job_posts" -> {
-                    // The pre-migration columns only, by the same names the `before` snapshot used.
-                    val columns = legacyColumns.getValue(table)
-                    "SELECT ${columns.joinToString(", ") { "`$it`" }} FROM job_posts"
-                }
-                "job_quotes" -> "SELECT id, jobId, workerId, workerName, proposedRate, proposedHours, totalQuoteMinor / 100.0, notes, status, submittedAt, respondedAt FROM job_quotes"
-                "disputes" -> "SELECT id, jobId, reportedBy, reportedUserId, disputeReason, description, evidenceUrlsCsv, status, adminNotes, resolutionType, resolutionAmountMinor / 100.0, createdAt, updatedAt, resolvedAt, resolvedBy FROM disputes"
-                else -> "SELECT * FROM `$table`"
+            // Compare the v29 projection to the final v36 schema. Money columns were deliberately
+            // renamed to nullable minor-unit INTEGERs, so divide only the representable converted
+            // values back to major units for this preservation assertion; dedicated checks below
+            // assert the stored integer values themselves.
+            val legacyMoneyProjection = when (table) {
+                "service_providers" -> mapOf(
+                    "hourlyRate" to "`hourlyRateMinor` / 100.0",
+                    "walletBalance" to "`walletBalanceDisplayMinor` / 100.0"
+                )
+                "user_profiles" -> mapOf(
+                    "walletBalance" to "`walletBalanceDisplayMinor` / 100.0"
+                )
+                "job_posts" -> mapOf(
+                    "budget" to "`budgetMinor` / 100.0",
+                    "materialsCost" to "`materialsCostMinor` / 100.0",
+                    "safetyFee" to "`safetyFeeMinor` / 100.0",
+                    "laborRate" to "`laborRateMinor` / 100.0",
+                    "laborTotal" to "`laborTotalMinor` / 100.0",
+                    "materialsSubtotal" to "`materialsSubtotalMinor` / 100.0",
+                    "platformFee" to "`platformFeeMinor` / 100.0",
+                    "grandTotal" to "`grandTotalMinor` / 100.0",
+                    "emergencyAddonAmount" to "`emergencyAddonAmountMinor` / 100.0",
+                    "materialAdvanceAmount" to "`materialAdvanceAmountMinor` / 100.0",
+                    "calloutFee" to "`calloutFeeMinor` / 100.0",
+                    "recurringNegotiatedRate" to "`recurringNegotiatedRateMinor` / 100.0"
+                )
+                "job_quotes" -> mapOf(
+                    "proposedRate" to "`proposedRateMinor` / 100.0",
+                    "totalQuote" to "`totalQuoteMinor` / 100.0"
+                )
+                "disputes" -> mapOf("resolutionAmount" to "`resolutionAmountMinor` / 100.0")
+                else -> emptyMap()
             }
-            migrated.query(query).use { cursor ->
+            val columns = legacyColumns.getValue(table).joinToString(", ") { column ->
+                legacyMoneyProjection[column] ?: "`$column`"
+            }
+            migrated.query("SELECT $columns FROM `$table`").use { cursor ->
                 assertEquals("values changed in $table", before[table], snapshot(cursor))
             }
         }
-        migrated.query("SELECT walletBalanceDisplay FROM service_providers WHERE id='provider'").use {
-            assertTrue(it.moveToFirst()); assertEquals(123.5, it.getDouble(0), 0.0)
+        migrated.query("SELECT walletBalanceDisplayMinor FROM service_providers WHERE id='provider'").use {
+            assertTrue(it.moveToFirst()); assertEquals(12_350L, it.getLong(0))
         }
-        migrated.query("SELECT walletBalanceDisplay FROM user_profiles WHERE id='user'").use {
-            assertTrue(it.moveToFirst()); assertEquals(456.25, it.getDouble(0), 0.0)
+        migrated.query("SELECT walletBalanceDisplayMinor FROM user_profiles WHERE id='user'").use {
+            assertTrue(it.moveToFirst()); assertEquals(45_625L, it.getLong(0))
         }
         migrated.query("SELECT assignedProviderId FROM job_posts WHERE id='job'").use {
             assertTrue(it.moveToFirst()); assertEquals("provider", it.getString(0))

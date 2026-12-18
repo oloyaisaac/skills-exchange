@@ -139,14 +139,14 @@ internal object MoneySchemaMigration {
     }
 
     private const val MAX_SAFE_MINOR_UNITS = 9_007_199_254_740_991L
-    private const val MINOR_UNITS_PER_MAJOR = 100
+    private const val MINOR_UNIT_DECIMAL_PLACES = 2
 
     /** Exact SQLite legacy conversion belongs at the schema boundary, not in a higher app layer. */
     private fun toMinorUnitsExact(amount: Double): Long? {
         if (!amount.isFinite()) return null
         val minor = try {
             BigDecimal.valueOf(amount)
-                .movePointRight(MINOR_UNITS_PER_MAJOR)
+                .movePointRight(MINOR_UNIT_DECIMAL_PLACES)
                 .longValueExact()
         } catch (_: ArithmeticException) {
             return null
@@ -157,7 +157,7 @@ internal object MoneySchemaMigration {
     private fun toMinorUnitsExact(amount: Long): Long? {
         val minor = try {
             BigDecimal.valueOf(amount)
-                .movePointRight(MINOR_UNITS_PER_MAJOR)
+                .movePointRight(MINOR_UNIT_DECIMAL_PLACES)
                 .longValueExact()
         } catch (_: ArithmeticException) {
             return null

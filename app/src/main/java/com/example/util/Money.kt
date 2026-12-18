@@ -6,9 +6,9 @@ package com.example.util
  * major-unit numbers are accepted only at explicit compatibility edges and must be converted back
  * exactly before becoming stored or actionable values.
  *
- * Room v35 is the legacy migration input: its 16 REAL money-shaped fields are converted in
- * `MoneySchemaMigration.MIGRATION_35_36` only when the original SQLite INTEGER/REAL value has an
- * exact, safe minor-unit representation. Otherwise the target entity field stays NULL and the
+ * The current Room schema v36 converts 16 REAL money-shaped fields from the v35 migration input
+ * in `MoneySchemaMigration.MIGRATION_35_36` only when the original SQLite INTEGER/REAL value has
+ * an exact, safe minor-unit representation. Otherwise the target entity field stays NULL and the
  * original SQLite storage class/value is retained in `money_amount_recovery`. Such values are
  * unavailable to money-sensitive operations; they are not rounded, zeroed, clamped, repriced, or
  * inferred from wallet displays. Wallet ledger and withdrawal amounts remain integer minor units;
@@ -30,6 +30,7 @@ object Money {
 
     /** JavaScript-safe minor-unit boundary used by Firestore and provider-facing money contracts. */
     private const val MAX_SAFE_MINOR_UNITS: Long = 9_007_199_254_740_991L
+    private const val MINOR_UNIT_DECIMAL_PLACES: Int = 2
     /**
      * Converts a requested/displayed amount to minor units, rounding half away from zero.
      * This matches the tie policy of the v27→v28 SQLite ROUND migration for binary-exact ties;
@@ -63,7 +64,7 @@ object Money {
         if (amount.isNaN() || amount.isInfinite()) return null
         val minor = try {
             java.math.BigDecimal.valueOf(amount)
-                .movePointRight(MINOR_UNITS_PER_UNIT.toInt())
+                .movePointRight(MINOR_UNIT_DECIMAL_PLACES)
                 .longValueExact()
         } catch (_: ArithmeticException) {
             return null
@@ -78,7 +79,7 @@ object Money {
     fun toMinorUnitsExact(amount: Long): Long? {
         val minor = try {
             java.math.BigDecimal.valueOf(amount)
-                .movePointRight(MINOR_UNITS_PER_UNIT.toInt())
+                .movePointRight(MINOR_UNIT_DECIMAL_PLACES)
                 .longValueExact()
         } catch (_: ArithmeticException) {
             return null
