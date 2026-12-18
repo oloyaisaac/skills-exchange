@@ -369,7 +369,7 @@ private fun WorkerJobFeedCard(
     isAuthenticated: Boolean,
     onTriggerAuth: (String) -> Unit
 ) {
-    val formattedBudget = CurrencyRegion.format(job.budget)
+    val formattedBudget = CurrencyRegion.formatMinor(job.budgetMinor)
 
     Card(
         modifier = Modifier

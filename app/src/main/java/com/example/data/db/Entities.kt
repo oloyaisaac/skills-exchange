@@ -3,6 +3,7 @@ package com.example.data.db
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
+import androidx.room.Ignore
 import androidx.room.PrimaryKey
 // JOB-012: Job Address Fields
 data class JobAddress(
@@ -93,6 +94,29 @@ enum class DisputeReason(val value: String) {
     }
 }
 
+/**
+ * Typed legacy money value retained when the exact minor-unit conversion is not possible.
+ *
+ * The original SQLite storage class and value are evidence only, not an amount that may authorize
+ * or settle money. The source fields in the v36 domain tables remain NULL until an authorized,
+ * evidence-backed resolution exists. No automatic recovery path is provided by this entity.
+ */
+@Entity(
+    tableName = "money_amount_recovery",
+    primaryKeys = ["sourceTable", "sourceId", "fieldName"]
+)
+data class MoneyAmountRecoveryEntity(
+    val sourceTable: String,
+    val sourceId: String,
+    val fieldName: String,
+    val valueType: String,
+    val originalReal: Double?,
+    val originalInteger: Long?,
+    val originalText: String?,
+    val originalBlob: ByteArray?,
+    val originalStatus: String?
+)
+
 /** Typed legacy resolution value retained when it cannot safely become minor units. */
 @Entity(
     tableName = "dispute_amount_recovery",
@@ -142,7 +166,7 @@ data class ServiceProviderEntity(
     var category: String,
     var neighborhood: String,
     var residenceYears: Int,
-    var hourlyRate: Double,
+    var hourlyRateMinor: Long?,
     var distanceMiles: Double,
     var rating: Double,
     var completedJobsCount: Int,
@@ -190,7 +214,7 @@ data class ServiceProviderEntity(
      * reads as money on the one column the wallet screens treat as a balance. Zero is the only
      * honest default; the ledger (`getWallet`) is the authority.
      */
-    var walletBalanceDisplay: Double = 0.0
+    var walletBalanceDisplayMinor: Long? = 0L
 )
 
 @Entity(
@@ -276,7 +300,7 @@ data class JobPostEntity(
      */
     var postedByResident: String,
     var district: String,
-    var budget: Double,
+    var budgetMinor: Long?,
     var urgency: String,
     var status: String, // Requested, Accepted, In Progress, Review, Completed
     var assignedProviderId: String?,
@@ -303,14 +327,14 @@ data class JobPostEntity(
     var workerLocationUpdatedAt: Long = 0,
     var createdTimestamp: Long,
     var estimatedHours: Double,
-    var materialsCost: Double,
-    var safetyFee: Double,
+    var materialsCostMinor: Long?,
+    var safetyFeeMinor: Long?,
     // Enhanced Labor-Only & Escrow Engine Fields
     var materialsProvidedBy: String = "RESIDENT", // "RESIDENT" (Labor-Only), "PROVIDER" (Labor + Materials), "NONE_NEEDED"
     var laborHours: Double = 2.0,
-    var laborRate: Double = 60.0,
-    var laborTotal: Double = 120.0,
-    var materialsSubtotal: Double = 0.0,
+    var laborRateMinor: Long? = 6_000L,
+    var laborTotalMinor: Long? = 12_000L,
+    var materialsSubtotalMinor: Long? = 0L,
     /**
      * D-2026-11-24-48: the CUSTOMER pays no platform fee, so the default is zero.
      *
@@ -323,13 +347,13 @@ data class JobPostEntity(
      * `grandTotal` defaults to the labour total it describes (120.0), not 132.0, for the same reason:
      * the stored total a customer is charged must equal labour + materials.
      */
-    var platformFee: Double = 0.0,
-    var grandTotal: Double = 120.0,
+    var platformFeeMinor: Long? = 0L,
+    var grandTotalMinor: Long? = 12_000L,
     var materialReceiptsCsv: String = "",
     var beforePhotoUrl: String? = null,
     var afterPhotoUrl: String? = null,
     var emergencyAddonRequested: Boolean = false,
-    var emergencyAddonAmount: Double = 0.0,
+    var emergencyAddonAmountMinor: Long? = 0L,
     var emergencyAddonReason: String = "",
     var emergencyAddonReceiptUrl: String = "",
     var emergencyAddonStatus: String = "NONE", // "NONE", "PENDING", "APPROVED", "REJECTED"
@@ -347,18 +371,27 @@ data class JobPostEntity(
     var doorstepPin: String = "",
     var isDoorstepVerified: Boolean = false,
     var materialAdvanceRequested: Boolean = false,
-    var materialAdvanceAmount: Double = 0.0,
+    var materialAdvanceAmountMinor: Long? = 0L,
     var materialAdvanceReceiptUrl: String = "",
     var materialAdvanceStatus: String = "NONE", // "NONE", "REQUESTED", "DISBURSED"
     var isSosTriggered: Boolean = false,
-    var calloutFee: Double = 5.0,
+    var calloutFeeMinor: Long? = 500L,
     var jobType: String = "ONE_TIME", // "ONE_TIME", "RECURRING"
     var recurringSchedule: String = "", // "DAILY", "WEEKLY", "BI_WEEKLY", "MONTHLY", "CUSTOM"
     var recurringStartDate: String = "",
     var recurringContractProposal: String = "", // JSON or description of negotiated terms
-    var recurringNegotiatedRate: Double = 0.0, // Worker's proposed rate for recurring contract
+    var recurringNegotiatedRateMinor: Long? = 0L, // Worker's proposed rate for recurring contract
     var recurringProposalStatus: String = "NONE" // "NONE", "PENDING", "ACCEPTED", "REJECTED"
-)
+) {
+    /** Any NULL here is an unconverted or absent legacy price; money-sensitive actions must refuse. */
+    @Ignore
+    val hasRepresentableMoneyFields: Boolean
+        get() = listOf(
+            budgetMinor, materialsCostMinor, safetyFeeMinor, laborRateMinor, laborTotalMinor,
+            materialsSubtotalMinor, platformFeeMinor, grandTotalMinor, emergencyAddonAmountMinor,
+            materialAdvanceAmountMinor, calloutFeeMinor, recurringNegotiatedRateMinor
+        ).all { it != null }
+}
 
 /**
  * AUDIT-A-SOS: local record of an emergency SOS incident raised on a job.
@@ -624,7 +657,7 @@ data class UserProfileEntity(
      * money and is not money, so it now starts at zero. The ledger (`getWallet`) is the only
      * authority for a balance and was always the only thing the cashout path consulted.
      */
-    var walletBalanceDisplay: Double = 0.0,
+    var walletBalanceDisplayMinor: Long? = 0L,
     var latitude: Double? = null,
     var longitude: Double? = null,
     var address: String? = null,
@@ -660,7 +693,7 @@ data class JobQuoteEntity(
     var jobId: String,
     var workerId: String,
     var workerName: String,
-    var proposedRate: Double,
+    var proposedRateMinor: Long?,
     var proposedHours: Double,
     var totalQuoteMinor: Long,
     var notes: String = "",

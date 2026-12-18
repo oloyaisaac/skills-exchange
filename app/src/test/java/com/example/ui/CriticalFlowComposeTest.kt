@@ -51,15 +51,15 @@ class CriticalFlowComposeTest {
         postedByUid = "uid_owner",
         postedByResident = "You (Nakawa)",
         district = "Nakawa",
-        budget = 50.0,
+        budgetMinor = 5000L,
         urgency = "Today",
         status = status,
         assignedProviderId = "prov_1",
         assignedProviderName = "Elena Rostova",
         createdTimestamp = 1_000L,
         estimatedHours = 1.0,
-        materialsCost = 0.0,
-        safetyFee = 0.0
+        materialsCostMinor = 0L,
+        safetyFeeMinor = 0L
     )
 
     private fun quote() = JobQuoteEntity(
@@ -67,7 +67,7 @@ class CriticalFlowComposeTest {
         jobId = "job_1",
         workerId = "prov_1",
         workerName = "Elena Rostova",
-        proposedRate = 40.0,
+        proposedRateMinor = 4000L,
         proposedHours = 2.0,
         totalQuoteMinor = 8_000L
     )
@@ -137,7 +137,7 @@ class CriticalFlowComposeTest {
     @Test
     fun `quote sheet displays minor units and returns the shown terms`() {
         var shown: com.example.data.repository.QuoteApproval? = null
-        val displayed = quote().copy(proposedRate = 40.25, totalQuoteMinor = 8_025L, notes = "Scope")
+        val displayed = quote().copy(proposedRateMinor = 4_025L, totalQuoteMinor = 8_025L, notes = "Scope")
         compose.setContent {
             QuoteComparisonSheet(job = job(), quotes = listOf(displayed), canDecide = true,
                 onAcceptQuote = { shown = it }, onDismiss = {})
@@ -179,9 +179,9 @@ class CriticalFlowComposeTest {
     }
 
     @Test
-    fun `quote submit sheet previews the stored amount once both fields are entered`() {
-        // R04: the preview was `total.toLong()` (truncation). 1.125 x 1 h previewed as "UGX 1"
-        // while the repository stored 113 minor units. The sheet now previews the stored amount.
+    fun `quote submit sheet previews and submits the connected whole-UGX total`() {
+        // The connected callable accepts exact minor-unit rates only when rate × hours is a whole-UGX
+        // total. 1.13 × 100 hours is UGX 113.00; 1.13 × 1 hour is refused rather than rounded.
         var submitted: Triple<Double, Double, String>? = null
         compose.setContent {
             QuoteSubmissionSheet(
@@ -194,10 +194,10 @@ class CriticalFlowComposeTest {
                 onDismiss = {},
             )
         }
-        compose.onAllNodes(hasSetTextAction())[0].performTextInput("1.125")
-        compose.onAllNodes(hasSetTextAction())[1].performTextInput("1")
-        compose.onNodeWithText("UGX 1.13").assertExists()
-        compose.onNodeWithText("UGX 1").assertDoesNotExist()
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("1.13")
+        compose.onAllNodes(hasSetTextAction())[1].performTextInput("100")
+        compose.onNodeWithText("UGX 113.00").assertExists()
+        compose.onNodeWithText("UGX —").assertDoesNotExist()
         // The sheet's header is also "Submit Quote", so match the actionable node, not just the text.
         val submit = compose.onNode(hasText("Submit Quote") and hasClickAction())
         submit.assertIsEnabled()
@@ -206,7 +206,31 @@ class CriticalFlowComposeTest {
         // window and the tap is dropped even though the node exists and is enabled.
         submit.performScrollTo()
         submit.performClick()
-        assertEquals(Triple(1.125, 1.0, ""), submitted)
+        assertEquals(Triple(1.13, 100.0, ""), submitted)
+    }
+
+    @Test
+    fun `quote submit sheet refuses a fractional-UGX total`() {
+        var submitted = false
+        compose.setContent {
+            QuoteSubmissionSheet(
+                isOpen = true,
+                job = job(),
+                isSubmitting = false,
+                submissionResult = null,
+                submissionError = null,
+                onSubmit = { _, _, _ -> submitted = true },
+                onDismiss = {},
+            )
+        }
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("1.13")
+        compose.onAllNodes(hasSetTextAction())[1].performTextInput("1")
+        compose.onNodeWithText("UGX —").assertExists()
+        compose.onNodeWithText(
+            "The rate must be exact to two decimal places, and rate times hours must be a positive whole-UGX total within the supported range."
+        ).assertExists()
+        compose.onNode(hasText("Submit Quote") and hasClickAction()).assertIsNotEnabled()
+        assertEquals(false, submitted)
     }
 
     @Test
@@ -223,12 +247,11 @@ class CriticalFlowComposeTest {
                 onDismiss = {},
             )
         }
-        compose.onAllNodes(hasSetTextAction())[0].performTextInput("1e300")
-        compose.onAllNodes(hasSetTextAction())[1].performTextInput("2")
+        compose.onAllNodes(hasSetTextAction())[0].performTextInput("15000")
+        compose.onAllNodes(hasSetTextAction())[1].performTextInput("1e300")
         compose.onNodeWithText("UGX —").assertExists()
         compose.onNodeWithText(
-            "This rate and hours give a total that cannot be stored exactly. " +
-                "Adjust either field before submitting."
+            "The rate must be exact to two decimal places, and rate times hours must be a positive whole-UGX total within the supported range."
         ).assertExists()
         compose.onNode(hasText("Submit Quote") and hasClickAction()).assertIsNotEnabled()
         assertEquals(false, submitted)

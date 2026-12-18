@@ -83,15 +83,15 @@ class JobAuthorshipF4SecurityTest {
         postedByUid = null,
         postedByResident = postedByResident,
         district = "Sunnyside District",
-        budget = 123.20,
+        budgetMinor = 12320L,
         urgency = "Today",
         status = "Requested",
         assignedProviderId = null,
         assignedProviderName = null,
         createdTimestamp = 1_000L,
         estimatedHours = 1.5,
-        materialsCost = 0.0,
-        safetyFee = 11.25
+        materialsCostMinor = 0L,
+        safetyFeeMinor = 1125L
     )
 
     private suspend fun attemptToCreateJob(): String? = repository.addJobPost(

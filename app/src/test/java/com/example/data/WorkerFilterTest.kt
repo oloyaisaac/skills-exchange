@@ -1,6 +1,7 @@
 package com.example.data
 
 import com.example.data.db.ServiceProviderEntity
+import com.example.util.Money
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -32,7 +33,7 @@ class WorkerFilterTest {
         category = category,
         neighborhood = neighborhood,
         residenceYears = 1,
-        hourlyRate = hourlyRate,
+        hourlyRateMinor = Money.toMinorUnitsExact(hourlyRate),
         distanceMiles = 1.0,
         rating = rating,
         completedJobsCount = completed,
@@ -73,7 +74,7 @@ class WorkerFilterTest {
         assertEquals(listOf("d"), kawempe.map { it.id })
 
         val cheap = WorkerFilter.apply(workers, WorkerFilter.Criteria(maxHourlyRate = 20_000.0))
-        assertTrue(cheap.all { it.hourlyRate <= 20_000.0 })
+        assertTrue(cheap.all { it.hourlyRateMinor?.let { rate -> rate <= 2_000_000L } == true })
         assertTrue("expensive worker must be excluded", cheap.none { it.id == "b" })
     }
 
@@ -120,7 +121,8 @@ class WorkerFilterTest {
     @Test
     fun `price sort is cheapest first and experience sort is most completed first`() {
         val byPrice = WorkerFilter.apply(workers, WorkerFilter.Criteria(sort = WorkerFilter.Sort.PRICE_LOW))
-        assertEquals(byPrice.map { it.hourlyRate }, byPrice.map { it.hourlyRate }.sorted())
+        val pricedRates = byPrice.mapNotNull { it.hourlyRateMinor }
+        assertEquals(pricedRates, pricedRates.sorted())
         val byExperience = WorkerFilter.apply(workers, WorkerFilter.Criteria(sort = WorkerFilter.Sort.EXPERIENCE))
         assertEquals(byExperience.map { it.completedJobsCount }, byExperience.map { it.completedJobsCount }.sortedDescending())
     }

@@ -48,7 +48,7 @@ class SosRaiseAuthorizationSecurityTest {
                     category = "Plumbing",
                     neighborhood = "Maplewood East",
                     residenceYears = 4,
-                    hourlyRate = 75.0,
+                    hourlyRateMinor = 7500L,
                     distanceMiles = 0.8,
                     rating = 4.9,
                     completedJobsCount = 42,
@@ -84,7 +84,7 @@ class SosRaiseAuthorizationSecurityTest {
         postedByUid = postedByUid,
         postedByResident = "You (Nakawa)",
         district = "Nakawa",
-        budget = 50.0,
+        budgetMinor = 5000L,
         urgency = "Today",
         status = JobStatus.IN_PROGRESS.value,
         assignedProviderId = assignedProviderId,
@@ -92,8 +92,8 @@ class SosRaiseAuthorizationSecurityTest {
         assignedProviderName = "Elena Rostova",
         createdTimestamp = 1_000L,
         estimatedHours = 1.0,
-        materialsCost = 0.0,
-        safetyFee = 0.0,
+        materialsCostMinor = 0L,
+        safetyFeeMinor = 0L,
         isSosTriggered = isSosTriggered
     )
 

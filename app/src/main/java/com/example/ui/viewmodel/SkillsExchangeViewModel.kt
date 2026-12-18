@@ -67,6 +67,7 @@ import com.example.util.CrashSafeReporting
 import com.example.util.CustomerMatchingState
 import com.example.util.CustomerMatchingStateReader
 import com.example.util.CurrencyRegion
+import com.example.util.Money
 import com.example.util.DeviceLocationResult
 import com.example.util.DistanceUtil
 import com.example.util.DistrictVocabulary
@@ -702,7 +703,11 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 val matchQuery = SpecialistSearch.matches(provider, filter.searchQuery)
                 val matchCategory = filter.category == null || provider.category.equals(filter.category, ignoreCase = true)
                 val matchDistance = provider.distanceMiles <= filter.radiusMiles
-                val matchRate = provider.hourlyRate >= filter.minRate && provider.hourlyRate <= filter.maxRate
+                val minRateMinor = Money.toMinorUnitsExact(filter.minRate)
+                val maxRateMinor = Money.toMinorUnitsExact(filter.maxRate)
+                val providerRateMinor = provider.hourlyRateMinor
+                val matchRate = providerRateMinor != null && minRateMinor != null && maxRateMinor != null &&
+                    providerRateMinor >= minRateMinor && providerRateMinor <= maxRateMinor
                 val matchVerified = !filter.onlyVerified || (provider.isVerifiedResident && provider.isBackgroundChecked)
                 // N3: this gate used to be `provider.isActivated && kycStatus == "APPROVED"`.
                 // `isActivated` defaults to false and NOTHING in the app ever sets it, so combined
@@ -1671,6 +1676,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             val outcome = repository.respondToMaterialAdvance(jobId, approve)
             materialAdvanceMessage.value = when (outcome) {
                 is MaterialAdvanceResult.Failed -> outcome.message
+                is MaterialAdvanceResult.Unconfirmed -> outcome.message
                 // A Pending advance is not a failure, but it is also not a completed payout: the
                 // server initiated it and the wallet settles later. Say that, verbatim.
                 is MaterialAdvanceResult.Pending -> outcome.message

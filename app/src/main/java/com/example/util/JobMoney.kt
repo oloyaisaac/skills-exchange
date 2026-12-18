@@ -1,192 +1,151 @@
 package com.example.util
 
+import java.math.BigDecimal
+import java.math.RoundingMode
+
 /**
- * R05-P2-03: the job money split, computed once, in whole Uganda shillings.
- *
- * The app used to keep USD-shaped numbers in storage and multiply them by 3,700 for display, while
- * the payment functions treated the same numbers as UGX. That produced totals the provider refused
- * (fractional shillings) and screens that disagreed with the server.
- *
- * For new local jobs, components are rounded once to whole UGX and added using bounded integer
- * arithmetic. This does not validate legacy jobs or replace server-side payment checks.
+ * The local job-price calculator. Persisted money values and returned split fields are integer
+ * hundredths of a UGX; hours remain a non-monetary decimal input. Whole-shilling rounding is applied
+ * only at the existing MoMo/provider boundary, not by storing a second major-unit amount.
  */
 object JobMoney {
-
-    /**
-     * D-2026-11-24-48: the platform fee is charged to the WORKER, not the customer.
-     *
-     * This constant used to be `0.10` and `split` added it to the customer's total. The owner's final
-     * policy is 5% commission + 5% maintenance deducted from the worker's labour earnings, with the
-     * customer paying labour + materials and NO platform fee. So the client's job total no longer has
-     * a fee term at all.
-     *
-     * `PLATFORM_FEE_RATE` is kept, at 0.10, because it still describes the WORKER's total deduction --
-     * and `check_client_server_fee_parity.mjs` executes this expression against the compiled server
-     * function. The value did not change; the side of the transaction it applies to did.
-     */
+    /** D-2026-11-24-48: total worker deduction rate, retained for server-parity checks. */
     const val PLATFORM_FEE_RATE = 0.10
-
-    /** 5% of labour: the worker commission component. Display only; the server decides. */
     const val WORKER_COMMISSION_RATE = 0.05
-
-    /** 5% of labour: the app maintenance component. Display only; the server decides. */
     const val WORKER_MAINTENANCE_RATE = 0.05
 
-    /** Materials are excluded when the resident supplies (or nothing is needed). */
+    private const val MINOR_PER_UGX = 100L
+    private const val MAX_SAFE_MINOR = 9_007_199_254_740_991L
+    private const val MAX_SAFE_WHOLE_UGX = MAX_SAFE_MINOR / MINOR_PER_UGX
+    private val MINOR_PER_UGX_DECIMAL = BigDecimal.valueOf(MINOR_PER_UGX)
+
     private val LABOR_ONLY_MATERIALS = setOf("RESIDENT", "NONE_NEEDED")
 
     data class Split(
-        val laborTotal: Double,
-        val materialsSubtotal: Double,
-        val platformFee: Double,
-        val grandTotal: Double
+        val laborTotalMinor: Long,
+        val materialsSubtotalMinor: Long,
+        val platformFeeMinor: Long,
+        val grandTotalMinor: Long
     )
 
     fun isLaborOnly(materialsProvidedBy: String): Boolean = materialsProvidedBy in LABOR_ONLY_MATERIALS
 
     /**
-     * N1: the price of a job whose quoted amount the resident has ACCEPTED.
-     *
-     * The defect this exists for: `respondToQuote` accepted the quote, told the worker "your quote
-     * has been accepted", and never wrote the agreed amount to the job. `EscrowAndProofSheet`
-     * charges `job.grandTotal`, so a worker who quoted 400,000 for a job created at 250,000 was paid
-     * out of a 250,000 escrow -- the agreed price had no financial effect whatsoever.
-     *
-     * The quote is the negotiated price, so it becomes the grand total. Labour is derived from the
-     * quoted rate x hours, and the materials component is whatever makes the parts sum back to the
-     * agreed total exactly:
-     *
-     *     materials = grandTotal - labour
-     *
-     * NO FEE TERM. Before D-2026-11-24-48 this line was `grandTotal - labour - fee`, because the agreed
-     * total had the platform's 10% added on top. Under the approved policy the customer pays labour +
-     * materials and the worker bears the deduction, so subtracting a fee here would have taken money
-     * out of the MATERIALS the resident agreed to pay and silently underpriced every accepted quote.
-     *
-     * The components are therefore *derived from* the accepted price rather than re-pricing it. If
-     * a consistent split cannot be produced (a quote below its own fee, or values that cannot be
-     * represented exactly) this returns null so the caller can refuse rather than guess.
+     * Derives the local display split from the already-agreed quote total. The legacy quote total is
+     * in minor units, while the payout callable accepts whole UGX; a sub-shilling total cannot cross
+     * that provider boundary and is refused rather than truncated or repriced.
      */
     fun fromAcceptedQuote(
         totalQuoteMinor: Long,
-        proposedRate: Double,
+        proposedRateMinor: Long?,
         proposedHours: Double
     ): Split? {
-        if (totalQuoteMinor <= 0L || totalQuoteMinor > MAX_SAFE_UGX) return null
-        if (!proposedRate.isFinite() || proposedRate <= 0.0 || proposedRate > MAX_SAFE_UGX.toDouble()) return null
-        if (!proposedHours.isFinite() || proposedHours <= 0.0 || proposedHours > MAX_SAFE_UGX.toDouble()) return null
+        if (totalQuoteMinor !in 1L..MAX_SAFE_MINOR || totalQuoteMinor % MINOR_PER_UGX != 0L) return null
+        if (proposedRateMinor == null || proposedRateMinor !in 1L..MAX_SAFE_MINOR) return null
+        if (!proposedHours.isFinite() || proposedHours <= 0.0) return null
 
-        val grandTotal = totalQuoteMinor
-        val laborTotal = roundNonNegative(proposedRate * proposedHours) ?: return null
-        if (laborTotal == 0L) return null
-        // Same quotient/remainder rounding as split() and the backend.
-        val platformFee = laborTotal / 10 + if (laborTotal % 10 >= 5) 1 else 0
-        if (laborTotal > grandTotal) return null
-        // The fee is NOT part of what the customer pays, so it is not subtracted from the agreed total.
-        val materialsSubtotal = grandTotal - laborTotal
-        if (materialsSubtotal < 0L) return null
+        val laborTotalMinor = rateTimesHoursWholeUgxMinor(proposedRateMinor, proposedHours) ?: return null
+        if (laborTotalMinor > totalQuoteMinor) return null
+        val materialsMinor = totalQuoteMinor - laborTotalMinor
+        val feeMinor = workerFeeMinor(laborTotalMinor) ?: return null
         return Split(
-            laborTotal = laborTotal.toDouble(),
-            materialsSubtotal = materialsSubtotal.toDouble(),
-            platformFee = platformFee.toDouble(),
-            grandTotal = grandTotal.toDouble()
+            laborTotalMinor = laborTotalMinor,
+            materialsSubtotalMinor = materialsMinor,
+            platformFeeMinor = feeMinor,
+            grandTotalMinor = totalQuoteMinor
         )
     }
 
-    /**
-     * D-2026-11-24-48: the WORKER's deduction breakdown, for the screens that must disclose it.
-     *
-     * The approved policy requires the worker to SEE the two charges, separately, before accepting a
-     * job -- "make it clear that both charges are deducted from the worker's earnings". This computes
-     * the display figures only.
-     *
-     * IT IS NOT THE AUTHORITY. The server's `priceJobQuote` decides what is actually deducted, and a
-     * worker must never be paid according to this function: it exists so a screen can render a number
-     * before the server has priced the job. When the two disagree, the server wins and this is a bug.
-     * `WorkerFeeBreakdownTest` pins the arithmetic to the approved worked example.
-     */
+    /** Worker deduction breakdown in the same stored minor units; display only, never authority. */
     data class WorkerFeeBreakdown(
-        val laborEarnings: Long,
-        val commission: Long,
-        val maintenance: Long,
-        val totalDeductions: Long,
-        val expectedNetEarnings: Long
+        val laborEarningsMinor: Long,
+        val commissionMinor: Long,
+        val maintenanceMinor: Long,
+        val totalDeductionsMinor: Long,
+        val expectedNetEarningsMinor: Long
     )
 
     fun workerFeeBreakdown(laborMinor: Long): WorkerFeeBreakdown? {
-        if (laborMinor <= 0L || laborMinor > MAX_SAFE_UGX) return null
-        // Round the TOTAL once and split it, exactly as the server does; rounding each 5% separately
-        // would let the two components disagree with the 10% the worker was told.
-        val total = laborMinor / 10 + if (laborMinor % 10 >= 5) 1 else 0
-        val commission = total / 2
+        if (laborMinor !in 1L..MAX_SAFE_MINOR) return null
+        val total = workerFeeMinor(laborMinor) ?: return null
+        val commissionWholeUgx = (total / MINOR_PER_UGX) / 2L
+        val commission = commissionWholeUgx * MINOR_PER_UGX
         val maintenance = total - commission
         if (total > laborMinor) return null
         return WorkerFeeBreakdown(
-            laborEarnings = laborMinor,
-            commission = commission,
-            maintenance = maintenance,
-            totalDeductions = total,
-            expectedNetEarnings = laborMinor - total
+            laborEarningsMinor = laborMinor,
+            commissionMinor = commission,
+            maintenanceMinor = maintenance,
+            totalDeductionsMinor = total,
+            expectedNetEarningsMinor = laborMinor - total
         )
     }
 
-    // JavaScript/Firestore payment boundary: every stored whole-UGX value must remain exact.
-    private const val MAX_SAFE_UGX = 9_007_199_254_740_991L
-
-    private fun roundNonNegative(value: Double): Long? {
-        if (!value.isFinite() || value < 0.0 || value > MAX_SAFE_UGX.toDouble()) return null
-        val whole = kotlin.math.floor(value)
-        // Avoid adding 0.5 to an already-integral Double near 2^53.
-        val rounded = if (value - whole >= 0.5) whole + 1.0 else whole
-        if (rounded > MAX_SAFE_UGX.toDouble()) return null
-        return rounded.toLong()
-    }
+    /** Probe used by form copy only. The return value is a whole-UGX amount in minor units. */
+    fun splitProbe(budget: Double): Long? = wholeUgxInputToMinor(budget)
 
     /**
-     * Whether [budget] alone can enter a split at all: finite, non-negative and inside the range the
-     * server accepts. Deliberately narrow — it does not validate hours or rate, so a review screen
-     * can say "this budget cannot be priced" without implying the rest of the form is valid.
+     * Computes a new job split from user-entered major-unit amounts, returning only integer minor
+     * units. New input follows the existing half-up whole-shilling pricing policy; the v35 migration
+     * uses `Money.toMinorUnitsExact` instead and never applies this rounding to historical rows.
      */
-    fun splitProbe(budget: Double): Long? {
-        if (!budget.isFinite() || budget < 0.0 || budget > MAX_SAFE_UGX.toDouble()) return null
-        return roundNonNegative(budget)
-    }
-
-    /** Returns null without manufacturing a price if inputs or the result are not safely representable. */
     fun split(
         laborHours: Double,
         laborRate: Double,
         budget: Double,
         materialsProvidedBy: String
     ): Split? {
-        if (!laborHours.isFinite() || laborHours <= 0 || laborHours > MAX_SAFE_UGX.toDouble() ||
-            !laborRate.isFinite() || laborRate <= 0 || laborRate > MAX_SAFE_UGX.toDouble() ||
-            !budget.isFinite() || budget < 0 || budget > MAX_SAFE_UGX.toDouble()) return null
-        val laborTotal = roundNonNegative(laborHours * laborRate) ?: return null
-        if (laborTotal == 0L) return null
-        val materialsSubtotal = if (isLaborOnly(materialsProvidedBy)) {
+        if (!laborHours.isFinite() || laborHours <= 0.0) return null
+        val laborRateMinor = Money.toMinorUnits(laborRate)
+            ?.takeIf { it in 1L..MAX_SAFE_MINOR }
+            ?: return null
+        val budgetMinor = wholeUgxInputToMinor(budget) ?: return null
+        val laborTotalMinor = rateTimesHoursWholeUgxMinor(laborRateMinor, laborHours) ?: return null
+        if (laborTotalMinor == 0L) return null
+
+        val materialsMinor = if (isLaborOnly(materialsProvidedBy)) {
             0L
         } else {
-            roundNonNegative((budget - laborTotal.toDouble()).coerceAtLeast(0.0)) ?: return null
+            (budgetMinor - laborTotalMinor).coerceAtLeast(0L)
         }
-        // Same integer quotient/remainder rounding as the backend, including large odd values.
-        //
-        // The fee is still computed here because the WORKER's breakdown shows it and the parity guard
-        // compares this expression with the server's. What changed on 2026-11-24 is where it goes: it
-        // is deducted from the worker's labour earnings, not added to the customer's total. A 100,000
-        // labour job therefore shows the customer 100,000 (not 110,000) and the worker 90,000.
-        val platformFee = laborTotal / 10 + if (laborTotal % 10 >= 5) 1 else 0
-        if (materialsSubtotal > MAX_SAFE_UGX - laborTotal) return null
-        if (platformFee > laborTotal) return null
-        // THE CUSTOMER'S TOTAL HAS NO FEE TERM. This single line is the difference between the old
-        // surcharge model and the approved policy, and it is the one the resident's screen and the
-        // MoMo request both derive from.
-        val grandTotal = laborTotal + materialsSubtotal
+        if (materialsMinor > MAX_SAFE_MINOR - laborTotalMinor) return null
+        val feeMinor = workerFeeMinor(laborTotalMinor) ?: return null
         return Split(
-            laborTotal = laborTotal.toDouble(),
-            materialsSubtotal = materialsSubtotal.toDouble(),
-            platformFee = platformFee.toDouble(),
-            grandTotal = grandTotal.toDouble()
+            laborTotalMinor = laborTotalMinor,
+            materialsSubtotalMinor = materialsMinor,
+            platformFeeMinor = feeMinor,
+            grandTotalMinor = laborTotalMinor + materialsMinor
         )
+    }
+
+    private fun wholeUgxInputToMinor(amountUgx: Double): Long? {
+        if (!amountUgx.isFinite() || amountUgx < 0.0 || amountUgx > MAX_SAFE_WHOLE_UGX.toDouble()) return null
+        val whole = kotlin.math.floor(amountUgx)
+        val rounded = if (amountUgx - whole >= 0.5) whole + 1.0 else whole
+        if (rounded > MAX_SAFE_WHOLE_UGX.toDouble()) return null
+        return rounded.toLong() * MINOR_PER_UGX
+    }
+
+    /** Rate is minor units per hour; provider collection supports whole UGX only. */
+    private fun rateTimesHoursWholeUgxMinor(rateMinor: Long, hours: Double): Long? {
+        if (rateMinor <= 0L || rateMinor > MAX_SAFE_MINOR || !hours.isFinite() || hours <= 0.0) return null
+        val wholeUgx = try {
+            BigDecimal.valueOf(rateMinor)
+                .multiply(BigDecimal.valueOf(hours))
+                .divide(MINOR_PER_UGX_DECIMAL, 0, RoundingMode.HALF_UP)
+                .longValueExact()
+        } catch (_: ArithmeticException) {
+            return null
+        }
+        if (wholeUgx <= 0L || wholeUgx > MAX_SAFE_WHOLE_UGX) return null
+        return wholeUgx * MINOR_PER_UGX
+    }
+
+    /** Calculates the worker's 10% deduction in minor units, half-up at the minor-unit boundary. */
+    private fun workerFeeMinor(laborMinor: Long): Long? {
+        if (laborMinor < 0L || laborMinor > MAX_SAFE_MINOR || laborMinor % MINOR_PER_UGX != 0L) return null
+        val laborWholeUgx = laborMinor / MINOR_PER_UGX
+        val feeWholeUgx = laborWholeUgx / 10 + if (laborWholeUgx % 10 >= 5L) 1L else 0L
+        return feeWholeUgx * MINOR_PER_UGX
     }
 }

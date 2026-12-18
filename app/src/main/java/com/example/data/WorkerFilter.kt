@@ -1,6 +1,7 @@
 package com.example.data
 
 import com.example.data.db.ServiceProviderEntity
+import com.example.util.Money
 
 /**
  * Requirement 41: meaningful, structured search and filtering.
@@ -93,7 +94,13 @@ object WorkerFilter {
         if (criteria.verifiedOnly && !isVerified(provider)) out += Reason.UNVERIFIED
         if (criteria.availableNowOnly && !isAvailableNow(provider)) out += Reason.UNAVAILABLE
         if (criteria.minRating != null && provider.rating < criteria.minRating) out += Reason.RATING
-        if (criteria.maxHourlyRate != null && provider.hourlyRate > criteria.maxHourlyRate) out += Reason.PRICE
+        if (criteria.maxHourlyRate != null) {
+            val maximumMinor = Money.toMinorUnitsExact(criteria.maxHourlyRate)
+            val providerRateMinor = provider.hourlyRateMinor
+            if (maximumMinor == null || providerRateMinor == null || providerRateMinor > maximumMinor) {
+                out += Reason.PRICE
+            }
+        }
         if (criteria.minCompletedJobs != null && provider.completedJobsCount < criteria.minCompletedJobs) {
             out += Reason.EXPERIENCE
         }
@@ -126,7 +133,7 @@ object WorkerFilter {
                 compareByDescending<ServiceProviderEntity> { it.rating }.thenBy { it.id }
             )
             Sort.PRICE_LOW -> kept.sortedWith(
-                compareBy<ServiceProviderEntity> { it.hourlyRate }.thenBy { it.id }
+                compareBy<ServiceProviderEntity> { it.hourlyRateMinor ?: Long.MAX_VALUE }.thenBy { it.id }
             )
             Sort.EXPERIENCE -> kept.sortedWith(
                 compareByDescending<ServiceProviderEntity> { it.completedJobsCount }.thenBy { it.id }

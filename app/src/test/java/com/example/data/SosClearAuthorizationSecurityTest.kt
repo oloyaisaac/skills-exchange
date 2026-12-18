@@ -36,15 +36,15 @@ class SosClearAuthorizationSecurityTest {
         postedByUid = postedByUid,
         postedByResident = "You (Nakawa)",
         district = "Nakawa",
-        budget = 50.0,
+        budgetMinor = 5000L,
         urgency = "Today",
         status = JobStatus.IN_PROGRESS.value,
         assignedProviderId = "prov_1",
         assignedProviderName = "Elena Rostova",
         createdTimestamp = 1_000L,
         estimatedHours = 1.0,
-        materialsCost = 0.0,
-        safetyFee = 0.0,
+        materialsCostMinor = 0L,
+        safetyFeeMinor = 0L,
         isSosTriggered = isSosTriggered,
     )
 

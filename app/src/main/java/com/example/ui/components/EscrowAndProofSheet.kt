@@ -32,6 +32,7 @@ import com.example.data.remote.DoorstepPinRules
 import com.example.data.remote.MoMoPaymentPhase
 import com.example.data.remote.MoMoPaymentUiState
 import com.example.util.JobMoney
+import com.example.util.Money
 import com.example.ui.a11y.announcementLiveRegion
 import com.example.ui.a11y.describeState
 import com.example.ui.a11y.emergencyLiveRegion
@@ -121,9 +122,9 @@ fun EscrowAndProofSheet(
      * could not have an outcome, because it never called the server: it wrote "DISBURSED" locally, with
      * a fabricated receipt id, and told the worker they had been paid.
      *
-     * Both a failure ("nothing was disbursed") and a success-in-progress ("payout initiated, upload the
-     * receipt within 60 minutes") arrive through this one field, because both need to be read. It is
-     * styled as an alert, not as an error, since it is not always one.
+     * Refusal, ambiguous response, or server-confirmed pending status is shown here. An ambiguous
+     * response is not described as proof that nothing moved; the resident is directed to refresh the
+     * shared server state before retrying.
      */
     materialAdvanceMessage: String? = null,
     /**
@@ -174,6 +175,7 @@ fun EscrowAndProofSheet(
 
     var showEmergencyAddonDialog by remember { mutableStateOf(false) }
     var addonAmountText by remember { mutableStateOf("15.00") }
+    var addonAmountError by remember { mutableStateOf<String?>(null) }
     var addonReasonText by remember { mutableStateOf("Emergency copper elbow fitting") }
 
     var showMaterialAdvanceDialog by remember { mutableStateOf(false) }
@@ -196,10 +198,15 @@ fun EscrowAndProofSheet(
     var paymentTrustMode by remember { mutableStateOf("FULL_ESCROW") } // mobile-money or cash agreement
 
     val isLaborOnly = job.materialsProvidedBy == "RESIDENT" || job.materialsProvidedBy == "NONE_NEEDED"
-    val currentGrandTotal = if (job.emergencyAddonStatus == "APPROVED") {
-        job.grandTotal + job.emergencyAddonAmount
+    val currentGrandTotal: Long? = if (job.emergencyAddonStatus == "APPROVED") {
+        val base = job.grandTotalMinor
+        val addon = job.emergencyAddonAmountMinor
+        if (base != null && addon != null && addon >= 0L) {
+            runCatching { Math.addExact(base, addon) }.getOrNull()
+                ?.takeIf { Money.toMajorUnitsExact(it) != null }
+        } else null
     } else {
-        job.grandTotal
+        job.grandTotalMinor
     }
 
     ModalBottomSheet(
@@ -376,7 +383,7 @@ fun EscrowAndProofSheet(
                         Text(text = stringResource(R.string.escrow_verified_specialist_skilled_rate), fontSize = 10.sp, color = Slate500)
                     }
                     Text(
-                        text = CurrencyRegion.format(job.laborTotal, activeRegion),
+                        text = CurrencyRegion.formatMinor(job.laborTotalMinor, activeRegion),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = Slate900
@@ -414,7 +421,7 @@ fun EscrowAndProofSheet(
                             Text(text = stringResource(R.string.escrow_direct_pass_through_store_cost), fontSize = 10.sp, color = Slate500)
                         }
                         Text(
-                            text = CurrencyRegion.format(job.materialsSubtotal, activeRegion),
+                            text = CurrencyRegion.formatMinor(job.materialsSubtotalMinor, activeRegion),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = Slate900
@@ -422,7 +429,7 @@ fun EscrowAndProofSheet(
                     }
                 }
 
-                // D-2026-11-24-48: this row used to print `job.platformFee`, which the repository
+                // D-2026-11-24-48: this row used to print `job.platformFeeMinor`, which the repository
                 // now pins to 0.0 for every new job (the customer pays no fee at all), so it rendered
                 // a hard "UGX 0" on a line captioned as the worker's 10% deduction. Both the worker
                 // and the customer open this sheet, so that read as "no fee is charged".
@@ -430,7 +437,9 @@ fun EscrowAndProofSheet(
                 // The deduction is derived from labour instead. That is a DISPLAY figure: the server's
                 // `priceJobQuote` is the authority and `workerNetEarningsUgx` in the snapshot wins if
                 // the two ever disagree.
-                val workerFees = JobMoney.workerFeeBreakdown(job.laborTotal.coerceAtLeast(0.0).toLong())
+                val workerFees = job.laborTotalMinor
+                    ?.takeIf { it >= 0L }
+                    ?.let(JobMoney::workerFeeBreakdown)
                 // Platform commission (5%) & app maintenance fee (5%) -- worker deductions, never a
                 // customer charge. Shown only when labour is large enough to price.
                 if (workerFees != null) {
@@ -449,7 +458,7 @@ fun EscrowAndProofSheet(
                             Text(text = stringResource(R.string.escrow_10_total_deductions_5_platform_fee), fontSize = 10.sp, color = Slate500)
                         }
                         Text(
-                            text = CurrencyRegion.format(workerFees.totalDeductions.toDouble(), activeRegion),
+                            text = CurrencyRegion.formatMinor(workerFees.totalDeductionsMinor, activeRegion),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = Slate900
@@ -474,7 +483,8 @@ fun EscrowAndProofSheet(
                             Text(text = job.emergencyAddonReason.ifBlank { "Parts purchase" }, fontSize = 10.sp, color = Slate500)
                         }
                         Text(
-                            text = stringResource(R.string.escrow_currencyregion_format_job_emergencyaddonamount_a),
+                            text = job.emergencyAddonAmountMinor?.let { "+${CurrencyRegion.formatMinor(it, activeRegion)}" }
+                                ?: "Amount unavailable",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (job.emergencyAddonStatus == "APPROVED") IndustrialEmeraldDark else AmberUrgent
@@ -501,7 +511,7 @@ fun EscrowAndProofSheet(
                         Text(text = stringResource(R.string.escrow_locked_securely_in_mobile_money_escrow), fontSize = 10.sp, color = Slate500)
                     }
                     Text(
-                        text = CurrencyRegion.format(currentGrandTotal, activeRegion),
+                        text = CurrencyRegion.formatMinor(currentGrandTotal, activeRegion),
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Black,
                         color = SignalBlue
@@ -569,7 +579,10 @@ fun EscrowAndProofSheet(
             // Worker Action to Trigger Emergency Add-on
             if (job.emergencyAddonStatus == "NONE" && isLaborOnly) {
                 OutlinedButton(
-                    onClick = { showEmergencyAddonDialog = true },
+                    onClick = {
+                        addonAmountError = null
+                        showEmergencyAddonDialog = true
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 8.dp),
@@ -700,8 +713,11 @@ fun EscrowAndProofSheet(
                     HorizontalDivider(color = Slate200, modifier = Modifier.padding(vertical = 4.dp))
 
                     // Early Parts Purchase Advance Section (Up to 50% parts budget)
-                    if (job.materialsProvidedBy == "PROVIDER" || job.materialsSubtotal > 0) {
-                        val maxAdvance = (job.materialsSubtotal * 0.50).coerceAtLeast(10.0)
+                    if (job.materialsProvidedBy == "PROVIDER" || (job.materialsSubtotalMinor ?: 0L) > 0L) {
+                        val maxAdvanceMinor = job.materialsSubtotalMinor
+                            ?.takeIf { it > 0L }
+                            ?.let { maxOf(it / 2L, 10L * Money.MINOR_UNITS_PER_UNIT) }
+                        val maxAdvanceUgx = maxAdvanceMinor?.let(Money::toMajorUnitsExact)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -721,9 +737,9 @@ fun EscrowAndProofSheet(
                                 // capture UI, and no settlement callable. Telling the worker a deadline
                                 // is running on an upload they cannot perform is the same defect class
                                 // as the fabricated "✅ Receipt upload verified" this line replaced.
-                                text = if (job.materialAdvanceStatus == "DISBURSED") "✅ 50% Advance Disbursed (${CurrencyRegion.format(job.materialAdvanceAmount, activeRegion)})."
-                                    else if (job.materialAdvanceRequested) "⏳ 50% Advance Requested (${CurrencyRegion.format(job.materialAdvanceAmount, activeRegion)}). Awaiting the payout service."
-                                    else "Worker can request up to 50% parts advance (${CurrencyRegion.format(maxAdvance, activeRegion)}) from escrow before labor.",
+                                text = if (job.materialAdvanceStatus == "DISBURSED") "✅ 50% Advance Disbursed (${CurrencyRegion.formatMinor(job.materialAdvanceAmountMinor, activeRegion)})."
+                                    else if (job.materialAdvanceRequested) "⏳ 50% Advance Requested (${CurrencyRegion.formatMinor(job.materialAdvanceAmountMinor, activeRegion)}). Awaiting the payout service."
+                                    else "Worker can request up to 50% parts advance (${CurrencyRegion.formatMinor(maxAdvanceMinor, activeRegion)}) from escrow before labor.",
                                     fontSize = 10.sp,
                                     color = Slate600
                                 )
@@ -747,7 +763,8 @@ fun EscrowAndProofSheet(
                                 }
                             } else if (!job.materialAdvanceRequested && job.materialAdvanceStatus != "DISBURSED") {
                                 OutlinedButton(
-                                    onClick = { onRequestMaterialAdvance?.invoke(maxAdvance) },
+                                    onClick = { maxAdvanceUgx?.let { onRequestMaterialAdvance?.invoke(it) } },
+                                    enabled = maxAdvanceUgx != null,
                                     shape = RoundedCornerShape(6.dp),
                                     border = androidx.compose.foundation.BorderStroke(1.dp, SignalBlue)
                                 ) {
@@ -1392,7 +1409,7 @@ fun EscrowAndProofSheet(
                                 } else {
                                     stringResource(
                                         R.string.escrow_release_action,
-                                        CurrencyRegion.format(currentGrandTotal, activeRegion)
+CurrencyRegion.formatMinor(currentGrandTotal, activeRegion)
                                     )
                                 },
                                 fontSize = 12.sp,
@@ -1596,8 +1613,13 @@ fun EscrowAndProofSheet(
 
                     OutlinedTextField(
                         value = addonAmountText,
-                        onValueChange = { addonAmountText = it },
+                        onValueChange = {
+                            addonAmountText = it
+                            addonAmountError = null
+                        },
                         label = { Text(stringResource(R.string.escrow_expense_amount), fontSize = 11.sp) },
+                        isError = addonAmountError != null,
+                        supportingText = { addonAmountError?.let { Text(it) } },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1614,9 +1636,16 @@ fun EscrowAndProofSheet(
             confirmButton = {
                 Button(
                     onClick = {
-                        val amount = addonAmountText.toDoubleOrNull() ?: 15.0
-                        showEmergencyAddonDialog = false
-                        onRequestEmergencyAddon(amount, addonReasonText)
+                        val amount = addonAmountText.toDoubleOrNull()
+                        val amountMinor = amount?.let { Money.toMinorUnitsExact(it) }
+                            ?.takeIf { it > 0L }
+                        if (amountMinor == null || amount == null || !amount.isFinite()) {
+                            addonAmountError = "Enter a positive amount with at most two decimal places."
+                        } else {
+                            showEmergencyAddonDialog = false
+                            addonAmountError = null
+                            onRequestEmergencyAddon(amount, addonReasonText)
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = SignalBlue),
                     shape = RoundedCornerShape(6.dp)

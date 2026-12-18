@@ -45,7 +45,7 @@ class MapsApiKeyFallbackTest {
         category = "Plumbing",
         neighborhood = "Nakawa",
         residenceYears = 3,
-        hourlyRate = 45.0,
+        hourlyRateMinor = 4500L,
         distanceMiles = 1.2,
         rating = 4.8,
         completedJobsCount = 27,

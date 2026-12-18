@@ -63,7 +63,7 @@ fun JobPipelineKanban(
      *
      * The card is shown to both parties by the same Jobs tab, and before this it rendered one money
      * block for everyone -- a line labelled "Trust & Safety Platform Fee (~10%)" next to
-     * `job.platformFee`, and a "Total Escrow Amount". That is a customer-surcharge view. Under the
+     * `job.platformFeeMinor`, and a "Total Escrow Amount". That is a customer-surcharge view. Under the
      * approved policy the CUSTOMER pays labour + materials with no fee at all, so showing them a fee
      * line tells them they are being charged one. The WORKER pays 5% + 5% of labour, and needs to see
      * both components and what they take home.
@@ -367,7 +367,7 @@ fun JobPipelineCard(
                 }
 
                 Text(
-                    text = CurrencyRegion.format(job.grandTotal),
+                    text = CurrencyRegion.formatMinor(job.grandTotalMinor),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = IndustrialEmeraldDark
@@ -429,7 +429,7 @@ fun JobPipelineCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(text = stringResource(R.string.kanban_labor_job_laborhours_hrs), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(text = CurrencyRegion.format(job.laborTotal), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                        Text(text = CurrencyRegion.formatMinor(job.laborTotalMinor), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                     }
                     if (!isLaborOnly) {
                         Row(
@@ -437,7 +437,7 @@ fun JobPipelineCard(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(text = stringResource(R.string.kanban_materials_receipts_0_markup), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(text = CurrencyRegion.format(job.materialsSubtotal), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                            Text(text = CurrencyRegion.formatMinor(job.materialsSubtotalMinor), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                         }
                     } else {
                         Row(
@@ -450,34 +450,36 @@ fun JobPipelineCard(
                     }
                     // ===================== WHOSE MONEY IS THIS? (D-2026-11-24-48) =====================
                     // Two faces, never one. The block used to render a "Trust & Safety Platform Fee"
-                    // line and `job.platformFee` to whoever was looking -- a customer-surcharge view
+                    // line and `job.platformFeeMinor` to whoever was looking -- a customer-surcharge view
                     // shown to the customer, who under this policy pays no fee at all.
-                    val laborMinor = job.laborTotal.coerceAtLeast(0.0).toLong()
+                    val laborMinor = job.laborTotalMinor?.takeIf { it >= 0L }
                     // The worker on THIS job, by uid. Legacy rows mirror the uid into
                     // `assignedProviderUid`; a row without one is a job nobody has been assigned, so
                     // there is no worker face to show and the customer face is correct.
                     val viewerIsWorkerOnThisJob =
                         viewerUid != null && job.assignedProviderUid != null && job.assignedProviderUid == viewerUid
-                    val breakdown = if (viewerIsWorkerOnThisJob) JobMoney.workerFeeBreakdown(laborMinor) else null
+                    val breakdown = if (viewerIsWorkerOnThisJob && laborMinor != null) {
+                        JobMoney.workerFeeBreakdown(laborMinor)
+                    } else null
                     if (breakdown != null) {
                         // THE WORKER'S VIEW: labour, then the two deductions separately (the policy
                         // requires both to stay identifiable), then what they actually receive.
-                        MoneyLine(stringResource(R.string.kanban_labor_label), breakdown.laborEarnings.toDouble())
-                        MoneyLine(stringResource(R.string.kanban_commission_5pct), -breakdown.commission.toDouble())
-                        MoneyLine(stringResource(R.string.kanban_maintenance_5pct), -breakdown.maintenance.toDouble())
+                        MoneyLine(stringResource(R.string.kanban_labor_label), breakdown.laborEarningsMinor)
+                        MoneyLine(stringResource(R.string.kanban_commission_5pct), -breakdown.commissionMinor)
+                        MoneyLine(stringResource(R.string.kanban_maintenance_5pct), -breakdown.maintenanceMinor)
                         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outline)
-                        MoneyLine(stringResource(R.string.kanban_you_receive), breakdown.expectedNetEarnings.toDouble(), emphasised = true)
+                        MoneyLine(stringResource(R.string.kanban_you_receive), breakdown.expectedNetEarningsMinor, emphasised = true)
                         // Materials are the worker's money too, and are outside the fee base, so they are
                         // added after the deductions rather than reduced by them.
-                        if (!isLaborOnly && job.materialsSubtotal > 0.0) {
-                            MoneyLine(stringResource(R.string.kanban_materials_reimbursed), job.materialsSubtotal)
+                        if (!isLaborOnly && job.materialsSubtotalMinor?.let { it > 0L } == true) {
+                            MoneyLine(stringResource(R.string.kanban_materials_reimbursed), job.materialsSubtotalMinor)
                         }
                     } else {
                         // THE CUSTOMER'S VIEW: what they pay, with no fee line. `grandTotal` already
                         // equals labour + materials; there is no surcharge to disclose because none is
                         // charged. A legacy row that still carries one is not disguised -- the total is
-                        // shown as stored, and `job.platformFee` is not presented as a current charge.
-                        MoneyLine(stringResource(R.string.kanban_total_escrow_amount), job.grandTotal, emphasised = true)
+                        // shown as stored, and `job.platformFeeMinor` is not presented as a current charge.
+                        MoneyLine(stringResource(R.string.kanban_total_escrow_amount), job.grandTotalMinor, emphasised = true)
                     }
                 }
             }
@@ -734,7 +736,7 @@ fun QuoteComparisonSheet(
                     val isAccepted = quote.status == "ACCEPTED"
                     val isRejected = quote.status == "REJECTED"
                     val usableAmount = quote.status != "AMOUNT_REVIEW_REQUIRED" &&
-                        com.example.util.QuoteMoney.isUsable(displayedTerms.totalMinor, displayedTerms.rate, displayedTerms.hours)
+                        com.example.util.QuoteMoney.isUsable(displayedTerms.totalMinor, displayedTerms.rateMinor, displayedTerms.hours)
 
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -803,7 +805,12 @@ fun QuoteComparisonSheet(
                             ) {
                                 Column {
                                     Text(stringResource(R.string.kanban_rate), fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Bold)
-                                    Text(if (usableAmount) "UGX ${com.example.util.Money.legacyMajorUnitsText(displayedTerms.rate) ?: "—"}/hr" else "Needs review", fontSize = 12.sp, color = Slate800)
+                                    Text(
+                                        if (usableAmount) "${displayedTerms.rateMinor?.let(com.example.util.Money::formatUgx) ?: "Needs review"}/hr"
+                                        else "Needs review",
+                                        fontSize = 12.sp,
+                                        color = Slate800
+                                    )
                                 }
                                 Column {
                                     Text(stringResource(R.string.kanban_hours), fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Bold)
@@ -870,7 +877,7 @@ fun QuoteComparisonSheet(
  * not, so "5,000" and "-5,000" cannot be confused for each other at a glance.
  */
 @Composable
-private fun MoneyLine(label: String, amountUgx: Double, emphasised: Boolean = false) {
+private fun MoneyLine(label: String, amountMinor: Long?, emphasised: Boolean = false) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween
@@ -882,7 +889,7 @@ private fun MoneyLine(label: String, amountUgx: Double, emphasised: Boolean = fa
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Text(
-            text = if (amountUgx < 0.0) "-" + CurrencyRegion.format(-amountUgx) else CurrencyRegion.format(amountUgx),
+            text = CurrencyRegion.formatMinor(amountMinor),
             fontSize = if (emphasised) 12.sp else 11.sp,
             fontWeight = if (emphasised) FontWeight.ExtraBold else FontWeight.SemiBold,
             color = if (emphasised) IndustrialEmeraldDark else MaterialTheme.colorScheme.onSurface

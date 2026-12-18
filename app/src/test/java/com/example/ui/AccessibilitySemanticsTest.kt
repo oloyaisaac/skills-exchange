@@ -49,15 +49,15 @@ class AccessibilitySemanticsTest {
         postedByUid = "uid_owner",
         postedByResident = "You (Nakawa)",
         district = "Nakawa",
-        budget = 50.0,
+        budgetMinor = 5000L,
         urgency = "Today",
         status = "In Progress",
         assignedProviderId = "prov_1",
         assignedProviderName = "Elena Rostova",
         createdTimestamp = 1_000L,
         estimatedHours = 1.0,
-        materialsCost = 0.0,
-        safetyFee = 0.0
+        materialsCostMinor = 0L,
+        safetyFeeMinor = 0L
     ).apply { escrowStatus = "PROOF_SUBMITTED" }
 
     private fun escrow(

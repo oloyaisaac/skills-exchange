@@ -173,14 +173,14 @@ fun JobHistorySheet(
                     SheetMoneyRow(
                         title = job.title,
                         subtitle = "${job.status.replace('_', ' ')} • ${job.district}",
-                        amount = CurrencyRegion.format(job.grandTotal)
+                        amount = CurrencyRegion.formatMinor(job.grandTotalMinor)
                     )
                     if (job.materialReceiptsCsv.isNotBlank()) {
                         SheetInfoBox(
                             "Material receipts on file: " +
                                 job.materialReceiptsCsv.split(',').count { it.isNotBlank() } +
                                 " attachment(s) • subtotal " +
-                                CurrencyRegion.format(job.materialsSubtotal)
+                                CurrencyRegion.formatMinor(job.materialsSubtotalMinor)
                         )
                     }
                 }
@@ -293,7 +293,7 @@ fun TrustSafetySheet(
                             if (dispute.resolutionType.isNotBlank() || com.example.util.DisputeMoney.toFirestoreUgx(amountMinor) == null) {
                                 val amountText = when {
                                     com.example.util.DisputeMoney.toFirestoreUgx(amountMinor) == null -> " • Amount needs review"
-                                    amountMinor != null && amountMinor > 0 -> " • " + CurrencyRegion.format(com.example.util.Money.toMajorUnits(amountMinor))
+                                    amountMinor != null && amountMinor > 0 -> " • " + CurrencyRegion.formatMinor(amountMinor)
                                     else -> ""
                                 }
                                 val resolutionLabel = if (dispute.resolutionType.isBlank()) "Resolution" else

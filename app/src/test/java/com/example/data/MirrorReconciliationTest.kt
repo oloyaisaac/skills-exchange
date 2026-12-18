@@ -61,14 +61,14 @@ class MirrorReconciliationTest {
             description = "d",
             postedByResident = "Resident",
             district = "Kampala",
-            budget = 10.0,
+            budgetMinor = 1000L,
             urgency = "NORMAL",
             status = "IN_PROGRESS",
             assignedProviderId = null,
             assignedProviderName = null,
             estimatedHours = 2.0,
-            materialsCost = 0.0,
-            safetyFee = 0.0,
+            materialsCostMinor = 0L,
+            safetyFeeMinor = 0L,
             createdTimestamp = System.currentTimeMillis(),
             postedByUid = "user_1"
         )

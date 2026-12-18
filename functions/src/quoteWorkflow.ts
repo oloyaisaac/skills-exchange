@@ -41,10 +41,15 @@ export function validateQuoteProposal(raw: unknown) {
     throw new HttpsError("invalid-argument", "Quote notes must be at most 500 characters.");
   }
   const [rn, rd] = decimal(data.proposedRate), [hn, hd] = decimal(data.proposedHours);
+  const rateMinorNumerator = rn * 100n;
+  const maxSafeMinor = BigInt(Number.MAX_SAFE_INTEGER);
+  if (rateMinorNumerator % rd !== 0n || rateMinorNumerator / rd < 1n || rateMinorNumerator / rd > maxSafeMinor) {
+    throw new HttpsError("invalid-argument", "The proposed hourly rate must be exactly representable in minor units within the supported range.");
+  }
   const numerator = rn * hn, denominator = rd * hd;
   // Current collection/fee policy takes whole UGX. Do not silently round the worker's agreed total.
   if (numerator % denominator !== 0n || numerator / denominator < 1n ||
-      (numerator / denominator) * 100n > BigInt(Number.MAX_SAFE_INTEGER)) {
+      (numerator / denominator) * 100n > maxSafeMinor) {
     throw new HttpsError("invalid-argument", "Rate times hours must be a positive whole-UGX total within the supported range. Adjust the proposal; it was not submitted.");
   }
   const laborTotal = Number(numerator / denominator);

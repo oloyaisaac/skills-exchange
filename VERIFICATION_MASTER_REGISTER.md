@@ -1,7 +1,7 @@
 # VERIFICATION MASTER REGISTER
 
 **Programme:** Prompt-5 strict sequential independent verification of fifteen reviewer assignments.
-**Order:** original numbering, one at a time, no skipping. **Updated:** 2026-11-24 (latest independent R04 verification: `4afb8f2`; still not approved; active-branch schema v35 is not independently re-verified).
+**Order:** original numbering, one at a time, no skipping. **Updated:** 2026-11-24 (latest independent R04 verification: `4afb8f2`; still not approved; active source declares v36, but only v35 and earlier schema exports are checked in, and v36 is not independently re-verified).
 **Companion:** `VERIFICATION_EXECUTION_STATE.md` (live position), `verification/reports/` (one report per
 reviewer).
 
@@ -15,7 +15,7 @@ Status vocabulary: **VERIFIED COMPLETED** · **PARTIALLY VERIFIED** · **FAILED 
 | R01 | Principal Software Architect & Codebase Integrity | `reviewer_completions/REVIEWER_01_DONE.md` — one sentence, no evidence | **VERIFIED COMPLETED** | Node guard suite (19 checks + secret scan + SBOM); CI `:app:compileDebugKotlin`, 494 Android unit tests, 318 backend tests | `verification/reports/VERIFICATION_01.md`; five passing conditions re-tested; all five findings re-derived, 3 closed, 1 closed-with-growth, 1 closed stronger than asked | **DELETED 2026-11-20** — text preserved in `verification/reports/VERIFICATION_01.md` §9 |
 | R02 | Senior Android Client Engineer (Kotlin/Compose) | `REVIEWER_02_DONE.md` — one sentence, no evidence | **VERIFIED COMPLETED** | Compose critical-flow classes (7 tests) + full Android suite (494) from CI XML; local guard suite; full CI on the PR | `verification/reports/VERIFICATION_02.md`; six passing conditions re-tested; all seven findings closed at code and rules layer | **DELETED 2026-11-20** — text preserved in `verification/reports/VERIFICATION_02.md` §9 |
 | R03 | Backend & Cloud Functions Engineer | `REVIEWER_03_DONE.md` — one sentence, no evidence | **VERIFIED COMPLETED** | Executed locally: `npm run build` (tsc 0), `npm test` 318/318, `webhookAuth.test.mjs` 8/8, export/auth scan; emulator handler suite (19) from CI | `verification/reports/VERIFICATION_03.md`; seven conditions retested, eight findings closed | **DELETED 2026-11-20** — text preserved in `verification/reports/VERIFICATION_03.md` §9 |
-| R04 | Data & Persistence Integrity Engineer | `REVIEWER_04_DONE.md` — one sentence, no evidence | **PARTIALLY VERIFIED — not approved** | Initial pass: schema v29, migration-chain review, cashout transaction + 27 tests; latest independent pass: schema v34 at `4afb8f2`, 23 migration hops and 51 cashout tests (see report §10). | `verification/reports/VERIFICATION_04.md` — **re-verified 2026-11-24 at `4afb8f2` (schema v34)**: 5 of 6 conditions re-tested mechanically; **condition 6 still fails** on storage: 14 REAL money columns + 2 REAL balances vs 4 INTEGER minor-unit columns. The dual representation is documented, not approved. R04-P2-04 open. Current active source v35 has not been independently re-verified. | `retained` (Phase 5) |
+| R04 | Data & Persistence Integrity Engineer | `REVIEWER_04_DONE.md` — one sentence, no evidence | **PARTIALLY VERIFIED — not approved** | Initial pass: schema v29, migration-chain review, cashout transaction + 27 tests; latest independent pass: schema v34 at `4afb8f2`, 23 migration hops and 51 cashout tests (see report §10). | `verification/reports/VERIFICATION_04.md` — **re-verified 2026-11-24 at `4afb8f2` (schema v34)**: 5 of 6 conditions re-tested mechanically; **condition 6 still fails** on storage at that verified commit. Owner later authorized exact-only v35→v36 conversion and kept condition 6 unchanged; active source declares v36, but the export remains through v35 and the implementation has not been built or independently verified. R04-P2-04 remains open. | `retained` (Phase 5) |
 | R05 | API & External Integrations Engineer | `REVIEWER_05_DONE.md` | NOT VERIFIED | — | — | `retained` |
 | R06 | Authentication & Identity Engineer | `REVIEWER_06_DONE.md` | NOT VERIFIED | — | — | `retained` |
 | R07 | Application Security Engineer | `REVIEWER_07_DONE.md` | NOT VERIFIED | — | — | `retained` |
@@ -35,13 +35,16 @@ Status vocabulary: **VERIFIED COMPLETED** · **PARTIALLY VERIFIED** · **FAILED 
 Verdict unchanged: **PARTIALLY VERIFIED — NOT APPROVED**, condition 6 unmet on storage, R04-P2-04 open. PR #54
 being merged is not approval. `reviewers/DATA_REVIEWER.md` retained. R05 not opened.
 
-**Current active-source snapshot (focused static review; not full gate re-verification):** The active source
-declares Room schema v35, tracks schemas 27–35, and asserts migration coverage 11→35. The v35 export still
-has 16 legacy REAL money fields (14 pricing/rate fields plus two wallet display balances) alongside four
-INTEGER minor-unit fields; 34→35 adds nullable job coordinates, not a money conversion. A focused static
-inspection is recorded in `VERIFICATION_EXECUTION_STATE.md` and `verification/reports/VERIFICATION_04.md`
-§11; it does not replace complete independent R04 re-verification. VC-05 and VC-08 remain unresolved; R04
-is not approved and R05 remains closed.
+**Current active-source snapshot (implementation checkpoint; not full gate re-verification):** The active
+`AppDatabase` source declares version 36 and asserts migration coverage 11→36. The checked-in Room exports
+still stop at v35, which contains 16 legacy REAL money fields alongside four INTEGER minor-unit fields.
+Source now includes an exact-only v35→v36 migration and typed recovery, but the v36 schema export, Android
+build, migration execution, and dependent-flow tests have not been produced/run. The Functions TypeScript
+build and focused quote-workflow tests passed; the full Functions suite has two failures in
+`jobDispatchLocation.test.mjs` (2,895/2,897 pass), unrelated to money conversion. The owner authorized this conversion without
+changing condition 6 (D-2026-11-24-52); authorization and source edits are not evidence of correctness. See
+`VERIFICATION_EXECUTION_STATE.md` and `verification/reports/VERIFICATION_04.md` §13.
+R04 remains **PARTIALLY VERIFIED — NOT APPROVED**; condition 6 and VC-08 remain open, and R05 remains closed.
 
 **Deleted instruction files:** `reviewers/ARCHITECTURE_REVIEWER.md` (R01, 2026-11-20) — text in
 `verification/reports/VERIFICATION_01.md` §9; `reviewers/ANDROID_CLIENT_REVIEWER.md` (R02, 2026-11-20) —

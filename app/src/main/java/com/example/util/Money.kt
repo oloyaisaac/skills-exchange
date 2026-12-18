@@ -1,35 +1,35 @@
 package com.example.util
 
 /**
- * Wallet ledger and withdrawal amounts are stored as [Long] hundredths of a UGX.
- * Local cashout balance calculation reads the ledger, not the legacy profile balance columns.
- * Server-side decisions and provider payloads have their own contracts; this helper does not
- * establish an end-to-end representation or prove all settlement flows use minor units.
+ * Canonical Room money representation: signed [Long] integer minor units, with 100 minor units per
+ * major UGX unit. Stored money arithmetic uses integers; formatting is display-only. Legacy/server
+ * major-unit numbers are accepted only at explicit compatibility edges and must be converted back
+ * exactly before becoming stored or actionable values.
  *
- * Room schema v35 still stores these amounts as REAL: job_posts budget, materialsCost, safetyFee,
- * laborRate, laborTotal, materialsSubtotal, platformFee, grandTotal, emergencyAddonAmount,
- * materialAdvanceAmount, calloutFee and recurringNegotiatedRate; job_quotes proposedRate;
- * service_providers hourlyRate and walletBalanceDisplay; and
- * user_profiles walletBalanceDisplay. They are legacy fields, not necessarily editable quotes: for
- * example seeded jobs use constants, and job pricing is sent to Firestore where collection code
- * validates and uses it for payment decisions. Quote totals are stored as totalQuoteMinor INTEGER;
- * they are calculated from REAL rate and hours at submission, then rounded once into minor units.
- * Dispute resolution amounts are stored as nullable resolutionAmountMinor INTEGER; null requires
- * review, and their original legacy values are retained in dispute_amount_recovery. Quote, dispute, and wallet
- * recovery tables may contain original REAL values and are not used as payment authority.
- * The two walletBalanceDisplay columns (named walletBalance before migration 29→30) both default to 0.0 since F-3.1 and F-23.1; a DAO setter exists, and they are not known to
- * be synchronized with the ledger. They must not be used for cashout authorization.
+ * Room v35 is the legacy migration input: its 16 REAL money-shaped fields are converted in
+ * `MoneySchemaMigration.MIGRATION_35_36` only when the original SQLite INTEGER/REAL value has an
+ * exact, safe minor-unit representation. Otherwise the target entity field stays NULL and the
+ * original SQLite storage class/value is retained in `money_amount_recovery`. Such values are
+ * unavailable to money-sensitive operations; they are not rounded, zeroed, clamped, repriced, or
+ * inferred from wallet displays. Wallet ledger and withdrawal amounts remain integer minor units;
+ * profile balance-display fields are never cashout authority. Quote and dispute recovery remain
+ * separate because they predate the v35→36 general recovery table.
  *
- * The schema guard is a heuristic: it checks money-shaped column names, direct Kotlin member
- * access and selected literal Room SQL patterns. It misses complex SQL, raw/dynamic SQL,
- * reflection, calculation provenance and other indirect money flows.
- * See D-2026-11-20-15 in DECISIONS.md for limitations and proposed migration work.
+ * This is the intended v36 contract in the active source. The v36 Room schema export, Android build,
+ * migration execution, and dependent-flow tests are still pending; this comment is not verification
+ * evidence. The compatibility helper [toMinorUnits] deliberately rounds new major-unit input and must
+ * not be used to migrate historical SQLite values. Use [toMinorUnitsExact] at legacy/wire boundaries.
+ *
+ * The reviewer condition also mentions time; this class does not authorize or change time
+ * representation. The separate time contract remains outside this money migration.
  */
 object Money {
 
-    /** Minor units in one major unit (1 UGX = 100 cents). */
+    /** Minor units in one major unit (1 UGX = 100 hundredths). */
     const val MINOR_UNITS_PER_UNIT: Long = 100L
 
+    /** JavaScript-safe minor-unit boundary used by Firestore and provider-facing money contracts. */
+    private const val MAX_SAFE_MINOR_UNITS: Long = 9_007_199_254_740_991L
     /**
      * Converts a requested/displayed amount to minor units, rounding half away from zero.
      * This matches the tie policy of the v27→v28 SQLite ROUND migration for binary-exact ties;
@@ -49,9 +49,56 @@ object Money {
         return if (scaled < 0.0) -rounded.toLong() else rounded.toLong()
     }
 
-    /** Display/interop conversion back to major units. Never used for arithmetic. */
+    /**
+     * Converts a legacy major-unit value only when it already has an exact representation in
+     * hundredths. Unlike [toMinorUnits], this never rounds. Used by storage migrations and wire
+     * boundaries where changing a historical amount would be a financial decision.
+     *
+     * `BigDecimal.valueOf` uses the canonical decimal representation of the Double, so ordinary
+     * stored values such as `0.29` remain exactly convertible, while values such as `1.125` are
+     * rejected instead of silently becoming `1.13`. The original SQLite value/type must be retained
+     * in typed recovery when this returns null.
+     */
+    fun toMinorUnitsExact(amount: Double): Long? {
+        if (amount.isNaN() || amount.isInfinite()) return null
+        val minor = try {
+            java.math.BigDecimal.valueOf(amount)
+                .movePointRight(MINOR_UNITS_PER_UNIT.toInt())
+                .longValueExact()
+        } catch (_: ArithmeticException) {
+            return null
+        }
+        return minor.takeIf { it in -MAX_SAFE_MINOR_UNITS..MAX_SAFE_MINOR_UNITS }
+    }
+
+    /**
+     * Exact legacy conversion for SQLite INTEGER storage-class values. This overload avoids routing
+     * a 64-bit integer through Double, where values above 2^53 would silently lose information.
+     */
+    fun toMinorUnitsExact(amount: Long): Long? {
+        val minor = try {
+            java.math.BigDecimal.valueOf(amount)
+                .movePointRight(MINOR_UNITS_PER_UNIT.toInt())
+                .longValueExact()
+        } catch (_: ArithmeticException) {
+            return null
+        }
+        return minor.takeIf { it in -MAX_SAFE_MINOR_UNITS..MAX_SAFE_MINOR_UNITS }
+    }
+
+    /** Display-only conversion back to major units. Never use the result for money arithmetic. */
     fun toMajorUnits(minorUnits: Long): Double =
         minorUnits.toDouble() / MINOR_UNITS_PER_UNIT.toDouble()
+
+    /**
+     * Converts to a legacy major-unit numeric wire field only if converting back recovers the exact
+     * stored minor units. Some large safe `Long` values cannot preserve cents through IEEE-754.
+     */
+    fun toMajorUnitsExact(minorUnits: Long): Double? {
+        if (minorUnits !in -MAX_SAFE_MINOR_UNITS..MAX_SAFE_MINOR_UNITS) return null
+        val major = toMajorUnits(minorUnits)
+        return major.takeIf { toMinorUnitsExact(it) == minor }
+    }
 
     /** `1234567` -> `"12,345.67"`. Deterministic, locale-independent. */
     fun format(minorUnits: Long): String {

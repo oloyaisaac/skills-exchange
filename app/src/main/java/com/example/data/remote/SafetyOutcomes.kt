@@ -125,32 +125,23 @@ object ReportCategories {
  * server callable that performs the payout (`createMoMoMaterialAdvance`) had no client caller at all.
  * A worker reading that screen would reasonably have believed they had been paid.
  *
- * The rule this type encodes: only [Disbursed] may be rendered as money sent. [Pending] means the
- * request was accepted but the wallet has not confirmed, and [Failed] means nothing was disbursed --
- * including the case where the server answered with a body this client does not understand, because
- * "unrecognised" is not "successful".
+ * The rule this type encodes: monetary outcomes carry integer minor units only. [Disbursed] means
+ * the provider confirmed settlement; [Pending] means the server initiated the payout but the wallet
+ * has not confirmed. [Failed] is an explicit refusal. [Unconfirmed] covers an ambiguous or malformed
+ * response and must never be treated as either a zero amount or proof that no payout started.
  */
 sealed interface MaterialAdvanceResult {
-    /**
-     * The provider confirmed the payout completed.
-     *
-     * `createMoMoMaterialAdvance` does NOT currently return this: it initiates a MoMo payout and
-     * records the advance as PENDING, because the wallet settles asynchronously. The case exists so a
-     * future settlement callback can report completion without this client having to treat "initiated"
-     * as "paid" in order to have a type for it.
-     */
-    data class Disbursed(val amountUgx: Double) : MaterialAdvanceResult
+    /** The provider confirmed the payout completed; the amount is in integer minor units. */
+    data class Disbursed(val amountMinor: Long) : MaterialAdvanceResult
 
-    /**
-     * The server accepted the request and initiated the payout; the wallet has not settled yet.
-     *
-     * [message] is the server's own sentence, written for the person, and includes the 60-minute
-     * receipt-upload window that releases the funds.
-     */
-    data class Pending(val amountUgx: Double, val message: String) : MaterialAdvanceResult
+    /** The server initiated the payout; the wallet has not settled yet. Amount is in minor units. */
+    data class Pending(val amountMinor: Long, val message: String) : MaterialAdvanceResult
 
-    /** Nothing was sent. [message] is written for the person and must be shown verbatim. */
+    /** The server explicitly refused the request. [message] is written for the person. */
     data class Failed(val message: String) : MaterialAdvanceResult
+
+    /** The response is ambiguous; preserve the local request and refresh before retrying. */
+    data class Unconfirmed(val message: String) : MaterialAdvanceResult
 }
 
 /**

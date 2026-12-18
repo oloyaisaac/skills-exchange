@@ -31,7 +31,7 @@ class SpecialistSearchTest {
         category = category,
         neighborhood = neighborhood,
         residenceYears = 3,
-        hourlyRate = 50000.0,
+        hourlyRateMinor = 5000000L,
         distanceMiles = 1.0,
         rating = 4.5,
         completedJobsCount = 10,

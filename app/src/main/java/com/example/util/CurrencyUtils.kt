@@ -26,14 +26,8 @@ enum class CurrencyRegion(val code: String, val label: String, val symbol: Strin
         }
 
         /**
-         * R05-P2-03: the ONE money unit in this app is the Uganda shilling. Every amount stored
-         * (`job.budget`, `job.grandTotal`, `job.laborTotal`, ledger rows) is UGX, and the provider
-         * payloads are UGX. This formatter used to multiply its input by 3,700 — it treated every
-         * stored number as USD — so a 37,000 UGX job was displayed as "UGX 136,900,000" while the
-         * server saw 37,000. There is no conversion on the way to the screen any more.
-         *
-         * Amounts are rounded to whole shillings: UGX is not quoted in subunits by the providers,
-         * and `momoCollection` refuses a non-integer total.
+         * Formats a legacy major-unit value. New persisted money values must use [formatMinor].
+         * Non-UGX regions are display-only approximations; the stored and payment unit stays UGX.
          */
         fun format(amountUgx: Double, region: CurrencyRegion = currentRegion): String {
             val wholeShillings = roundToWholeShillings(amountUgx)
@@ -47,6 +41,21 @@ enum class CurrencyRegion(val code: String, val label: String, val symbol: Strin
             } else {
                 "${region.symbol} ${NumberFormat.getIntegerInstance(Locale.US).format(localAmount.toLong())}"
             }
+        }
+
+        /** Formats persisted minor units without converting through a major-unit Double. */
+        fun formatMinor(amountMinor: Long?, region: CurrencyRegion = currentRegion): String {
+            if (amountMinor == null) return "Amount unavailable"
+            if (region == UGANDA) {
+                return if (amountMinor % Money.MINOR_UNITS_PER_UNIT == 0L) {
+                    "UGX " + NumberFormat.getIntegerInstance(Locale.US)
+                        .format(amountMinor / Money.MINOR_UNITS_PER_UNIT)
+                } else {
+                    Money.formatUgx(amountMinor)
+                }
+            }
+            // Approximate foreign-currency display only; this is never used for pricing or payment.
+            return format(Money.toMajorUnits(amountMinor), region)
         }
 
         fun formatCompact(amountUgx: Double, region: CurrencyRegion = currentRegion): String {

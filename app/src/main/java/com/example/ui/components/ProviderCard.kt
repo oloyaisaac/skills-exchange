@@ -125,7 +125,7 @@ fun ProviderCard(
                     horizontalAlignment = Alignment.End
                 ) {
                     Text(
-                        text = CurrencyRegion.format(provider.hourlyRate, activeRegion),
+                        text = CurrencyRegion.formatMinor(provider.hourlyRateMinor, activeRegion),
                         fontSize = 15.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onSurface

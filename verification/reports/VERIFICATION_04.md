@@ -1279,6 +1279,71 @@ and migration-safety check all passed. These are static checks. Local Android te
 Java is not installed and `ANDROID_HOME` is unset. No financial behavior, wallet values, quarantine behavior,
 or deployment state was changed in this review.
 
-**R04 status unchanged:** VC-05 and VC-08 remain unresolved; condition 6 remains unmet; R04 is **PARTIALLY
-VERIFIED — NOT APPROVED**; R05 remains closed. No conversion policy, criterion amendment or wallet-recovery
-policy is inferred from “do the recommended.”
+**Status when this focused review was written:** VC-05 and VC-08 remained unresolved; condition 6 remained unmet; R04 was **PARTIALLY VERIFIED — NOT APPROVED**; R05 remained closed. The owner has since made an explicit policy selection, recorded below.
+
+## 12. Owner policy authorization — conversion selected; wallet quarantine retained — 2026-11-24
+
+The owner selected full conversion of the 16 Room v35 money-shaped REAL fields to the existing integer
+minor-unit representation and kept condition 6 unchanged. Values must convert exactly; incompatible
+legacy SQLite values must retain their original storage type/value in typed recovery and remain
+unavailable for money-sensitive operations. Silent rounding, clamping, zero substitution, and
+historical repricing are not authorized.
+
+Existing wallet quarantine/recovery records must remain intact. No balances are to be adjusted and no
+wallet is to be unquarantined or enabled for cashout by this work. Resolution would require trusted
+transaction-level evidence and authorized review; the partial server wallet statement is insufficient
+by itself. Collection, payout, refund and cashout paths remain gated while the Android/Firestore
+contract and migrations are changed and verified.
+
+This owner authorization supersedes the earlier conservative interpretation of “do the recommended”
+as a no-change deferral. It is **not** implementation evidence, does not amend condition 6, and does
+not approve R04. The v35 schema still contains 16 REAL and four INTEGER money-shaped fields; migration
+35→36 and complete Android/Firestore field conversion, rollback/migration tests, CI, and independent
+re-verification are still required. R05 remains closed.
+
+## 13. Implementation checkpoint — exact-only money conversion in progress — 2026-11-24
+
+This section records implementation source changes only. It is not a migration result, a Room schema
+validation, a CI result, an independent R04 re-verification, or approval.
+
+### Source delta recorded
+
+- `AppDatabase` now declares version 36 and registers `MoneySchemaMigration.MIGRATION_35_36`.
+  `MoneySchemaMigration` rebuilds the four tables whose money columns change, snapshots/restores their
+  v35 foreign-key descendants, exact-converts the 16 legacy REAL money columns, leaves unrepresentable
+  targets NULL, and records original SQLite storage class/value in `money_amount_recovery`. An
+  unrepresentable quote rate is marked `AMOUNT_REVIEW_REQUIRED`.
+- Entity properties and primary DAO writers/readers have been renamed to nullable `Long` minor units.
+  Source updates add recovery-aware quote/job/provider/profile upsert protections and SQL-side null/recovery
+  guards on job money writes. Remote major-unit quote/pricing contracts are being converted at explicit
+  edges with exact round-trip validation. The client and quote callable now share the quote constraints:
+  an hourly rate must be exactly representable in minor units and rate × hours must be a positive whole-UGX
+  total; previews and legacy Room paths reject fractional totals, and readback marks mismatched terms for
+  review. This remains source/test evidence only and still needs a complete writer/reader/server-contract
+  audit.
+- Emergency add-on and material-advance request inputs now reject non-exact minor-unit values instead
+  of first rounding to whole shillings. Decision/status writes preserve the requested amount and reason.
+  Material-advance responses carry minor units; malformed or ambiguous server responses are
+  `Unconfirmed` rather than fabricated zero or assumed failure.
+- A v35→v36 chain test was added for representative exact/unrepresentable money values, typed recovery,
+  quote review state, preservation of the listed dependent rows, foreign-key integrity, and existing
+  wallet quarantine. Other quote/UI fixture assertions were moved to minor units.
+
+### Evidence still missing
+
+The working tree contains no `36.json`; the checked-in Room snapshots stop at v35. The Functions TypeScript
+build passed, and the focused quote-workflow suite passed **4/4**. The full Functions suite ran **2,897**
+tests: **2,895 passed and 2 failed**, both in `jobDispatchLocation.test.mjs` because the Android Firestore
+mirror source did not satisfy that suite's latitude/longitude assertions. This is not a money-migration
+verification and the full suite is not green.
+
+No Java/JDK or Android SDK is installed in this environment, so no Kotlin compile, Room migration
+execution, Android unit test, rollback test, or v36 schema export has run. The added migration test and all
+entity/DAO/remote/UI edits remain uncompiled. The implementation also has not yet passed an independent
+call-site audit for every writer, reader, DAO query, and remote contract. Static searches and the handwritten
+DDL are not proof of Room compatibility or end-to-end money safety.
+
+Wallet quarantine remains fail-closed; no wallet balance, cashout authority, or quarantine record was
+cleared or enabled. The separate time representation was not changed or authorized. **R04 remains
+PARTIALLY VERIFIED — NOT APPROVED; condition 6 remains open pending implementation evidence and
+independent re-verification. R05 remains closed.**
