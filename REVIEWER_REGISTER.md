@@ -1,7 +1,7 @@
 # REVIEWER REGISTER — Skills Exchange
 
-**Programme:** ASMT-2026-11-19 · **Status:** reviews not started · **Last updated:** 2026-11-19
-**Source of truth for reviewer status:** this file, updated only with linked evidence.
+**Programme:** ASMT-2026-11-19 · **Snapshot:** initial reviewer submissions as of 2026-11-19 · **Last updated:** 2026-11-24
+**Scope:** historical intake findings only; this is not the current Prompt-5 independent-verification status. The current sequential gate and reviewer position are in `VERIFICATION_MASTER_REGISTER.md` and `VERIFICATION_EXECUTION_STATE.md`.
 
 ## 1. Roster
 

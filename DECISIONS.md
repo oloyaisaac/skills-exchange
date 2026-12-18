@@ -1888,11 +1888,13 @@ that do not exist (`updateGuarantorReview`, a validator `Outcome` object), so no
 **Decision and current limitations.** Room's wallet ledger and withdrawals use INTEGER `amountMinor`
 (hundredths of a UGX). The local cashout calculation reads ledger entries, not legacy profile balances.
 This is not a claim that all payment, refund, server, or provider paths use this representation.
-Fourteen other money fields and two `walletBalanceDisplay` fields remain REAL in Room v34; `Money.kt` lists
-them. Their meanings and writers differ: job creation uses `JobMoney.split`, quote submission directly
-multiplies rate by hours before converting its total to minor units, and demo jobs have literal values. The two legacy balance fields default to
-185.0; a profile setter exists. They are not established to mirror the ledger and must not authorize
-cashouts. This exclusion is established for the local cashout path, not for all money workflows:
+Fourteen other money fields and two `walletBalanceDisplay` fields remain REAL in the current Room v35 schema; `Money.kt` lists
+them. The schema also has four INTEGER minor-unit columns: `wallet_ledger.amountMinor`,
+`wallet_withdrawals.amountMinor`, `job_quotes.totalQuoteMinor`, and `disputes.resolutionAmountMinor`.
+Their meanings and writers differ: job creation uses `JobMoney.split`, quote submission directly
+multiplies rate by hours before converting its total to minor units, and demo jobs have literal values.
+The two legacy balance fields default to 185.0; a profile setter exists. They are not established to
+mirror the ledger and must not authorize cashouts. This exclusion is established for the local cashout path, not for all money workflows:
 `FirebaseService` sends `job.grandTotal` to Firestore, and `functions/src/momoCollection.ts`
 validates and uses Firestore job pricing. These REAL values cannot honestly be called merely display
 values or said never to participate in payment decisions.
@@ -1930,17 +1932,18 @@ mirroring is skipped. Quote and dispute recovery tables may retain REAL original
 not authoritative money. Until that work is implemented and independently verified, the single-money-representation criterion
 remains unmet.
 
-**Remaining v34 conversion plan (unimplemented; scope and acceptance require independent review).**
-The next available schema migration, tentatively 34→35, must not be created until the handling of
-invalid amounts, whole-UGX provider boundaries, backup formats and mixed-version Firestore clients is
-specified and tested. Version allocation may change. A migration must preserve each original SQLite
-value and storage type when it cannot be converted exactly; never replace an unknown amount with an
-apparently authoritative zero. Updates, parent replacement and cache clearing must not destroy that
-recovery evidence. Reopening and rollback must be tested with REAL, INTEGER, TEXT, BLOB, out-of-range
-and fractional cases. A quarantined record needs a visible, fail-closed state and a separately authorized
-resolution design. Conversion does not establish that a historical payment happened.
+**Remaining conversion plan (current schema v35; unimplemented; scope and acceptance require independent review).**
+The unrelated 34→35 migration now adds nullable job coordinates. Any later money-conversion migration
+would currently be 35→36; do not create it until the handling of invalid amounts, whole-UGX provider
+boundaries, backup formats and mixed-version Firestore clients is specified and tested. Version
+allocation may change. A migration must preserve each original SQLite value and storage type when it
+cannot be converted exactly; never replace an unknown amount with an apparently authoritative zero.
+Updates, parent replacement and cache clearing must not destroy that recovery evidence. Reopening and
+rollback must be tested with REAL, INTEGER, TEXT, BLOB, out-of-range and fractional cases. A quarantined
+record needs a visible, fail-closed state and a separately authorized resolution design. Conversion
+does not establish that a historical payment happened.
 
-| v34 REAL fields | Known uses and proposed conversion |
+| Current v35 REAL fields | Known uses and proposed conversion |
 |---|---|
 | `job_posts.budget`, `materialsCost`, `safetyFee` | Job input/legacy cost data; budget is included in a Firestore job mirror. Convert to explicitly named integer minor-unit fields with typed recovery for each invalid source. Confirm each field's meaning and historical defaults before interpreting zero. |
 | `job_posts.laborRate`, `laborTotal`, `materialsSubtotal`, `platformFee`, `grandTotal` | Job pricing and presentation; `grandTotal` is mirrored to Firestore and remote pricing can affect payment decisions. Convert as a coordinated pricing group, retain every original, and validate cross-field consistency without inventing a missing component. Freeze or quarantine inconsistent legacy pricing; do not recalculate history from the current fee rule. |
