@@ -4500,6 +4500,5 @@ no-change deferral. No stored wallet value or quarantine state is changed by rec
 **Current schema (Room v36).** The current Room v36 schema implements the 35→36 exact-only
 conversion; all 16 authorized REAL amount fields are represented as nullable INTEGER minor-unit
 columns, with unrepresentable originals retained in typed recovery. **Current v36 REAL fields:** none of the
-money-shaped fields covered by this conversion remain REAL. The schema export, migration tests,
-Android CI, and independent R04 review are still required before this can be called verified or
-approved; R04 condition 6 remains open.
+money-shaped fields covered by this conversion remain REAL. The committed schema export and CI
+test gates do not confer independent R04 approval; R04 condition 6 remains open.

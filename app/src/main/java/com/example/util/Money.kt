@@ -15,10 +15,10 @@ package com.example.util
  * profile balance-display fields are never cashout authority. Quote and dispute recovery remain
  * separate because they predate the v35→36 general recovery table.
  *
- * This is the intended v36 contract in the active source. The v36 Room schema export, Android build,
- * migration execution, and dependent-flow tests are still pending; this comment is not verification
- * evidence. The compatibility helper [toMinorUnits] deliberately rounds new major-unit input and must
- * not be used to migrate historical SQLite values. Use [toMinorUnitsExact] at legacy/wire boundaries.
+ * The tracked v36 Room schema records this entity contract; its presence is not test evidence.
+ * Android build, migration execution and dependent-flow checks are validated by CI, not this comment.
+ * The compatibility helper [toMinorUnits] deliberately rounds new major-unit input and must not
+ * be used to migrate historical SQLite values. Use [toMinorUnitsExact] at legacy/wire boundaries.
  *
  * The reviewer condition also mentions time; this class does not authorize or change time
  * representation. The separate time contract remains outside this money migration.
