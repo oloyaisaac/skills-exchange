@@ -1158,7 +1158,7 @@ Converting the 14 REAL money fields to minor units is not a local edit. Referenc
 | others (`emergencyAddonAmount`, `materialAdvanceAmount`, `calloutFee`, `recurringNegotiatedRate`) | 4–8 each | 0–1 |
 
 Roughly **500 reference sites** across an Android client and a TypeScript backend, plus a migration over live
-money data and a Firestore contract change (`FirebaseService.kt:905` sends `job.grandTotal`; 
+money data and a Firestore contract change (`FirebaseService.kt:905` sends `job.grandTotal`;
 `momoCollection.ts` validates and uses it). Doing this as a verifier would also violate the programme's own
 rule that a verifier does not implement what it verifies.
 
@@ -1211,3 +1211,74 @@ mirror of server withdrawals, but **no authorized clearing path** exists in `app
 fail-closed; whether to retain it permanently or add an authorized reconciliation path is a financial policy
 decision. The server wallet history is not a complete transaction-level mapping of legacy local rows, so do
 not clear quarantine or enable affected payouts without trusted historical evidence and an explicit policy.
+
+## 11. Focused current-source review — schema v35 — 2026-11-24
+
+This is a targeted source-and-schema inspection, not a complete independent R04 re-verification or a gate
+approval. No Android/Gradle tests were executed in this pass.
+
+### 11.1 v34 → v35 schema delta
+
+Parsed the exported v34 and v35 JSON. Both contain 22 entities; the only schema delta is nullable
+`job_posts.latitude` and `job_posts.longitude`. `MIGRATION_34_35` adds those two columns without a default
+or backfill, and the new migration test seeds a v34 job and asserts both values remain NULL after opening
+at v35. The chain assertion now covers exactly one migration for every consecutive version 11→35. This
+supports the location-migration claim only; it does not verify monetary representation or payment flows.
+
+The v35 money inventory remains mixed:
+
+| Affinity | Current money-shaped fields |
+|---|---|
+| **REAL (16)** | `job_posts.budget`, `materialsCost`, `safetyFee`, `laborRate`, `laborTotal`, `materialsSubtotal`, `platformFee`, `grandTotal`, `emergencyAddonAmount`, `materialAdvanceAmount`, `calloutFee`, `recurringNegotiatedRate`; `job_quotes.proposedRate`; `service_providers.hourlyRate`, `walletBalanceDisplay`; `user_profiles.walletBalanceDisplay` |
+| **INTEGER (4)** | `wallet_ledger.amountMinor`, `wallet_withdrawals.amountMinor`, `job_quotes.totalQuoteMinor`, `disputes.resolutionAmountMinor` |
+
+No 34→35 money conversion exists. Accordingly, condition 6's single-representation requirement remains unmet; documentation and passing lexical guards do not amend it.
+
+### 11.2 Representative money-flow evidence
+
+`JobPostEntity` still types the pricing fields as `Double`; `JobPostDao.applyAcceptedQuotePrice` writes
+`grandTotal`, `budget`, `laborTotal`, `materialsSubtotal`, `platformFee`, `laborRate` and `laborHours` as
+`Double` values. `FirebaseService` sends `job.grandTotal` to Firestore, and `functions/src/momoCollection.ts`
+validates the stored `grandTotal` against the expected charge and rejects a non-zero stored `platformFee`.
+`job_quotes.proposedRate` is also REAL and participates in quote pricing before `totalQuoteMinor` is stored.
+These are payment/pricing inputs, not merely display mirrors; a single-representation claim cannot be based
+on the ledger's INTEGER fields alone.
+
+### 11.3 VC-08: retention is fail-closed, not recovery
+
+Current `WalletRecoveryDao.hasUnresolvedWalletRecovery` treats either a quarantine marker or any recovery
+record as unresolved. Local cashout request and cancellation return `NeedsReconciliation`; local available
+balance returns null; the local withdrawal statement reports reconciliation-needed. `UserProfileDao.clearAll`
+excludes profiles with wallet ledger, withdrawal, quarantine or recovery rows, and `clearAllUserData` calls
+that guarded deletion rather than clearing those wallet tables. Recovery history is explicitly bounded and
+fails closed above 500 rows. These measures protect evidence and block affected local wallets; they do not
+reconcile transactions or authorize unquarantine.
+
+A broad source search found no wallet unquarantine, recovery-clear, or wallet-reconciliation implementation
+under `app/src/main`. The server wallet aggregate is documented separately and is not a complete
+transaction-level map of the legacy local rows. VC-08 therefore remains open: no complete authoritative
+reconciliation and no authorized recovery/unquarantine path were evidenced. The existing tests assert the
+fail-closed and retention behavior, but source presence is not a test run or proof of historical recoverability.
+
+### 11.4 Documentation drift observed
+
+Two current statements need careful scoping before they are reused as evidence:
+
+- `DatabaseMigrationChainTest` says “v34 stores money as minor units.” The wallet-ledger amount, quote
+  total and dispute-resolution columns exercised by that test are INTEGER minor units, but the v34 schema
+  as a whole also has the 16 REAL fields listed above. The comment must not be read as a schema-wide claim.
+- D-2026-11-20-15 says the two `walletBalanceDisplay` fields “default to 185.0” in current v35. Both
+  current entity constructor defaults are `0.0`; the exported table columns are REAL/NOT NULL and do not
+  encode a Kotlin constructor default as a SQL default. Migration 29→30 preserves existing stored values,
+  so this observation does **not** establish that old persisted rows became zero or that their historical
+  values were 185.0. No wallet values were read or changed in this pass. Preserve the historical rationale,
+  but correct the current-source wording before relying on it.
+
+The Room schema-export selftest (12 cases) and normal v35 check, money-representation check and its selftest,
+and migration-safety check all passed. These are static checks. Local Android tests remain unavailable because
+Java is not installed and `ANDROID_HOME` is unset. No financial behavior, wallet values, quarantine behavior,
+or deployment state was changed in this review.
+
+**R04 status unchanged:** VC-05 and VC-08 remain unresolved; condition 6 remains unmet; R04 is **PARTIALLY
+VERIFIED — NOT APPROVED**; R05 remains closed. No conversion policy, criterion amendment or wallet-recovery
+policy is inferred from “do the recommended.”

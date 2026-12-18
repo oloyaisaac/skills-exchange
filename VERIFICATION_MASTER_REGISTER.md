@@ -35,11 +35,13 @@ Status vocabulary: **VERIFIED COMPLETED** · **PARTIALLY VERIFIED** · **FAILED 
 Verdict unchanged: **PARTIALLY VERIFIED — NOT APPROVED**, condition 6 unmet on storage, R04-P2-04 open. PR #54
 being merged is not approval. `reviewers/DATA_REVIEWER.md` retained. R05 not opened.
 
-**Current active-source snapshot (not independent verification):** The active branch now declares Room schema
-v35, tracks schemas 27–35, and asserts migration coverage 11→35. The v35 export still has 16 legacy REAL money
-fields (14 pricing/rate fields plus two wallet display balances) alongside four INTEGER minor-unit fields;
-34→35 adds nullable job coordinates, not a money conversion. This source has not been independently
-re-verified. VC-05 and VC-08 remain unresolved; R04 is not approved and R05 remains closed.
+**Current active-source snapshot (focused static review; not full gate re-verification):** The active source
+declares Room schema v35, tracks schemas 27–35, and asserts migration coverage 11→35. The v35 export still
+has 16 legacy REAL money fields (14 pricing/rate fields plus two wallet display balances) alongside four
+INTEGER minor-unit fields; 34→35 adds nullable job coordinates, not a money conversion. A focused static
+inspection is recorded in `VERIFICATION_EXECUTION_STATE.md` and `verification/reports/VERIFICATION_04.md`
+§11; it does not replace complete independent R04 re-verification. VC-05 and VC-08 remain unresolved; R04
+is not approved and R05 remains closed.
 
 **Deleted instruction files:** `reviewers/ARCHITECTURE_REVIEWER.md` (R01, 2026-11-20) — text in
 `verification/reports/VERIFICATION_01.md` §9; `reviewers/ANDROID_CLIENT_REVIEWER.md` (R02, 2026-11-20) —
@@ -79,3 +81,9 @@ REAL; VC-05 remains open and independent review is required.
 **R04 wallet migration discovery:** no-data-loss PASS requires re-evaluation for invalid or
 unrepresentable v27 wallet amounts; VC-08 is open pending a recovery-policy decision. See
 `verification/reports/VERIFICATION_04.md` §9. R04 remains unapproved.
+
+**R04 v35 focused static review — 2026-11-24:** v34→35 changes only nullable job coordinates; no money
+conversion. The active v35 schema has 16 REAL and four INTEGER money-shaped fields, and `grandTotal`/
+`platformFee` REALs are used in pricing/collection paths. The focused inspection found no authorized wallet
+recovery/clearing path and identified two documentation-scope drifts; see `VERIFICATION_04.md` §11.
+Android tests were not run locally. VC-05/VC-08 remain open; R04 is not approved and R05 remains closed.

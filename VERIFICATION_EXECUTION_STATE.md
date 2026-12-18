@@ -4,9 +4,10 @@
 numbering R01 → R15 · **Updated:** 2026-11-24 (latest independent R04 verification: `4afb8f2`)
 **Source of truth for this phase:** this file. It is written after each reviewer, never in advance.
 
-**Current-source caveat:** The active branch has since advanced to Room schema v35. That source snapshot has
-not been independently re-verified; the latest independent R04 verdict is against schema v34 at
-`4afb8f2`. Source/documentation alignment and local static checks do not change R04's approval status.
+**Current-source caveat:** The active source is Room schema v35. A focused static inspection of the v34→v35
+schema and current wallet/pricing paths was completed 2026-11-24 and recorded below; this is not a complete
+independent R04 re-verification. The latest full independent R04 verdict remains against schema v34 at
+`4afb8f2`. Source alignment and static guards do not change R04's approval status.
 
 ## 1. Position
 
@@ -857,3 +858,39 @@ stale-claim checks, and decision-ID validation. No Android/Gradle
 tests were run locally because Java is unavailable and `ANDROID_HOME` is unset. These documentation/static
 checks do not verify money flows or wallet reconciliation. No financial outcomes, wallet data or deployment
 state were changed; VC-05 and VC-08 remain unresolved, R04 is not approved, and R05 remains closed.
+
+### Focused current-source review — Room v35 — 2026-11-24
+
+This targeted source/schema inspection updates current evidence but is **not** a complete independent R04
+re-verification or approval. The v34 and v35 exports both contain 22 entities; their only structural
+change is nullable `job_posts.latitude` and `longitude`. `MIGRATION_34_35` adds those columns without a
+default/backfill, and its test checks an existing job remains NULL at v35. The chain assertion covers
+consecutive migrations 11→35.
+
+The v35 schema still has **16 REAL money-shaped fields** alongside **four INTEGER minor-unit fields**.
+The REAL values include job pricing (`grandTotal`, `platformFee`, rates and component amounts), quote rate,
+provider rate and two display-balance fields; integer values are the wallet ledger/withdrawal amounts, quote
+total and dispute resolution. Code confirms pricing REALs are live inputs: the local quote-acceptance DAO
+writes them, `FirebaseService` sends `grandTotal`, and backend collection validates `grandTotal` and
+`platformFee`. No v34→35 money conversion exists. Condition 6 therefore remains unmet.
+
+VC-08 remains fail-closed but unresolved. Recovery markers **or** recovery rows make a local wallet
+unresolved; cashout/cancel are blocked, local balance is unavailable, local statements report
+reconciliation-needed, and logout cache clearing preserves wallet/recovery-bearing profiles. No clear,
+reconcile or unquarantine implementation was found under `app/src/main`; tests assert guards and retention,
+not historical recoverability or an authorized resolution.
+
+Two documentation drifts were recorded in `verification/reports/VERIFICATION_04.md` §11.4: the migration
+test's “v34 stores money as minor units” wording is only accurate for the wallet/quote/dispute amount
+columns it exercises, not the whole schema; D-15 says current wallet-display constructor defaults are
+185.0, while both current entity defaults are 0.0. Migration 29→30 preserves old stored values, so no
+persisted-value change is inferred.
+
+Checks run in this focused pass: Room schema-export `--selftest` (12/12) and normal check; money
+representation normal check and `--selftest`; migration-safety check — all passed. They are static checks;
+Android tests were not run because Java is unavailable and `ANDROID_HOME` is unset. No code, financial
+behavior, wallet values, quarantine behavior or deployment state was changed by this review.
+
+**Status unchanged:** VC-05 and VC-08 remain unresolved; R04 is **PARTIALLY VERIFIED — NOT APPROVED**;
+R05 remains closed. “Do the recommended” still does not select a conversion/criterion policy or an
+unquarantine/recovery policy.
