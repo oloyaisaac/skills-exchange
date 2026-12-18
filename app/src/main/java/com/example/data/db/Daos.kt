@@ -750,7 +750,7 @@ interface DisputeDao {
 /** Read-only access to typed migration evidence; recovery rows are not payment authority. */
 @Dao
 interface MoneyAmountRecoveryDao {
-    @Query("SELECT * FROM money_amount_recovery WHERE sourceTable = :sourceTable AND sourceId = :sourceId ORDER BY fieldName")
+    @Query("SELECT * FROM money_amount_recovery WHERE sourceTable = :sourceTable AND sourceId = :sourceId ORDER BY fieldName LIMIT 16")
     suspend fun getForSource(sourceTable: String, sourceId: String): List<MoneyAmountRecoveryEntity>
 
     @Query("SELECT EXISTS(SELECT 1 FROM money_amount_recovery WHERE sourceTable = :sourceTable AND sourceId = :sourceId)")
