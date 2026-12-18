@@ -137,12 +137,14 @@ class CriticalFlowComposeTest {
     @Test
     fun `quote sheet displays minor units and returns the shown terms`() {
         var shown: com.example.data.repository.QuoteApproval? = null
-        val displayed = quote().copy(proposedRateMinor = 4_025L, totalQuoteMinor = 8_025L, notes = "Scope")
+        val displayed = quote().copy(
+            proposedRateMinor = 4_025L, proposedHours = 4.0, totalQuoteMinor = 16_100L, notes = "Scope"
+        )
         compose.setContent {
             QuoteComparisonSheet(job = job(), quotes = listOf(displayed), canDecide = true,
                 onAcceptQuote = { shown = it }, onDismiss = {})
         }
-        compose.onNodeWithText("UGX 80.25").assertExists()
+        compose.onNodeWithText("UGX 161.00").assertExists()
         compose.onNodeWithText("UGX 40.25/hr").assertExists()
         compose.onNodeWithText("Accept").performClick()
         assertEquals(com.example.data.repository.QuoteApproval.from(displayed), shown)

@@ -4497,9 +4497,9 @@ remaining field/API updates still require migration/rollback tests, CI, and inde
 The authorization supersedes the earlier conservative interpretation of “do the recommended” as a
 no-change deferral. No stored wallet value or quarantine state is changed by recording this decision.
 
-**Current Room v36 schema.** The 35→36 exact-only conversion is implemented in the active source;
-all 16 authorized REAL amount fields are represented as nullable INTEGER minor-unit columns, with
-unrepresentable originals retained in typed recovery. **Current v36 REAL fields:** none of the
+**Current schema (Room v36).** The current Room v36 schema implements the 35→36 exact-only
+conversion; all 16 authorized REAL amount fields are represented as nullable INTEGER minor-unit
+columns, with unrepresentable originals retained in typed recovery. **Current v36 REAL fields:** none of the
 money-shaped fields covered by this conversion remain REAL. The schema export, migration tests,
 Android CI, and independent R04 review are still required before this can be called verified or
 approved; R04 condition 6 remains open.

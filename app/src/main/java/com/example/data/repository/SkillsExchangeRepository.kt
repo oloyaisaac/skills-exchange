@@ -1761,12 +1761,18 @@ class SkillsExchangeRepository(
             return QuoteResponseResult.InvalidJobState
         }
 
+        // A different row means the person is deciding on stale terms, regardless of whether the
+        // replacement is itself priceable. Tell them to refresh before classifying the new amount;
+        // this still fails closed and never accepts the changed quote.
+        if (accept && shownTerms != null && shownTerms != QuoteApproval.from(quote)) {
+            return QuoteResponseResult.QuoteChanged
+        }
         if (accept && !com.example.util.QuoteMoney.isUsable(quote.totalQuoteMinor, quote.proposedRateMinor, quote.proposedHours)) {
             return QuoteResponseResult.QuoteAmountNeedsReview
         }
         // Accept only the terms the user actually selected, not a newer row fetched after the tap.
         // The snapshot is a local stale-data guard, not proof of authorization or server agreement.
-        if (accept && (shownTerms == null || shownTerms != QuoteApproval.from(quote))) {
+        if (accept && shownTerms == null) {
             return QuoteResponseResult.QuoteChanged
         }
         val newStatus = if (accept) "ACCEPTED" else "REJECTED"

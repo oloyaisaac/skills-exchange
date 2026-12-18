@@ -132,22 +132,6 @@ jobs:
           path: app/schemas
           if-no-files-found: warn
 
-      - name: Emit generated v36 schema for review
-        if: always()
-        run: |
-          python3 - <<'PY'
-          import base64, gzip, pathlib
-          schema = pathlib.Path("app/schemas/com.example.data.db.AppDatabase/36.json")
-          if not schema.is_file():
-              print("::warning::Room v36 schema was not generated")
-              raise SystemExit(0)
-          payload = base64.b64encode(gzip.compress(schema.read_bytes(), mtime=0)).decode("ascii")
-          chunks = [payload[i:i + 3000] for i in range(0, len(payload), 3000)]
-          for index, chunk in enumerate(chunks, 1):
-              title = f"Room schema v36 {index}/{len(chunks)}"
-              print(f"::notice file={schema},line=1,title={title}::{chunk}")
-          PY
-
       # Robolectric downloads its android-all runtime jar from Maven Central on first use. When that
       # fetch fails the whole test task dies with `AssertionError: Failed to fetch maven artifact
       # org.robolectric:android-all-instrumented:...` -- an infrastructure red that looks exactly like
