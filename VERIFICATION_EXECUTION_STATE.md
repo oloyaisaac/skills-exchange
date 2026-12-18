@@ -1,8 +1,12 @@
 # VERIFICATION EXECUTION STATE
 
 **Programme:** Prompt-5 strict sequential independent verification · **Order:** original reviewer
-numbering R01 → R15 · **Updated:** 2026-11-24 (R04 re-verified at `4afb8f2`)
+numbering R01 → R15 · **Updated:** 2026-11-24 (latest independent R04 verification: `4afb8f2`)
 **Source of truth for this phase:** this file. It is written after each reviewer, never in advance.
+
+**Current-source caveat:** The active branch has since advanced to Room schema v35. That source snapshot has
+not been independently re-verified; the latest independent R04 verdict is against schema v34 at
+`4afb8f2`. Source/documentation alignment and local static checks do not change R04's approval status.
 
 ## 1. Position
 
@@ -24,7 +28,7 @@ numbering R01 → R15 · **Updated:** 2026-11-24 (R04 re-verified at `4afb8f2`)
 | R01 | Principal Software Architect & Codebase Integrity | **VERIFIED COMPLETED** | `verification/reports/VERIFICATION_01.md` | Local Node guard suite (19 checks + secret scan + SBOM); Android **44873267251** — compile, 66 suites / 494 tests / 0 failures, R8 release; full CI **44873865641** 6/6 and Android **44873865632** 2/2 on this branch | **`reviewers/ARCHITECTURE_REVIEWER.md`** (text preserved in the report §9) |
 | R02 | Senior Android Client Engineer | **VERIFIED COMPLETED** | `verification/reports/VERIFICATION_02.md` | Compose critical-flow classes from CI XML (7 tests, 0 failures); full Android suite 494; local guard suite; **CI 44876801082 6/6**, **Android 44876801131 2/2** on this branch | **`reviewers/ANDROID_CLIENT_REVIEWER.md`** (text preserved in the report §9) |
 | R03 | Backend & Cloud Functions Engineer | **VERIFIED COMPLETED** | `verification/reports/VERIFICATION_03.md` | Executed locally: `npm ci`, `npm run build` (tsc exit 0), `npm test` **318/318**, `webhookAuth.test.mjs` 8/8, export/auth structural scan (43 callables, 2 unauthenticated by design); **CI 44878042617 6/6**, **Android 44878042621 2/2** | **`reviewers/BACKEND_REVIEWER.md`** (text preserved in the report §9) |
-| R04 | Data & Persistence Integrity Engineer | **PARTIALLY VERIFIED — FAILED** | `verification/reports/VERIFICATION_04.md` | Schema JSON inspection (29.json), migration-chain test review, cashout transaction + 27 tests, local guard suite; CI green but the gate is a condition, not a test | `retained` (Phase 5 — never delete an unverified file) |
+| R04 | Data & Persistence Integrity Engineer | **PARTIALLY VERIFIED — FAILED** | `verification/reports/VERIFICATION_04.md` | Initial verification: schema v29, migration-chain review, cashout transaction + 27 tests. Latest independent re-verification: schema v34 at `4afb8f2` (5/6 conditions; condition 6 fails). Active source is now v35 but has not been independently re-verified. | `retained` (Phase 5 — never delete an unverified file) |
 | R05 | API & External Integrations Engineer | awaiting verification | — | — | — |
 | R06 | Authentication & Identity Engineer | awaiting verification | — | — | — |
 | R07 | Application Security Engineer | awaiting verification | — | — | — |
@@ -46,9 +50,9 @@ These are records the verifier will not edit (a verifier that fixes what it veri
 | VC-01 | Implementation agent | `prd.json` REM-001 is `VERIFICATION_PENDING` although CI compiles and tests every push — cite the run id and move to `DONE`. REM-004 is `NOT_STARTED` although the duplicate manifest and dead `ActiveJobScreen.kt` are gone and guarded. | R01, caveat B |
 | VC-02 | Implementation agent | The god-class roadmap (D-2026-11-20-1) has no slice started; `SkillsExchangeRepository.kt` and `SkillsExchangeViewModel.kt` grew to 3,357 and 3,429 lines. REM-003 is correctly `NOT_STARTED`; the roadmap must not be cited as decomposition. | R01, caveat A |
 | VC-04 | Implementation agent | `functions/src/index.ts:2215` still says `firestore.indexes.json` "is not part of the project"; four indexes are declared and wired. Stale comment. | R03, §7 |
-| **VC-05** | Implementation agent | **COMPLETE AS WORDED 2026-11-24 — remaining route is a conversion the owner must choose.** The task offered two routes: convert, or narrow the claim honestly. The narrow route is done and verified: both mirrors renamed `walletBalanceDisplay`, all **16** money-shaped REAL columns documented in `Money.kt`/`DECISIONS.md` (mechanically cross-checked, zero undocumented), `D-2026-11-20-15` present. What remains is not an implementation gap but a decision: accept the documented dual representation, or fund the ~500-site conversion. See `verification/reports/VERIFICATION_04.md` §10.4, including the contradiction between VC-05's wording and condition 6. | R04 §3, §6 |
+| **VC-05** | Implementation agent / owner policy | **UNRESOLVED at the R04 gate.** The documentation-narrowing work is present: both mirrors are named `walletBalanceDisplay`, the 16 REAL money-shaped fields are documented, and `D-2026-11-20-15` exists. But condition 6 requires a single representation; the v35 schema still has 16 REAL money-shaped columns alongside four INTEGER minor-unit fields. No owner decision amending condition 6 or accepting an exception is recorded. Keep VC-05 open for approval purposes; see `verification/reports/VERIFICATION_04.md` §10.4. The user replied “do the recommended”; I interpret that conservatively as deferral: no conversion or criterion amendment now, and R04 remains blocked. A future pass still requires an explicit conversion policy or criterion amendment followed by re-verification. | R04 §3, §6 |
 | **VC-06** | Implementation agent | **Partly closed 2026-11-24.** The guard exists, `--selftest` passes, and it is CI-wired. VERIFICATION_04 §8's specific criticism — that an unclassified TEXT money field went undetected — is **fixed and regression-tested** (`check_money_representation.mjs:272`). It remains a **lexical heuristic**: nested/raw/dynamic SQL, indirect flows and `JobMoney.splitProbe` provenance are unenforced, so a green run is still not evidence for condition 6. | R04 §6 |
-| VC-07 | Implementation agent | **CLOSED 2026-11-24 — verified already fixed in code.** The chain test asserts `(11 until 34)` and `app/schemas/com.example.data.db.AppDatabase/README.md` explains that `exportSchema` was off for v11–26 and that those versions are covered by execution. The stale "11→28" wording existed only in verification documents, which this entry corrects. | R04 §6 |
+| VC-07 | Implementation agent | **CLOSED 2026-11-24 — version wording aligned with current source.** `DatabaseMigrationChainTest` asserts `(11 until 35)` and the schema README explains why the directory starts at 27 and now states that Room validates 11→35. The active source version is v35; this documentation correction does not independently re-verify R04. | R04 §6 |
 | VC-03 | Implementation agent | `EscrowAndProofSheet.kt:1430` says "Payout Dispatched" / "Funds sent to … via Mobile Money" while the server has only an accepted `PAYOUT_PENDING` request. Reachable only after server confirmation, so the gate holds; the wording overstates settlement. | R02, §7 |
 
 ## 4. Instruction-file deletion policy (decided)
@@ -798,33 +802,58 @@ versus an authorised reconciliation path is an owner policy decision; the standi
 says to await the user's decision before changing financial outcomes.
 
 **Position unchanged:** R04 remains the current reviewer and stays **PARTIALLY VERIFIED — NOT APPROVED**.
-Condition 6 still fails. R05 remains closed. Two decisions are waiting on the owner, not on the engineering
-agent.
+Condition 6 still fails and R05 remains closed. The user replied “do the recommended”; this is interpreted as
+a no-change deferral for VC-05 and preservation of the fail-closed wallet state for VC-08, not as a permanent
+exception or authorization to reconcile. Future work still requires an explicit conversion/gate decision and
+a trusted historical-recovery policy.
 
-### R04 status audit — VC-05 complete as worded, one contradiction needs the owner — 2026-11-24
+### R04 status audit — VC-05/VC-08 unresolved; owner policy needed — 2026-11-24
 
-**VC-05 is complete under its own wording.** The task offered two acceptable routes — convert, or narrow the
-claim honestly — and the narrow route was finished by PR #54 and is verified: both mirrors are
-`walletBalanceDisplay`, all 16 money-shaped REAL columns are documented (cross-checked mechanically; zero
-undocumented), and `D-2026-11-20-15` exists. The only remaining route is the full conversion.
+**Implementation evidence is not gate closure.** The narrow-documentation work proposed under VC-05 is
+present: both legacy balance columns are named `walletBalanceDisplay`, the 16 REAL money-shaped fields are
+enumerated, and `D-2026-11-20-15` exists. The independent report on `4afb8f2` confirmed those documentation
+facts. The current v35 schema still contains those 16 REAL money-shaped fields (14 pricing/rate columns plus
+two display balances) alongside four INTEGER minor-unit columns; v35 has not been independently re-verified.
+Because R04 condition 6 requires a **single** representation, no owner decision amending that condition or
+accepting an exception is recorded, and VC-05 remains unresolved for approval purposes. The earlier
+"complete as worded" interpretation must not be treated as a current gate closure.
 
-**A contradiction in the programme's instructions must be resolved by the owner, not by an agent.** VC-05
-accepts "narrow the claim honestly"; condition 6 requires "a documented **single** representation". Narrowing
-the claim is what makes the representation not single, so an implementer obeying VC-05 cannot pass condition 6,
-and a verifier applying condition 6 cannot accept VC-05 as complete. Full analysis in
-`verification/reports/VERIFICATION_04.md` §10.4. The owner must choose:
+**The instruction conflict requires the owner's decision, not an agent's assumption.** VC-05 permits narrowing
+the claim, while condition 6 requires a documented single representation. See `verification/reports/VERIFICATION_04.md`
+§10.4. The owner must choose:
 
-  - **A — enforce singularity:** condition 6 stands, the ~500-site conversion (§10.2) is required, R04 stays
-    open until it lands.
-  - **B — accept a documented dual representation:** amend condition 6 to "documented and accurate, with every
-    deviation enumerated and guarded". VC-05 is then complete as of `4afb8f2` and R04 proceeds to
-    re-verification on the amended wording.
+  - **A — enforce singularity:** keep condition 6; a coordinated conversion is required, with migration,
+    recovery semantics, Firestore/provider contract changes and independent review. R04 stays open until then.
+  - **B — amend the criterion:** explicitly revise condition 6 to accept a documented and guarded dual
+    representation, update the reviewer/register wording, and then re-verify against that amended criterion.
+    No such amendment is recorded; do not treat this option as selected.
+  - **C — defer (current conservative interpretation):** make no conversion or acceptance change and keep
+    R04 blocked. The user's “do the recommended” response is applied as this safe, no-change option; it does
+    not permanently accept dual representation.
 
-**VC-08 re-characterised.** `hasUnresolvedWalletRecovery` gates cashout request, cashout cancel and the local
-mirror of server withdrawals; no clearing path exists anywhere in `app/src/main`. The block is **fail-closed and
-safe** — the one read-path that skips work when quarantined skips only a local *mirror* write, with the server
-authoritative, so no user is shown a wrong balance. What is undecided is policy: keep quarantined workers
-blocked forever, or add an authorised reconciliation path.
+**VC-08 remains unresolved.** The latest recorded verification found no authorized wallet-recovery clearing
+path and found that server wallet history is not a complete transaction-level map of the legacy local rows.
+The user also replied “do the recommended”; conservatively, that means preserve the current fail-closed behavior
+while deferring a permanent recovery policy. Do not alter amounts, enable payouts, or clear quarantine without
+trusted historical evidence and explicit authorization.
 
-**Position unchanged:** R04 remains the current reviewer at **PARTIALLY VERIFIED — NOT APPROVED**. Condition 6
-is unmet pending the owner's choice between A and B. R05 remains closed.
+**Position unchanged:** R04 remains **PARTIALLY VERIFIED — NOT APPROVED**. Condition 6 is unmet; VC-05 and
+VC-08 remain unresolved; R05 remains closed.
+
+### Current-source documentation alignment — 2026-11-24 (implementation; not independent verification)
+
+The active branch declares Room schema v35, tracks nine schema snapshots (v27–v35), and asserts migration
+coverage from 11→35. The v35 schema retains 16 REAL money-shaped fields (14 pricing/rate fields and two
+wallet-display balances) alongside four INTEGER minor-unit fields. Migration 34→35 adds nullable job
+coordinates; it does not convert money. Updated the current `Money.kt`, schema README and D-15 conversion
+plan to v35; extended `check_room_schema_export.mjs` to enforce live version-documentation alignment;
+clarified in `VERIFICATION_04.md` §10.4 that documentation work does not close condition 6; and marked
+`REVIEWER_REGISTER.md` as a historical intake snapshot while the Prompt-5 registers carry current status.
+
+Available checks all passed: money-representation normal mode and `--selftest`, Room schema-export guard
+(including the new 12-case version-documentation selftest), migration-safety guard, documentation-link and
+document-map checks, repository-hygiene check, story-status and coverage checks, review-progress and
+stale-claim checks, and decision-ID validation. No Android/Gradle
+tests were run locally because Java is unavailable and `ANDROID_HOME` is unset. These documentation/static
+checks do not verify money flows or wallet reconciliation. No financial outcomes, wallet data or deployment
+state were changed; VC-05 and VC-08 remain unresolved, R04 is not approved, and R05 remains closed.

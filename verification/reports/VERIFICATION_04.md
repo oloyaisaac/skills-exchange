@@ -1177,44 +1177,37 @@ Whether to keep that (fail-closed forever), or to add an authorised reconciliati
 policy decision for the owner**, not an implementation detail. `VERIFICATION_EXECUTION_STATE.md` already
 records the standing rule: "Await the user's policy decision before changing financial outcomes."
 
-### 10.4 VC-05 resolved *as worded* — and the contradiction that prevents closing condition 6
+### 10.4 VC-05 documentation path implemented; R04 gate remains unresolved
 
-VC-05 is recorded in `VERIFICATION_EXECUTION_STATE.md` as: "Complete the conversion (migration 30) **or narrow
-the claim honestly** (rename display mirrors, document legacy REAL fields), and add the missing `DECISIONS.md`
-record."
+VC-05 allowed either a full conversion or a narrower, accurate description of the dual representation,
+plus a `DECISIONS.md` record. The implementation on `4afb8f2` completed the documentation-narrowing path:
 
-Checked against its own three clauses, all are satisfied on `4afb8f2`:
-
-| VC-05 clause | State | Evidence |
+| VC-05 clause | Implementation evidence on `4afb8f2` | Evidence |
 |---|---|---|
 | Rename display mirrors | **DONE** | Both are `walletBalanceDisplay`; the guard's `DISPLAY_MIRRORS` list covers the historical v29 `walletBalance` names and the v30 rename |
 | Document legacy REAL fields | **DONE** | All **16** money-shaped REAL columns appear in `Money.kt`, `DECISIONS.md` or both — cross-checked mechanically, zero undocumented |
 | Add the `DECISIONS.md` record | **DONE** | `D-2026-11-20-15` |
 
-So the *only* remaining VC-05 route is a full conversion, and VC-05 is no longer an unimplemented task — it is a
-choice between "accept the documented dual representation" and "fund a ~500-site conversion".
+This confirms implementation of the documentation-narrowing path, **not closure of R04 condition 6**. Condition 6
+requires a **single** representation, while the documented schema still contains both REAL and INTEGER
+money representations. No owner decision amending that condition or accepting an exception is recorded.
+Therefore VC-05 remains unresolved for R04 approval; the earlier "complete as worded" label is not a gate
+verdict. The conflict must be resolved by the owner, not assumed by an agent:
 
-**The contradiction.** R04's condition 6 (instruction file, PASS line) reads "a **documented single**
-representation for money/time". VC-05 offers "narrow the claim honestly" as an equally acceptable resolution.
-These cannot both be satisfied: narrowing the claim is precisely what makes the representation *not* single.
-An implementation agent following VC-05 to the letter therefore cannot pass condition 6, and a verifier
-applying condition 6 cannot acknowledge VC-05 as complete. This is a defect in the programme's instructions,
-not in the code, and it must be resolved by the owner rather than papered over:
+- **Option A — enforce singularity.** Keep condition 6; a coordinated conversion is required, with the
+  migration, recovery semantics, Firestore/provider contract changes and independent review. R04 stays open.
+  The measured conversion scope is roughly 500 reference sites (§10.2).
+- **Option B — amend the criterion.** Explicitly revise condition 6 to accept a documented and guarded dual
+  representation, update the reviewer/register wording, then re-verify against that amended criterion. No
+  such decision or amendment is recorded, so no exception or pass can currently be claimed.
 
-- **Option A — enforce singularity.** Condition 6 stands; a conversion is required; R04 stays open until it
-  lands. Cost: the ~500-site migration measured in §10.2.
-- **Option B — accept a documented dual representation.** Condition 6 is amended to "a documented and
-  accurate money/time representation, with every deviation enumerated and guarded". VC-05 is then complete as
-  of `4afb8f2`, and R04 can proceed to re-verification on the amended wording.
+**What the 4afb8f2 verifier confirmed:** the narrowed documentation was accurate, not merely present. Every
+REAL money column was enumerated; the record states that these values reach payment decisions rather than
+calling them display-only; the guard's limits were stated; and the two mirrors' defaults and DAO setter were
+documented. This verifies the documentation facts, not end-to-end money flow correctness or condition 6.
 
-**What I verified either way:** the narrowed documentation is *accurate*, not merely present. Every REAL money
-column is enumerated; the record states that these values reach payment decisions rather than calling them
-display-only; the guard's limits are stated; and the two mirrors default to `185.0` with a DAO setter, also
-stated. A narrow claim that were false would be worse than the original broad claim, so this mattered.
-
-VC-08 was also re-characterised this round: `hasUnresolvedWalletRecovery` gates cashout request, cashout
-cancel and the local mirror of server withdrawals, and **no clearing path exists** anywhere in `app/src/main`.
-The block is fail-closed and safe: the one read-path that skips work when quarantined
-(`requestServerWalletCashout`, line 3325) skips only a local *mirror* write, while the server remains
-authoritative, so no user is shown a wrong balance. What is undecided is the **policy** — whether quarantined
-workers stay blocked forever or an authorised reconciliation path is added — and that is the owner's call.
+The same verification found `hasUnresolvedWalletRecovery` gates cashout request, cashout cancel and the local
+mirror of server withdrawals, but **no authorized clearing path** exists in `app/src/main`. Quarantine is
+fail-closed; whether to retain it permanently or add an authorized reconciliation path is a financial policy
+decision. The server wallet history is not a complete transaction-level mapping of legacy local rows, so do
+not clear quarantine or enable affected payouts without trusted historical evidence and an explicit policy.

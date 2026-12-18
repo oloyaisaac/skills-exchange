@@ -17,11 +17,13 @@
  *  2. `app/schemas/<dbClass>/<version>.json` exists for the version `AppDatabase` declares,
  *  3. the schema files are tracked by git (an untracked export is not an export), and
  *  4. the highest exported version is not AHEAD of the declared version, which would mean the
- *     committed schema describes a database this code cannot open.
+ *     committed schema describes a database this code cannot open, and
+ *  5. the current schema README, money-representation note, decision inventory and migration-chain
+ *     assertion all refer to the same declared version.
  *
- * Static analysis only: it checks the artefact exists and matches the declared version. It does not
- * validate the JSON's contents — Room writes that, and `DatabaseMigrationChainTest` is what
- * validates the schema it describes.
+ * Static analysis only: it checks the artefact exists and current documentation agrees with the
+ * declared version. It does not validate the JSON's contents — Room writes that, and
+ * `DatabaseMigrationChainTest` is what validates the schema it describes.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -48,6 +50,35 @@ export function exportedVersions(schemaDir) {
     .sort((a, b) => a - b);
 }
 
+/**
+ * Current-source documentation and the migration-chain test must agree with Room's declared
+ * version. Historical version references elsewhere are valid, so check the specific live summaries
+ * rather than rejecting every older number in the repository.
+ */
+export function versionDocumentationProblems(version, files) {
+  const problems = [];
+  if (!Number.isSafeInteger(version) || version < 1) {
+    return ["documentation check received an invalid Room schema version"];
+  }
+
+  const required = [
+    ["schema README", files.schemaReadme, new RegExp(`Room validates 11\\s*→\\s*${version}\\s+in one run\\.`)],
+    ["Money.kt", files.moneySource, new RegExp(`Room schema v${version}\\b`)],
+    ["DatabaseMigrationChainTest.kt", files.migrationTest, new RegExp(`\\(11\\s+until\\s+${version}\\)`)],
+    ["DECISIONS.md current representation", files.decisions, new RegExp(`current Room v${version}\\s+schema`)],
+    ["DECISIONS.md conversion inventory", files.decisions, new RegExp(`Current v${version} REAL fields`)],
+  ];
+
+  for (const [label, source, pattern] of required) {
+    if (typeof source !== "string") {
+      problems.push(`${label}: file is missing or unreadable`);
+    } else if (!pattern.test(source)) {
+      problems.push(`${label}: current Room schema version ${version} is not documented`);
+    }
+  }
+  return problems;
+}
+
 export function check(rootDir, trackedFiles) {
   const problems = [];
   const dbFile = path.join(rootDir, "app/src/main/java/com/example/data/db/AppDatabase.kt");
@@ -62,6 +93,19 @@ export function check(rootDir, trackedFiles) {
       "AppDatabase.kt: exportSchema = false — every schema from here on is unrecorded, so the next migration must be reconstructed from code"
     );
   }
+
+  const documentationPaths = {
+    schemaReadme: "app/schemas/com.example.data.db.AppDatabase/README.md",
+    moneySource: "app/src/main/java/com/example/util/Money.kt",
+    migrationTest: "app/src/test/java/com/example/data/db/DatabaseMigrationChainTest.kt",
+    decisions: "DECISIONS.md",
+  };
+  const documentation = {};
+  for (const [key, relativePath] of Object.entries(documentationPaths)) {
+    const file = path.join(rootDir, relativePath);
+    documentation[key] = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+  }
+  problems.push(...versionDocumentationProblems(version, documentation));
 
   const schemaDir = path.join(rootDir, "app/schemas/com.example.data.db.AppDatabase");
   const versions = exportedVersions(schemaDir);
@@ -157,11 +201,41 @@ function runSelfTest() {
     true
   );
 
+  const docsFor = (version) => ({
+    schemaReadme: `Room validates 11 → ${version} in one run.`,
+    moneySource: `Room schema v${version} still stores legacy REAL fields.`,
+    migrationTest: `assertEquals((11 until ${version}).map { it to it + 1 }, pairs)`,
+    decisions: `current Room v${version} schema; current schema v${version}; Current v${version} REAL fields`,
+  });
+  const currentDocs = docsFor(35);
+  expect("current version documentation is aligned", versionDocumentationProblems(35, currentDocs), false);
+  expect(
+    "stale schema README version is refused",
+    versionDocumentationProblems(35, { ...currentDocs, schemaReadme: "Room validates 11 → 34 in one run." }),
+    true
+  );
+  expect(
+    "stale Money.kt version is refused",
+    versionDocumentationProblems(35, { ...currentDocs, moneySource: "Room schema v34 still stores legacy REAL fields." }),
+    true
+  );
+  expect(
+    "stale migration-chain assertion is refused",
+    versionDocumentationProblems(35, { ...currentDocs, migrationTest: "assertEquals((11 until 34).map { it to it + 1 }, pairs)" }),
+    true
+  );
+  expect(
+    "stale decision inventory version is refused",
+    versionDocumentationProblems(35, { ...currentDocs, decisions: "Current Room v34 schema; current schema v34; Current v34 REAL fields" }),
+    true
+  );
+  expect("missing version documentation is refused", versionDocumentationProblems(35, {}), true);
+
   if (failures > 0) {
     console.error(`check_room_schema_export --selftest: ${failures} case(s) failed`);
     process.exit(1);
   }
-  console.log("check_room_schema_export --selftest: OK (6 cases: parse, missing export, disabled export, ahead of code, untracked)");
+  console.log("check_room_schema_export --selftest: OK (12 cases: schema/export drift and version-documentation alignment)");
 }
 
 function main() {
