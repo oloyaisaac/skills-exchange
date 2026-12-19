@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hasDeletionPaymentBlocker } from "../../lib/accountDeletionPayments.js";
+import {
+  hasDeletionPaymentBlocker,
+  DELETION_COLLECTION_JOB_PAGE_SIZE,
+  DELETION_COLLECTION_MAX_JOBS_PER_ROLE,
+} from "../../lib/accountDeletionPayments.js";
 import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFirestore.mjs";
 
 const context = () => ({ auth: { uid: "subject", token: { auth_time: Math.floor(Date.now() / 1000) } } });
@@ -52,6 +56,75 @@ test("FULL-044: orphaned payer collections and wallet entries block without pare
   assert.deepEqual(db.writes, []);
 });
 
+test("FULL-044: job-linked collections without clientUid block both canonical participants for every status", async () => {
+  for (const field of ["postedByUid", "assignedProviderUid"]) for (const status of statuses) {
+    const jobId = "legacy-collection-job";
+    const job = {
+      postedByUid: field === "postedByUid" ? "subject" : "another-user",
+      assignedProviderUid: field === "assignedProviderUid" ? "subject" : "another-worker",
+      status: "COMPLETED",
+    };
+    const transaction = { jobId, ...(status === undefined ? {} : { status }) };
+    await blocked(new FakeFirestore({ ...seed(), jobs: { [jobId]: job }, momo_transactions: { legacy: transaction } }));
+  }
+});
+
+test("FULL-044: job-linked collection scan pages canonical owner and worker inventories to later evidence", async () => {
+  for (const field of ["postedByUid", "assignedProviderUid"]) {
+    const count = DELETION_COLLECTION_JOB_PAGE_SIZE * 2 + 1;
+    const rows = Object.fromEntries(Array.from({ length: count }, (_, index) => {
+      const id = `legacy-job-${String(index).padStart(4, "0")}`;
+      return [id, { [field]: "subject", status: "COMPLETED" }];
+    }));
+    const lastJobId = `legacy-job-${String(count - 1).padStart(4, "0")}`;
+    const db = new FakeFirestore({ jobs: rows, momo_transactions: { legacy: { jobId: lastJobId } } });
+    assert.equal(await hasDeletionPaymentBlocker(db, "subject"), true);
+    const pages = db.reads.filter(read => read.collection === "jobs" && read.filters?.some(filter => filter.field === field));
+    assert.equal(pages.length, 3, `${field} page count`);
+    assert.ok(pages.every(page => page.limit === DELETION_COLLECTION_JOB_PAGE_SIZE));
+  }
+});
+
+test("FULL-044: job-linked collection scan exhausts exact limits and blocks inventory overflow", async () => {
+  const rowsFor = count => Object.fromEntries(Array.from({ length: count }, (_, index) => [
+    `job-${String(index).padStart(4, "0")}`, { postedByUid: "subject", assignedProviderUid: "subject", status: "COMPLETED" },
+  ]));
+  for (const count of [0, DELETION_COLLECTION_JOB_PAGE_SIZE, DELETION_COLLECTION_MAX_JOBS_PER_ROLE]) {
+    const db = new FakeFirestore({ jobs: rowsFor(count) });
+    assert.equal(await hasDeletionPaymentBlocker(db, "subject"), false, `inventory ${count}`);
+    for (const field of ["postedByUid", "assignedProviderUid"]) {
+      const pages = db.reads.filter(read => read.collection === "jobs" && read.filters?.some(filter => filter.field === field));
+      assert.equal(pages.length, Math.floor(count / DELETION_COLLECTION_JOB_PAGE_SIZE) + 1, `${field} exact EOF`);
+      assert.ok(pages.every(page => page.limit === DELETION_COLLECTION_JOB_PAGE_SIZE));
+    }
+  }
+  const overflow = new FakeFirestore({ jobs: rowsFor(DELETION_COLLECTION_MAX_JOBS_PER_ROLE + 1) });
+  assert.equal(await hasDeletionPaymentBlocker(overflow, "subject"), true, "never clear after a bounded prefix");
+});
+
+test("FULL-044: job-linked collection discovery and evidence read failures block", async () => {
+  for (const failure of ["job-discovery", "collection-query"]) {
+    const jobId = "legacy-collection-job";
+    const db = new FakeFirestore({ jobs: { [jobId]: { postedByUid: "subject", status: "COMPLETED" } } });
+    const collection = db.collection.bind(db);
+    db.collection = name => {
+      const ref = collection(name);
+      if (failure === "job-discovery" && name === "jobs") throw Error("injected job discovery failure");
+      if (failure === "collection-query" && name === "momo_transactions") {
+        const where = ref.where.bind(ref);
+        ref.where = (...args) => {
+          const query = where(...args);
+          if (args[0] === "jobId") query.limit = () => ({ get: async () => { throw Error("injected collection query failure"); } });
+          return query;
+        };
+      }
+      return ref;
+    };
+    assert.equal(await hasDeletionPaymentBlocker(db, "subject"), true, failure);
+    assert.deepEqual(db.writes, []);
+  }
+});
+
 test("FULL-044: compiled deletion refuses malformed and nonzero wallets instead of coercing zero", async () => {
   for (const balanceUgx of [undefined, null, "0", "invalid", NaN, Infinity, -1, 0.5, 1, Number.MAX_SAFE_INTEGER + 1]) {
     await blocked(new FakeFirestore({ ...seed(), wallets: { subject: balanceUgx === undefined ? {} : { balanceUgx } } }));
@@ -66,7 +139,8 @@ test("FULL-044: missing/zero wallet and unrelated terminal or malformed payments
           noBinding: { status: "PENDING" } }])) });
     assert.equal(await hasDeletionPaymentBlocker(db, "subject"), false);
     assert.deepEqual(db.writes, []);
-    const reads = db.reads.filter(read => read.filters?.length);
+    const reads = db.reads.filter(read => bindings.some(([collection, field]) =>
+      read.collection === collection && read.filters?.length === 1 && read.filters[0].field === field));
     assert.equal(reads.length, bindings.length);
     assert.ok(reads.every(read => read.limit === 1 && read.filters.length === 1 &&
       read.filters[0].op === "==" && read.filters[0].value === "subject"));

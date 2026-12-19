@@ -132,20 +132,25 @@ refund blockers. The financial guard probes `payouts` by `workerId` and `clientU
 bounded to one record; no status filter can hide malformed rows. Any bound record blocks with
 `DELETION_BLOCKED` / `PENDING_PAYMENT`, including reserved, unknown, failed-looking and
 successful-looking records. A payer-bound collection blocks even if its parent job is missing; any
-wallet-ledger entry blocks even if the aggregate wallet is missing. Existing outbound paths quarantine
-historical records: a status label alone proves neither provider outcome nor internal settlement. An
-existing wallet must have a numeric safe-integer zero balance; malformed, negative, fractional or
-nonzero balances block. A missing wallet with no ledger/direct payment binding alone does not block.
-An unavailable financial read also blocks, with no erasure. The UID is from authenticated context,
-never a client override; no private payment IDs are returned.
+wallet-ledger entry blocks even if the aggregate wallet is missing. Legacy collection rows that have a
+`jobId` but no `clientUid` are also discovered through jobs whose canonical `postedByUid` or
+`assignedProviderUid` matches the subject. That scan uses 50-job snapshot-cursor pages, up to200 jobs
+per role; any matching `momo_transactions.jobId` blocks regardless of status, and overflow/read failure
+blocks rather than clearing a scanned prefix. Existing outbound paths quarantine historical records: a
+status label alone proves neither provider outcome nor internal settlement. An existing wallet must
+have a numeric safe-integer zero balance; malformed, negative, fractional or nonzero balances block.
+A missing wallet with no ledger/direct payment binding alone does not block. An unavailable financial
+read also blocks, with no erasure. The UID is from authenticated context, never a client override; no
+private payment IDs are returned.
 
 This is an interim fail-closed guard, **not a complete deletion workflow or a new retention period**.
 An authorised reconciliation/clearance mechanism is still unimplemented; contacting support does
 not itself clear this gate. Do not delete/overwrite financial evidence to bypass it or claim a
-payment succeeded/failed. Collections/escrow records that lack a direct payer UID and whose parent is
-missing, worker/split-settlement obligations outside the direct bindings, missing-parent refunds
-without direct attribution, historical assignment aliases, investigation cases outside the covered
-wallet/report bindings and a concurrent-write/deletion fence remain unfinished. FULL-044 depends on
+payment succeeded/failed. Collections/escrow records without a direct UID remain unresolved when
+their parent job is missing or the UID is available only through a historical/former assignment alias.
+Worker/split-settlement obligations outside the direct bindings, missing-parent refunds without direct
+attribution, historical assignment aliases generally, investigation cases outside the covered
+wallet/report bindings and a concurrent-write/deletion fence also remain unfinished. FULL-044 depends on
 unfinished FULL-019/FULL-039; this independent safety patch does not complete those dependencies.
 FULL-045 still needs server-discovered resumable deletion: the client-supplied 200-job scope and other
 purge caps remain. Full inventory, held-evidence recovery, mandatory durable deletion audit and legal

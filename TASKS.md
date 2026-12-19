@@ -1,3 +1,21 @@
+## FULL-044 continuation — job-linked legacy collection discovery (local; CI pending)
+
+Branch `arena/15535ed2-skills-exchange`, working from the v37 implementation head. Added a bounded,
+read-only scan of jobs where the authenticated UID is the canonical `postedByUid` or
+`assignedProviderUid`; each linked `momo_transactions.jobId` is checked even when the legacy transaction
+has no `clientUid`. Any status, an inventory above 200 jobs per role, or a read failure remains blocked
+before purge. This only covers surviving parent jobs with canonical participant bindings; missing-parent
+unbound transactions, historical aliases, settlement clearance, a write fence and FULL-045 resumable
+erasure are still open.
+
+Validation: TypeScript build/freshness, focused payment tests 12/12, full backend suite 2902/2902,
+pure-core and combined coverage pass (95.94/91.20/95.34 and 82.13/86.22/88.76 line/branch/function),
+registration/count pins (2902 backend, 594 callable, 301 emulator-handler tests), CI/workflow integrity,
+query/index, documentation/story, migration/money and whitespace checks pass. The new real-Firestore
+handler regression is syntax-checked and awaits emulator/remote CI execution. No story status, balance,
+quarantine, payout, cashout or financial authorization changed. R04 condition 6 / VC-05 and VC-08 remain
+open. Keep the 75 `functions/coverage/tmp` deletions unstaged and excluded.
+
 ## PR #248 — Room v37 migration implementation and CI evidence
 
 Branch `arena/15535ed2-skills-exchange`; PR #248 carries the Room-generated `37.json`, corrected

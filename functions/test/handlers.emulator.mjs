@@ -2205,6 +2205,38 @@ test("FULL-044 orphaned payer collections and wallet ledger entries block before
   assert.equal((await db.collection("account_deletions").where("uid", "==", uid).get()).empty, true);
 });
 
+test("FULL-044 legacy job-linked collections without payer UID block both participants before erasure", async () => {
+  await reset();
+  const uid = "legacy_collection_deletion_subject";
+  const user = db.collection("users").doc(uid);
+  await user.set({ fullName: "Keep until collection review" });
+  const refuse = () => assert.rejects(callable.deleteAccount({ jobIds: [] }, freshCaller(uid)), e => {
+    assert.equal(e.code, "failed-precondition");assert.equal(e.details?.code, "DELETION_BLOCKED");
+    assert.deepEqual(e.details?.blockers, ["PENDING_PAYMENT"]);return true;
+  });
+  for (const field of ["postedByUid", "assignedProviderUid"]) {
+    const jobId = `legacy-collection-${field}`;
+    const job = db.collection("jobs").doc(jobId);
+    const jobRow = {
+      postedByUid: field === "postedByUid" ? uid : "unrelated_poster",
+      assignedProviderUid: field === "assignedProviderUid" ? uid : "unrelated_worker",
+      status: "COMPLETED",
+    };
+    await job.set(jobRow);
+    const collection = db.collection("momo_transactions").doc(`legacy-no-client-${field}`);
+    for (const status of [undefined, "PENDING", "SUCCESSFUL", "FAILED", "UNKNOWN", "NEEDS_RECONCILIATION"]) {
+      const row = { jobId, ...(status === undefined ? {} : { status }) };
+      await collection.set(row);
+      await refuse();
+      assert.deepEqual((await collection.get()).data(), row, "legacy collection evidence is not rewritten");
+      assert.deepEqual((await job.get()).data(), jobRow, "job and escrow context is preserved");
+      assert.equal((await user.get()).exists, true);
+    }
+    await collection.delete(); // fixture cleanup only; no production clearance path is implied
+  }
+  assert.equal((await db.collection("account_deletions").where("uid", "==", uid).get()).empty, true);
+});
+
 test("FULL-044 server-discovered customer jobs protect operator refunds and orphaned reservation locks", async () => {
   await reset();
   const uid = "refund_deletion_customer";

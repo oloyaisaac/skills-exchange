@@ -1,3 +1,9 @@
+## 2026-11-24 — FULL-044 continuation: discover job-linked legacy collection evidence
+
+The read-only deletion payment gate now catches `momo_transactions` rows that lack `clientUid` but retain a `jobId` whose parent job identifies the authenticated subject through canonical `postedByUid` or `assignedProviderUid`. It pages each participant role in 50-row snapshot-cursor batches (maximum 200 per role) and probes each job's transaction reference with equality/limit(1). Any linked row, any status, inventory overflow, or discovery/evidence read failure blocks before purge. This does not infer provider settlement, clear evidence, or provide a deletion/write fence.
+
+The TypeScript build and freshness check pass; the focused payment-guard tests pass 12/12 and the full backend suite passes 2902/2902. Pure-core, callable-index and combined coverage pass at 95.94/91.20/95.34, 57.83/67.06/64.16, and 82.13/86.22/88.76 line/branch/function. Suite-count/registration, CI/workflow, query-limit/index, documentation/story, migration/money and whitespace guards pass. A real-Firestore emulator regression was added but has not run locally or in remote CI. FULL-044 remains IMPLEMENTING; missing-parent unbound collections, historical aliases, authoritative clearance, FULL-019/FULL-039 dependencies and resumable FULL-045 erasure remain open. No balance, quarantine, payout or cashout state changed; R04 condition 6 / VC-05 and VC-08 remain open.
+
 ## 2026-11-24 — Room v37 schema export and migration validation (independent R04 review remains open)
 
 No story status changed. FULL-044 remains ineligible for completion because FULL-019 is NOT_STARTED and FULL-039 is IMPLEMENTING. REM-082's server-only SOS acceptance remains separate from this Room change; the Android run below validates database code, not SOS delivery. REM-047 remains VERIFICATION_PENDING pending its own review; the v37 export and Android/Room validation now exist, but do not establish story completion.
