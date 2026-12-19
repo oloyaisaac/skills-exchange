@@ -1,4 +1,4 @@
-## 2026-11-24 — FULL-044 follow-up: legacy owner alias for job-linked collections (PR #250; emulator CI pending)
+## 2026-11-24 — FULL-044 follow-up: legacy owner alias for job-linked collections (PR #250; CI passed)
 
 The bounded, read-only `momo_transactions.jobId` deletion check now also recognizes the known legacy
 `jobs.clientId` owner fallback when `postedByUid` is absent, empty, or malformed. A different non-empty
@@ -10,9 +10,10 @@ aliases, former assignments, settlement clearance, and the deletion/write fence 
 
 The TypeScript build/freshness check, focused payment tests (12/12), full backend suite (2902/2902),
 query/index, handler registration, test/suite count, CI/workflow, story, documentation, migration,
-money-representation, and whitespace guards pass locally. The updated emulator test syntax-checks;
-PR #250 is open and its clientId extension still needs Firestore-emulator CI. PR #249's earlier
-canonical-only handler regression passed CI run 50469292238 (301/301), and PR #249 is merged at
+money-representation, and whitespace guards pass locally. The updated clientId emulator test passed
+in PR #250 CI run 50473409279 (301-handler count pin), alongside the backend unit suite and repository
+guards. PR #250 is open, with review outstanding. PR #249's earlier canonical-only handler regression
+passed CI run 50469292238 (301/301), and PR #249 is merged at
 `e7a8650`. FULL-044 remains
 IMPLEMENTING; FULL-019/FULL-039, R04 condition 6 / VC-05, VC-08, independent verification, legal/
 financial approvals, and FULL-045 remain open. No story status, financial data/state, or deployment
