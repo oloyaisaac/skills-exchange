@@ -1,8 +1,27 @@
+## 2026-11-24 — FULL-044 follow-up: legacy owner alias for job-linked collections (local; emulator CI pending)
+
+The bounded, read-only `momo_transactions.jobId` deletion check now also recognizes the known legacy
+`jobs.clientId` owner fallback when `postedByUid` is absent, empty, or malformed. A different non-empty
+string `postedByUid` remains authoritative and is not overridden. Identity remains server-derived from
+the authenticated UID and the parent job; transaction status is never a clearance signal. The scan
+pages 50 rows, limits the distinct inventory to 200 jobs per role and raw matches to 200 per identity
+field, and fails closed on overflow or any read error. Missing-parent rows, ambiguous provider/catalogue
+aliases, former assignments, settlement clearance, and the deletion/write fence remain unresolved.
+
+The TypeScript build/freshness check, focused payment tests (12/12), full backend suite (2902/2902),
+query/index, handler registration, test/suite count, CI/workflow, story, documentation, migration,
+money-representation, and whitespace guards pass locally. The updated emulator test syntax-checks;
+the clientId extension still needs Firestore-emulator CI. PR #249's earlier canonical-only handler
+regression passed CI run 50469292238 (301/301), and PR #249 is merged at `e7a8650`. FULL-044 remains
+IMPLEMENTING; FULL-019/FULL-039, R04 condition 6 / VC-05, VC-08, independent verification, legal/
+financial approvals, and FULL-045 remain open. No story status, financial data/state, or deployment
+changed.
+
 ## 2026-11-24 — FULL-044 continuation: discover job-linked legacy collection evidence
 
 The read-only deletion payment gate now catches `momo_transactions` rows that lack `clientUid` but retain a `jobId` whose parent job identifies the authenticated subject through canonical `postedByUid` or `assignedProviderUid`. It pages each participant role in 50-row snapshot-cursor batches (maximum 200 per role) and probes each job's transaction reference with equality/limit(1). Any linked row, any status, inventory overflow, or discovery/evidence read failure blocks before purge. This does not infer provider settlement, clear evidence, or provide a deletion/write fence.
 
-The TypeScript build and freshness check pass; the focused payment-guard tests pass 12/12 and the full backend suite passes 2902/2902. Pure-core, callable-index and combined coverage pass at 95.94/91.20/95.34, 57.83/67.06/64.16, and 82.13/86.22/88.76 line/branch/function. Suite-count/registration, CI/workflow, query-limit/index, documentation/story, migration/money and whitespace guards pass. A real-Firestore emulator regression was added but has not run locally or in remote CI. FULL-044 remains IMPLEMENTING; missing-parent unbound collections, historical aliases, authoritative clearance, FULL-019/FULL-039 dependencies and resumable FULL-045 erasure remain open. No balance, quarantine, payout or cashout state changed; R04 condition 6 / VC-05 and VC-08 remain open.
+The TypeScript build and freshness check pass; the focused payment-guard tests pass 12/12 and the full backend suite passes 2902/2902. Pure-core, callable-index and combined coverage pass at 95.94/91.20/95.34, 57.83/67.06/64.16, and 82.13/86.22/88.76 line/branch/function. Suite-count/registration, CI/workflow, query-limit/index, documentation/story, migration/money and whitespace guards pass. The real-Firestore regression added with the canonical-only implementation subsequently passed in PR #249 CI run 50469292238; the current clientId follow-up's expanded handler case still needs emulator CI. FULL-044 remains IMPLEMENTING; missing-parent unbound collections, ambiguous worker/catalogue aliases and former assignments, authoritative clearance, FULL-019/FULL-039 dependencies and resumable FULL-045 erasure remain open. The later local follow-up adds only the known clientId owner fallback and still awaits emulator CI. No balance, quarantine, payout or cashout state changed; R04 condition 6 / VC-05 and VC-08 remain open.
 
 ## 2026-11-24 — Room v37 schema export and migration validation (independent R04 review remains open)
 

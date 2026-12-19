@@ -56,21 +56,34 @@ test("FULL-044: orphaned payer collections and wallet entries block without pare
   assert.deepEqual(db.writes, []);
 });
 
-test("FULL-044: job-linked collections without clientUid block both canonical participants for every status", async () => {
-  for (const field of ["postedByUid", "assignedProviderUid"]) for (const status of statuses) {
-    const jobId = "legacy-collection-job";
-    const job = {
-      postedByUid: field === "postedByUid" ? "subject" : "another-user",
-      assignedProviderUid: field === "assignedProviderUid" ? "subject" : "another-worker",
-      status: "COMPLETED",
-    };
+test("FULL-044: job-linked collections without clientUid block canonical participants and legacy owner fallback for every status", async () => {
+  const participants = [
+    { label: "postedByUid", job: { postedByUid: "subject", assignedProviderUid: "another-worker" } },
+    { label: "assignedProviderUid", job: { postedByUid: "another-user", assignedProviderUid: "subject" } },
+    { label: "clientId-missing-canonical", job: { clientId: "subject", assignedProviderUid: "another-worker" } },
+    { label: "clientId-empty-canonical", job: { postedByUid: "", clientId: "subject", assignedProviderUid: "another-worker" } },
+  ];
+  for (const { label, job } of participants) for (const status of statuses) {
+    const jobId = `legacy-collection-${label}`;
     const transaction = { jobId, ...(status === undefined ? {} : { status }) };
-    await blocked(new FakeFirestore({ ...seed(), jobs: { [jobId]: job }, momo_transactions: { legacy: transaction } }));
+    await blocked(new FakeFirestore({ ...seed(), jobs: { [jobId]: { ...job, status: "COMPLETED" } }, momo_transactions: { legacy: transaction } }));
   }
+  const canonicalOwnerWins = new FakeFirestore({
+    jobs: { linked: { postedByUid: "another-user", clientId: "subject", status: "COMPLETED" } },
+    momo_transactions: { legacy: { jobId: "linked", status: "UNKNOWN" } },
+  });
+  assert.equal(await hasDeletionPaymentBlocker(canonicalOwnerWins, "subject"), false,
+    "a stale clientId alias cannot override a different canonical postedByUid");
+  const malformedCanonicalOwner = new FakeFirestore({
+    jobs: { linked: { postedByUid: 42, clientId: "subject", status: "COMPLETED" } },
+    momo_transactions: { legacy: { jobId: "linked", status: "FAILED" } },
+  });
+  assert.equal(await hasDeletionPaymentBlocker(malformedCanonicalOwner, "subject"), true,
+    "a malformed canonical owner cannot make a matching legacy alias appear clear");
 });
 
-test("FULL-044: job-linked collection scan pages canonical owner and worker inventories to later evidence", async () => {
-  for (const field of ["postedByUid", "assignedProviderUid"]) {
+test("FULL-044: job-linked collection scan pages canonical and legacy owner/worker inventories to later evidence", async () => {
+  for (const field of ["postedByUid", "clientId", "assignedProviderUid"]) {
     const count = DELETION_COLLECTION_JOB_PAGE_SIZE * 2 + 1;
     const rows = Object.fromEntries(Array.from({ length: count }, (_, index) => {
       const id = `legacy-job-${String(index).padStart(4, "0")}`;
@@ -86,30 +99,59 @@ test("FULL-044: job-linked collection scan pages canonical owner and worker inve
 });
 
 test("FULL-044: job-linked collection scan exhausts exact limits and blocks inventory overflow", async () => {
-  const rowsFor = count => Object.fromEntries(Array.from({ length: count }, (_, index) => [
-    `job-${String(index).padStart(4, "0")}`, { postedByUid: "subject", assignedProviderUid: "subject", status: "COMPLETED" },
+  const fields = ["postedByUid", "clientId", "assignedProviderUid"];
+  const rowsFor = (count, field) => Object.fromEntries(Array.from({ length: count }, (_, index) => [
+    `job-${String(index).padStart(4, "0")}`, { [field]: "subject", status: "COMPLETED" },
   ]));
-  for (const count of [0, DELETION_COLLECTION_JOB_PAGE_SIZE, DELETION_COLLECTION_MAX_JOBS_PER_ROLE]) {
-    const db = new FakeFirestore({ jobs: rowsFor(count) });
-    assert.equal(await hasDeletionPaymentBlocker(db, "subject"), false, `inventory ${count}`);
-    for (const field of ["postedByUid", "assignedProviderUid"]) {
+  for (const field of fields) {
+    for (const count of [0, DELETION_COLLECTION_JOB_PAGE_SIZE, DELETION_COLLECTION_MAX_JOBS_PER_ROLE]) {
+      const db = new FakeFirestore({ jobs: rowsFor(count, field) });
+      assert.equal(await hasDeletionPaymentBlocker(db, "subject"), false, `${field} inventory ${count}`);
       const pages = db.reads.filter(read => read.collection === "jobs" && read.filters?.some(filter => filter.field === field));
       assert.equal(pages.length, Math.floor(count / DELETION_COLLECTION_JOB_PAGE_SIZE) + 1, `${field} exact EOF`);
       assert.ok(pages.every(page => page.limit === DELETION_COLLECTION_JOB_PAGE_SIZE));
     }
+    const overflow = new FakeFirestore({ jobs: rowsFor(DELETION_COLLECTION_MAX_JOBS_PER_ROLE + 1, field) });
+    assert.equal(await hasDeletionPaymentBlocker(overflow, "subject"), true, `${field} overflow blocks`);
   }
-  const overflow = new FakeFirestore({ jobs: rowsFor(DELETION_COLLECTION_MAX_JOBS_PER_ROLE + 1) });
-  assert.equal(await hasDeletionPaymentBlocker(overflow, "subject"), true, "never clear after a bounded prefix");
+  const overlapping = new FakeFirestore({ jobs: Object.fromEntries(Array.from({ length: DELETION_COLLECTION_MAX_JOBS_PER_ROLE }, (_, index) => [
+    `overlap-${String(index).padStart(4, "0")}`, { postedByUid: "subject", clientId: "subject" },
+  ])) });
+  assert.equal(await hasDeletionPaymentBlocker(overlapping, "subject"), false,
+    "overlapping canonical and legacy aliases count once toward the distinct owner budget");
+  assert.equal(overlapping.reads.filter(read => read.collection === "momo_transactions" &&
+    read.filters?.some(filter => filter.field === "jobId")).length, DELETION_COLLECTION_MAX_JOBS_PER_ROLE,
+  "the same job is probed only once across participant aliases");
+  const ownerRoleOverflow = new FakeFirestore({ jobs: {
+    ...Object.fromEntries(Array.from({ length: 120 }, (_, index) => [
+      `canonical-owner-${String(index).padStart(4, "0")}`, { postedByUid: "subject" },
+    ])),
+    ...Object.fromEntries(Array.from({ length: 81 }, (_, index) => [
+      `legacy-owner-${String(index).padStart(4, "0")}`, { clientId: "subject" },
+    ])),
+  } });
+  assert.equal(await hasDeletionPaymentBlocker(ownerRoleOverflow, "subject"), true,
+    "combined distinct owner aliases above 200 must block even when each query is within its own cap");
 });
 
 test("FULL-044: job-linked collection discovery and evidence read failures block", async () => {
-  for (const failure of ["job-discovery", "collection-query"]) {
+  for (const failure of ["job-discovery", "legacy-owner-discovery", "collection-query"]) {
     const jobId = "legacy-collection-job";
-    const db = new FakeFirestore({ jobs: { [jobId]: { postedByUid: "subject", status: "COMPLETED" } } });
+    const job = failure === "legacy-owner-discovery"
+      ? { clientId: "subject", status: "COMPLETED" }
+      : { postedByUid: "subject", status: "COMPLETED" };
+    const db = new FakeFirestore({ jobs: { [jobId]: job } });
     const collection = db.collection.bind(db);
     db.collection = name => {
       const ref = collection(name);
       if (failure === "job-discovery" && name === "jobs") throw Error("injected job discovery failure");
+      if (failure === "legacy-owner-discovery" && name === "jobs") {
+        const where = ref.where.bind(ref);
+        ref.where = (...args) => {
+          if (args[0] === "clientId") throw Error("injected legacy owner discovery failure");
+          return where(...args);
+        };
+      }
       if (failure === "collection-query" && name === "momo_transactions") {
         const where = ref.where.bind(ref);
         ref.where = (...args) => {

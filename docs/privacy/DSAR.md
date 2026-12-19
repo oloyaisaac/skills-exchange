@@ -133,11 +133,15 @@ bounded to one record; no status filter can hide malformed rows. Any bound recor
 `DELETION_BLOCKED` / `PENDING_PAYMENT`, including reserved, unknown, failed-looking and
 successful-looking records. A payer-bound collection blocks even if its parent job is missing; any
 wallet-ledger entry blocks even if the aggregate wallet is missing. Legacy collection rows that have a
-`jobId` but no `clientUid` are also discovered through jobs whose canonical `postedByUid` or
-`assignedProviderUid` matches the subject. That scan uses 50-job snapshot-cursor pages, up to200 jobs
-per role; any matching `momo_transactions.jobId` blocks regardless of status, and overflow/read failure
-blocks rather than clearing a scanned prefix. Existing outbound paths quarantine historical records: a
-status label alone proves neither provider outcome nor internal settlement. An existing wallet must
+`jobId` but no `clientUid` are also discovered through surviving jobs whose canonical `postedByUid` or
+`assignedProviderUid` matches the subject. The known legacy owner field `clientId` is a fallback only
+when `postedByUid` is absent/empty or malformed; a different non-empty canonical owner is not
+overridden. Queries use 50-job snapshot-cursor pages, at most 200 distinct jobs per role and 200 raw
+matches per identity field. Any matching `momo_transactions.jobId` blocks regardless of status, and
+inventory overflow/read failure blocks rather than clearing a scanned prefix. Ambiguous provider/catalogue
+aliases and former assignments are not guessed from; they remain unresolved. Existing outbound paths
+quarantine historical records: a status label alone proves neither provider outcome nor internal
+settlement. An existing wallet must
 have a numeric safe-integer zero balance; malformed, negative, fractional or nonzero balances block.
 A missing wallet with no ledger/direct payment binding alone does not block. An unavailable financial
 read also blocks, with no erasure. The UID is from authenticated context, never a client override; no
