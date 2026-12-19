@@ -78,7 +78,7 @@ class QuoteAuthorizationSecurityTest {
                     category = "Electrical",
                     neighborhood = "Nakawa",
                     residenceYears = 5,
-                    hourlyRate = 25000.0,
+                    hourlyRateMinor = 2500000L,
                     distanceMiles = 1.2,
                     rating = 4.9,
                     completedJobsCount = 28,
@@ -147,15 +147,15 @@ class QuoteAuthorizationSecurityTest {
         postedByUid = postedByUid,
         postedByResident = "Client Resident",
         district = "Nakawa",
-        budget = 50000.0,
+        budgetMinor = 5000000L,
         urgency = "Today",
         status = status,
         assignedProviderId = null,
         assignedProviderName = null,
         createdTimestamp = 1000L,
         estimatedHours = 2.0,
-        materialsCost = 0.0,
-        safetyFee = 0.0
+        materialsCostMinor = 0L,
+        safetyFeeMinor = 0L
     )
 
     private fun testQuote(
@@ -168,7 +168,7 @@ class QuoteAuthorizationSecurityTest {
         jobId = jobId,
         workerId = workerId,
         workerName = "Verified Worker",
-        proposedRate = 25000.0,
+        proposedRateMinor = 2500000L,
         proposedHours = 2.0,
         totalQuoteMinor = 5_000_000L,
         notes = "Can fix today",
@@ -196,6 +196,19 @@ class QuoteAuthorizationSecurityTest {
 
         assertEquals(QuoteSubmissionResult.NotAuthenticated, result)
         assertTrue("No quote may be persisted when unauthenticated", db.jobQuoteDao().getQuotesForJob("job_1").first().isEmpty())
+    }
+
+    @Test
+    fun `connected quote boundary rejects fractional-UGX totals before calling the server`() = runBlocking {
+        val result = repository.submitQuote(
+            jobId = "job_1",
+            workerName = "Worker",
+            proposedRate = 1.13,
+            proposedHours = 1.0,
+            notes = ""
+        )
+        assertEquals(QuoteSubmissionResult.InvalidTotal, result)
+        assertTrue(db.jobQuoteDao().getQuotesForJob("job_1").first().isEmpty())
     }
 
     @Test
@@ -423,7 +436,7 @@ class QuoteAuthorizationSecurityTest {
 
         val quotes = db.jobQuoteDao().getQuotesForJob("job_1").first()
         assertEquals(1, quotes.size)
-        assertEquals(25000.0, quotes[0].proposedRate, 0.001)
+        assertEquals(2_500_000L, quotes[0].proposedRateMinor)
     }
 
     @Test
@@ -474,7 +487,7 @@ class QuoteAuthorizationSecurityTest {
         assertEquals("job_1", savedQuote.jobId)
         assertEquals("uid_worker", savedQuote.workerId)
         assertEquals("Verified Worker", savedQuote.workerName)
-        assertEquals(25000.0, savedQuote.proposedRate, 0.001)
+        assertEquals(2_500_000L, savedQuote.proposedRateMinor)
         assertEquals(3.0, savedQuote.proposedHours, 0.001)
         assertEquals(7_500_000L, savedQuote.totalQuoteMinor)
         assertEquals("PENDING", savedQuote.status)
@@ -492,17 +505,29 @@ class QuoteAuthorizationSecurityTest {
     }
 
     @Test
-    fun `quote total is converted to minor units and overflow is refused`() = runBlocking {
+    fun `quote rate must be exactly representable and overflow is refused`() = runBlocking {
         db.jobPostDao().insertJob(testJob(status = JobStatus.POSTED.value))
         val overflow = repository.submitQuoteInternal("job_1", "uid_worker", "Worker", 1e300, 2.0, "")
         assertTrue(overflow is QuoteSubmissionResult.InvalidRate)
         assertEquals(0, db.jobQuoteDao().getQuotesForJob("job_1").first().size)
-        val success = repository.submitQuoteInternal("job_1", "uid_worker", "Worker", 1.125, 1.0, "")
+        val fractionalRate = repository.submitQuoteInternal("job_1", "uid_worker", "Worker", 1.125, 1.0, "")
+        assertEquals(QuoteSubmissionResult.InvalidRate, fractionalRate)
+        assertEquals(0, db.jobQuoteDao().getQuotesForJob("job_1").first().size)
+
+        val fractionalTotal = repository.submitQuoteInternal("job_1", "uid_worker", "Worker", 1.13, 1.0, "")
+        assertEquals(QuoteSubmissionResult.InvalidTotal, fractionalTotal)
+        assertEquals(0, db.jobQuoteDao().getQuotesForJob("job_1").first().size)
+
+        // The connected callable allows an exact minor-unit rate when the full rate × hours product
+        // is a positive whole-UGX amount. 1.13 × 100 hours is exactly UGX 113.00.
+        val success = repository.submitQuoteInternal("job_1", "uid_worker", "Worker", 1.13, 100.0, "")
         assertTrue(success is QuoteSubmissionResult.Success)
-        assertEquals(113L, db.jobQuoteDao().getQuotesForJob("job_1").first().single().totalQuoteMinor)
+        val quote = db.jobQuoteDao().getQuotesForJob("job_1").first().single()
+        assertEquals(113L, quote.proposedRateMinor)
+        assertEquals(11_300L, quote.totalQuoteMinor)
         val message = db.chatMessageDao().getMessagesForJob("job_1").first().single().message
-        assertTrue(message.contains("UGX 1.13"))
-        assertTrue(message.contains("UGX 1.125/hr"))
+        assertTrue(message.contains("UGX 113.00"))
+        assertTrue(message.contains("UGX 1.13/hr"))
     }
 
     @Test
@@ -656,20 +681,20 @@ class QuoteAuthorizationSecurityTest {
         db.jobPostDao().insertJob(testJob(postedByUid = "uid_client"))
         db.jobQuoteDao().insertQuote(testQuote())
         assertEquals(0, db.jobQuoteDao().updateQuoteStatus("quote_1", "ACCEPTED",
-            expectedTotalMinor = 4_999_999L, expectedRate = 25_000.0, expectedHours = 2.0,
+            expectedTotalMinor = 4_999_999L, expectedRate = 2_500_000L, expectedHours = 2.0,
             expectedJobId = "job_1", expectedWorkerId = "uid_worker", expectedWorkerName = "Verified Worker",
             expectedNotes = "Can fix today", expectedSubmittedAt = 1000L))
         assertEquals(0, db.jobQuoteDao().updateQuoteStatus("quote_1", "ACCEPTED",
-            expectedTotalMinor = 5_000_000L, expectedRate = 24_999.0, expectedHours = 2.0,
+            expectedTotalMinor = 5_000_000L, expectedRate = 2_499_900L, expectedHours = 2.0,
             expectedJobId = "job_1", expectedWorkerId = "uid_worker", expectedWorkerName = "Verified Worker",
             expectedNotes = "Can fix today", expectedSubmittedAt = 1000L))
         assertEquals(0, db.jobQuoteDao().updateQuoteStatus("quote_1", "ACCEPTED",
-            expectedTotalMinor = 5_000_000L, expectedRate = 25_000.0, expectedHours = 2.0,
+            expectedTotalMinor = 5_000_000L, expectedRate = 2_500_000L, expectedHours = 2.0,
             expectedJobId = "job_1", expectedWorkerId = "uid_worker", expectedWorkerName = "Verified Worker",
             expectedNotes = "old terms", expectedSubmittedAt = 1000L))
         assertEquals("PENDING", db.jobQuoteDao().getQuoteById("quote_1")!!.status)
         assertEquals(1, db.jobQuoteDao().updateQuoteStatus("quote_1", "ACCEPTED",
-            expectedTotalMinor = 5_000_000L, expectedRate = 25_000.0, expectedHours = 2.0,
+            expectedTotalMinor = 5_000_000L, expectedRate = 2_500_000L, expectedHours = 2.0,
             expectedJobId = "job_1", expectedWorkerId = "uid_worker", expectedWorkerName = "Verified Worker",
             expectedNotes = "Can fix today", expectedSubmittedAt = 1000L))
     }
@@ -681,7 +706,7 @@ class QuoteAuthorizationSecurityTest {
         val shown = com.example.data.repository.QuoteApproval.from(original)
         val changed = listOf(
             original.copy(totalQuoteMinor = 5_000_001L),
-            original.copy(proposedRate = 25_001.0),
+            original.copy(proposedRateMinor = 2_500_100L),
             original.copy(proposedHours = 2.5),
             original.copy(notes = "Different scope"),
             original.copy(workerName = "Different name"),
@@ -731,9 +756,8 @@ class QuoteAuthorizationSecurityTest {
         db.jobQuoteDao().insertQuote(testQuote())
 
         // The server here returns figures a local calculation would never produce: materials are
-        // present and the deductions are deliberately not 10%. If acceptance were still pricing on the
-        // device, the job would show 5,000,000 / 500,000 and this test would fail. Every number below
-        // must appear verbatim on the job, which is only true if the response is what gets written.
+        // present and the deductions are deliberately not 10%. These response amounts are whole UGX;
+        // Room must persist each exact value as 100x minor units, not reprice or store the wire numbers.
         val serverFigures = com.example.data.remote.ServerPricing(
             policyVersion = "worker-deducted-v1",
             laborAmount = 4_000_000L,
@@ -759,10 +783,10 @@ class QuoteAuthorizationSecurityTest {
 
         assertEquals(QuoteResponseResult.Success, result)
         val job = db.jobPostDao().getJobById("job_1")!!
-        assertEquals(5_000_000.0, job.grandTotal, 0.001)
-        assertEquals(4_000_000.0, job.laborTotal, 0.001)      // the fee base, from the server
-        assertEquals(1_000_000.0, job.materialsSubtotal, 0.001)
-        assertEquals(0.0, job.platformFee, 0.001)             // no customer fee under D-2026-11-24-48
+        assertEquals(500_000_000L, job.grandTotalMinor)
+        assertEquals(400_000_000L, job.laborTotalMinor)      // whole-UGX server figure converted to minor units
+        assertEquals(100_000_000L, job.materialsSubtotalMinor)
+        assertEquals(0L, job.platformFeeMinor)             // no customer fee under D-2026-11-24-48
 
         // Exactly one call, for the quote's own amounts -- the operands are all the server gets, and
         // nothing here carries a rate. `testQuote` is 25,000 x 2h = 50,000 UGX labour against a
@@ -801,9 +825,9 @@ class QuoteAuthorizationSecurityTest {
         // The job keeps the untouched defaults from `testJob`, not a zeroed or locally-guessed price:
         // a refusal must leave the record exactly as it was.
         val job = db.jobPostDao().getJobById("job_1")!!
-        assertEquals(120.0, job.grandTotal, 0.001)
-        assertEquals(120.0, job.laborTotal, 0.001)
-        assertEquals(0.0, job.materialsSubtotal, 0.001)
+        assertEquals(12_000L, job.grandTotalMinor)
+        assertEquals(12_000L, job.laborTotalMinor)
+        assertEquals(0L, job.materialsSubtotalMinor)
         assertTrue("a refused acceptance must not be announced to the worker",
             db.notificationDao().getNotificationsForUser("uid_worker").first().isEmpty())
         assertTrue("a refused acceptance must not post a system message",
@@ -825,8 +849,8 @@ class QuoteAuthorizationSecurityTest {
             shownTerms = com.example.data.repository.QuoteApproval.from(testQuote())
         ))
         val committed = db.jobPostDao().getJobById("job_1")!!
-        assertEquals(50_000.0, committed.laborTotal, 0.001)
-        assertEquals(50_000.0, committed.grandTotal, 0.001)
+        assertEquals(5_000_000L, committed.laborTotalMinor)
+        assertEquals(5_000_000L, committed.grandTotalMinor)
 
         // Second acceptance, from a server that would price it differently. This is the retry a user
         // produces by double-tapping, or a second device racing the first. It must not re-price: the
@@ -856,8 +880,8 @@ class QuoteAuthorizationSecurityTest {
         // The committed price is untouched: money that was already promised cannot be moved by a
         // repeated request, which is the property that matters more than the refusal code.
         val after = db.jobPostDao().getJobById("job_1")!!
-        assertEquals(50_000.0, after.laborTotal, 0.001)
-        assertEquals(50_000.0, after.grandTotal, 0.001)
+        assertEquals(5_000_000L, after.laborTotalMinor)
+        assertEquals(5_000_000L, after.grandTotalMinor)
         assertEquals("ACCEPTED", db.jobQuoteDao().getQuoteById("quote_1")?.status)
         // And exactly one notification: a duplicate must not tell the worker twice.
         assertEquals(1, db.notificationDao().getNotificationsForUser("uid_worker").first().size)
@@ -949,6 +973,114 @@ class QuoteAuthorizationSecurityTest {
     }
 
     @Test
+    fun `job money DAO writes fail closed on an unrelated recovered amount`() = runBlocking {
+        val jobId = "job_other_field_recovery"
+        val job = testJob(id = jobId, postedByUid = "uid_client").copy(
+            emergencyAddonRequested = true,
+            emergencyAddonAmountMinor = 100L,
+            emergencyAddonStatus = "PENDING",
+            materialAdvanceRequested = true,
+            materialAdvanceAmountMinor = 200L,
+            materialAdvanceStatus = "REQUESTED",
+            recurringNegotiatedRateMinor = 300L,
+            recurringProposalStatus = "PENDING"
+        )
+        db.jobPostDao().insertJob(job)
+        db.openHelper.writableDatabase.execSQL(
+            """INSERT INTO money_amount_recovery
+                (sourceTable, sourceId, fieldName, valueType, originalReal)
+                VALUES ('job_posts', ?, 'budget', 'real', 1.125)""",
+            arrayOf(jobId)
+        )
+        val dao = db.jobPostDao()
+
+        assertEquals(0, dao.updateEmergencyAddon(jobId, true, 400L, "reason", "PENDING"))
+        assertEquals(0, dao.updateEmergencyAddonStatus(jobId, false, "APPROVED"))
+        assertEquals(0, dao.updateMaterialAdvance(jobId, true, 400L, "REQUESTED", "receipt"))
+        assertEquals(0, dao.updateMaterialAdvanceOutcome(jobId, false, 400L, "DISBURSED"))
+        assertEquals(0, dao.updateMaterialAdvanceStatus(jobId, false, "REJECTED"))
+        assertEquals(0, dao.updateRecurringProposal(jobId, "{}", 400L, "PENDING"))
+        assertEquals(0, dao.updateRecurringProposalStatus(jobId, "ACCEPTED"))
+        assertEquals(job, dao.getJobById(jobId))
+
+        val absentAmountJob = testJob(id = "job_missing_amount").copy(budgetMinor = null)
+        dao.insertJob(absentAmountJob)
+        assertEquals(0, dao.updateEmergencyAddon("job_missing_amount", true, 400L, "reason", "PENDING"))
+        assertEquals(absentAmountJob, dao.getJobById("job_missing_amount"))
+    }
+
+    @Test
+    fun `quote acceptance aborts when money recovery appears while waiting for server pricing`() = runBlocking {
+        val jobId = "job_recovered_during_pricing"
+        val quoteId = "quote_recovered_during_pricing"
+        db.jobPostDao().insertJob(testJob(id = jobId, postedByUid = "uid_client"))
+        val quote = testQuote(id = quoteId, jobId = jobId)
+        db.jobQuoteDao().insertQuote(quote)
+        val source = object : com.example.data.pricing.PriceSource {
+            override suspend fun price(
+                laborTotal: Long,
+                materialsSubtotal: Long
+            ): com.example.data.remote.ServerPricingResult {
+                // Simulate another local process adding recovery evidence after the initial check,
+                // before the quote/pricing transaction begins. Recovery rows are intentionally
+                // read-only through the application DAO, so use SQLite to model that race.
+                db.openHelper.writableDatabase.execSQL(
+                    """INSERT INTO money_amount_recovery
+                        (sourceTable, sourceId, fieldName, valueType, originalReal)
+                        VALUES ('job_posts', ?, 'emergencyAddonAmount', 'real', 1.125)""",
+                    arrayOf(jobId)
+                )
+                return FakePriceSource.pricing().price(laborTotal, materialsSubtotal)
+            }
+        }
+        val changing = SkillsExchangeRepository(db, FirebaseService(), source)
+
+        val result = changing.respondToQuoteInternal(
+            quoteId, jobId, "uid_client", true, com.example.data.repository.QuoteApproval.from(quote)
+        )
+
+        assertEquals(QuoteResponseResult.QuoteChanged, result)
+        assertEquals("PENDING", db.jobQuoteDao().getQuoteById(quoteId)?.status)
+        assertEquals(12_000L, db.jobPostDao().getJobById(jobId)?.grandTotalMinor)
+        assertEquals(1, db.moneyAmountRecoveryDao().getForSource("job_posts", jobId).size)
+        assertTrue(db.notificationDao().getNotificationsForUser("uid_worker").first().isEmpty())
+        assertTrue(db.chatMessageDao().getMessagesForJob(jobId).first().isEmpty())
+    }
+
+    @Test
+    fun `quote acceptance rolls back quote status when guarded pricing write fails`() = runBlocking {
+        val jobId = "job_guarded_price_failure"
+        val quoteId = "quote_guarded_price_failure"
+        db.jobPostDao().insertJob(testJob(id = jobId, postedByUid = "uid_client"))
+        val quote = testQuote(id = quoteId, jobId = jobId)
+        db.jobQuoteDao().insertQuote(quote)
+        db.openHelper.writableDatabase.execSQL(
+            """CREATE TRIGGER inject_recovery_after_quote_acceptance
+                AFTER UPDATE OF status ON job_quotes
+                WHEN NEW.id = '$quoteId' AND NEW.status = 'ACCEPTED'
+                BEGIN
+                    INSERT INTO money_amount_recovery
+                        (sourceTable, sourceId, fieldName, valueType, originalReal)
+                    VALUES ('job_posts', NEW.jobId, 'emergencyAddonAmount', 'real', 1.125);
+                END"""
+        )
+        val priced = SkillsExchangeRepository(db, FirebaseService(), FakePriceSource.pricing())
+
+        val result = priced.respondToQuoteInternal(
+            quoteId, jobId, "uid_client", true, com.example.data.repository.QuoteApproval.from(quote)
+        )
+
+        // The trigger makes the guarded job-price UPDATE affect zero rows after the quote status
+        // changed. That failure must throw through withTransaction, rolling back both writes.
+        assertEquals(QuoteResponseResult.QuoteChanged, result)
+        assertEquals("PENDING", db.jobQuoteDao().getQuoteById(quoteId)?.status)
+        assertEquals(12_000L, db.jobPostDao().getJobById(jobId)?.grandTotalMinor)
+        assertTrue(db.moneyAmountRecoveryDao().getForSource("job_posts", jobId).isEmpty())
+        assertTrue(db.notificationDao().getNotificationsForUser("uid_worker").first().isEmpty())
+        assertTrue(db.chatMessageDao().getMessagesForJob(jobId).first().isEmpty())
+    }
+
+    @Test
     fun `quote acceptance refuses local job changes while waiting for server pricing`() = runBlocking {
         for ((index, change) in listOf("cancel", "assignment", "price", "escrow").withIndex()) {
             val jobId = "job_stale_$index"
@@ -962,7 +1094,7 @@ class QuoteAuthorizationSecurityTest {
                     db.jobPostDao().insertJob(when (change) {
                         "cancel" -> current.copy(status = "CANCELLED")
                         "assignment" -> current.copy(assignedProviderUid = "another_worker")
-                        "price" -> current.copy(grandTotal = current.grandTotal + 1)
+                        "price" -> current.copy(grandTotalMinor = (current.grandTotalMinor ?: 0L) + 1L)
                         else -> current.copy(escrowStatus = "FUNDS_LOCKED_IN_ESCROW")
                     })
                     return FakePriceSource.pricing().price(laborTotal, materialsSubtotal)
@@ -977,7 +1109,7 @@ class QuoteAuthorizationSecurityTest {
             when (change) {
                 "cancel" -> assertEquals("CANCELLED", after.status)
                 "assignment" -> assertEquals("another_worker", after.assignedProviderUid)
-                "price" -> assertEquals(121.0, after.grandTotal, 0.001)
+                "price" -> assertEquals(12_001L, after.grandTotalMinor)
                 else -> assertEquals("FUNDS_LOCKED_IN_ESCROW", after.escrowStatus)
             }
         }

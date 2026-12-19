@@ -15,6 +15,7 @@ import com.example.util.CrashSafeReporting
 import com.example.util.CrashReporting
 import com.example.util.Breadcrumb
 import com.example.util.JobStatusVocabulary
+import com.example.util.Money
 import com.example.util.ResolvedOpportunityLink
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseNetworkException
@@ -2735,6 +2736,11 @@ class FirebaseService(private val context: Context? = null) {
      */
     suspend fun syncJobToFirestore(job: JobPostEntity): Boolean {
         val db = firestore ?: return false
+        if (!job.hasRepresentableMoneyFields) return false
+        // Firestore/Cloud Functions v1 still expects major-unit Numbers. Cross that compatibility
+        // boundary only when the numeric round trip reproduces the exact stored minor units.
+        val budgetMajor = job.budgetMinor?.let(Money::toMajorUnitsExact) ?: return false
+        val grandTotalMajor = job.grandTotalMinor?.let(Money::toMajorUnitsExact) ?: return false
         try {
             val jobData = mapOf(
                 "id" to job.id,
@@ -2759,7 +2765,7 @@ class FirebaseService(private val context: Context? = null) {
                 // judged a proof field the server could not see.
                 "beforePhotoUrl" to (job.beforePhotoUrl ?: ""),
                 "afterPhotoUrl" to (job.afterPhotoUrl ?: ""),
-                "budget" to job.budget,
+                "budget" to budgetMajor,
                 "urgency" to job.urgency,
                 // N4: firestore.rules authorises job updates against the REQUESTED / QUOTED /
                 // ACCEPTED_FUNDED vocabulary, so the local value is translated here instead of
@@ -2775,7 +2781,7 @@ class FirebaseService(private val context: Context? = null) {
                 "assignedProviderUid" to (job.assignedProviderUid ?: ""),
                 "assignedProviderName" to (job.assignedProviderName ?: ""),
                 "createdTimestamp" to job.createdTimestamp,
-                "grandTotal" to job.grandTotal,
+                "grandTotal" to grandTotalMajor,
                 "escrowStatus" to job.escrowStatus,
                 "paymentChannel" to job.paymentChannel,
                 "momoPhoneNumber" to job.momoPhoneNumber,
@@ -2830,6 +2836,7 @@ class FirebaseService(private val context: Context? = null) {
     suspend fun syncProviderToFirestore(provider: ServiceProviderEntity): Boolean {
         val ownerUid = auth?.currentUser?.uid ?: return false
         if (provider.id != ownerUid) return false
+        val hourlyRateMajor = provider.hourlyRateMinor?.let(Money::toMajorUnitsExact) ?: return false
         val db = firestore ?: return false
         try {
             val providerData = mapOf(
@@ -2838,7 +2845,7 @@ class FirebaseService(private val context: Context? = null) {
                 "tagline" to provider.tagline,
                 "category" to provider.category,
                 "neighborhood" to provider.neighborhood,
-                "hourlyRate" to provider.hourlyRate,
+                "hourlyRate" to hourlyRateMajor,
                 // AUDIT-R39: `rating` and `completedJobsCount` are deliberately NOT mirrored. The
                 // worker's own device was the only writer of both, so a modified client could set
                 // its own reputation, and every screen that shows a provider reads this field.
@@ -3027,20 +3034,22 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /** Server-authoritative quote workflow. Exceptions mean unconfirmed, never local success. */
-    suspend fun submitConnectedQuote(jobId: String, proposedRate: Double, proposedHours: Double, notes: String): Any? {
+    suspend fun submitConnectedQuote(jobId: String, proposedRateMinor: Long, proposedHours: Double, notes: String): Any? {
+        val proposedRateMajor = Money.toMajorUnitsExact(proposedRateMinor) ?: return null
         val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
         return functions.getHttpsCallable("submitQuote").call(CallableContracts.payload("submitQuote",
-            "jobId" to jobId, "proposedRate" to proposedRate, "proposedHours" to proposedHours, "notes" to notes
+            "jobId" to jobId, "proposedRate" to proposedRateMajor, "proposedHours" to proposedHours, "notes" to notes
         )).await().data
     }
 
     suspend fun respondToConnectedQuote(quoteId: String, jobId: String, accept: Boolean,
         shownTerms: com.example.data.repository.QuoteApproval): Any? {
+        val proposedRateMajor = shownTerms.rateMinor?.let(Money::toMajorUnitsExact) ?: return null
         val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
         return functions.getHttpsCallable("respondToQuote").call(CallableContracts.payload("respondToQuote",
             "jobId" to jobId, "quoteId" to quoteId, "accept" to accept, "shownTerms" to mapOf(
                 "id" to shownTerms.quoteId, "jobId" to shownTerms.jobId, "workerId" to shownTerms.workerId,
-                "workerName" to shownTerms.workerName, "proposedRate" to shownTerms.rate,
+                "workerName" to shownTerms.workerName, "proposedRate" to proposedRateMajor,
                 "proposedHours" to shownTerms.hours, "totalQuoteMinor" to shownTerms.totalMinor,
                 "notes" to shownTerms.notes, "submittedAt" to shownTerms.submittedAt
             )
@@ -4346,9 +4355,9 @@ class FirebaseService(private val context: Context? = null) {
      * Only the job id is sent. The amount, the payee and the destination are server-derived, so this
      * wrapper cannot be used to redirect money by tampering with the request.
      *
-     * Returns the server's verdict rather than a bare Boolean because the three outcomes need
-     * different words on screen: `DISBURSED` (money moved), `PENDING` (accepted, wallet confirming)
-     * and `FAILED` (nothing was sent -- so the UI must say so rather than claim success).
+     * Returns a typed server outcome rather than a bare Boolean: `DISBURSED` (money moved), `PENDING`
+     * (accepted, wallet confirming), `FAILED` (explicit refusal), or `UNCONFIRMED` (ambiguous response;
+     * do not retry until shared server state is refreshed). Amounts cross into the app as minor units only.
      */
     suspend fun createMaterialAdvance(jobId: String): MaterialAdvanceResult {
         return try {
@@ -4365,25 +4374,37 @@ class FirebaseService(private val context: Context? = null) {
             //   { success: true, payoutRef, advanceAmount, receiptCaptureDeadlineMs, message }
             // and records the advance document as `status: "PENDING"`, because a MoMo payout is
             // initiated here and confirmed later. There is no "DISBURSED" in the success body.
-            val succeeded = data["success"] as? Boolean ?: false
-            val amount = (data["advanceAmount"] as? Number)?.toDouble() ?: 0.0
+            val succeeded = data["success"]
             val message = data["message"] as? String
 
-            if (!succeeded) {
-                // A 200 that does not say success is NOT a payment. The default direction matters:
-                // this must fail closed, exactly like every other money path in this app.
+            if (succeeded == false) {
                 return MaterialAdvanceResult.Failed(
                     message ?: "The advance request was not accepted. Nothing was disbursed."
                 )
             }
+            if (succeeded != true) {
+                return MaterialAdvanceResult.Unconfirmed(
+                    "The payout response could not confirm whether the advance started. Refresh the server status before retrying."
+                )
+            }
+
+            // The server contract still returns a major-unit amount. Convert once, exactly, at the
+            // wire boundary; never substitute zero or round a missing/fractional/out-of-range value.
+            val amountMinor = when (val rawAmount = data["advanceAmount"]) {
+                is Long -> Money.toMinorUnitsExact(rawAmount)
+                is Int -> Money.toMinorUnitsExact(rawAmount.toLong())
+                is Short -> Money.toMinorUnitsExact(rawAmount.toLong())
+                is Byte -> Money.toMinorUnitsExact(rawAmount.toLong())
+                is Number -> Money.toMinorUnitsExact(rawAmount.toDouble())
+                else -> null
+            }?.takeIf { it in 1L..9_007_199_254_740_991L }
+                ?: return MaterialAdvanceResult.Unconfirmed(
+                    "The payout response did not include a safely verifiable amount. Refresh the server status before retrying."
+                )
+
             MaterialAdvanceResult.Pending(
-                amountUgx = amount,
-                message = message
-                    // No receipt deadline: the capture step does not exist yet (see the server's
-                    // own note). A fallback that invents a 60-minute countdown on an upload the
-                    // worker cannot perform is the same class of defect as the fabricated
-                    // "receipt upload verified" line this whole fix removed.
-                    ?: "Material advance of UGX $amount is pending."
+                amountMinor = amountMinor,
+                message = message ?: "Material advance of ${Money.formatUgx(amountMinor)} is pending."
             )
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -4394,13 +4415,10 @@ class FirebaseService(private val context: Context? = null) {
             // is precisely the failure an operator needs a count of.
             CrashReporting.recordNonFatal(e)
             CrashReporting.breadcrumb(Breadcrumb.PAYOUT_FAILED)
-            // A fixed sentence, not the exception's own. `Exception.message` on a callable failure is
-            // "INTERNAL"/"UNAVAILABLE"/a stack fragment, none of which tells a resident whether money
-            // moved, and the one thing this branch must say is that it did not. (This also did not
-            // compile as written: `userMessage` is a `private` member extension of PhoneVerificationService,
-            // not visible here.)
-            MaterialAdvanceResult.Failed(
-                "The advance could not be sent to Mobile Money. Nothing was disbursed, and you can try again."
+            // A callable exception can arrive after the server committed an initiation. It is not
+            // evidence that no payout started, so preserve local request state and require readback.
+            MaterialAdvanceResult.Unconfirmed(
+                "The advance response was lost. Check the server status before retrying; no local amount was changed."
             )
         }
     }

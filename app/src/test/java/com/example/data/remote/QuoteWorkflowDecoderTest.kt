@@ -21,13 +21,22 @@ class QuoteWorkflowDecoderTest {
     }
     @Test fun `connected quote roundtrips exact shown terms and amount`() {
         val decoded = QuoteWorkflowDecoder.quote(quote())
-        assertEquals(5000000L, decoded.totalQuoteMinor)
+        assertEquals(2_500_000L, decoded.proposedRateMinor)
+        assertEquals(5_000_000L, decoded.totalQuoteMinor)
         assertEquals("worker", decoded.workerId)
         assertEquals("PENDING", decoded.status)
         assertEquals("Labour only", decoded.notes)
     }
     @Test fun `legacy proposal is never promoted into an acceptable pending quote`() {
         assertEquals("AMOUNT_REVIEW_REQUIRED", QuoteWorkflowDecoder.quote(quote(mapOf("workflowVersion" to null))).status)
+    }
+    @Test fun `current quote with mismatched rate hours and total is held for review`() {
+        val mismatched = QuoteWorkflowDecoder.quote(quote(mapOf(
+            "proposedRate" to 1.13,
+            "proposedHours" to 100.0,
+            "totalQuoteMinor" to 10_000L
+        )))
+        assertEquals("AMOUNT_REVIEW_REQUIRED", mismatched.status)
     }
     @Test fun `unsafe response amounts and missing receipt do not become a success`() {
         for (amount in listOf<Any?>(null, "5000000", -1.0, 1.5, Double.NaN, Double.POSITIVE_INFINITY, 1e20)) {
@@ -48,15 +57,17 @@ class QuoteWorkflowDecoderTest {
         assertEquals("worker", decoded.assignedProviderUid)
         assertNull(decoded.assignedProviderId)
         assertEquals("", decoded.doorstepPin)
-        assertEquals(50000.0, decoded.grandTotal, 0.0)
-        assertEquals(0.0, decoded.platformFee, 0.0)
+        assertEquals(5_000_000L, decoded.grandTotalMinor)
+        assertEquals(0L, decoded.platformFeeMinor)
+        assertEquals(5_000_000L, decoded.laborTotalMinor)
+        assertEquals(0L, decoded.materialsSubtotalMinor)
         assertNull(decoded.latitude)
     }
     @Test fun `pre acceptance legacy job fields do not manufacture a committed labour price`() {
         val decoded = QuoteWorkflowDecoder.job(job(), null)
-        assertEquals(0.0, decoded.laborTotal, 0.0)
-        assertEquals(0.0, decoded.materialsSubtotal, 0.0)
-        assertEquals(50000.0, decoded.budget, 0.0)
+        assertNull(decoded.laborTotalMinor)
+        assertNull(decoded.materialsSubtotalMinor)
+        assertEquals(5_000_000L, decoded.budgetMinor)
         mustRefuse { QuoteWorkflowDecoder.job(job(mapOf("pricingSnapshotVersion" to "worker-deducted-v1")), null) }
     }
     @Test fun `read validates whole response rather than silently dropping a malformed server job`() {
@@ -78,7 +89,7 @@ class QuoteWorkflowDecoderTest {
         assertEquals("Kira", refreshed.district)
         assertEquals("Tomorrow", refreshed.urgency)
         assertEquals(3.0, refreshed.estimatedHours, 0.0)
-        assertEquals(100.0, refreshed.materialsCost, 0.0)
+        assertEquals(10_000L, refreshed.materialsCostMinor)
         assertEquals("IN_PROGRESS", refreshed.status)
         assertEquals("WORK_IN_PROGRESS", refreshed.escrowStatus)
         assertEquals("new-worker", refreshed.assignedProviderUid)

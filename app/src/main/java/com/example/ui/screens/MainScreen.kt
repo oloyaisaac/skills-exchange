@@ -1113,14 +1113,17 @@ fun MainScreen(
                 viewModel.updatePaymentChannel(liveJob.id, channel, phone)
             },
             onInitiateMobileMoneyPayment = { phone ->
-                // PAY-002: trusted backend collection; escrow locks only on the
-                // backend's provider-verified SUCCESSFUL — never on this call.
-                viewModel.initiateMoMoEscrowPayment(
-                    jobId = liveJob.id,
-                    amountUgx = liveJob.grandTotal,
-                    phone = phone,
-                    onIntentCreated = { /* state surfaced via momoPaymentState */ }
-                )
+                // PAY-002: collection is fail-closed. Convert back to the legacy major-unit API
+                // only when the exact minor-unit amount survives the wire representation.
+                val amountUgx = liveJob.grandTotalMinor?.let(com.example.util.Money::toMajorUnitsExact)
+                if (amountUgx != null) {
+                    viewModel.initiateMoMoEscrowPayment(
+                        jobId = liveJob.id,
+                        amountUgx = amountUgx,
+                        phone = phone,
+                        onIntentCreated = { /* state surfaced via momoPaymentState */ }
+                    )
+                }
             },
             mobileMoneyPaymentState = momoPaymentState,
             onReleaseFunds = { viewModel.releaseEscrow(liveJob.id) },

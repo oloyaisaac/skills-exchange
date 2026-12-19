@@ -4,9 +4,11 @@
 numbering R01 → R15 · **Updated:** 2026-11-24 (latest independent R04 verification: `4afb8f2`)
 **Source of truth for this phase:** this file. It is written after each reviewer, never in advance.
 
-**Current-source caveat:** The active branch has since advanced to Room schema v35. That source snapshot has
-not been independently re-verified; the latest independent R04 verdict is against schema v34 at
-`4afb8f2`. Source/documentation alignment and local static checks do not change R04's approval status.
+**Current-source caveat:** `AppDatabase` now declares version 36 and the source includes a v35→v36 exact-only
+money migration, but the checked-in Room exports still stop at v35. The changed Android source, v36 Room
+validation, migration and dependent tests have not been built or run; the focused static work recorded below
+is not an independent R04 re-verification. The latest full independent R04 verdict remains against schema
+v34 at `4afb8f2`. R04 is still not approved.
 
 ## 1. Position
 
@@ -50,9 +52,9 @@ These are records the verifier will not edit (a verifier that fixes what it veri
 | VC-01 | Implementation agent | `prd.json` REM-001 is `VERIFICATION_PENDING` although CI compiles and tests every push — cite the run id and move to `DONE`. REM-004 is `NOT_STARTED` although the duplicate manifest and dead `ActiveJobScreen.kt` are gone and guarded. | R01, caveat B |
 | VC-02 | Implementation agent | The god-class roadmap (D-2026-11-20-1) has no slice started; `SkillsExchangeRepository.kt` and `SkillsExchangeViewModel.kt` grew to 3,357 and 3,429 lines. REM-003 is correctly `NOT_STARTED`; the roadmap must not be cited as decomposition. | R01, caveat A |
 | VC-04 | Implementation agent | `functions/src/index.ts:2215` still says `firestore.indexes.json` "is not part of the project"; four indexes are declared and wired. Stale comment. | R03, §7 |
-| **VC-05** | Implementation agent / owner policy | **UNRESOLVED at the R04 gate.** The documentation-narrowing work is present: both mirrors are named `walletBalanceDisplay`, the 16 REAL money-shaped fields are documented, and `D-2026-11-20-15` exists. But condition 6 requires a single representation; the v35 schema still has 16 REAL money-shaped columns alongside four INTEGER minor-unit fields. No owner decision amending condition 6 or accepting an exception is recorded. Keep VC-05 open for approval purposes; see `verification/reports/VERIFICATION_04.md` §10.4. The user replied “do the recommended”; I interpret that conservatively as deferral: no conversion or criterion amendment now, and R04 remains blocked. A future pass still requires an explicit conversion policy or criterion amendment followed by re-verification. | R04 §3, §6 |
+| **VC-05** | Implementation agent / owner policy | **Implementation authorized; R04 gate remains open.** The owner selected exact-only conversion of all 16 v35 REAL money fields to minor units and kept condition 6 unchanged (D-2026-11-24-79). The tracked compiler-generated v36 schema and 11→36/direct 35→36 migration tests are present. At PR HEAD `3b17a0b`, CI run 50374427491 and Android run 50374427579 both passed, including backend/handler tests, Firestore/Auth/SOS emulators, documentation and supply-chain checks, Android compile, JVM tests, lint, coverage, and release assembly. The earlier duplicate D-52 heading was renumbered to D-79; current checks are green. Keep VC-05 open pending evidence review and independent R04 re-verification. Do not clear wallet quarantine or authorize affected cashouts; see `verification/reports/VERIFICATION_04.md` §13. | R04 §3, §6; owner decision D-2026-11-24-79 |
 | **VC-06** | Implementation agent | **Partly closed 2026-11-24.** The guard exists, `--selftest` passes, and it is CI-wired. VERIFICATION_04 §8's specific criticism — that an unclassified TEXT money field went undetected — is **fixed and regression-tested** (`check_money_representation.mjs:272`). It remains a **lexical heuristic**: nested/raw/dynamic SQL, indirect flows and `JobMoney.splitProbe` provenance are unenforced, so a green run is still not evidence for condition 6. | R04 §6 |
-| VC-07 | Implementation agent | **CLOSED 2026-11-24 — version wording aligned with current source.** `DatabaseMigrationChainTest` asserts `(11 until 35)` and the schema README explains why the directory starts at 27 and now states that Room validates 11→35. The active source version is v35; this documentation correction does not independently re-verify R04. | R04 §6 |
+| VC-07 | Implementation agent | **Schema/export follow-through complete; not independent R04 evidence.** `AppDatabase` declares v36, tracked `36.json` records the Room entity contract, the schema README documents the current version, and the migration-chain tests cover 11→36 and direct 35→36 conversion. The schema-export guard passes and Android CI generated/validated v36. This closes only the version-documentation/export task; R04 condition 6 remains open pending independent review. | R04 §6; current v36 implementation checkpoint |
 | VC-03 | Implementation agent | `EscrowAndProofSheet.kt:1430` says "Payout Dispatched" / "Funds sent to … via Mobile Money" while the server has only an accepted `PAYOUT_PENDING` request. Reachable only after server confirmation, so the gate holds; the wording overstates settlement. | R02, §7 |
 
 ## 4. Instruction-file deletion policy (decided)
@@ -801,35 +803,36 @@ quarantined is blocked from cashout permanently, with no supported way to clear 
 versus an authorised reconciliation path is an owner policy decision; the standing rule in this file already
 says to await the user's decision before changing financial outcomes.
 
-**Position unchanged:** R04 remains the current reviewer and stays **PARTIALLY VERIFIED — NOT APPROVED**.
-Condition 6 still fails and R05 remains closed. The user replied “do the recommended”; this is interpreted as
-a no-change deferral for VC-05 and preservation of the fail-closed wallet state for VC-08, not as a permanent
-exception or authorization to reconcile. Future work still requires an explicit conversion/gate decision and
-a trusted historical-recovery policy.
+**Position at this checkpoint (before D-2026-11-24-79):** R04 remained the current reviewer and
+**PARTIALLY VERIFIED — NOT APPROVED**. Condition 6 still failed and R05 remained closed. The earlier
+“do the recommended” response was then interpreted as no-change deferral for VC-05 and preservation of the
+fail-closed wallet state for VC-08. The owner later explicitly authorized exact-only conversion in D-52; that
+superseded the no-change interpretation, but did not approve R04 or authorize wallet reconciliation.
 
-### R04 status audit — VC-05/VC-08 unresolved; owner policy needed — 2026-11-24
+### R04 status audit — pre-authorization checkpoint — 2026-11-24 (historical)
 
 **Implementation evidence is not gate closure.** The narrow-documentation work proposed under VC-05 is
 present: both legacy balance columns are named `walletBalanceDisplay`, the 16 REAL money-shaped fields are
 enumerated, and `D-2026-11-20-15` exists. The independent report on `4afb8f2` confirmed those documentation
 facts. The current v35 schema still contains those 16 REAL money-shaped fields (14 pricing/rate columns plus
 two display balances) alongside four INTEGER minor-unit columns; v35 has not been independently re-verified.
-Because R04 condition 6 requires a **single** representation, no owner decision amending that condition or
-accepting an exception is recorded, and VC-05 remains unresolved for approval purposes. The earlier
-"complete as worded" interpretation must not be treated as a current gate closure.
+Because R04 condition 6 requires a **single** representation, VC-05 remained unresolved for approval
+purposes at this checkpoint. The earlier "complete as worded" interpretation must not be treated as a gate
+closure. The owner subsequently selected exact-only conversion and kept condition 6 unchanged in D-52; the
+gate remains open pending implementation evidence and independent verification.
 
-**The instruction conflict requires the owner's decision, not an agent's assumption.** VC-05 permits narrowing
-the claim, while condition 6 requires a documented single representation. See `verification/reports/VERIFICATION_04.md`
-§10.4. The owner must choose:
+**Historical instruction conflict at this checkpoint.** VC-05 permitted narrowing the claim, while condition 6
+required one documented representation. See `verification/reports/VERIFICATION_04.md` §10.4. The owner was
+asked to choose; the later explicit choice is recorded below.
 
   - **A — enforce singularity:** keep condition 6; a coordinated conversion is required, with migration,
     recovery semantics, Firestore/provider contract changes and independent review. R04 stays open until then.
   - **B — amend the criterion:** explicitly revise condition 6 to accept a documented and guarded dual
     representation, update the reviewer/register wording, and then re-verify against that amended criterion.
     No such amendment is recorded; do not treat this option as selected.
-  - **C — defer (current conservative interpretation):** make no conversion or acceptance change and keep
-    R04 blocked. The user's “do the recommended” response is applied as this safe, no-change option; it does
-    not permanently accept dual representation.
+  - **C — defer (then-current interpretation, later superseded):** make no conversion or acceptance change and
+    keep R04 blocked. The earlier “do the recommended” response was applied as a safe no-change option at that
+    time; the owner later chose A (exact-only conversion) in D-52 without amending condition 6.
 
 **VC-08 remains unresolved.** The latest recorded verification found no authorized wallet-recovery clearing
 path and found that server wallet history is not a complete transaction-level map of the legacy local rows.
@@ -837,8 +840,9 @@ The user also replied “do the recommended”; conservatively, that means prese
 while deferring a permanent recovery policy. Do not alter amounts, enable payouts, or clear quarantine without
 trusted historical evidence and explicit authorization.
 
-**Position unchanged:** R04 remains **PARTIALLY VERIFIED — NOT APPROVED**. Condition 6 is unmet; VC-05 and
-VC-08 remain unresolved; R05 remains closed.
+**Position at this historical checkpoint:** R04 remained **PARTIALLY VERIFIED — NOT APPROVED**. Condition 6
+was unmet; VC-05 and VC-08 remained unresolved; R05 remained closed. D-52 later authorized exact-only money
+conversion, but no implementation evidence or R04 approval follows from that authorization.
 
 ### Current-source documentation alignment — 2026-11-24 (implementation; not independent verification)
 
@@ -857,3 +861,78 @@ stale-claim checks, and decision-ID validation. No Android/Gradle
 tests were run locally because Java is unavailable and `ANDROID_HOME` is unset. These documentation/static
 checks do not verify money flows or wallet reconciliation. No financial outcomes, wallet data or deployment
 state were changed; VC-05 and VC-08 remain unresolved, R04 is not approved, and R05 remains closed.
+
+### Focused current-source review — Room v35 — 2026-11-24
+
+This targeted source/schema inspection updates current evidence but is **not** a complete independent R04
+re-verification or approval. The v34 and v35 exports both contain 22 entities; their only structural
+change is nullable `job_posts.latitude` and `longitude`. `MIGRATION_34_35` adds those columns without a
+default/backfill, and its test checks an existing job remains NULL at v35. The chain assertion covers
+consecutive migrations 11→35.
+
+The v35 schema still has **16 REAL money-shaped fields** alongside **four INTEGER minor-unit fields**.
+The REAL values include job pricing (`grandTotal`, `platformFee`, rates and component amounts), quote rate,
+provider rate and two display-balance fields; integer values are the wallet ledger/withdrawal amounts, quote
+total and dispute resolution. Code confirms pricing REALs are live inputs: the local quote-acceptance DAO
+writes them, `FirebaseService` sends `grandTotal`, and backend collection validates `grandTotal` and
+`platformFee`. No v34→35 money conversion exists. Condition 6 therefore remains unmet.
+
+VC-08 remains fail-closed but unresolved. Recovery markers **or** recovery rows make a local wallet
+unresolved; cashout/cancel are blocked, local balance is unavailable, local statements report
+reconciliation-needed, and logout cache clearing preserves wallet/recovery-bearing profiles. No clear,
+reconcile or unquarantine implementation was found under `app/src/main`; tests assert guards and retention,
+not historical recoverability or an authorized resolution.
+
+Two documentation drifts were recorded in `verification/reports/VERIFICATION_04.md` §11.4: the migration
+test's “v34 stores money as minor units” wording is only accurate for the wallet/quote/dispute amount
+columns it exercises, not the whole schema; D-15 says current wallet-display constructor defaults are
+185.0, while both current entity defaults are 0.0. Migration 29→30 preserves old stored values, so no
+persisted-value change is inferred.
+
+Checks run in this focused pass: Room schema-export `--selftest` (12/12) and normal check; money
+representation normal check and `--selftest`; migration-safety check — all passed. They are static checks;
+Android tests were not run because Java is unavailable and `ANDROID_HOME` is unset. No code, financial
+behavior, wallet values, quarantine behavior or deployment state was changed by this review.
+
+**Status at the time of this focused review:** VC-05 and VC-08 remained unresolved; R04 was **PARTIALLY VERIFIED — NOT APPROVED**; R05 remained closed. The owner has since made an explicit policy selection, recorded below.
+
+### R04 owner policy confirmation — conversion authorized; quarantine retained — 2026-11-24
+
+In response to the VC-05/VC-08 choice, the owner selected the full-conversion path and kept existing
+wallet quarantine. This supersedes the earlier conservative interpretation of “do the recommended”
+as a no-change deferral. D-2026-11-24-79 records the authorization.
+
+- Keep R04 condition 6 unchanged; convert all 16 money-shaped REAL fields in Room v35 to the integer
+  minor-unit representation. Convert only exact values. Preserve unrepresentable original SQLite
+  value/type in typed recovery and make the affected row unavailable for money-sensitive use; do not
+  silently round, clamp, zero, or reprice historical records.
+- Keep existing wallet quarantine/recovery records. Do not unquarantine, change historical balances,
+  or enable affected cashouts. Any later resolution requires trusted transaction-level evidence and
+  authorized review; the limited server statement is insufficient on its own.
+- Keep collection, payout, refund and cashout paths gated while Android/Firestore contract changes
+  and migrations are implemented and verified.
+
+This is an implementation authorization, not condition-6 closure or independent R04 approval. The
+35→36 migration, complete field/API conversion, rollback and migration tests, CI, and independent
+re-verification remain required. R04 stays current; R05 remains closed until the gate passes.
+
+### R04 active implementation checkpoint — not validated — 2026-11-24
+
+Current source declares `AppDatabase` v36 and includes the exact-only 35→36 migration, nullable minor-unit
+entity fields, recovery-aware DAO write protections, remote money-boundary changes, and targeted tests for
+request inputs and dependent rows. The migration test source expects 11→36 and adds a v35 fixture covering
+all listed foreign-key dependents and retention of wallet quarantine. Emergency/material input paths no
+longer pre-round; request/decision state changes preserve their recorded amounts. Material advance remote
+outcomes are minor-unit values, and malformed/ambiguous responses leave local state unchanged. Quote entry,
+server validation, legacy Room submission/acceptance, and connected quote readback now enforce exact
+minor-unit rates plus positive whole-UGX rate-times-hours totals; mismatched server terms are held for review.
+
+This is source-state only. The exported Room schemas still stop at v35; the migration, DAO queries, and
+Android tests remain uncompiled and unexecuted. The Functions TypeScript build passed and the focused
+quote-workflow suite passed 4/4. The full Functions suite ran 2,897 tests: 2,895 passed and two
+`jobDispatchLocation.test.mjs` assertions failed because the Android Firestore mirror did not meet the
+latitude/longitude expectations. No Java/JDK or Android SDK is available locally, so no Kotlin build, Room
+validation, migration run, rollback test, Android test, or v36 schema export has occurred. Complete
+writer/reader/DAO/remote contract review and independent R04 verification remain outstanding. The wallet
+quarantine guard remains fail-closed, no cashout authority was enabled, and time representation was not
+changed. **R04 remains PARTIALLY VERIFIED — NOT APPROVED; condition 6 remains open. R05 remains closed.**

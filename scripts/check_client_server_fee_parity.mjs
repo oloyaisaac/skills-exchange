@@ -47,7 +47,7 @@ const SERVER = join(ROOT, "functions/lib/platformFee.js");
  * Captured groups are the divisor and the remainder threshold.
  */
 const KOTLIN_FEE =
-  /(\w+)\s*\/\s*(\d+)\s*\+\s*if\s*\(\s*\1\s*%\s*\2\s*(>=|>)\s*(\d+)\s*\)\s*1\s*else\s*0/g;
+  /(\w+)\s*\/\s*(\d+)L?\s*\+\s*if\s*\(\s*\1\s*%\s*\2L?\s*(>=|>)\s*(\d+)L?\s*\)\s*1L?\s*else\s*0L?/g;
 
 /** Build a JS function from a matched Kotlin expression's divisor and threshold. */
 export function feeFromKotlin(divisor, threshold, operator = ">=") {
@@ -194,6 +194,13 @@ async function main() {
     if (goodParsed.problem) failures.push(`selftest: rejected a correct expression: ${goodParsed.problem}`);
     else if (compare(goodParsed.expressions, legacyPlatformFee).length !== 0) {
       failures.push("selftest: the correct Kotlin expression disagreed with the server");
+    }
+    // Room money storage now uses Long-backed minor units, so accept Kotlin's Long literal suffixes.
+    const longLiterals = "val fee = laborWholeUgx / 10 + if (laborWholeUgx % 10 >= 5L) 1L else 0L";
+    const longParsed = kotlinFeeExpressions(longLiterals);
+    if (longParsed.problem) failures.push(`selftest: rejected Long literals: ${longParsed.problem}`);
+    else if (compare(longParsed.expressions, legacyPlatformFee).length !== 0) {
+      failures.push("selftest: the Long-literal Kotlin expression disagreed with the server");
     }
     // Truncation (the natural typo: drop the rounding entirely).
     const truncated = `val platformFee = laborTotal / 10`;

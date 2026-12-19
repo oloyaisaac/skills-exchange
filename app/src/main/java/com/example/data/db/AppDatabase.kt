@@ -22,6 +22,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PendingActionEntity::class,
         DisputeEntity::class,
         DisputeAmountRecoveryEntity::class,
+        MoneyAmountRecoveryEntity::class,
         RatingEntity::class,
         NotificationEntity::class,
         JobStatusAuditEntity::class,
@@ -32,7 +33,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WalletWithdrawalEntity::class,
         SosIncidentEntity::class
     ],
-    version = 35,
+    version = 36,
     exportSchema = true
 )
 @androidx.room.TypeConverters(TypeConverters::class)
@@ -48,6 +49,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun jobQuoteDao(): JobQuoteDao
     abstract fun pendingActionDao(): PendingActionDao
     abstract fun disputeDao(): DisputeDao
+    abstract fun moneyAmountRecoveryDao(): MoneyAmountRecoveryDao
     abstract fun ratingDao(): RatingDao
     abstract fun notificationDao(): NotificationDao
     abstract fun jobStatusAuditDao(): JobStatusAuditDao
@@ -821,6 +823,9 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** Exact-only conversion of the 16 remaining v35 REAL money columns. */
+        val MIGRATION_35_36 = MoneySchemaMigration.MIGRATION_35_36
+
         /**
          * R04-P2-02: every retained migration, in order. `getDatabase` applies this array and the
          * migration test walks it, so a migration cannot exist without being exercised.
@@ -831,7 +836,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
             MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
             MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34,
-            MIGRATION_34_35
+            MIGRATION_34_35, MIGRATION_35_36
         )
 
         fun getDatabase(context: Context): AppDatabase {

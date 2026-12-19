@@ -75,6 +75,7 @@ const RETAINED_BY_DESIGN = {
   wallet_withdrawals: "unreconciled withdrawal evidence",
   wallet_quarantine: "quarantined money awaiting a decision",
   wallet_amount_recovery: "recovery record for an unsent amount",
+  money_amount_recovery: "typed recovery evidence for an unrepresentable legacy money value",
   dispute_amount_recovery: "recovery record for a dispute amount",
   quote_amount_recovery: "recovery record for a quote amount",
 };

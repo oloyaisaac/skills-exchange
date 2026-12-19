@@ -25,6 +25,22 @@ class MoneyTest {
     }
 
     @Test
+    fun `exact legacy conversion refuses amounts that require rounding`() {
+        assertEquals(0L, Money.toMinorUnitsExact(0.0))
+        assertEquals(29L, Money.toMinorUnitsExact(0.29))
+        assertEquals(1_234L, Money.toMinorUnitsExact(12.34))
+        assertEquals(12_300L, Money.toMinorUnitsExact(123L))
+        assertNull(Money.toMinorUnitsExact(Long.MAX_VALUE))
+        assertNull(Money.toMinorUnitsExact(1.125))
+        assertNull(Money.toMinorUnitsExact(12.345))
+        assertNull(Money.toMinorUnitsExact(Double.NaN))
+        assertNull(Money.toMinorUnitsExact(Double.POSITIVE_INFINITY))
+        assertNull(Money.toMinorUnitsExact(Double.MAX_VALUE))
+        assertEquals(0.29, Money.toMajorUnitsExact(29L)!!, 0.0)
+        assertNull(Money.toMajorUnitsExact(9_007_199_254_740_991L))
+    }
+
+    @Test
     fun `binary-exact half minor units round away from zero like migration 27 to 28`() {
         assertEquals(113L, Money.toMinorUnits(1.125))
         assertEquals(-113L, Money.toMinorUnits(-1.125))

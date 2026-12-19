@@ -83,15 +83,15 @@ class JobStatusAttributionF6SecurityTest {
         postedByUid = "uid_A",
         postedByResident = "You (Nakawa)",
         district = "Nakawa",
-        budget = 50.0,
+        budgetMinor = 5000L,
         urgency = "Today",
         status = status,
         assignedProviderId = null,
         assignedProviderName = null,
         createdTimestamp = 1_000L,
         estimatedHours = 1.0,
-        materialsCost = 0.0,
-        safetyFee = 0.0
+        materialsCostMinor = 0L,
+        safetyFeeMinor = 0L
     )
 
     // --- TEST A: the actor is the authenticated uid, never a display name or sentinel ---------

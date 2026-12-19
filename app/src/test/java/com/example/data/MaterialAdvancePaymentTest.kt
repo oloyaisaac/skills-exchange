@@ -69,15 +69,15 @@ class MaterialAdvancePaymentTest {
                     assignedProviderName = "Worker A",
                     createdTimestamp = 1_700_000_000_000,
                     estimatedHours = 2.0,
-                    materialsCost = 100_000.0,
-                    safetyFee = 0.0,
+                    materialsCostMinor = 10000000L,
+                    safetyFeeMinor = 0L,
                     postedByResident = "Resident",
                     district = "Kira",
-                    budget = 200_000.0,
-                    materialsSubtotal = 100_000.0,
+                    budgetMinor = 20000000L,
+                    materialsSubtotalMinor = 10000000L,
                     materialsProvidedBy = "PROVIDER",
                     materialAdvanceRequested = true,
-                    materialAdvanceAmount = 50_000.0,
+                    materialAdvanceAmountMinor = 5000000L,
                     materialAdvanceStatus = "REQUESTED"
                 )
             )
@@ -108,8 +108,8 @@ class MaterialAdvancePaymentTest {
                 "the worker's request stays open so it can be retried",
                 job!!.materialAdvanceRequested
             )
-            // And no phantom amount may be left behind for the sheet to render as paid.
-            assertEquals("no amount may be left behind for the sheet", 0.0, job!!.materialAdvanceAmount, 0.001)
+            // A failed/ambiguous response must not erase the requested historical amount.
+            assertEquals(5_000_000L, job!!.materialAdvanceAmountMinor)
         }
     }
 
@@ -127,12 +127,45 @@ class MaterialAdvancePaymentTest {
     }
 
     @Test
+    fun `add-on and advance requests persist only exactly representable minor-unit amounts`() {
+        runBlocking {
+            repository.requestEmergencyAddon(jobId, 12.34, "Exact fitting cost")
+            var job = db.jobPostDao().getJobById(jobId)!!
+            assertEquals(1_234L, job.emergencyAddonAmountMinor)
+            assertEquals("Exact fitting cost", job.emergencyAddonReason)
+
+            // 12.345 major units cannot be represented in hundredths. The request must not round
+            // to 12.35 and overwrite the already persisted exact request.
+            repository.requestEmergencyAddon(jobId, 12.345, "Must be rejected")
+            job = db.jobPostDao().getJobById(jobId)!!
+            assertEquals(1_234L, job.emergencyAddonAmountMinor)
+            assertEquals("Exact fitting cost", job.emergencyAddonReason)
+
+            // Approval changes state, not the amount or reason that the resident reviewed.
+            repository.respondToEmergencyAddon(jobId, approve = true)
+            job = db.jobPostDao().getJobById(jobId)!!
+            assertEquals("APPROVED", job.emergencyAddonStatus)
+            assertEquals(1_234L, job.emergencyAddonAmountMinor)
+            assertEquals("Exact fitting cost", job.emergencyAddonReason)
+
+            repository.requestMaterialAdvance(jobId, 12.34)
+            job = db.jobPostDao().getJobById(jobId)!!
+            assertEquals(1_234L, job.materialAdvanceAmountMinor)
+
+            repository.requestMaterialAdvance(jobId, 12.345)
+            job = db.jobPostDao().getJobById(jobId)!!
+            assertEquals(1_234L, job.materialAdvanceAmountMinor)
+        }
+    }
+
+    @Test
     fun `declining writes REJECTED and needs no server call`() {
         runBlocking {
             repository.respondToMaterialAdvance(jobId, approve = false)
             val job = db.jobPostDao().getJobById(jobId)
             assertEquals("REJECTED", job!!.materialAdvanceStatus)
             assertFalse(job!!.materialAdvanceRequested)
+            assertEquals("a rejected request retains its amount for review", 5_000_000L, job!!.materialAdvanceAmountMinor)
         }
     }
 
@@ -144,7 +177,9 @@ class MaterialAdvancePaymentTest {
             // know the money did not move, and the worker must not be told that it did.
             val described = when (outcome) {
                 is com.example.data.remote.MaterialAdvanceResult.Failed -> outcome.message.isNotBlank()
-                else -> true
+                is com.example.data.remote.MaterialAdvanceResult.Unconfirmed -> outcome.message.isNotBlank()
+                is com.example.data.remote.MaterialAdvanceResult.Pending -> outcome.message.isNotBlank()
+                is com.example.data.remote.MaterialAdvanceResult.Disbursed -> true
             }
             assertTrue("a failed advance must be described, not silent", described)
         }

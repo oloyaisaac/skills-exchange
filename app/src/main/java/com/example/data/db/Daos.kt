@@ -3,6 +3,14 @@ package com.example.data.db
 import androidx.room.*
 import kotlinx.coroutines.flow.Flow
 
+/** Final SQL-side guard shared by job money mutations; repository prechecks are only UX hints. */
+private const val JOB_MONEY_WRITE_GUARD =
+    "budgetMinor IS NOT NULL AND materialsCostMinor IS NOT NULL AND safetyFeeMinor IS NOT NULL AND " +
+        "laborRateMinor IS NOT NULL AND laborTotalMinor IS NOT NULL AND materialsSubtotalMinor IS NOT NULL AND " +
+        "platformFeeMinor IS NOT NULL AND grandTotalMinor IS NOT NULL AND emergencyAddonAmountMinor IS NOT NULL AND " +
+        "materialAdvanceAmountMinor IS NOT NULL AND calloutFeeMinor IS NOT NULL AND recurringNegotiatedRateMinor IS NOT NULL AND " +
+        "NOT EXISTS (SELECT 1 FROM money_amount_recovery WHERE sourceTable = 'job_posts' AND sourceId = :jobId)"
+
 @Dao
 interface ServiceProviderDao {
     /**
@@ -24,19 +32,37 @@ interface ServiceProviderDao {
     @Query("SELECT * FROM service_providers WHERE id = :providerId LIMIT 500")
     suspend fun getProviderById(providerId: String): ServiceProviderEntity?
 
-    // Preserve dependent jobs, quotes and their recovery records on updates.
-    @Upsert
-    suspend fun insertProvider(provider: ServiceProviderEntity)
+    // Keep any non-representable migrated provider amount unavailable during ordinary profile/feed
+    // refreshes. The original storage-class value remains in money_amount_recovery for review.
+    @Query("SELECT fieldName FROM money_amount_recovery WHERE sourceTable = 'service_providers' AND sourceId = :providerId")
+    suspend fun getMoneyRecoveryFields(providerId: String): List<String>
 
     @Upsert
-    suspend fun insertProviders(providers: List<ServiceProviderEntity>)
+    suspend fun upsertProviderUnchecked(provider: ServiceProviderEntity)
+
+    @Transaction
+    suspend fun insertProvider(provider: ServiceProviderEntity) {
+        val recovered = getMoneyRecoveryFields(provider.id).toSet()
+        upsertProviderUnchecked(provider.copy(
+            hourlyRateMinor = if ("hourlyRate" in recovered) null else provider.hourlyRateMinor,
+            walletBalanceDisplayMinor = if ("walletBalanceDisplay" in recovered) null else provider.walletBalanceDisplayMinor
+        ))
+    }
+
+    @Transaction
+    suspend fun insertProviders(providers: List<ServiceProviderEntity>) {
+        for (provider in providers) insertProvider(provider)
+    }
 
     @Query("UPDATE service_providers SET endorsementsCount = endorsementsCount + 1 WHERE id = :providerId")
     suspend fun incrementEndorsements(providerId: String)
 
     @Query("""DELETE FROM service_providers WHERE NOT EXISTS (
         SELECT 1 FROM job_quotes JOIN quote_amount_recovery ON quote_amount_recovery.quoteId = job_quotes.id
-        WHERE job_quotes.workerId = service_providers.id)""")
+        WHERE job_quotes.workerId = service_providers.id) AND NOT EXISTS (
+        SELECT 1 FROM job_quotes JOIN money_amount_recovery ON money_amount_recovery.sourceTable = 'job_quotes'
+        AND money_amount_recovery.sourceId = job_quotes.id WHERE job_quotes.workerId = service_providers.id) AND NOT EXISTS (
+        SELECT 1 FROM money_amount_recovery WHERE sourceTable = 'service_providers' AND sourceId = service_providers.id)""")
     suspend fun clearAll()
 }
 
@@ -93,12 +119,37 @@ interface JobPostDao {
     @Query("SELECT * FROM job_posts WHERE id = :jobId LIMIT 1")
     suspend fun getJobById(jobId: String): JobPostEntity?
 
-    // REPLACE deletes and recreates the parent, cascading into dependent recovery records.
-    @Upsert
-    suspend fun insertJob(job: JobPostEntity)
+    // Recovery is evidence, not a value to overwrite. Allow other job fields to refresh while the
+    // migrated money columns remain NULL until an authorized reconciliation exists.
+    @Query("SELECT fieldName FROM money_amount_recovery WHERE sourceTable = 'job_posts' AND sourceId = :jobId")
+    suspend fun getMoneyRecoveryFields(jobId: String): List<String>
 
     @Upsert
-    suspend fun insertJobs(jobs: List<JobPostEntity>)
+    suspend fun upsertJobUnchecked(job: JobPostEntity)
+
+    @Transaction
+    suspend fun insertJob(job: JobPostEntity) {
+        val recovered = getMoneyRecoveryFields(job.id).toSet()
+        upsertJobUnchecked(job.copy(
+            budgetMinor = if ("budget" in recovered) null else job.budgetMinor,
+            materialsCostMinor = if ("materialsCost" in recovered) null else job.materialsCostMinor,
+            safetyFeeMinor = if ("safetyFee" in recovered) null else job.safetyFeeMinor,
+            laborRateMinor = if ("laborRate" in recovered) null else job.laborRateMinor,
+            laborTotalMinor = if ("laborTotal" in recovered) null else job.laborTotalMinor,
+            materialsSubtotalMinor = if ("materialsSubtotal" in recovered) null else job.materialsSubtotalMinor,
+            platformFeeMinor = if ("platformFee" in recovered) null else job.platformFeeMinor,
+            grandTotalMinor = if ("grandTotal" in recovered) null else job.grandTotalMinor,
+            emergencyAddonAmountMinor = if ("emergencyAddonAmount" in recovered) null else job.emergencyAddonAmountMinor,
+            materialAdvanceAmountMinor = if ("materialAdvanceAmount" in recovered) null else job.materialAdvanceAmountMinor,
+            calloutFeeMinor = if ("calloutFee" in recovered) null else job.calloutFeeMinor,
+            recurringNegotiatedRateMinor = if ("recurringNegotiatedRate" in recovered) null else job.recurringNegotiatedRateMinor
+        ))
+    }
+
+    @Transaction
+    suspend fun insertJobs(jobs: List<JobPostEntity>) {
+        for (job in jobs) insertJob(job)
+    }
 
     @Query("UPDATE job_posts SET status = :status WHERE id = :jobId")
     suspend fun updateJobStatus(jobId: String, status: String)
@@ -149,20 +200,21 @@ interface JobPostDao {
      * them interchangeably.
      */
     @Query(
-        "UPDATE job_posts SET grandTotal = :grandTotal, budget = :grandTotal, " +
-            "laborTotal = :laborTotal, materialsSubtotal = :materialsSubtotal, " +
-            "platformFee = :platformFee, laborRate = :laborRate, laborHours = :laborHours " +
-            "WHERE id = :jobId"
+        "UPDATE job_posts SET grandTotalMinor = :grandTotalMinor, budgetMinor = :grandTotalMinor, " +
+            "materialsCostMinor = :materialsSubtotalMinor, laborTotalMinor = :laborTotalMinor, " +
+            "materialsSubtotalMinor = :materialsSubtotalMinor, platformFeeMinor = :platformFeeMinor, " +
+            "laborRateMinor = :laborRateMinor, laborHours = :laborHours " +
+            "WHERE id = :jobId AND $JOB_MONEY_WRITE_GUARD"
     )
     suspend fun applyAcceptedQuotePrice(
         jobId: String,
-        grandTotal: Double,
-        laborTotal: Double,
-        materialsSubtotal: Double,
-        platformFee: Double,
-        laborRate: Double,
+        grandTotalMinor: Long,
+        laborTotalMinor: Long,
+        materialsSubtotalMinor: Long,
+        platformFeeMinor: Long,
+        laborRateMinor: Long?,
         laborHours: Double
-    )
+    ): Int
 
     /**
      * N2: assign the worker whose QUOTE the resident just accepted.
@@ -190,8 +242,12 @@ interface JobPostDao {
     suspend fun assignAcceptedQuoteWorker(jobId: String, workerUid: String, workerName: String): Int
 
 
-    @Query("UPDATE job_posts SET emergencyAddonRequested = :requested, emergencyAddonAmount = :amount, emergencyAddonReason = :reason, emergencyAddonStatus = :status WHERE id = :jobId")
-    suspend fun updateEmergencyAddon(jobId: String, requested: Boolean, amount: Double, reason: String, status: String)
+    @Query("UPDATE job_posts SET emergencyAddonRequested = :requested, emergencyAddonAmountMinor = :amountMinor, emergencyAddonReason = :reason, emergencyAddonStatus = :status WHERE id = :jobId AND $JOB_MONEY_WRITE_GUARD")
+    suspend fun updateEmergencyAddon(jobId: String, requested: Boolean, amountMinor: Long?, reason: String, status: String): Int
+
+    /** Change the decision state without erasing the requested amount or its reason. */
+    @Query("UPDATE job_posts SET emergencyAddonRequested = :requested, emergencyAddonStatus = :status WHERE id = :jobId AND emergencyAddonRequested = 1 AND emergencyAddonStatus = 'PENDING' AND $JOB_MONEY_WRITE_GUARD")
+    suspend fun updateEmergencyAddonStatus(jobId: String, requested: Boolean, status: String): Int
 
     @Query("UPDATE job_posts SET paymentChannel = :channel, momoPhoneNumber = :phone WHERE id = :jobId")
     suspend fun updatePaymentChannel(jobId: String, channel: String, phone: String)
@@ -199,26 +255,37 @@ interface JobPostDao {
     @Query("UPDATE job_posts SET isDoorstepVerified = 1, status = 'In Progress', escrowStatus = 'WORK_IN_PROGRESS' WHERE id = :jobId")
     suspend fun verifyDoorstepPin(jobId: String)
 
-    @Query("UPDATE job_posts SET materialAdvanceRequested = :requested, materialAdvanceAmount = :amount, materialAdvanceStatus = :status, materialAdvanceReceiptUrl = :receiptUrl WHERE id = :jobId")
-    suspend fun updateMaterialAdvance(jobId: String, requested: Boolean, amount: Double, status: String, receiptUrl: String)
+    @Query("UPDATE job_posts SET materialAdvanceRequested = :requested, materialAdvanceAmountMinor = :amountMinor, materialAdvanceStatus = :status, materialAdvanceReceiptUrl = :receiptUrl WHERE id = :jobId AND $JOB_MONEY_WRITE_GUARD")
+    suspend fun updateMaterialAdvance(jobId: String, requested: Boolean, amountMinor: Long?, status: String, receiptUrl: String): Int
+
+    /** Apply a validated server amount without clearing any previously recorded receipt. */
+    @Query("UPDATE job_posts SET materialAdvanceRequested = :requested, materialAdvanceAmountMinor = :amountMinor, materialAdvanceStatus = :status WHERE id = :jobId AND materialAdvanceRequested = 1 AND materialAdvanceStatus = 'REQUESTED' AND $JOB_MONEY_WRITE_GUARD")
+    suspend fun updateMaterialAdvanceOutcome(jobId: String, requested: Boolean, amountMinor: Long, status: String): Int
+
+    /** Change request state without erasing its amount or receipt evidence. */
+    @Query("UPDATE job_posts SET materialAdvanceRequested = :requested, materialAdvanceStatus = :status WHERE id = :jobId AND materialAdvanceRequested = 1 AND materialAdvanceStatus = 'REQUESTED' AND $JOB_MONEY_WRITE_GUARD")
+    suspend fun updateMaterialAdvanceStatus(jobId: String, requested: Boolean, status: String): Int
 
     @Query("UPDATE job_posts SET isSosTriggered = :sosTriggered WHERE id = :jobId")
     suspend fun setSosAlert(jobId: String, sosTriggered: Boolean)
 
-    @Query("UPDATE job_posts SET recurringContractProposal = :proposalJson, recurringNegotiatedRate = :negotiatedRate, recurringProposalStatus = :status WHERE id = :jobId")
-    suspend fun updateRecurringProposal(jobId: String, proposalJson: String, negotiatedRate: Double, status: String)
+    @Query("UPDATE job_posts SET recurringContractProposal = :proposalJson, recurringNegotiatedRateMinor = :negotiatedRateMinor, recurringProposalStatus = :status WHERE id = :jobId AND $JOB_MONEY_WRITE_GUARD")
+    suspend fun updateRecurringProposal(jobId: String, proposalJson: String, negotiatedRateMinor: Long?, status: String): Int
 
-    @Query("UPDATE job_posts SET recurringProposalStatus = :status WHERE id = :jobId")
-    suspend fun updateRecurringProposalStatus(jobId: String, status: String)
+    @Query("UPDATE job_posts SET recurringProposalStatus = :status WHERE id = :jobId AND $JOB_MONEY_WRITE_GUARD")
+    suspend fun updateRecurringProposalStatus(jobId: String, status: String): Int
 
-    // A job with retained quote/dispute recovery cannot be removed by logout cache clearing.
+    // A job with retained quote/dispute/money recovery cannot be removed by logout cache clearing.
     @Query("""DELETE FROM job_posts WHERE NOT EXISTS (
         SELECT 1 FROM job_quotes JOIN quote_amount_recovery ON quote_amount_recovery.quoteId = job_quotes.id
         WHERE job_quotes.jobId = job_posts.id) AND NOT EXISTS (
+        SELECT 1 FROM job_quotes JOIN money_amount_recovery ON money_amount_recovery.sourceTable = 'job_quotes'
+        AND money_amount_recovery.sourceId = job_quotes.id WHERE job_quotes.jobId = job_posts.id) AND NOT EXISTS (
         SELECT 1 FROM disputes WHERE disputes.jobId = job_posts.id AND (
         disputes.resolutionAmountMinor IS NULL OR disputes.resolutionAmountMinor NOT BETWEEN 0 AND 9007199254740991 OR
         CAST(ROUND(disputes.resolutionAmountMinor / 100.0 * 100.0) AS INTEGER) != disputes.resolutionAmountMinor OR
-        EXISTS (SELECT 1 FROM dispute_amount_recovery WHERE disputeId = disputes.id)))""")
+        EXISTS (SELECT 1 FROM dispute_amount_recovery WHERE disputeId = disputes.id))) AND NOT EXISTS (
+        SELECT 1 FROM money_amount_recovery WHERE sourceTable = 'job_posts' AND sourceId = job_posts.id)""")
     suspend fun clearAll()
 }
 
@@ -235,36 +302,47 @@ interface JobQuoteDao {
 
     // Both primitives are safe even if called directly: insertion never replaces a row and
     // updates include the recovery predicate in the SQL itself.
+    @Query("SELECT EXISTS(SELECT 1 FROM money_amount_recovery WHERE sourceTable = 'job_quotes' AND sourceId = :quoteId)")
+    suspend fun hasMoneyRecoveryForQuote(quoteId: String): Boolean
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertQuoteIfAbsent(quote: JobQuoteEntity): Long
+    suspend fun insertQuoteUnchecked(quote: JobQuoteEntity): Long
+
+    @Transaction
+    suspend fun insertQuoteIfAbsent(quote: JobQuoteEntity): Long {
+        if (hasMoneyRecoveryForQuote(quote.id)) return -1L
+        return insertQuoteUnchecked(quote)
+    }
 
     @Query("""UPDATE job_quotes SET jobId = :jobId, workerId = :workerId, workerName = :workerName,
-        proposedRate = :proposedRate, proposedHours = :proposedHours, totalQuoteMinor = :totalQuoteMinor,
+        proposedRateMinor = :proposedRateMinor, proposedHours = :proposedHours, totalQuoteMinor = :totalQuoteMinor,
         notes = :notes, status = :status, submittedAt = :submittedAt, respondedAt = :respondedAt
-        WHERE id = :id AND NOT EXISTS (SELECT 1 FROM quote_amount_recovery WHERE quoteId = :id)""")
+        WHERE id = :id AND NOT EXISTS (SELECT 1 FROM quote_amount_recovery WHERE quoteId = :id)
+        AND NOT EXISTS (SELECT 1 FROM money_amount_recovery WHERE sourceTable = 'job_quotes' AND sourceId = :id)""")
     suspend fun updateQuoteWithoutRecovery(id: String, jobId: String, workerId: String, workerName: String,
-        proposedRate: Double, proposedHours: Double, totalQuoteMinor: Long, notes: String, status: String,
+        proposedRateMinor: Long?, proposedHours: Double, totalQuoteMinor: Long, notes: String, status: String,
         submittedAt: Long, respondedAt: Long): Int
 
     @Transaction
     suspend fun insertQuote(quote: JobQuoteEntity) {
         if (insertQuoteIfAbsent(quote) != -1L) return
         check(updateQuoteWithoutRecovery(quote.id, quote.jobId, quote.workerId, quote.workerName,
-            quote.proposedRate, quote.proposedHours, quote.totalQuoteMinor, quote.notes, quote.status,
+            quote.proposedRateMinor, quote.proposedHours, quote.totalQuoteMinor, quote.notes, quote.status,
             quote.submittedAt, quote.respondedAt) == 1) { "quote_needs_reconciliation" }
     }
 
     @Query("""UPDATE job_quotes SET status = :status, respondedAt = :respondedAt
         WHERE id = :quoteId AND status = 'PENDING' AND NOT EXISTS
-        (SELECT 1 FROM quote_amount_recovery WHERE quoteId = :quoteId) AND
+        (SELECT 1 FROM quote_amount_recovery WHERE quoteId = :quoteId) AND NOT EXISTS
+        (SELECT 1 FROM money_amount_recovery WHERE sourceTable = 'job_quotes' AND sourceId = :quoteId) AND
         (:status != 'ACCEPTED' OR (totalQuoteMinor BETWEEN 1 AND 9007199254740991 AND
-        proposedRate > 0 AND proposedRate <= 1.7976931348623157e308 AND
+        proposedRateMinor BETWEEN 1 AND 9007199254740991 AND
         proposedHours > 0 AND proposedHours <= 1.7976931348623157e308 AND
-        totalQuoteMinor = :expectedTotalMinor AND proposedRate = :expectedRate AND proposedHours = :expectedHours AND
+        totalQuoteMinor = :expectedTotalMinor AND proposedRateMinor = :expectedRate AND proposedHours = :expectedHours AND
         jobId = :expectedJobId AND workerId = :expectedWorkerId AND workerName = :expectedWorkerName AND
         notes = :expectedNotes AND submittedAt = :expectedSubmittedAt))""")
     suspend fun updateQuoteStatus(quoteId: String, status: String, respondedAt: Long = System.currentTimeMillis(),
-        expectedTotalMinor: Long? = null, expectedRate: Double? = null, expectedHours: Double? = null,
+        expectedTotalMinor: Long? = null, expectedRate: Long? = null, expectedHours: Double? = null,
         expectedJobId: String? = null, expectedWorkerId: String? = null, expectedWorkerName: String? = null,
         expectedNotes: String? = null, expectedSubmittedAt: Long? = null): Int
 
@@ -281,7 +359,7 @@ interface JobQuoteDao {
     @Query("SELECT * FROM job_quotes WHERE id = :quoteId LIMIT 200")
     suspend fun getQuoteById(quoteId: String): JobQuoteEntity?
 
-    @Query("DELETE FROM job_quotes WHERE NOT EXISTS (SELECT 1 FROM quote_amount_recovery WHERE quoteId = job_quotes.id)")
+    @Query("DELETE FROM job_quotes WHERE NOT EXISTS (SELECT 1 FROM quote_amount_recovery WHERE quoteId = job_quotes.id) AND NOT EXISTS (SELECT 1 FROM money_amount_recovery WHERE sourceTable = 'job_quotes' AND sourceId = job_quotes.id)")
     suspend fun clearAll()
 }
 
@@ -503,7 +581,7 @@ interface UserProfileDao {
     @Query(
         "SELECT id, phoneNumber, fullName, district, initialRole, currentActiveMode, workerKycStatus, " +
             "isWorkerActivated, trainingCompleted, nationalIdNumber, additionalSkillsCsv, avatarUrl, " +
-            "backupContactName, backupContactPhone, momoNumber, momoProvider, walletBalanceDisplay, " +
+            "backupContactName, backupContactPhone, momoNumber, momoProvider, walletBalanceDisplayMinor, " +
             "isOnboardingCompleted, createdAtTimestamp, updatedAtTimestamp " +
             "FROM user_profiles WHERE id = :uid LIMIT 1"
     )
@@ -511,6 +589,9 @@ interface UserProfileDao {
 
     // SQLite REPLACE deletes the old profile before inserting it, cascading into the wallet
     // ledger, quarantine and recovery tables. Insert or update by primary key without deletion.
+    @Query("SELECT EXISTS(SELECT 1 FROM money_amount_recovery WHERE sourceTable = 'user_profiles' AND sourceId = :userId AND fieldName = 'walletBalanceDisplay')")
+    suspend fun hasMoneyRecoveryForProfile(userId: String): Boolean
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertProfileIfAbsent(user: UserProfileEntity): Long
 
@@ -519,7 +600,10 @@ interface UserProfileDao {
 
     @Transaction
     suspend fun insertUserProfile(user: UserProfileEntity) {
-        if (insertProfileIfAbsent(user) == -1L && updateExistingProfile(user) != 1) {
+        // walletBalanceDisplay is not ledger authority. If its original value is under typed recovery,
+        // keep the migrated field NULL even when a fresh profile object carries a constructor default.
+        val safeUser = if (hasMoneyRecoveryForProfile(user.id)) user.copy(walletBalanceDisplayMinor = null) else user
+        if (insertProfileIfAbsent(safeUser) == -1L && updateExistingProfile(safeUser) != 1) {
             // A different profile may own a unique phone number. Never delete it to resolve this.
             throw IllegalStateException("profile_conflict")
         }
@@ -550,8 +634,8 @@ interface UserProfileDao {
     @Query("UPDATE user_profiles SET trainingCompleted = :completed, updatedAtTimestamp = :timestamp WHERE id = :userId")
     suspend fun updateTrainingStatus(userId: String, completed: Boolean, timestamp: Long = System.currentTimeMillis())
 
-    @Query("UPDATE user_profiles SET walletBalanceDisplay = :newBalance, updatedAtTimestamp = :timestamp WHERE id = :userId")
-    suspend fun updateWalletBalance(userId: String, newBalance: Double, timestamp: Long = System.currentTimeMillis())
+    @Query("UPDATE user_profiles SET walletBalanceDisplayMinor = :newBalanceMinor, updatedAtTimestamp = :timestamp WHERE id = :userId AND NOT EXISTS (SELECT 1 FROM money_amount_recovery WHERE sourceTable = 'user_profiles' AND sourceId = :userId AND fieldName = 'walletBalanceDisplay')")
+    suspend fun updateWalletBalance(userId: String, newBalanceMinor: Long?, timestamp: Long = System.currentTimeMillis()): Int
 
     /**
      * H5 (SKILL-003 wiring): persists the worker's validated trade skills on their OWN
@@ -567,7 +651,8 @@ interface UserProfileDao {
         NOT EXISTS (SELECT 1 FROM wallet_ledger WHERE workerId = user_profiles.id) AND
         NOT EXISTS (SELECT 1 FROM wallet_withdrawals WHERE workerId = user_profiles.id) AND
         NOT EXISTS (SELECT 1 FROM wallet_quarantine WHERE workerId = user_profiles.id) AND
-        NOT EXISTS (SELECT 1 FROM wallet_amount_recovery WHERE workerId = user_profiles.id)""")
+        NOT EXISTS (SELECT 1 FROM wallet_amount_recovery WHERE workerId = user_profiles.id) AND
+        NOT EXISTS (SELECT 1 FROM money_amount_recovery WHERE sourceTable = 'user_profiles' AND sourceId = user_profiles.id)""")
     suspend fun clearAll()
 }
 
@@ -660,6 +745,19 @@ interface DisputeDao {
         CAST(ROUND(resolutionAmountMinor / 100.0 * 100.0) AS INTEGER) = resolutionAmountMinor AND
         NOT EXISTS (SELECT 1 FROM dispute_amount_recovery WHERE disputeId = disputes.id)""")
     suspend fun clearAll()
+}
+
+/** Read-only access to typed migration evidence; recovery rows are not payment authority. */
+@Dao
+interface MoneyAmountRecoveryDao {
+    @Query("SELECT * FROM money_amount_recovery WHERE sourceTable = :sourceTable AND sourceId = :sourceId ORDER BY fieldName LIMIT 16")
+    suspend fun getForSource(sourceTable: String, sourceId: String): List<MoneyAmountRecoveryEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM money_amount_recovery WHERE sourceTable = :sourceTable AND sourceId = :sourceId)")
+    suspend fun hasRecoveryForSource(sourceTable: String, sourceId: String): Boolean
+
+    @Query("SELECT COUNT(*) FROM money_amount_recovery")
+    suspend fun countAll(): Int
 }
 
 // RATE-001: Rating Data Access Object

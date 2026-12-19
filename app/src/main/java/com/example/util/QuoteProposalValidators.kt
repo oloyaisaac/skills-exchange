@@ -7,11 +7,10 @@ package com.example.util
  * [GuarantorValidators] / [AdminQueueDecisions]) so every rule is unit-testable
  * on the JVM.
  *
- * These guards only shape the form UX — the secured
- * `SkillsExchangeRepository.submitQuote` boundary stays the real authorizer
- * (authoritative UID, finite rate/hours > 0, POSTED/QUOTING-only, self-quote
- * block, per-worker pending-duplicate block). The UI must surface backend
- * rejections even when local validation passed.
+ * These guards only shape the form UX. The connected quote callable is authoritative for identity,
+ * worker eligibility, job ownership/state and duplicate checks; the repository applies the same exact
+ * minor-unit rate and whole-UGX rate-times-hours constraints before calling it. The UI must still
+ * surface backend rejections even when local validation passed.
  */
 object QuoteProposalValidators {
 
@@ -37,6 +36,9 @@ object QuoteProposalValidators {
         val value = parsePositiveAmount(raw)
             ?: return "Enter a valid rate (numbers only, e.g. 15000)."
         if (value <= 0.0) return "Rate must be greater than zero."
+        val representable = Money.toMinorUnitsExact(value)
+            ?.let { it in 1L..MAX_SAFE_MINOR_UNITS && Money.toMajorUnitsExact(it) != null } == true
+        if (!representable) return "Enter a rate that can be represented exactly to two decimal places."
         return null
     }
 
@@ -65,6 +67,9 @@ object QuoteProposalValidators {
         validateRate(rateRaw)?.let { return it }
         validateHours(hoursRaw)?.let { return it }
         validateNotes(notes)?.let { return it }
+        if (previewMinor(rateRaw, hoursRaw) == null) {
+            return "Rate times hours must be a positive whole-UGX total within the supported range."
+        }
         return null
     }
 
@@ -82,26 +87,14 @@ object QuoteProposalValidators {
     }
 
     /**
-     * The preview total in minor units, converted by the same rule the repository
-     * uses when it stores the quote ([Money.toMinorUnits]: half away from zero).
-     *
-     * R04: the preview used to truncate with `toLong()`, so a rate of 1.125 for one
-     * hour previewed as "UGX 1" while the quote was stored and announced as
-     * UGX 1.13. A preview that disagrees with the stored amount is a display bug
-     * with a money consequence, not a formatting preference.
-     *
-     * Returns null when the pair cannot be represented in minor units at all, so
-     * the sheet can say so instead of showing a number a submission would refuse.
-     *
-     * The acceptance test is the repository's, copied deliberately: a total must
-     * be `1..MAX_SAFE` and survive the round trip through major units. Without it a
-     * tiny product would preview `UGX 0.00` and then be refused at submit, which is
-     * the same disagreement in the other direction.
+     * Exact quote total in minor units. The connected callable requires both an exact minor-unit
+     * rate and a positive whole-UGX rate-times-hours total; this preview uses the same no-rounding
+     * rule and returns null whenever submission would be refused for amount representation.
      */
     fun previewMinor(rateRaw: String, hoursRaw: String): Long? {
-        val total = safeTotal(rateRaw, hoursRaw) ?: return null
-        return Money.toMinorUnits(total)?.takeIf { it in 1L..MAX_SAFE_MINOR_UNITS &&
-            Money.toMinorUnits(Money.toMajorUnits(it)) == it }
+        val rate = parsePositiveAmount(rateRaw) ?: return null
+        val hours = parsePositiveAmount(hoursRaw) ?: return null
+        return QuoteMoney.wholeUgxTotalMinor(rate, hours)
     }
 
     /** Largest total the repository accepts for a quote (JavaScript's safe-integer limit). */
@@ -127,8 +120,9 @@ object QuoteProposalValidators {
         return when (resultName) {
             "Success" -> "Quote submitted successfully."
             "NotAuthenticated" -> "Sign in to submit a quote, then try again."
-            "InvalidRate" -> "Enter a valid rate greater than zero."
+            "InvalidRate" -> "Enter a rate that can be represented exactly to two decimal places."
             "InvalidHours" -> "Enter valid hours greater than zero."
+            "InvalidTotal" -> "Rate times hours must be a positive whole-UGX total within the supported range."
             "JobNotFound" -> "This job could not be found. It may have been removed."
             "InvalidJobState" -> "This job is no longer accepting quotes."
             "SelfQuoteForbidden" -> "You cannot quote your own job."

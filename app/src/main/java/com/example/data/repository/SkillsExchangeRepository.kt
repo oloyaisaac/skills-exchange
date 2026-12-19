@@ -57,6 +57,9 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import org.json.JSONObject
 
+/** A write-guard failed after a quote acceptance transaction had started mutating rows. */
+private class QuoteAcceptanceTransactionAborted : RuntimeException()
+
 class SkillsExchangeRepository(
     private val db: AppDatabase,
     private val firebaseService: FirebaseService = FirebaseService(),
@@ -675,16 +678,19 @@ class SkillsExchangeRepository(
         // R05-P2-03: every money amount is whole Uganda shillings, the single unit the provider
         // payloads use (`momoCollection` refuses a non-integer total). `JobMoney.split` rounds each
         // component once and sums the rounded parts, so what is stored equals what is displayed.
+        val laborRateMinor = Money.toMinorUnits(laborRate)
+            ?.takeIf { it in 1L..9_007_199_254_740_991L }
+            ?: return null
         val money = JobMoney.split(laborHours, laborRate, budget, materialsProvidedBy) ?: return null
-        val laborTotal = money.laborTotal
-        val materialsSubtotal = money.materialsSubtotal
+        val laborTotalMinor = money.laborTotalMinor
+        val materialsSubtotalMinor = money.materialsSubtotalMinor
         // D-2026-11-24-48: the job document records NO customer platform fee. The fee the worker
         // bears is decided by the server at payout time and never stored as a customer charge --
         // `momoCollection` refuses a job whose stored `platformFee` is non-zero, precisely so a stale
-        // surcharge cannot be collected. `money.platformFee` is still computed for the worker-facing
+        // surcharge cannot be collected. `money.platformFeeMinor` is still computed for the worker-facing
         // breakdown, but persisting it here would describe a charge the resident does not pay.
-        val platformFee = 0.0
-        val grandTotal = money.grandTotal
+        val platformFeeMinor = 0L
+        val grandTotalMinor = money.grandTotalMinor
 
         val randomDoorstepPin = (1000..9999).random().toString()
 
@@ -706,22 +712,22 @@ class SkillsExchangeRepository(
             scheduledAt = scheduledAt,
             // SEC-008: empty here by construction; the recorder fills it once the job is mirrored.
             photos = emptyList(),
-            budget = grandTotal,
+            budgetMinor = grandTotalMinor,
             urgency = urgency,
             status = "Requested",
             assignedProviderId = null,
             assignedProviderName = null,
             createdTimestamp = System.currentTimeMillis(),
             estimatedHours = laborHours,
-            materialsCost = materialsSubtotal,
-            safetyFee = platformFee,
+            materialsCostMinor = materialsSubtotalMinor,
+            safetyFeeMinor = platformFeeMinor,
             materialsProvidedBy = materialsProvidedBy,
             laborHours = laborHours,
-            laborRate = laborRate,
-            laborTotal = laborTotal,
-            materialsSubtotal = materialsSubtotal,
-            platformFee = platformFee,
-            grandTotal = grandTotal,
+            laborRateMinor = laborRateMinor,
+            laborTotalMinor = laborTotalMinor,
+            materialsSubtotalMinor = materialsSubtotalMinor,
+            platformFeeMinor = platformFeeMinor,
+            grandTotalMinor = grandTotalMinor,
             paymentChannel = "MTN_MOMO",
             momoPhoneNumber = ownerMomoNumber,
             escrowStatus = "QUOTE_PENDING",
@@ -912,22 +918,31 @@ class SkillsExchangeRepository(
     suspend fun attachProofPhoto(jobId: String, slot: ProofPhotoPolicy.Slot, uri: android.net.Uri) =
         proofPhotoRecorder.file(jobId, slot, uri)
 
+    private suspend fun isJobMoneyRepresentable(jobId: String): Boolean {
+        val job = db.jobPostDao().getJobById(jobId) ?: return false
+        return job.hasRepresentableMoneyFields && db.jobPostDao().getMoneyRecoveryFields(jobId).isEmpty()
+    }
+
     suspend fun requestEmergencyAddon(jobId: String, amount: Double, reason: String) {
-        db.jobPostDao().updateEmergencyAddon(
-            jobId = jobId,
-            requested = true,
-            // R05-P2-03: whole shillings, in the one unit the app stores.
-            amount = CurrencyRegion.roundToWholeShillings(amount).toDouble(),
-            reason = reason,
-            status = "PENDING"
-        )
+        // A request is user-entered money, not display text. Reject fractions below a minor unit,
+        // non-finite values and overflow; never normalize a financial request by rounding it.
+        val amountMinor = Money.toMinorUnitsExact(amount)
+            ?.takeIf { it > 0L } ?: return
+        if (!isJobMoneyRepresentable(jobId)) return
+        if (db.jobPostDao().updateEmergencyAddon(
+                jobId = jobId,
+                requested = true,
+                amountMinor = amountMinor,
+                reason = reason,
+                status = "PENDING"
+            ) != 1) return
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
                 id = newChatMessageId(),
                 jobId = jobId,
                 senderName = "Worker Alert",
                 isFromUser = false,
-                message = "⚠️ Emergency Material Add-on Request: $reason (${CurrencyRegion.format(amount)}). Customer approval required.",
+                message = "⚠️ Emergency Material Add-on Request: $reason (${CurrencyRegion.formatMinor(amountMinor)}). Customer approval required.",
                 timestampText = "Just now",
                 isSystemNotification = false
             )
@@ -935,15 +950,13 @@ class SkillsExchangeRepository(
     }
 
     suspend fun respondToEmergencyAddon(jobId: String, approve: Boolean) {
+        if (!isJobMoneyRepresentable(jobId)) return
         val newStatus = if (approve) "APPROVED" else "REJECTED"
-        db.jobPostDao().updateEmergencyAddon(
-            jobId = jobId,
-            requested = false,
-            amount = 0.0,
-            reason = "",
-            status = newStatus
-        )
-        
+        // This decision changes workflow state only. Keep the requested amount and reason as history;
+        // approving must not zero the add-on that the escrow display uses, and rejecting must not
+        // erase the request that was reviewed.
+        if (db.jobPostDao().updateEmergencyAddonStatus(jobId, requested = false, status = newStatus) != 1) return
+
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
                 id = newChatMessageId(),
@@ -1028,14 +1041,18 @@ class SkillsExchangeRepository(
     }
 
     suspend fun requestMaterialAdvance(jobId: String, amount: Double) {
-        db.jobPostDao().updateMaterialAdvance(
-            jobId = jobId,
-            requested = true,
-            // R05-P2-03: whole shillings at the boundary, never a fractional provider amount.
-            amount = CurrencyRegion.roundToWholeShillings(amount).toDouble(),
-            status = "REQUESTED",
-            receiptUrl = ""
-        )
+        // The caller supplies a major-unit amount. Persist only an exact minor-unit conversion;
+        // this must not silently change the requested advance by rounding to whole shillings.
+        val amountMinor = Money.toMinorUnitsExact(amount)
+            ?.takeIf { it > 0L } ?: return
+        if (!isJobMoneyRepresentable(jobId)) return
+        if (db.jobPostDao().updateMaterialAdvance(
+                jobId = jobId,
+                requested = true,
+                amountMinor = amountMinor,
+                status = "REQUESTED",
+                receiptUrl = ""
+            ) != 1) return
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
                 id = newChatMessageId(),
@@ -1046,7 +1063,7 @@ class SkillsExchangeRepository(
                 // mandatory 60-minute upload to a worker who has no way to perform it is a false
                 // instruction -- the same defect class as the fabricated receipt this path used to
                 // write.
-                message = "🛒 Early Parts Advance Requested: Worker requested 50% parts advance (${CurrencyRegion.format(amount)}) from escrow to buy hardware.",
+                message = "🛒 Early Parts Advance Requested: Worker requested 50% parts advance (${CurrencyRegion.formatMinor(amountMinor)}) from escrow to buy hardware.",
                 timestampText = "Just now",
                 isSystemNotification = false
             )
@@ -1072,14 +1089,17 @@ class SkillsExchangeRepository(
      * the happy path.
      */
     suspend fun respondToMaterialAdvance(jobId: String, approve: Boolean): MaterialAdvanceResult {
+        if (!isJobMoneyRepresentable(jobId)) {
+            return MaterialAdvanceResult.Unconfirmed("This job has money requiring review. No advance action was made; refresh the shared state before retrying.")
+        }
         if (!approve) {
-            db.jobPostDao().updateMaterialAdvance(
-                jobId = jobId,
-                requested = false,
-                amount = 0.0,
-                status = "REJECTED",
-                receiptUrl = ""
-            )
+            if (db.jobPostDao().updateMaterialAdvanceStatus(
+                    jobId = jobId,
+                    requested = false,
+                    status = "REJECTED"
+                ) != 1) {
+                return MaterialAdvanceResult.Unconfirmed("No open advance request changed. Refresh the job before trying again.")
+            }
             db.chatMessageDao().insertMessage(
                 ChatMessageEntity(
                     id = newChatMessageId(),
@@ -1097,45 +1117,44 @@ class SkillsExchangeRepository(
         val outcome = firebaseService.createMaterialAdvance(jobId)
         when (outcome) {
             is MaterialAdvanceResult.Disbursed -> {
-                // The amount comes from the SERVER, never from the local materials subtotal: the server
-                // computes it against the job's own budget and is the only side that knows what it paid.
-                db.jobPostDao().updateMaterialAdvance(
-                    jobId = jobId,
-                    requested = false,
-                    amount = outcome.amountUgx,
-                    status = "DISBURSED",
-                    // No receipt is invented. A real receipt URL is uploaded later by the worker; an
-                    // empty string means "not provided yet", which is the truth.
-                    receiptUrl = ""
-                )
+                // The amount comes from the SERVER, never from the local materials subtotal. Reject
+                // out-of-range/malformed result values and keep the request unchanged for review.
+                val amountMinor = outcome.amountMinor.takeIf { it in 1L..9_007_199_254_740_991L }
+                    ?: return MaterialAdvanceResult.Unconfirmed("The payout was reported but its amount could not be verified. Refresh the server status before retrying.")
+                if (db.jobPostDao().updateMaterialAdvanceOutcome(
+                        jobId = jobId,
+                        requested = false,
+                        amountMinor = amountMinor,
+                        status = "DISBURSED"
+                    ) != 1) {
+                    return MaterialAdvanceResult.Unconfirmed("The payout was reported, but the local request changed. Refresh the server status before retrying.")
+                }
                 db.chatMessageDao().insertMessage(
                     ChatMessageEntity(
                         id = newChatMessageId(),
                         jobId = jobId,
                         senderName = "MoMo Vault",
                         isFromUser = false,
-                        message = "💸 50% Material Advance Disbursed from Escrow to Worker MoMo Wallet. Hardware store receipt photo pending.",
+                        message = "💸 50% Material Advance Disbursed (${CurrencyRegion.formatMinor(amountMinor)}). Hardware store receipt photo pending.",
                         timestampText = "Just now",
                         isSystemNotification = true
                     )
                 )
             }
             is MaterialAdvanceResult.Pending -> {
-                // The server has INITIATED a payout; the wallet has not settled. This is the normal
-                // success path of `createMoMoMaterialAdvance`, which records the advance as PENDING and
-                // sends the worker a receipt-upload task. The local status therefore stays REQUESTED --
-                // writing DISBURSED here would be the same lie this fix is removing, one step later.
-                db.jobPostDao().updateMaterialAdvance(
-                    jobId = jobId,
-                    requested = true,
-                    amount = outcome.amountUgx,
-                    status = "REQUESTED",
-                    receiptUrl = ""
-                )
-                // Bound to a local first: this is the SERVER's sentence for a person, not an exception
-                // message, but `check_crash_reporting_scrub` treats any `<x>.message` interpolation
-                // inside a Log window as an unscrubbed throwable. Keeping the field name out of the
-                // template avoids training the reader to ignore that guard's output.
+                // The server has initiated a payout, but the wallet has not settled it. Persist its
+                // exact server amount in minor units, and do not alter the receipt evidence.
+                val amountMinor = outcome.amountMinor.takeIf { it in 1L..9_007_199_254_740_991L }
+                    ?: return MaterialAdvanceResult.Unconfirmed("The payout request may have started, but its amount could not be verified. Refresh the server status before retrying.")
+                if (db.jobPostDao().updateMaterialAdvanceOutcome(
+                        jobId = jobId,
+                        requested = true,
+                        amountMinor = amountMinor,
+                        status = "REQUESTED"
+                    ) != 1) {
+                    return MaterialAdvanceResult.Unconfirmed("The payout request may have started, but the local request changed. Refresh the server status before retrying.")
+                }
+                // The server's sentence is for the person; it is not reconstructed from local data.
                 val pendingNotice = outcome.message
                 db.chatMessageDao().insertMessage(
                     ChatMessageEntity(
@@ -1150,30 +1169,28 @@ class SkillsExchangeRepository(
                 )
             }
             is MaterialAdvanceResult.Failed -> {
-                // Nothing moved. The request is left OPEN and retryable -- deliberately NOT written as
-                // "REJECTED", which would mean the resident refused and would erase the worker's
-                // request because a network call failed. The first version of this branch did exactly
-                // that while its own comment claimed the opposite; a transient error is not a decision.
-                db.jobPostDao().updateMaterialAdvance(
-                    jobId = jobId,
-                    requested = true,
-                    amount = 0.0,
-                    status = "REQUESTED",
-                    receiptUrl = ""
-                )
-                val failureNotice = outcome.message
-                db.chatMessageDao().insertMessage(
-                    ChatMessageEntity(
-                        id = newChatMessageId(),
+                // A failure response is not a reason to erase the requested amount or receipt. Keep
+                // the request retryable only if it is still the same open local request.
+                if (db.jobPostDao().updateMaterialAdvanceStatus(
                         jobId = jobId,
-                        senderName = "MoMo Vault",
-                        isFromUser = false,
-                        message = "⚠️ Material Advance not sent. $failureNotice",
-                        timestampText = "Just now",
-                        isSystemNotification = true
+                        requested = true,
+                        status = "REQUESTED"
+                    ) == 1) {
+                    val failureNotice = outcome.message
+                    db.chatMessageDao().insertMessage(
+                        ChatMessageEntity(
+                            id = newChatMessageId(),
+                            jobId = jobId,
+                            senderName = "MoMo Vault",
+                            isFromUser = false,
+                            message = "⚠️ Material Advance not sent. $failureNotice",
+                            timestampText = "Just now",
+                            isSystemNotification = true
+                        )
                     )
-                )
+                }
             }
+            is MaterialAdvanceResult.Unconfirmed -> Unit
         }
         return outcome
     }
@@ -1402,30 +1419,21 @@ class SkillsExchangeRepository(
         )
     }
 
-    /**
-     * Records a worker's recurring-contract proposal on the job row.
-     *
-     * R04: `recurringNegotiatedRate` is one of the REAL money columns D-2026-11-20-15 tracks, and
-     * this path used to persist whatever Double it was handed — including NaN or 1e300 — straight
-     * into it, and print the raw Double (`UGX 12345.678/`) into the proposal and the chat message.
-     * A value that [Money.toMinorUnits] refuses cannot be shown to a client as a price, so it is
-     * refused here rather than stored and rendered. Returns false when nothing was written.
-     *
-     * This is a write guard, not a conversion: the column stays REAL and the proposal is not a
-     * server agreement or a payment.
-     */
+    /** Records an exact, minor-unit recurring-rate proposal locally; it is not a server agreement. */
     suspend fun submitRecurringProposal(jobId: String, workerId: String, proposedRate: Double, proposalTerms: String): Boolean {
-        val rateText = Money.legacyMajorUnitsText(proposedRate) ?: return false
-        if (Money.toMinorUnits(proposedRate) == null || proposedRate <= 0.0) return false
+        val negotiatedRateMinor = Money.toMinorUnitsExact(proposedRate)
+            ?.takeIf { it > 0L } ?: return false
+        if (!isJobMoneyRepresentable(jobId)) return false
+        val rateText = Money.format(negotiatedRateMinor)
         val schedule = proposalTerms.ifBlank { "recurring schedule" }
         // The former `proposal` map here was never written anywhere; keeping it implied a persisted
         // proposal document that does not exist. The job row and the chat message are the record.
-        db.jobPostDao().updateRecurringProposal(
-            jobId = jobId,
-            proposalJson = "Worker $workerId proposes UGX $rateText/$schedule",
-            negotiatedRate = proposedRate,
-            status = "PENDING"
-        )
+        if (db.jobPostDao().updateRecurringProposal(
+                jobId = jobId,
+                proposalJson = "Worker $workerId proposes UGX $rateText/$schedule",
+                negotiatedRateMinor = negotiatedRateMinor,
+                status = "PENDING"
+            ) != 1) return false
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
                 id = newChatMessageId(),
@@ -1441,8 +1449,9 @@ class SkillsExchangeRepository(
     }
 
     suspend fun respondToRecurringProposal(jobId: String, accept: Boolean) {
+        if (!isJobMoneyRepresentable(jobId)) return
         val newStatus = if (accept) "ACCEPTED" else "REJECTED"
-        db.jobPostDao().updateRecurringProposalStatus(jobId, newStatus)
+        if (db.jobPostDao().updateRecurringProposalStatus(jobId, newStatus) != 1) return
 
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
@@ -1492,6 +1501,7 @@ class SkillsExchangeRepository(
         object NotAuthenticated : QuoteSubmissionResult()
         object InvalidRate : QuoteSubmissionResult()
         object InvalidHours : QuoteSubmissionResult()
+        object InvalidTotal : QuoteSubmissionResult()
         object JobNotFound : QuoteSubmissionResult()
         object InvalidJobState : QuoteSubmissionResult()
         object SelfQuoteForbidden : QuoteSubmissionResult()
@@ -1534,7 +1544,7 @@ class SkillsExchangeRepository(
      * tests execute -- which is the class of defect `check_platform_fee_single_source` exists for.
      */
     internal fun acceptedLaborUgx(quote: JobQuoteEntity): Long? =
-        AcceptedQuoteAmounts.laborUgx(quote.proposedRate, quote.proposedHours)
+        AcceptedQuoteAmounts.laborUgx(quote.proposedRateMinor, quote.proposedHours)
 
     /**
      * GAP-026: the materials the customer reimburses -- the agreed total less labour.
@@ -1546,9 +1556,9 @@ class SkillsExchangeRepository(
         AcceptedQuoteAmounts.materialsUgx(quote.totalQuoteMinor, acceptedLaborUgx(quote))
 
     /**
-     * AUDIT-W-QUOTE: The single SECURED boundary for submitting a worker quote.
-     * Identity, rate/hours validation, job existence, job state, ownership/self-quote,
-     * and duplicate prevention are all enforced here, and the caller is trusted for none of them.
+     * Connected mutation boundary for worker quotes. Amount shape is checked locally for prompt
+     * feedback, while the callable authorizes the Firebase identity, job state/ownership, worker
+     * eligibility and duplicate rules. Only its validated quote receipt is treated as success.
      */
     suspend fun submitQuote(
         jobId: String,
@@ -1557,12 +1567,21 @@ class SkillsExchangeRepository(
         proposedHours: Double,
         notes: String
     ): QuoteSubmissionResult {
+        val proposedRateMinor = Money.toMinorUnitsExact(proposedRate)
+            ?.takeIf { it in 1L..9_007_199_254_740_991L && Money.toMajorUnitsExact(it) != null }
+            ?: return QuoteSubmissionResult.InvalidRate
+        if (!proposedHours.isFinite() || proposedHours <= 0.0) return QuoteSubmissionResult.InvalidHours
+        if (com.example.util.QuoteMoney.wholeUgxTotalMinor(proposedRate, proposedHours) == null) {
+            return QuoteSubmissionResult.InvalidTotal
+        }
         val workerUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
         if (workerUid == null) return QuoteSubmissionResult.NotAuthenticated
         return try {
-            val (quote, _) = QuoteWorkflowDecoder.decision(firebaseService.submitConnectedQuote(jobId, proposedRate, proposedHours, notes))
+            val (quote, _) = QuoteWorkflowDecoder.decision(
+                firebaseService.submitConnectedQuote(jobId, proposedRateMinor, proposedHours, notes)
+            )
             check(firebaseService.getCurrentUser()?.uid == workerUid && quote.workerId == workerUid && quote.jobId == jobId)
-            check(quote.proposedRate == proposedRate && quote.proposedHours == proposedHours && quote.notes == notes)
+            check(quote.proposedRateMinor == proposedRateMinor && quote.proposedHours == proposedHours && quote.notes == notes)
             QuoteSubmissionResult.Success(quote.id)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -1620,16 +1639,17 @@ class SkillsExchangeRepository(
         // quote overwrote the first and the job owner never saw it. The same generator already made
         // withdrawal rows collide across workers (fixed there with a UUID); use it here too.
         val quoteId = "quote_" + java.util.UUID.randomUUID().toString()
-        val totalQuoteMinor = Money.toMinorUnits(proposedRate * proposedHours)
-            ?.takeIf { it in 1L..9_007_199_254_740_991L &&
-                Money.toMinorUnits(Money.toMajorUnits(it)) == it }
+        val proposedRateMinor = Money.toMinorUnitsExact(proposedRate)
+            ?.takeIf { it in 1L..9_007_199_254_740_991L && Money.toMajorUnitsExact(it) != null }
             ?: return QuoteSubmissionResult.InvalidRate
+        val totalQuoteMinor = com.example.util.QuoteMoney.wholeUgxTotalMinor(proposedRate, proposedHours)
+            ?: return QuoteSubmissionResult.InvalidTotal
         val quote = JobQuoteEntity(
             id = quoteId,
             jobId = jobId,
             workerId = uid,
             workerName = workerName,
-            proposedRate = proposedRate,
+            proposedRateMinor = proposedRateMinor,
             proposedHours = proposedHours,
             totalQuoteMinor = totalQuoteMinor,
             notes = notes,
@@ -1643,9 +1663,8 @@ class SkillsExchangeRepository(
                 senderId = uid,
                 senderName = workerName,
                 isFromUser = false,
-                // The rate is a legacy REAL value: show it exactly as stored. Rounding it to minor
-                // units here would announce a rate nobody entered (1.125 -> 1.13).
-                message = "📋 Quote submitted: ${Money.formatUgx(totalQuoteMinor)} (${proposedHours}hrs @ UGX ${Money.legacyMajorUnitsText(proposedRate) ?: "—"}/hr). ${if (notes.isNotBlank()) "Note: $notes" else ""}",
+                // Both rate and total are rendered from their stored integer minor units.
+                message = "📋 Quote submitted: ${Money.formatUgx(totalQuoteMinor)} (${proposedHours}hrs @ ${Money.formatUgx(proposedRateMinor)}/hr). ${if (notes.isNotBlank()) "Note: $notes" else ""}",
                 timestampText = "Just now",
                 isSystemNotification = false
             )
@@ -1670,6 +1689,12 @@ class SkillsExchangeRepository(
         val actorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
         if (actorUid == null) return QuoteResponseResult.NotAuthenticated
         if (shownTerms == null || shownTerms.quoteId != quoteId || shownTerms.jobId != jobId) return QuoteResponseResult.QuoteChanged
+        if (accept) {
+            val job = db.jobPostDao().getJobById(jobId) ?: return QuoteResponseResult.JobNotFound
+            if (!job.hasRepresentableMoneyFields || db.jobPostDao().getMoneyRecoveryFields(jobId).isNotEmpty()) {
+                return QuoteResponseResult.QuoteAmountNeedsReview
+            }
+        }
         return try {
             val (quote, job) = QuoteWorkflowDecoder.decision(firebaseService.respondToConnectedQuote(quoteId, jobId, accept, shownTerms))
             check(firebaseService.getCurrentUser()?.uid == actorUid && quote.id == quoteId && quote.jobId == jobId)
@@ -1699,6 +1724,9 @@ class SkillsExchangeRepository(
         // 2. Load authoritative job.
         val job = db.jobPostDao().getJobById(jobId)
             ?: return QuoteResponseResult.JobNotFound
+        if (accept && (!job.hasRepresentableMoneyFields || db.jobPostDao().getMoneyRecoveryFields(jobId).isNotEmpty())) {
+            return QuoteResponseResult.QuoteAmountNeedsReview
+        }
 
         // 3. Ownership authorization: only the job owner can respond to quotes.
         if (job.postedByUid == null || job.postedByUid != uid) {
@@ -1733,12 +1761,18 @@ class SkillsExchangeRepository(
             return QuoteResponseResult.InvalidJobState
         }
 
-        if (accept && !com.example.util.QuoteMoney.isUsable(quote.totalQuoteMinor, quote.proposedRate, quote.proposedHours)) {
+        // A different row means the person is deciding on stale terms, regardless of whether the
+        // replacement is itself priceable. Tell them to refresh before classifying the new amount;
+        // this still fails closed and never accepts the changed quote.
+        if (accept && shownTerms != null && shownTerms != QuoteApproval.from(quote)) {
+            return QuoteResponseResult.QuoteChanged
+        }
+        if (accept && !com.example.util.QuoteMoney.isUsable(quote.totalQuoteMinor, quote.proposedRateMinor, quote.proposedHours)) {
             return QuoteResponseResult.QuoteAmountNeedsReview
         }
         // Accept only the terms the user actually selected, not a newer row fetched after the tap.
         // The snapshot is a local stale-data guard, not proof of authorization or server agreement.
-        if (accept && (shownTerms == null || shownTerms != QuoteApproval.from(quote))) {
+        if (accept && shownTerms == null) {
             return QuoteResponseResult.QuoteChanged
         }
         val newStatus = if (accept) "ACCEPTED" else "REJECTED"
@@ -1786,68 +1820,92 @@ class SkillsExchangeRepository(
                 )
             }
             when (val result = priceSource.price(laborTotal = labor, materialsSubtotal = materials)) {
-                is ServerPricingResult.Priced -> result.pricing
+                is ServerPricingResult.Priced -> result.pricing.takeIf { it.isSelfConsistent }
+                    ?: return QuoteResponseResult.PriceUnavailable("The pricing response could not be verified. No changes were made.")
                 is ServerPricingResult.Refused -> return QuoteResponseResult.PriceUnavailable(result.reason)
             }
         } else {
             null
         }
 
-        val accepted = db.withTransaction {
-            // Pricing suspends on a server call. Re-read the job in the same Room transaction as
-            // the quote update so a cancellation, reassignment or competing price is not overwritten.
-            // This protects only the local database; the separate Firestore acceptance gap remains.
-            val current = db.jobPostDao().getJobById(jobId) ?: return@withTransaction false
-            if (current.postedByUid != job.postedByUid || current.status != job.status ||
-                current.escrowStatus != job.escrowStatus || current.assignedProviderUid != job.assignedProviderUid ||
-                current.assignedProviderId != job.assignedProviderId || current.grandTotal != job.grandTotal ||
-                current.budget != job.budget || current.laborTotal != job.laborTotal ||
-                current.materialsSubtotal != job.materialsSubtotal || current.platformFee != job.platformFee ||
-                current.laborRate != job.laborRate || current.laborHours != job.laborHours) {
-                return@withTransaction false
-            }
-            val updated = db.jobQuoteDao().updateQuoteStatus(quoteId, newStatus,
-                expectedTotalMinor = shownTerms?.totalMinor, expectedRate = shownTerms?.rate,
-                expectedHours = shownTerms?.hours, expectedJobId = shownTerms?.jobId,
-                expectedWorkerId = shownTerms?.workerId, expectedWorkerName = shownTerms?.workerName,
-                expectedNotes = shownTerms?.notes, expectedSubmittedAt = shownTerms?.submittedAt)
-            if (updated != 1) return@withTransaction false
-            if (priced != null) {
-                // GAP-026: EVERY FIGURE BELOW IS THE SERVER'S. `priced` is a `ServerPricing` built
-                // from the callable's response and already validated by `isSelfConsistent`, so this
-                // write cannot store a number the device chose. The labour total in particular is now
-                // the server's, which matters because it is the fee base `onJobPricedByQuote`
-                // re-derives the snapshot from -- a client-chosen `laborTotal` moved the worker's
-                // payout even when the snapshot itself was computed on the server.
-                db.jobPostDao().applyAcceptedQuotePrice(
-                    jobId = jobId,
-                    grandTotal = priced.customerTotal.toDouble(),
-                    laborTotal = priced.laborAmount.toDouble(),
-                    materialsSubtotal = priced.materialsAmount.toDouble(),
-                    // D-2026-11-24-48: no customer platform fee is stored on the job. The customer
-                    // total the server returned IS labour + materials; `priced.customerPlatformFee` is
-                    // asserted zero by `isSelfConsistent`, so storing it would be storing zero.
-                    platformFee = 0.0,
-                    laborRate = quote.proposedRate,
-                    laborHours = quote.proposedHours
-                )
-                // N2: assignment and pricing commit together. Accepting a quote IS hiring the worker
-                // who submitted it: the worker is told "your quote has been accepted", so the job
-                // must record them as the assigned provider in the same transaction. It previously
-                // did not, and `getJobsVisibleTo` keys on `assignedProviderUid`, so a hired worker
-                // could never see the job they had just been hired for.
-                //
-                // `quote.workerId` is a Firebase UID, not a catalogue id -- see the DAO contract.
-                val workerUid = resolveAuthoritativeUid(quote.workerId)
-                if (workerUid != null) {
-                    db.jobPostDao().assignAcceptedQuoteWorker(
-                        jobId = jobId,
-                        workerUid = workerUid,
-                        workerName = quote.workerName
-                    )
+        data class PersistedPrice(
+            val grandTotalMinor: Long,
+            val laborTotalMinor: Long,
+            val materialsSubtotalMinor: Long,
+            val platformFeeMinor: Long,
+            val laborRateMinor: Long
+        )
+        val persistedPrice: PersistedPrice? = priced?.let { serverPrice ->
+            val grandTotalMinor = Money.toMinorUnitsExact(serverPrice.customerTotal)
+                ?: return QuoteResponseResult.PriceUnavailable("The agreed total is outside the supported amount range.")
+            val laborTotalMinor = Money.toMinorUnitsExact(serverPrice.laborAmount)
+                ?: return QuoteResponseResult.PriceUnavailable("The labor amount is outside the supported amount range.")
+            val materialsSubtotalMinor = Money.toMinorUnitsExact(serverPrice.materialsAmount)
+                ?: return QuoteResponseResult.PriceUnavailable("The materials amount is outside the supported amount range.")
+            val platformFeeMinor = Money.toMinorUnitsExact(serverPrice.customerPlatformFee)
+                ?: return QuoteResponseResult.PriceUnavailable("The fee amount is outside the supported amount range.")
+            val laborRateMinor = quote.proposedRateMinor
+                ?: return QuoteResponseResult.PriceUnavailable("The quote rate needs review before acceptance.")
+            PersistedPrice(grandTotalMinor, laborTotalMinor, materialsSubtotalMinor, platformFeeMinor, laborRateMinor)
+        }
+
+        val accepted = try {
+            db.withTransaction {
+                // Pricing suspends on a server call. Re-read the job in the same Room transaction as
+                // the quote update so a cancellation, reassignment, changed price or new recovery row
+                // is not overwritten. This protects only the local database; the separate Firestore
+                // acceptance gap remains.
+                val current = db.jobPostDao().getJobById(jobId) ?: return@withTransaction false
+                if (accept && (!current.hasRepresentableMoneyFields ||
+                        db.jobPostDao().getMoneyRecoveryFields(jobId).isNotEmpty())) {
+                    return@withTransaction false
                 }
+                if (current.postedByUid != job.postedByUid || current.status != job.status ||
+                    current.escrowStatus != job.escrowStatus || current.assignedProviderUid != job.assignedProviderUid ||
+                    current.assignedProviderId != job.assignedProviderId || current.grandTotalMinor != job.grandTotalMinor ||
+                    current.budgetMinor != job.budgetMinor || current.materialsCostMinor != job.materialsCostMinor ||
+                    current.laborTotalMinor != job.laborTotalMinor || current.materialsSubtotalMinor != job.materialsSubtotalMinor ||
+                    current.platformFeeMinor != job.platformFeeMinor || current.laborRateMinor != job.laborRateMinor ||
+                    current.laborHours != job.laborHours) {
+                    return@withTransaction false
+                }
+                val updated = db.jobQuoteDao().updateQuoteStatus(quoteId, newStatus,
+                    expectedTotalMinor = shownTerms?.totalMinor, expectedRate = shownTerms?.rateMinor,
+                    expectedHours = shownTerms?.hours, expectedJobId = shownTerms?.jobId,
+                    expectedWorkerId = shownTerms?.workerId, expectedWorkerName = shownTerms?.workerName,
+                    expectedNotes = shownTerms?.notes, expectedSubmittedAt = shownTerms?.submittedAt)
+                if (updated != 1) return@withTransaction false
+                if (priced != null) {
+                    // `withTransaction` commits a normal return, including false. Once the quote row
+                    // has changed, every later guarded-write failure must throw so Room rolls back all
+                    // earlier changes instead of committing an accepted quote without its price.
+                    val amounts = persistedPrice ?: throw QuoteAcceptanceTransactionAborted()
+                    if (db.jobPostDao().applyAcceptedQuotePrice(
+                            jobId = jobId,
+                            grandTotalMinor = amounts.grandTotalMinor,
+                            laborTotalMinor = amounts.laborTotalMinor,
+                            materialsSubtotalMinor = amounts.materialsSubtotalMinor,
+                            platformFeeMinor = amounts.platformFeeMinor,
+                            laborRateMinor = amounts.laborRateMinor,
+                            laborHours = quote.proposedHours
+                        ) != 1) throw QuoteAcceptanceTransactionAborted()
+                    // N2: assignment and pricing commit together. Accepting a quote IS hiring the worker
+                    // who submitted it: the worker is told "your quote has been accepted", so the job
+                    // must record them as the assigned provider in the same transaction.
+                    //
+                    // `quote.workerId` is a Firebase UID, not a catalogue id -- see the DAO contract.
+                    val workerUid = resolveAuthoritativeUid(quote.workerId)
+                        ?: throw QuoteAcceptanceTransactionAborted()
+                    if (db.jobPostDao().assignAcceptedQuoteWorker(
+                            jobId = jobId,
+                            workerUid = workerUid,
+                            workerName = quote.workerName
+                        ) != 1) throw QuoteAcceptanceTransactionAborted()
+                }
+                true
             }
-            true
+        } catch (_: QuoteAcceptanceTransactionAborted) {
+            false
         }
         if (!accepted) {
             // A competing writer, quarantine or changed terms invalidates the earlier read.
@@ -2239,7 +2297,7 @@ class SkillsExchangeRepository(
                 category = "Plumbing",
                 neighborhood = "Kampala",
                 residenceYears = 4,
-                hourlyRate = 277500.0,
+                hourlyRateMinor = 27750000L,
                 distanceMiles = 0.8,
                 rating = 4.9,
                 completedJobsCount = 42,
@@ -2260,7 +2318,7 @@ class SkillsExchangeRepository(
                 category = "Electrical",
                 neighborhood = "Nakawa Division",
                 residenceYears = 6,
-                hourlyRate = 314500.0,
+                hourlyRateMinor = 31450000L,
                 distanceMiles = 1.2,
                 rating = 5.0,
                 completedJobsCount = 58,
@@ -2281,7 +2339,7 @@ class SkillsExchangeRepository(
                 category = "Mechanic",
                 neighborhood = "Wakiso",
                 residenceYears = 3,
-                hourlyRate = 240500.0,
+                hourlyRateMinor = 24050000L,
                 distanceMiles = 2.1,
                 rating = 4.8,
                 completedJobsCount = 31,
@@ -2302,7 +2360,7 @@ class SkillsExchangeRepository(
                 category = "Tutoring",
                 neighborhood = "Nakawa Division",
                 residenceYears = 5,
-                hourlyRate = 185000.0,
+                hourlyRateMinor = 18500000L,
                 distanceMiles = 0.5,
                 rating = 4.9,
                 completedJobsCount = 64,
@@ -2323,7 +2381,7 @@ class SkillsExchangeRepository(
                 category = "Cleaning",
                 neighborhood = "Kampala",
                 residenceYears = 2,
-                hourlyRate = 166500.0,
+                hourlyRateMinor = 16650000L,
                 distanceMiles = 1.5,
                 rating = 4.7,
                 completedJobsCount = 29,
@@ -2344,7 +2402,7 @@ class SkillsExchangeRepository(
                 category = "Carpentry",
                 neighborhood = "Kira",
                 residenceYears = 7,
-                hourlyRate = 333000.0,
+                hourlyRateMinor = 33300000L,
                 distanceMiles = 3.4,
                 rating = 5.0,
                 completedJobsCount = 46,
@@ -2365,7 +2423,7 @@ class SkillsExchangeRepository(
                 category = "Gardening",
                 neighborhood = "Nakawa Division",
                 residenceYears = 4,
-                hourlyRate = 148000.0,
+                hourlyRateMinor = 14800000L,
                 distanceMiles = 0.9,
                 rating = 4.8,
                 completedJobsCount = 52,
@@ -2386,7 +2444,7 @@ class SkillsExchangeRepository(
                 category = "Mechanic",
                 neighborhood = "Wakiso",
                 residenceYears = 5,
-                hourlyRate = 259000.0,
+                hourlyRateMinor = 25900000L,
                 distanceMiles = 1.8,
                 rating = 4.9,
                 completedJobsCount = 37,
@@ -2410,22 +2468,22 @@ class SkillsExchangeRepository(
                 description = "Constant drip under shutoff valve near disposal unit. Customer provides new shutoff valve and Teflon tape on site.",
                 postedByResident = "Robert K. (Nakawa Division)",
                 district = "Nakawa Division",
-                budget = 416250.0,
+                budgetMinor = 41625000L,
                 urgency = "Today",
                 status = "In Progress",
                 assignedProviderId = "prov_1",
                 assignedProviderName = "Elena Rostova",
                 createdTimestamp = System.currentTimeMillis() - 3600000,
                 estimatedHours = 1.5,
-                materialsCost = 0.0,
-                safetyFee = 0.0,
+                materialsCostMinor = 0L,
+                safetyFeeMinor = 0L,
                 materialsProvidedBy = "RESIDENT",
                 laborHours = 1.5,
-                laborRate = 277500.0,
-                laborTotal = 416250.0,
-                materialsSubtotal = 0.0,
-                platformFee = 0.0,
-                grandTotal = 416250.0,
+                laborRateMinor = 27750000L,
+                laborTotalMinor = 41625000L,
+                materialsSubtotalMinor = 0L,
+                platformFeeMinor = 0L,
+                grandTotalMinor = 41625000L,
                 // SEC-008: seeded jobs carry NO proof. These fields used to hold the names of two
                 // drawables bundled in the APK, which put a stock picture where the evidence a
                 // resident releases escrow against belongs -- in demo data. Absent is the honest
@@ -2445,22 +2503,22 @@ class SkillsExchangeRepository(
                 description = "Install NEMA 14-50 receptacle near main electrical panel in attached garage. Worker sources 50A breaker and 6/3 Romex wire.",
                 postedByResident = "Sarah M. (Kampala)",
                 district = "Kampala",
-                budget = 1221000.0,
+                budgetMinor = 122100000L,
                 urgency = "This Week",
                 status = "Accepted",
                 assignedProviderId = "prov_2",
                 assignedProviderName = "Marcus Vance",
                 createdTimestamp = System.currentTimeMillis() - 7200000,
                 estimatedHours = 3.0,
-                materialsCost = 277500.0,
-                safetyFee = 0.0,
+                materialsCostMinor = 27750000L,
+                safetyFeeMinor = 0L,
                 materialsProvidedBy = "PROVIDER",
                 laborHours = 3.0,
-                laborRate = 314500.0,
-                laborTotal = 943500.0,
-                materialsSubtotal = 277500.0,
-                platformFee = 0.0,
-                grandTotal = 1221000.0,
+                laborRateMinor = 31450000L,
+                laborTotalMinor = 94350000L,
+                materialsSubtotalMinor = 27750000L,
+                platformFeeMinor = 0L,
+                grandTotalMinor = 122100000L,
                 paymentChannel = "MTN_MOMO",
                 momoPhoneNumber = "+256 751 883 910",
                 escrowStatus = "DEPOSIT_PROMPTED"
@@ -2472,22 +2530,22 @@ class SkillsExchangeRepository(
                 description = "2 squeaky oak floorboards in hallway and top riser on staircase flexes under weight. Resident provides screws and glue.",
                 postedByResident = "David B. (Wakiso)",
                 district = "Wakiso",
-                budget = 666000.0,
+                budgetMinor = 66600000L,
                 urgency = "Today",
                 status = "Requested",
                 assignedProviderId = null,
                 assignedProviderName = null,
                 createdTimestamp = System.currentTimeMillis() - 10800000,
                 estimatedHours = 2.0,
-                materialsCost = 0.0,
-                safetyFee = 0.0,
+                materialsCostMinor = 0L,
+                safetyFeeMinor = 0L,
                 materialsProvidedBy = "RESIDENT",
                 laborHours = 2.0,
-                laborRate = 333000.0,
-                laborTotal = 666000.0,
-                materialsSubtotal = 0.0,
-                platformFee = 0.0,
-                grandTotal = 666000.0,
+                laborRateMinor = 33300000L,
+                laborTotalMinor = 66600000L,
+                materialsSubtotalMinor = 0L,
+                platformFeeMinor = 0L,
+                grandTotalMinor = 66600000L,
                 paymentChannel = "MTN_MOMO",
                 momoPhoneNumber = "+256 774 302 911",
                 escrowStatus = "QUOTE_PENDING"
@@ -2499,22 +2557,22 @@ class SkillsExchangeRepository(
                 description = "Squealing noise when braking on front wheels. Have replacement ceramic pads ready on site.",
                 postedByResident = "Annette W. (Nakawa Division)",
                 district = "Nakawa Division",
-                budget = 601250.0,
+                budgetMinor = 60125000L,
                 urgency = "Today",
                 status = "Review",
                 assignedProviderId = "prov_3",
                 assignedProviderName = "David Chen",
                 createdTimestamp = System.currentTimeMillis() - 14400000,
                 estimatedHours = 2.5,
-                materialsCost = 0.0,
-                safetyFee = 0.0,
+                materialsCostMinor = 0L,
+                safetyFeeMinor = 0L,
                 materialsProvidedBy = "RESIDENT",
                 laborHours = 2.5,
-                laborRate = 240500.0,
-                laborTotal = 601250.0,
-                materialsSubtotal = 0.0,
-                platformFee = 0.0,
-                grandTotal = 601250.0,
+                laborRateMinor = 24050000L,
+                laborTotalMinor = 60125000L,
+                materialsSubtotalMinor = 0L,
+                platformFeeMinor = 0L,
+                grandTotalMinor = 60125000L,
                 // SEC-008: seeded jobs carry NO proof. These fields used to hold the names of two
                 // drawables bundled in the APK, which put a stock picture where the evidence a
                 // resident releases escrow against belongs -- in demo data. Absent is the honest
@@ -2532,22 +2590,22 @@ class SkillsExchangeRepository(
                 description = "10th grade student needing 2 hours/week problem solving prep for AP exams.",
                 postedByResident = "Gregory S. (Kira)",
                 district = "Kira",
-                budget = 370000.0,
+                budgetMinor = 37000000L,
                 urgency = "Scheduled",
                 status = "Completed",
                 assignedProviderId = "prov_4",
                 assignedProviderName = "Sarah Jenkins",
                 createdTimestamp = System.currentTimeMillis() - 86400000,
                 estimatedHours = 2.0,
-                materialsCost = 0.0,
-                safetyFee = 0.0,
+                materialsCostMinor = 0L,
+                safetyFeeMinor = 0L,
                 materialsProvidedBy = "NONE_NEEDED",
                 laborHours = 2.0,
-                laborRate = 185000.0,
-                laborTotal = 370000.0,
-                materialsSubtotal = 0.0,
-                platformFee = 0.0,
-                grandTotal = 370000.0,
+                laborRateMinor = 18500000L,
+                laborTotalMinor = 37000000L,
+                materialsSubtotalMinor = 0L,
+                platformFeeMinor = 0L,
+                grandTotalMinor = 37000000L,
                 paymentChannel = "MTN_MOMO",
                 momoPhoneNumber = "+256 779 400 112",
                 escrowStatus = "RELEASED_TO_WORKER"
@@ -2559,22 +2617,22 @@ class SkillsExchangeRepository(
                 description = "Dust removal from baseboards, windowsills, and hardwood floors after kitchen remodeling.",
                 postedByResident = "Priya N. (Kampala)",
                 district = "Kampala",
-                budget = 666000.0,
+                budgetMinor = 66600000L,
                 urgency = "This Week",
                 status = "Requested",
                 assignedProviderId = null,
                 assignedProviderName = null,
                 createdTimestamp = System.currentTimeMillis() - 28800000,
                 estimatedHours = 4.0,
-                materialsCost = 0.0,
-                safetyFee = 0.0,
+                materialsCostMinor = 0L,
+                safetyFeeMinor = 0L,
                 materialsProvidedBy = "RESIDENT",
                 laborHours = 4.0,
-                laborRate = 166500.0,
-                laborTotal = 666000.0,
-                materialsSubtotal = 0.0,
-                platformFee = 0.0,
-                grandTotal = 666000.0,
+                laborRateMinor = 16650000L,
+                laborTotalMinor = 66600000L,
+                materialsSubtotalMinor = 0L,
+                platformFeeMinor = 0L,
+                grandTotalMinor = 66600000L,
                 paymentChannel = "MTN_MOMO",
                 momoPhoneNumber = "+256 770 551 234",
                 escrowStatus = "QUOTE_PENDING"

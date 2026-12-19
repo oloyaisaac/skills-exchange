@@ -580,7 +580,8 @@ fun QuickRequestDrawer(
     } else {
         null
     }
-    val overBudget = priceSplit != null && budgetValue != null && priceSplit.grandTotal > budgetValue
+    val enteredBudgetMinor = budgetValue?.let(JobMoney::splitProbe)
+    val overBudget = priceSplit != null && enteredBudgetMinor != null && priceSplit.grandTotalMinor > enteredBudgetMinor
 
     val canContinue = when (step) {
         1 -> title.isNotBlank() && description.isNotBlank() && budgetValue != null && budgetValue > 0
@@ -841,10 +842,10 @@ fun QuickRequestDrawer(
                 ReviewRow("Budget you entered", budgetDisplay)
                 ReviewRow(
                     "Total you will be charged",
-                    priceSplit?.let { CurrencyRegion.format(it.grandTotal) } ?: "cannot be priced"
+                    priceSplit?.let { CurrencyRegion.formatMinor(it.grandTotalMinor) } ?: "cannot be priced"
                 )
                 if (priceSplit != null) {
-                    ReviewRow("of which labour", CurrencyRegion.format(priceSplit.laborTotal))
+                    ReviewRow("of which labour", CurrencyRegion.formatMinor(priceSplit.laborTotalMinor))
                     // D-2026-11-24-48: the resident is charged NO platform fee, so there is deliberately
                     // no fee row here. This line used to read `ReviewRow("platform fee", ...)` and showed
                     // the resident a surcharge the approved policy does not charge -- a number that was

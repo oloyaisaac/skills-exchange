@@ -98,7 +98,7 @@ class JobStatusAuthorizationSecurityTest {
         postedByUid = postedByUid,
         postedByResident = "You (Nakawa)",
         district = "Nakawa",
-        budget = 50.0,
+        budgetMinor = 5000L,
         urgency = "Today",
         status = status,
         assignedProviderId = assignedProviderId,
@@ -106,8 +106,8 @@ class JobStatusAuthorizationSecurityTest {
         assignedProviderUid = assignedProviderUid,
         createdTimestamp = 1_000L,
         estimatedHours = 1.0,
-        materialsCost = 0.0,
-        safetyFee = 0.0
+        materialsCostMinor = 0L,
+        safetyFeeMinor = 0L
     )
 
     // `job_posts.assignedProviderId` is a REAL foreign key onto `service_providers(id)`, so any test
@@ -121,7 +121,7 @@ class JobStatusAuthorizationSecurityTest {
         category = "Plumbing",
         neighborhood = "Nakawa",
         residenceYears = 3,
-        hourlyRate = 45.0,
+        hourlyRateMinor = 4500L,
         distanceMiles = 1.2,
         rating = 4.8,
         completedJobsCount = 27,

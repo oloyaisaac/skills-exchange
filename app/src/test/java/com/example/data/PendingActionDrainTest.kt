@@ -63,7 +63,7 @@ class PendingActionDrainTest {
                 postedByUid = "resident_1",
                 postedByResident = "Resident",
                 district = "Nakawa",
-                budget = 10.0,
+                budgetMinor = 1000L,
                 urgency = "Today",
                 status = "In Progress",
                 // `job_posts.assignedProviderId` is a real foreign key to `service_providers`; a
@@ -72,8 +72,8 @@ class PendingActionDrainTest {
                 assignedProviderName = null,
                 createdTimestamp = 1L,
                 estimatedHours = 1.0,
-                materialsCost = 0.0,
-                safetyFee = 0.0
+                materialsCostMinor = 0L,
+                safetyFeeMinor = 0L
             )
         )
         val entity = SosIncidentEntity(
@@ -193,11 +193,11 @@ class PendingActionDrainTest {
                 postedByUid = "resident_1",
                 postedByResident = "Resident",
                 district = "Kampala",
-                budget = 10.0,
+                budgetMinor = 1000L,
                 urgency = "NORMAL",
                 estimatedHours = 2.0,
-                materialsCost = 0.0,
-                safetyFee = 0.0,
+                materialsCostMinor = 0L,
+                safetyFeeMinor = 0L,
                 status = "Requested",
                 // Both nullable columns have no default, deliberately: a job row must state who it
                 // is assigned to rather than inherit silence. Nothing is assigned at creation.
@@ -234,11 +234,11 @@ class PendingActionDrainTest {
                 postedByUid = "resident_1",
                 postedByResident = "Resident",
                 district = "Kampala",
-                budget = 10.0,
+                budgetMinor = 1000L,
                 urgency = "NORMAL",
                 estimatedHours = 2.0,
-                materialsCost = 0.0,
-                safetyFee = 0.0,
+                materialsCostMinor = 0L,
+                safetyFeeMinor = 0L,
                 status = "Requested",
                 // Both nullable columns have no default, deliberately: a job row must state who it
                 // is assigned to rather than inherit silence. Nothing is assigned at creation.

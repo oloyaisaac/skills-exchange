@@ -35,12 +35,22 @@ export const QUOTED_MONEY = {
 /** Legacy fields are not proven ledger mirrors and must not authorize cashouts. */
 export const DISPLAY_MIRRORS = [
   "user_profiles.walletBalance", "service_providers.walletBalance", // historical v29
-  "user_profiles.walletBalanceDisplay", "service_providers.walletBalanceDisplay", // v30
+  "user_profiles.walletBalanceDisplay", "service_providers.walletBalanceDisplay", // v30-v35
+];
+
+/** The 16 v35 columns authorized for exact-only conversion by D-2026-11-24-79. */
+export const V36_MINOR_MONEY = [
+  "job_posts.budgetMinor", "job_posts.materialsCostMinor", "job_posts.safetyFeeMinor",
+  "job_posts.laborRateMinor", "job_posts.laborTotalMinor", "job_posts.materialsSubtotalMinor",
+  "job_posts.platformFeeMinor", "job_posts.grandTotalMinor", "job_posts.emergencyAddonAmountMinor",
+  "job_posts.materialAdvanceAmountMinor", "job_posts.calloutFeeMinor", "job_posts.recurringNegotiatedRateMinor",
+  "job_quotes.proposedRateMinor", "service_providers.hourlyRateMinor",
+  "service_providers.walletBalanceDisplayMinor", "user_profiles.walletBalanceDisplayMinor",
 ];
 
 // Column *names* that denote an amount of money, anchored at the end so prose columns
 // (`reviewFeedback`) and URL columns (`materialAdvanceReceiptUrl`) are not mistaken for money.
-const MONEY = /(amount|amountminor|budget|fees?|totals?|subtotals?|costs?|rates?|balances?(?:display)?|prices?|advances?|quotes?)$/i;
+const MONEY = /(?:amount|budget|fees?|totals?|subtotals?|costs?|rates?|balances?(?:display)?|prices?|advances?|quotes?)(?:minor)?$/i;
 
 export function newestSchema(dir) {
   const files = fs
@@ -84,7 +94,29 @@ export function moneyColumns(entities) {
 export function auditSchema({ entities, version }, quoted = QUOTED_MONEY, mirrors = DISPLAY_MIRRORS) {
   const problems = [];
   const columns = moneyColumns(entities);
-  const seen = new Set(columns.map((column) => column.key));
+  const byKey = new Map(columns.map((column) => [column.key, column]));
+  const seen = new Set(byKey.keys());
+
+  if (version >= 36) {
+    // v36 replaces the authorized v35 legacy REAL fields with nullable integer minor units.
+    // The recovery table stores original typed evidence under names that are not money columns.
+    for (const key of V36_MINOR_MONEY) {
+      const column = byKey.get(key);
+      if (!column) problems.push(`${key}: missing v36 minor-unit column`);
+      else if (column.affinity !== "INTEGER") {
+        problems.push(`${key}: v36 money column must be INTEGER minor units, found ${column.affinity}`);
+      }
+    }
+    for (const key of [...Object.keys(quoted), ...mirrors]) {
+      if (seen.has(key)) problems.push(`${key}: legacy money/display column remains in v36`);
+    }
+    for (const column of columns) {
+      if (column.affinity !== "INTEGER") {
+        problems.push(`${column.key}: v36 money-shaped column must be INTEGER, found ${column.affinity}`);
+      }
+    }
+    return problems;
+  }
 
   for (const column of columns) {
     if (column.affinity === "INTEGER" && !Object.hasOwn(quoted, column.key) && !mirrors.includes(column.key)) continue;
@@ -172,7 +204,10 @@ export function auditMirrorLiteralQueries(files) {
     const source = stripComments(text);
     for (const match of source.matchAll(query)) {
       const sql = match[1] ?? match[2];
-      if (field.test(sql) && sql !== legacySetter) {
+      // Recovery queries may name a legacy field in a string literal; that is metadata, not a read
+      // or write of the legacy balance column itself.
+      const identifiersOnly = sql.replace(/'(?:''|[^'])*'/g, "''");
+      if (field.test(identifiersOnly) && sql !== legacySetter) {
         problems.push(`legacy balance named in Room @Query in ${file}; review the data flow`);
       }
     }
@@ -264,6 +299,29 @@ function selftest() {
     throw new Error("selftest: a classified schema was refused");
   }
 
+  const v36Tables = new Map();
+  for (const key of [
+    ...V36_MINOR_MONEY,
+    "wallet_ledger.amountMinor", "wallet_withdrawals.amountMinor",
+    "job_quotes.totalQuoteMinor", "disputes.resolutionAmountMinor",
+  ]) {
+    const [tableName, columnName] = key.split(".");
+    if (!v36Tables.has(tableName)) v36Tables.set(tableName, []);
+    v36Tables.get(tableName).push({ columnName, affinity: "INTEGER" });
+  }
+  const v36Schema = {
+    version: 36,
+    entities: [...v36Tables].map(([tableName, fields]) => ({ tableName, fields })),
+  };
+  if (auditSchema(v36Schema).length !== 0) {
+    throw new Error(`selftest: a complete v36 minor-unit schema was refused: ${auditSchema(v36Schema)}`);
+  }
+  const missingV36 = structuredClone(v36Schema);
+  missingV36.entities[0].fields.pop();
+  if (!auditSchema(missingV36).some((problem) => problem.includes("missing v36 minor-unit column"))) {
+    throw new Error("selftest: a missing v36 converted column was not reported");
+  }
+
   const unclassified = auditSchema(schema([{ columnName: "grandTotal", affinity: "REAL" }]), {});
   if (!unclassified.some((p) => p.includes("not classified"))) {
     throw new Error(`selftest: an unclassified REAL money column was not reported: ${unclassified}`);
@@ -332,6 +390,10 @@ function selftest() {
   }
   if (auditMirrorLiteralQueries({ "dao.kt": '// @Query("SELECT walletBalance FROM users")' }).length !== 0) {
     throw new Error("selftest: commented-out query was incorrectly flagged");
+  }
+  const recoveryMetadata = `@Query("SELECT EXISTS(SELECT 1 FROM money_amount_recovery WHERE sourceTable = 'user_profiles' AND fieldName = 'walletBalanceDisplay')")`;
+  if (auditMirrorLiteralQueries({ "dao.kt": recoveryMetadata }).length !== 0) {
+    throw new Error("selftest: recovery metadata was mistaken for a legacy balance column read");
   }
   const legacyWildcard = '@Query("SELECT * FROM user_profiles WHERE id = :uid LIMIT 1")';
   if (auditMirrorWildcardQueries({ [LEGACY_DAO]: legacyWildcard }).length !== 0) {

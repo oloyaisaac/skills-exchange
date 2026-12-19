@@ -8,8 +8,13 @@ They are the authority `scripts/check_money_representation.mjs` reads, and the f
 JSON for versions 11–26 and cannot reconstruct one retroactively: the exported file is a snapshot of the
 entity contract at that version, not something derivable from migration code. Those versions are
 covered by execution instead — `DatabaseMigrationChainTest` builds a real version-11 database from
-`src/test/resources/migration/v11_baseline.sql` and opens it through the production migration array, so
-Room validates 11 → 35 in one run.
+`src/test/resources/migration/v11_baseline.sql` and opens it through the production migration array.
+Room validates 11 → 36 in one run.
+
+**Current implementation checkpoint.** `AppDatabase` declares version 36 and
+`DatabaseMigrationChainTest` covers the full 11→36 chain. `36.json` is Room's generated snapshot of
+the current entity contract and is committed alongside the migration. Do not treat the source
+declaration or handwritten migration DDL as a substitute for this export.
 
 **Adding a migration.** Bump `version`, add the migration, run `./gradlew :app:compileDebugKotlin` (or
 let CI do it) and commit the new `N.json` in the same change. The chain test loads specific exported

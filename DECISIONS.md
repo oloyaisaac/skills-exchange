@@ -4474,3 +4474,31 @@ policy is unchanged. Thirteen pure selftest controls accept both exact boundarie
 Previous local253guards passed; new selftest makes254. No production code/fee/rule/retention flag
 change in this correction. Updated head CI and Android still pending; overall NOT READY. PR239
 is OPEN; no merge/deployment by this agent. Same75preexisting generated coverage deletions unstaged.
+
+### D-2026-11-24-79 - Convert remaining Room money values without repricing history
+
+**Owner authorization.** The R04 owner explicitly selected the full-conversion path for VC-05 and kept
+R04 condition 6 unchanged. Convert all 16 money-shaped REAL columns present in Room v35 to the
+established integer minor-unit representation; do not accept a permanent dual-representation
+exception. Conversion is exact-only: an old value that cannot be represented exactly in minor units
+must retain its original SQLite storage type and value in typed recovery, and the affected record must
+fail closed for money-sensitive use. Do not silently round, clamp, replace with zero, or recalculate
+historical pricing under a newer fee rule.
+
+**Wallet quarantine.** Preserve existing quarantine and recovery rows. Do not clear quarantine,
+adjust historical balances, or enable affected cashouts. Any future resolution requires trusted
+transaction-level evidence and an authorized review process; the partial server wallet statement is
+not sufficient by itself. Collection, payout, refund and cashout paths remain gated until the new
+Android/Firestore contracts and migrations are verified.
+
+**Scope and evidence.** This authorizes implementation of the conversion, not financial enablement,
+deployment, historical reconciliation, or independent R04 approval. The 35→36 migration and all
+remaining field/API updates still require migration/rollback tests, CI, and independent verification.
+The authorization supersedes the earlier conservative interpretation of “do the recommended” as a
+no-change deferral. No stored wallet value or quarantine state is changed by recording this decision.
+
+**Current schema (Room v36).** The current Room v36 schema implements the 35→36 exact-only
+conversion; all 16 authorized REAL amount fields are represented as nullable INTEGER minor-unit
+columns, with unrepresentable originals retained in typed recovery. **Current v36 REAL fields:** none of the
+money-shaped fields covered by this conversion remain REAL. The committed schema export and CI
+test gates do not confer independent R04 approval; R04 condition 6 remains open.

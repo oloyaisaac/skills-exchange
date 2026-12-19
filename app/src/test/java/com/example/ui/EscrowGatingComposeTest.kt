@@ -37,15 +37,15 @@ class EscrowGatingComposeTest {
         postedByUid = "uid_owner",
         postedByResident = "You (Nakawa)",
         district = "Nakawa",
-        budget = 50.0,
+        budgetMinor = 5000L,
         urgency = "Today",
         status = "In Progress",
         assignedProviderId = "prov_1",
         assignedProviderName = "Elena Rostova",
         createdTimestamp = 1_000L,
         estimatedHours = 1.0,
-        materialsCost = 0.0,
-        safetyFee = 0.0
+        materialsCostMinor = 0L,
+        safetyFeeMinor = 0L
     ).apply { escrowStatus = "PROOF_SUBMITTED" }
 
     @Test
@@ -84,7 +84,7 @@ class EscrowGatingComposeTest {
     fun `worker dashboard does not infer payments from job totals`() {
         compose.setContent {
             FreelancerDashboardView(
-                jobs = listOf(job().apply { status = "Completed"; grandTotal = 432100.0 }),
+                jobs = listOf(job().apply { status = "Completed"; grandTotalMinor = 43_210_000L }),
                 isOnline = false, onToggleOnline = {}, onSelectJob = {}, onOpenQuickRequest = {},
                 isAuthenticated = true, onTriggerAuth = {}, isAuthorized = true
             )

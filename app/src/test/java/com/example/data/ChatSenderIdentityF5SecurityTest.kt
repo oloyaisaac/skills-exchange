@@ -82,15 +82,15 @@ class ChatSenderIdentityF5SecurityTest {
         postedByUid = "uid_A",
         postedByResident = "You (Nakawa)",
         district = "Nakawa",
-        budget = 50.0,
+        budgetMinor = 5000L,
         urgency = "Today",
         status = "Requested",
         assignedProviderId = null,
         assignedProviderName = null,
         createdTimestamp = 1_000L,
         estimatedHours = 1.0,
-        materialsCost = 0.0,
-        safetyFee = 0.0
+        materialsCostMinor = 0L,
+        safetyFeeMinor = 0L
     )
 
     private fun message(
