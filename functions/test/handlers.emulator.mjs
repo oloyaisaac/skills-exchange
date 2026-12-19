@@ -2177,6 +2177,34 @@ test("FULL-044 deletion gate preserves financial evidence for modern, legacy and
   assert.equal((await db.collection("account_deletions").where("uid", "==", uid).get()).empty, true);
 });
 
+test("FULL-044 orphaned payer collections and wallet ledger entries block before erasure", async () => {
+  await reset();
+  const uid = "orphan_financial_deletion_subject";
+  const user = db.collection("users").doc(uid);
+  await user.set({ fullName: "Keep until financial review" });
+  const refuse = () => assert.rejects(callable.deleteAccount({ jobIds: [] }, freshCaller(uid)), e => {
+    assert.equal(e.code, "failed-precondition");assert.equal(e.details?.code, "DELETION_BLOCKED");
+    assert.deepEqual(e.details?.blockers, ["PENDING_PAYMENT"]);return true;
+  });
+  const collection = db.collection("momo_transactions").doc("private-orphaned-collection");
+  for (const status of [undefined, "PENDING", "SUCCESSFUL", "FAILED", "UNKNOWN", "NEEDS_RECONCILIATION"]) {
+    const row = { clientUid: uid, jobId: "deleted-parent-job", ...(status === undefined ? {} : { status }) };
+    await collection.set(row);await refuse();
+    assert.deepEqual((await collection.get()).data(), row);
+    assert.equal((await user.get()).exists, true);
+  }
+  await collection.delete(); // fixture cleanup, not a production reconciliation path
+  const entry = db.collection("wallet_entries").doc("private-orphaned-wallet-entry");
+  const ledger = { uid, jobId: "deleted-parent-job", kind: "EARNING", direction: "CREDIT", amountUgx: 5000,
+    createdAt: 1, withdrawable: false };
+  await entry.set(ledger);
+  assert.equal((await db.collection("wallets").doc(uid).get()).exists, false, "aggregate is absent");
+  await refuse();
+  assert.deepEqual((await entry.get()).data(), ledger);
+  assert.equal((await user.get()).exists, true);
+  assert.equal((await db.collection("account_deletions").where("uid", "==", uid).get()).empty, true);
+});
+
 test("FULL-044 server-discovered customer jobs protect operator refunds and orphaned reservation locks", async () => {
   await reset();
   const uid = "refund_deletion_customer";

@@ -13972,12 +13972,16 @@
         "functions/test/accountDeletionJobStatus.test.mjs",
         "functions/test/callables/accountDeletionJobs.test.mjs",
         "functions/src/accountDeletionInvestigations.ts",
-        "functions/test/callables/accountDeletionInvestigations.test.mjs"
+        "functions/test/callables/accountDeletionInvestigations.test.mjs",
+        "docs/privacy/DSAR.md",
+        "docs/qa/TEST_STRATEGY.md",
+        "requirement_file.md",
+        ".github/workflows/ci.yml"
       ],
       "implementation": [
-        "Server-derived subject probes modern payouts workerId/clientUid, legacy momo_payouts workerId/clientUid/releasedBy and wallet_withdrawals uid using equality-only limit(1) existence queries before purge.",
+        "Server-derived subject probes modern payouts workerId/clientUid, legacy momo_payouts workerId/clientUid/releasedBy, wallet_withdrawals uid, payer-bound momo_transactions.clientUid and wallet_entries.uid using equality-only limit(1) existence queries before purge; direct payer/ledger rows block even when the parent job or wallet aggregate is absent.",
         "Any bound outbound record remains blocked regardless of status while historical payouts are quarantined; provider terminal-looking labels do not prove internal settlement. No client-supplied bypass or financial-record mutation.",
-        "Existing wallet must have a numeric safe-integer zero balance; malformed/negative/fractional/nonzero balances and financial read failures block. Missing wallet alone does not block.",
+        "Existing wallet must have a numeric safe-integer zero balance; malformed/negative/fractional/nonzero balances and financial read failures block. Missing wallet alone does not block when no direct wallet-entry or other payment binding exists.",
         "Interim guard does not grant indefinite retention or legal-policy approval; support review cannot yet clear the financial gate.",
         "Customer refund subject discovery follows postedByUid jobs in50-document snapshot-cursor pages, independent of caller jobIds. For up to200jobs, probe refunds.jobId and refund_reservation_locks/{jobId}; any status/lock requires review. Legacy requestedBy direct guard remains without status exclusion.",
         "Exact-page EOF is probed; deleted cursor bounds retained;10jobs checked concurrently. Inventory overflow or any discovery/refund/lock read failure blocks OUTSTANDING_REFUND before purge, never clears a prefix. Generic review guidance does not assert a refund exists on technical failure.",
@@ -13992,7 +13996,7 @@
         "Relevant build, unit, integration and security checks pass; limitations and external dependencies are explicit."
       ],
       "unit_tests": [
-        "Seven compiled-callable/fake-Firestore tests: six binding fields x17 statuses;10 malformed/nonzero wallets; unrelated/missing/zero controls; synchronous and asynchronous per-probe failures;8 concurrent blocked requests; auth-before-probe.",
+        "Eight compiled-callable/fake-Firestore tests: eight direct binding fields x17 statuses;10 malformed/nonzero wallets; unrelated/missing/zero controls; payer collection with missing parent and wallet-entry evidence with absent aggregate; synchronous and asynchronous per-probe failures;8 concurrent blocked requests; auth-before-probe.",
         "Six isolated compiled-helper mutations rejected: omit modern payouts, omit cashouts, omit legacy payer aliases, coerce wallet, fail open on read error, filter only PENDING/PROCESSING.",
         "Nine refund compiled-callable/helper regressions: operator/actor-only and direct legacy rows across11status values, orphaned/corrupt locks,101st-job refund, exact200/201overflow, foreign controls, discovery/refund/lock failures,8concurrent refusals, auth-before-read and deleted cursors with later refund/lock.",
         "Six refund-helper mutations rejected: status filter, ignore lock, first-page-only, clear on overflow, fail open on read error and discover worker instead of customer.",
@@ -14005,7 +14009,8 @@
         "Real Firestore handler table regression added: six binding fields x6 statuses, malformed wallets, exact preserved profile/payment/message evidence, no deletion audit. Executed successfully in real-Firestore CI49884157170 at68e2835;286/286handler cases pass.",
         "Added real-Firestore handler case with101customer jobs, operator refund on last job across5statuses and orphaned lock; preserves profile/job/message/refund/lock, emits no deletion audit. Executed successfully in PR CI49888110382 at46ce4aa;287/287real-Firestore handlers pass.",
         "Added real-Firestore lifecycle handler regression: both participant fields with current/unknown/missing states, preserves identity/job/chat and no audit, plus101st-job active worker tail. Executed in PR CI49891207807 at74d6ae0;288/288real handlers pass. Duplicate push run initially failed existing incapacity contention case12, rerun passes with no changes; failure preserved.",
-        "Added real-Firestore investigation handler case: both report roles/current+unknown+missing states and wallet case; preserves identity/job/message/report/case,no deletion audit. Syntax checked only in this turn; no real emulator/remote execution claim."
+        "Added real-Firestore investigation handler case: both report roles/current+unknown+missing states and wallet case; preserves identity/job/message/report/case,no deletion audit. Syntax checked only in this turn; no real emulator/remote execution claim.",
+        "Added a real-Firestore orphan-evidence handler regression: payer-bound momo_transactions with a missing parent across absent/PENDING/SUCCESSFUL/FAILED/UNKNOWN/NEEDS_RECONCILIATION states, plus wallet_entries with no wallet aggregate; preserves records/account and writes no deletion audit. Written; this new case has not been run locally or in remote CI."
       ],
       "security_tests": [
         "Authenticated UID only despite supplied uid/blockers; no payment IDs in refusal, no writes before blocked response, unauthenticated/stale auth cannot probe financial records."
@@ -14024,17 +14029,18 @@
         "Installed locked functions dependencies after initial missing tsc. Fresh TypeScript build+2795/2795backend(0fail/skip),8investigation target cases,5rejected mutations. Core95.78/90.68/95.35;entry54.74/68.35/60.30;whole80.72/86.20/87.50 line/branch/function. Local guards pending; no production/provider/Android acceptance claim.",
         "Safely reconciled restored Git HEAD/index to fetched existing active remote74d6ae0 using mixed reset after verifying no staged edits/index backup. SHA256manifest proves all1183preexisting file contents/missing paths unchanged;75generated coverage deletions preserved/excluded. All255local documentation/safety commands,coverage gate/transparency,story/suite/query/index/CI-integrity/secrets pass. New remote CI pending.",
         "ab8623d PR CI49987849958/Android49987849933 and push Android49987802485 SUCCESS;289real handlers pass. Duplicate push CI49987801718 failed existing same-party incapacity race288/289(expected2already-exists refusals,got1);log preserved. No rerun-as-fix. Added narrowly bounded exact closed-query-read restart with5core+3callable cases,all2803backend pass;new injected real transaction case unrun. No commit/timeout retry,authorization rechecked,atomic evidence/freeze/audit preserved.",
-        "Published f2da1b276dc1f22a2b676692d9657d584fa9fa10 PR243: CI49989560890/Android49989560750 and push CI49989553305/Android49989553325 all SUCCESS(first attempts at this head).2803backend/290real handlers(investigation+injected read recovery+unchanged races)/215rules/Auth/SOS/Android debug JVM lint JaCoCo releaseR8/docs supplychain secrets pass. Prior failed heads retained,not universal concurrency/provider acceptance."
+        "Published f2da1b276dc1f22a2b676692d9657d584fa9fa10 PR243: CI49989560890/Android49989560750 and push CI49989553305/Android49989553325 all SUCCESS(first attempts at this head).2803backend/290real handlers(investigation+injected read recovery+unchanged races)/215rules/Auth/SOS/Android debug JVM lint JaCoCo releaseR8/docs supplychain secrets pass. Prior failed heads retained,not universal concurrency/provider acceptance.",
+        "Current local FULL-044 slice: TypeScript build and freshness pass; focused accountDeletionPayments tests 8/8 and full functions npm test 2898/2898 pass (0 fail/skip). Test registration and count guards pass with 2898 backend,590 callable and300 handler declarations pinned. New assembled real-Firestore orphan-evidence handler regression passes syntax check only; it was not executed because Java/JVM is absent, and no remote CI has run for this local delta. No lint result: functions lint script cannot find tslint."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
-        "Job-linked collections/escrow, worker/split-settlement obligations, missing/deleted-parent refunds without direct attribution, historical assignment aliases, investigation subjects and missing wallet aggregates with surviving ledger entries still require discovery/eligibility coverage.",
+        "Direct payer-bound collection and UID-bound wallet-ledger rows are covered even without parent/aggregate; collections/escrow lacking direct clientUid and missing parent, worker/split-settlement obligations, missing/deleted-parent refunds without direct attribution, historical assignment aliases and non-wallet investigation subjects still require discovery/eligibility coverage.",
         "No authoritative outbound reconciliation/clearance workflow exists yet; historical successful-looking/failed-looking rows are not safe to clear automatically or delete as a bypass.",
         "No concurrent-write/deletion fence, full inventory, resumable erasure or mandatory durable deletion audit added. Client job-list/purge caps and moderation-hold gaps remain FULL-045 work. FULL-019/FULL-039 dependencies not completed.",
         "Refund discovery is not an atomic snapshot or deletion/write fence. Beyond200customer jobs the synchronous eligibility check fails closed; support-assisted clearance remains unimplemented. Actual erasure still has caller-supplied job/purge caps.",
         "Lifecycle eligibility is canonical current-participant scoped, not all historical/former assignments. Max200rows per role is a synchronous review budget, not erasure scope. Terminal job labels do not discharge finance/dispute/investigation obligations.",
         "Duplicate push74d6ae0 emulator run initially failed concurrent incapacity filings with invalid/closed transaction; independent PR run and failed-job rerun pass unchanged. Existing contention/emulator robustness remains follow-up, not a deterministic/full acceptance claim.",
-        "Investigation check covers current reports and exact wallet subjects only, not collection/payout/refund-case subject resolution,all legal/safety holds or historical participants. No closure/assisted clearance or deletion/write fence added.",
+        "Investigation check covers current reports and exact wallet subjects only, not non-wallet reconciliation-case subject resolution,all legal/safety holds or historical participants. Direct payer/ledger eligibility does not resolve investigation cases. No closure/assisted clearance or deletion/write fence added.",
         "Restored checkout originally had base HEAD with cumulative uncommitted patch; safely reconciled HEAD/index only to actual active remote74d6ae0,all1183file contents/missing paths verified unchanged. Publish only new delta;75generated coverage deletions excluded.",
         "Incapacity query-read recovery is max3 exact pre-write closed-transaction restarts only,not arbitrary retry or complete concurrency acceptance. Existing emulator races unchanged;new real injected-read execution pending."
       ],
@@ -14042,7 +14048,7 @@
         "FULL-019",
         "FULL-039"
       ],
-      "verification_note": "IMPLEMENTING: investigation guard and narrowly bounded pre-write incapacity query recovery connected;f2da1b2 PR/push CI+Android pass,2803backend/290real handlers. Prior concurrency failures retained. Full financial/investigation inventory,deletion fence,clearance,device/provider/legal and dependency acceptance remain unfinished. NOT READY.",
+      "verification_note": "IMPLEMENTING: investigation guard and narrowly bounded pre-write incapacity query recovery connected;f2da1b2 PR/push CI+Android pass,2803backend/290real handlers. Current local direct payer-collection/wallet-ledger guard builds and the full backend suite passes 2898/2898; new assembled emulator case is syntax-checked only, not executed or CI-verified. Prior concurrency failures retained. Full financial/investigation inventory,deletion fence,clearance,device/provider/legal and dependency acceptance remain unfinished. NOT READY.",
       "blocker": null
     },
     {

@@ -1689,6 +1689,9 @@ class SkillsExchangeRepository(
         val actorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
         if (actorUid == null) return QuoteResponseResult.NotAuthenticated
         if (shownTerms == null || shownTerms.quoteId != quoteId || shownTerms.jobId != jobId) return QuoteResponseResult.QuoteChanged
+        if (accept && !com.example.util.QuoteMoney.isUsable(shownTerms.totalMinor, shownTerms.rateMinor, shownTerms.hours)) {
+            return QuoteResponseResult.QuoteAmountNeedsReview
+        }
         if (accept) {
             val job = db.jobPostDao().getJobById(jobId) ?: return QuoteResponseResult.JobNotFound
             if (!job.hasRepresentableMoneyFields || db.jobPostDao().getMoneyRecoveryFields(jobId).isNotEmpty()) {
@@ -4177,16 +4180,19 @@ class SkillsExchangeRepository(
                 return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
             }
             val withdrawals = db.walletWithdrawalDao().getWithdrawalsForWorker(uid)
-            if (withdrawals.any { WithdrawalStatus.fromValue(it.status) == null }) return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
+            if (withdrawals.any { it.amountMinor == null || WithdrawalStatus.fromValue(it.status) == null }) {
+                return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
+            }
             if (withdrawals.count { WithdrawalStatus.fromValue(it.status) in ACTIVE_WITHDRAWAL_STATUSES } > 1) {
                 return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
             }
             // Duplicate legacy keys make a retry ambiguous even if one row happens to match.
             if (withdrawals.count { it.idempotencyKey == key } > 1) return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
-            val entries = db.walletLedgerDao().getEntriesForWorker(uid)
-                .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
+            val ledgerRows = db.walletLedgerDao().getEntriesForWorker(uid)
+            if (ledgerRows.any { it.amountMinor == null }) return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
+            val entries = ledgerRows.map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor!!, it.withdrawalId) }
             val availableMinor = checkedAvailableBalanceMinor(entries) ?: return@withTransaction CashoutRequestResult.LocalHistoryUnavailable
-            val existing = withdrawals.map { WithdrawalSnapshot(it.id, it.workerId, it.amountMinor, it.status, it.idempotencyKey) }
+            val existing = withdrawals.map { WithdrawalSnapshot(it.id, it.workerId, it.amountMinor!!, it.status, it.idempotencyKey) }
             when (val idem = evaluateCashoutIdempotency(existing, key)) {
                 is CashoutIdempotencyOutcome.ReuseExisting -> {
                     val reused = withdrawals.first { it.id == idem.withdrawalId }
@@ -4272,23 +4278,25 @@ class SkillsExchangeRepository(
                 ?: return@withTransaction WithdrawalCancelResult.WithdrawalNotFound
             if (withdrawal.workerId != uid) return@withTransaction WithdrawalCancelResult.NotAuthorized
             if (db.walletRecoveryDao().hasUnresolvedWalletRecovery(uid)) return@withTransaction WithdrawalCancelResult.NeedsReconciliation
+            val amountMinor = withdrawal.amountMinor ?: return@withTransaction WithdrawalCancelResult.NeedsReconciliation
             if (withdrawal.status != WithdrawalStatus.PENDING.value) return@withTransaction WithdrawalCancelResult.InvalidState
 
             // Reserve one slot for the RELEASE so the resulting ledger remains within the
             // bounded complete-history read. Check both before and after adding the release.
             if (db.walletLedgerDao().countEntries(uid) >= 500) return@withTransaction WithdrawalCancelResult.NeedsReconciliation
-            val entries = db.walletLedgerDao().getEntriesForWorker(uid)
-                .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
+            val ledgerRows = db.walletLedgerDao().getEntriesForWorker(uid)
+            if (ledgerRows.any { it.amountMinor == null }) return@withTransaction WithdrawalCancelResult.NeedsReconciliation
+            val entries = ledgerRows.map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor!!, it.withdrawalId) }
             if (checkedAvailableBalanceMinor(entries) == null) return@withTransaction WithdrawalCancelResult.NeedsReconciliation
 
             // The lifecycle query is global: a foreign or duplicate entry is also ambiguous.
             val reserve = db.walletLedgerDao().getWithdrawalEntries(withdrawalId).singleOrNull()
-            if (withdrawal.amountMinor <= 0L || reserve == null ||
+            if (amountMinor <= 0L || reserve == null || reserve.amountMinor == null ||
                 reserve.id != "led_${withdrawalId}_reserve" || reserve.workerId != uid ||
-                reserve.entryType != LedgerEntryType.RESERVE.value || reserve.amountMinor != withdrawal.amountMinor) {
+                reserve.entryType != LedgerEntryType.RESERVE.value || reserve.amountMinor != amountMinor) {
                 return@withTransaction WithdrawalCancelResult.NeedsReconciliation
             }
-            val release = WalletLedgerEntrySnapshot(LedgerEntryType.RELEASE.value, withdrawal.amountMinor, withdrawalId)
+            val release = WalletLedgerEntrySnapshot(LedgerEntryType.RELEASE.value, amountMinor, withdrawalId)
             if (checkedAvailableBalanceMinor(entries + release) == null) return@withTransaction WithdrawalCancelResult.NeedsReconciliation
 
             val now = System.currentTimeMillis()
@@ -4307,7 +4315,7 @@ class SkillsExchangeRepository(
             if (updated != 1) return@withTransaction WithdrawalCancelResult.InvalidState
             db.walletLedgerDao().insertEntry(WalletLedgerEntity(
                 id = "led_${withdrawalId}_release", workerId = uid,
-                entryType = LedgerEntryType.RELEASE.value, amountMinor = withdrawal.amountMinor,
+                entryType = LedgerEntryType.RELEASE.value, amountMinor = amountMinor,
                 withdrawalId = withdrawalId, description = "Reservation released (withdrawal cancelled)",
                 createdAt = now
             ))
@@ -4404,9 +4412,10 @@ class SkillsExchangeRepository(
         if (db.walletRecoveryDao().hasUnresolvedWalletRecovery(uid) || db.walletLedgerDao().countEntries(uid) > 500) {
             null
         } else {
-            checkedAvailableBalanceMinor(
-                db.walletLedgerDao().getEntriesForWorker(uid)
-                    .map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
+            val rows = db.walletLedgerDao().getEntriesForWorker(uid)
+            if (rows.any { it.amountMinor == null }) null
+            else checkedAvailableBalanceMinor(
+                rows.map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor!!, it.withdrawalId) }
             )
         }
     }
@@ -4427,7 +4436,7 @@ class SkillsExchangeRepository(
     internal fun observeLocalWithdrawalsFor(uid: String): Flow<LocalWalletWithdrawals> {
         return combine(db.walletRecoveryDao().observeUnresolvedWalletRecovery(uid),
             db.walletWithdrawalDao().observeWithdrawalsForWorker(uid)) { unresolved, rows ->
-            if (unresolved) LocalWalletWithdrawals.NeedsReconciliation
+            if (unresolved || rows.any { it.amountMinor == null }) LocalWalletWithdrawals.NeedsReconciliation
             else LocalWalletWithdrawals.Available(rows)
         }
     }

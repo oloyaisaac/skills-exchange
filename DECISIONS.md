@@ -4492,13 +4492,25 @@ not sufficient by itself. Collection, payout, refund and cashout paths remain ga
 Android/Firestore contracts and migrations are verified.
 
 **Scope and evidence.** This authorizes implementation of the conversion, not financial enablement,
-deployment, historical reconciliation, or independent R04 approval. The 35→36 migration and all
-remaining field/API updates still require migration/rollback tests, CI, and independent verification.
-The authorization supersedes the earlier conservative interpretation of “do the recommended” as a
-no-change deferral. No stored wallet value or quarantine state is changed by recording this decision.
+deployment, historical reconciliation, or independent R04 approval. The v35→37 Room path has since
+been generated and passed Android/JVM CI run 50465164175. Remaining Firestore/callable compatibility,
+rollback/recovery authorization, and independent R04 verification are still required before any
+financial path can be treated as ready. The authorization supersedes the earlier conservative
+interpretation of “do the recommended” as a no-change deferral. No stored wallet value or quarantine
+state is changed by recording this decision.
 
-**Current schema (Room v36).** The current Room v36 schema implements the 35→36 exact-only
-conversion; all 16 authorized REAL amount fields are represented as nullable INTEGER minor-unit
-columns, with unrepresentable originals retained in typed recovery. **Current v36 REAL fields:** none of the
-money-shaped fields covered by this conversion remain REAL. The committed schema export and CI
-test gates do not confer independent R04 approval; R04 condition 6 remains open.
+**v36 implementation snapshot (historical, not the current working-tree state).** At the v36
+checkpoint, the Room schema implemented the 35→36 exact-only conversion; all 16 authorized REAL
+amount fields were represented as nullable INTEGER minor-unit columns, with unrepresentable originals
+retained in typed recovery. At that checkpoint, none of the money-shaped fields covered by the
+conversion remained REAL. The current implementation has since advanced `AppDatabase` to v37; `36.json`
+remains the historical v36 snapshot. Neither that earlier checkpoint nor the later implementation
+changes confer independent R04 approval; R04 condition 6 remains open.
+
+**current Room v37 schema implementation checkpoint (generated and CI-tested; independent review pending).**
+`AppDatabase` declares version 37 and Room's generated `37.json` is committed. The 16 D-79 money fields
+remain nullable INTEGER minor-unit columns; **Current v37 REAL fields covered by D-79:** none. Android
+CI run 50465164175 compiled the database, generated the export, and passed the migration-chain/JVM
+unit tests, lint, coverage, and release build. The source-extracted SQLite replay is supplementary,
+not the migration validation. These results establish implementation evidence only; R04 condition 6 /
+VC-05 and independent review remain open. Wallet quarantine and cashout restrictions are unchanged.

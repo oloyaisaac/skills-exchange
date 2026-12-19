@@ -1,3 +1,44 @@
+## 2026-11-24 — Room v37 schema export and migration validation (independent R04 review remains open)
+
+No story status changed. FULL-044 remains ineligible for completion because FULL-019 is NOT_STARTED and FULL-039 is IMPLEMENTING. REM-082's server-only SOS acceptance remains separate from this Room change; the Android run below validates database code, not SOS delivery. REM-047 remains VERIFICATION_PENDING pending its own review; the v37 export and Android/Room validation now exist, but do not establish story completion.
+
+`AppDatabase` v37 now has a Room-generated, committed `37.json`: nullable wallet ledger/withdrawal amounts and quote totals, the 36→37 rebuild, and exact-only 35→36 conversion for the 16 authorized fields. Invalid older wallet/quote conversion outputs are NULL, not zero. Migration 36→37 clears values only when typed recovery proves placeholder provenance, preserves unknown/unmarked amounts and existing quarantine, adds quarantine for recovery rows, and marks recovered quotes for review. Tests cover these cases, the exact quote amount remaining intact, and wallet cashout rejection when the amount is NULL.
+
+Android CI run 50465164175 generated the export and passed Kotlin compilation, debug APK assembly, the JVM migration/quote/wallet suite, lint, JaCoCo coverage, and release build. The schema-export, money-representation, and migration-safety checks also pass locally with the generated export. The 26-statement Python SQLite replay is supplementary only; the CI Room/JVM run is the migration validation. Pre-export full CI run 50465164180 failed only the documentation guard because `37.json` was not yet committed; the merge decision must use required checks for the final PR head.
+
+Independent review remains open: D-2026-11-24-79 authorizes conversion but not R04 approval or financial enablement; condition 6 / VC-05 remain open, including Firestore/callable major-unit compatibility boundaries. The R04 roll-up in requirement_file.md §17 still says job pricing is Double and must be reconciled against exported, verified evidence. The separate time audit is incomplete: four KYC Long? fields have no active writers/units and recurringStartDate has no established format. VC-08 remains open: quarantine is fail-closed, but no authorized recovery/unquarantine path or proven device-loss/reinstall retention exists. No balance change, quarantine release or cashout enablement.
+
+
+## 2026-11-24 — FULL-044 continuation: direct collection and wallet-ledger blockers (local only)
+
+The current FULL-044 slice adds bounded, read-only `momo_transactions.clientUid` and
+`wallet_entries.uid` probes. Any directly bound collection or ledger row blocks deletion even when its
+parent job or wallet aggregate is missing; no financial data, balance, quarantine or cashout state is
+changed. Callable/fake-Firestore regressions and the full 2898-test backend suite pass. Test
+registration and count guards pass; CI pins now match 2898 backend tests, 590 callable tests and 300
+emulator-handler declarations. The added real Firestore handler case is syntax-checked only (no
+Java/JVM; no remote CI for this delta). FULL-044
+remains IMPLEMENTING; direct-binding gaps, settlement/refund/investigation inventory, reconciliation
+clearance, deletion/write fencing and FULL-045 remain open. R04 condition 6/VC-05, the complete time
+audit and VC-08 recovery also remain unresolved. No deployment or readiness/approval claim.
+
+Independent review remains open. `MIGRATION_27_28` still writes zero for invalid wallet amounts and
+`MIGRATION_30_31` writes zero for invalid quote totals; the quote migration test asserts zero. Because
+those earlier target columns are NOT NULL, remediation needs a versioned nullable entity/schema path,
+typed original-value recovery and fail-closed readers, including already-migrated-install handling;
+SQL-only edits are insufficient. The schema-v36 heuristic passes but does not audit those SQL paths or
+prove R04 condition 6 / VC-05. Android still crosses Room minor units into exact major-unit Firestore/
+callable Numbers; no permanent dual-representation exception is authorized. The v36 export is tracked at the existing branch head. Local v37 changes to `MoneySchemaMigration.kt`
+need to be published with their associated source and tests; generated coverage artifacts remain excluded.
+
+Time audit is partial: notification Timestamp-to-epoch-millisecond conversion and strict server DOB
+validation were confirmed; four KYC date/expiry `Long?` fields lack an active writer/documented unit,
+and `recurringStartDate` has no format contract. A complete field-level audit remains open. VC-08 is
+also open: local quarantine gates fail closed, but no authorized wallet recovery/unquarantine path was
+found; reconciliation cases only open/fingerprint evidence, the server statement is recent-only/50,
+and outbound payouts remain disabled. Device-loss/reinstall retention is unproven. No balance
+adjustment, quarantine release or cashout enablement is authorized.
+
 ## Published f2da1b2 — investigation guard and bounded incapacity recovery verified
 
 PR243 OPEN https://github.com/oloyaisaac/skills-exchange/pull/243 ; exact published

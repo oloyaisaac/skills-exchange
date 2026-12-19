@@ -33,7 +33,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WalletWithdrawalEntity::class,
         SosIncidentEntity::class
     ],
-    version = 36,
+    version = 37,
     exportSchema = true
 )
 @androidx.room.TypeConverters(TypeConverters::class)
@@ -613,7 +613,7 @@ abstract class AppDatabase : RoomDatabase() {
                         "id TEXT PRIMARY KEY NOT NULL, " +
                         "workerId TEXT NOT NULL, " +
                         "entryType TEXT NOT NULL, " +
-                        "amountMinor INTEGER NOT NULL, " +
+                        "amountMinor INTEGER, " +
                         "withdrawalId TEXT, " +
                         "description TEXT NOT NULL DEFAULT '', " +
                         "createdAt INTEGER NOT NULL DEFAULT 0, " +
@@ -622,7 +622,7 @@ abstract class AppDatabase : RoomDatabase() {
                 database.execSQL(
                     "INSERT INTO wallet_ledger_new " +
                         "(id, workerId, entryType, amountMinor, withdrawalId, description, createdAt) " +
-                        "SELECT id, workerId, entryType, CASE WHEN $invalid THEN 0 ELSE CAST(ROUND(amount * 100) AS INTEGER) END, " +
+                        "SELECT id, workerId, entryType, CASE WHEN $invalid THEN NULL ELSE CAST(ROUND(amount * 100) AS INTEGER) END, " +
                         "withdrawalId, description, createdAt FROM wallet_ledger"
                 )
                 database.execSQL("DROP TABLE wallet_ledger")
@@ -634,7 +634,7 @@ abstract class AppDatabase : RoomDatabase() {
                     "CREATE TABLE IF NOT EXISTS wallet_withdrawals_new (" +
                         "id TEXT PRIMARY KEY NOT NULL, " +
                         "workerId TEXT NOT NULL, " +
-                        "amountMinor INTEGER NOT NULL, " +
+                        "amountMinor INTEGER, " +
                         "destinationMomoNumber TEXT NOT NULL, " +
                         "status TEXT NOT NULL, " +
                         "idempotencyKey TEXT NOT NULL, " +
@@ -645,7 +645,7 @@ abstract class AppDatabase : RoomDatabase() {
                 database.execSQL(
                     "INSERT INTO wallet_withdrawals_new " +
                         "(id, workerId, amountMinor, destinationMomoNumber, status, idempotencyKey, createdAt, updatedAt) " +
-                        "SELECT id, workerId, CASE WHEN $invalid THEN 0 ELSE CAST(ROUND(amount * 100) AS INTEGER) END, destinationMomoNumber, " +
+                        "SELECT id, workerId, CASE WHEN $invalid THEN NULL ELSE CAST(ROUND(amount * 100) AS INTEGER) END, destinationMomoNumber, " +
                         "status, idempotencyKey, createdAt, updatedAt FROM wallet_withdrawals"
                 )
                 database.execSQL("DROP TABLE wallet_withdrawals")
@@ -722,8 +722,8 @@ abstract class AppDatabase : RoomDatabase() {
                     "OR ABS(totalQuote) >= 90071992547409.0 " +
                     "OR ROUND(totalQuote * 100.0) / 100.0 != totalQuote"
                 database.execSQL("CREATE TEMP TABLE `r04_quote_recovery` AS SELECT id, totalQuote, status FROM job_quotes WHERE $invalid")
-                database.execSQL("""CREATE TABLE IF NOT EXISTS `job_quotes_r04_new` (`id` TEXT NOT NULL, `jobId` TEXT NOT NULL, `workerId` TEXT NOT NULL, `workerName` TEXT NOT NULL, `proposedRate` REAL NOT NULL, `proposedHours` REAL NOT NULL, `totalQuoteMinor` INTEGER NOT NULL, `notes` TEXT NOT NULL, `status` TEXT NOT NULL, `submittedAt` INTEGER NOT NULL, `respondedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`jobId`) REFERENCES `job_posts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`workerId`) REFERENCES `service_providers`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )""")
-                database.execSQL("""INSERT INTO `job_quotes_r04_new` (`id`, `jobId`, `workerId`, `workerName`, `proposedRate`, `proposedHours`, `totalQuoteMinor`, `notes`, `status`, `submittedAt`, `respondedAt`) SELECT `id`, `jobId`, `workerId`, `workerName`, `proposedRate`, `proposedHours`, CASE WHEN $invalid THEN 0 ELSE CAST(ROUND(`totalQuote` * 100.0) AS INTEGER) END, `notes`, CASE WHEN $invalid THEN 'AMOUNT_REVIEW_REQUIRED' ELSE `status` END, `submittedAt`, `respondedAt` FROM `job_quotes`""")
+                database.execSQL("""CREATE TABLE IF NOT EXISTS `job_quotes_r04_new` (`id` TEXT NOT NULL, `jobId` TEXT NOT NULL, `workerId` TEXT NOT NULL, `workerName` TEXT NOT NULL, `proposedRate` REAL NOT NULL, `proposedHours` REAL NOT NULL, `totalQuoteMinor` INTEGER, `notes` TEXT NOT NULL, `status` TEXT NOT NULL, `submittedAt` INTEGER NOT NULL, `respondedAt` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`jobId`) REFERENCES `job_posts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`workerId`) REFERENCES `service_providers`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )""")
+                database.execSQL("""INSERT INTO `job_quotes_r04_new` (`id`, `jobId`, `workerId`, `workerName`, `proposedRate`, `proposedHours`, `totalQuoteMinor`, `notes`, `status`, `submittedAt`, `respondedAt`) SELECT `id`, `jobId`, `workerId`, `workerName`, `proposedRate`, `proposedHours`, CASE WHEN $invalid THEN NULL ELSE CAST(ROUND(`totalQuote` * 100.0) AS INTEGER) END, `notes`, CASE WHEN $invalid THEN 'AMOUNT_REVIEW_REQUIRED' ELSE `status` END, `submittedAt`, `respondedAt` FROM `job_quotes`""")
                 database.execSQL("DROP TABLE `job_quotes`")
                 database.execSQL("ALTER TABLE `job_quotes_r04_new` RENAME TO `job_quotes`")
                 database.execSQL("CREATE INDEX IF NOT EXISTS `index_job_quotes_jobId` ON `job_quotes` (`jobId`)")
@@ -826,6 +826,9 @@ abstract class AppDatabase : RoomDatabase() {
         /** Exact-only conversion of the 16 remaining v35 REAL money columns. */
         val MIGRATION_35_36 = MoneySchemaMigration.MIGRATION_35_36
 
+        /** Removes legacy zero placeholders only where the original typed recovery is present. */
+        val MIGRATION_36_37 = MoneySchemaMigration.MIGRATION_36_37
+
         /**
          * R04-P2-02: every retained migration, in order. `getDatabase` applies this array and the
          * migration test walks it, so a migration cannot exist without being exercised.
@@ -836,7 +839,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
             MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
             MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34,
-            MIGRATION_34_35, MIGRATION_35_36
+            MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37
         )
 
         fun getDatabase(context: Context): AppDatabase {

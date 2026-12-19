@@ -310,7 +310,8 @@ interface JobQuoteDao {
 
     @Transaction
     suspend fun insertQuoteIfAbsent(quote: JobQuoteEntity): Long {
-        if (hasMoneyRecoveryForQuote(quote.id)) return -1L
+        // A missing amount is never a usable price and must not be inserted as a placeholder.
+        if (quote.totalQuoteMinor == null || hasMoneyRecoveryForQuote(quote.id)) return -1L
         return insertQuoteUnchecked(quote)
     }
 
@@ -325,9 +326,10 @@ interface JobQuoteDao {
 
     @Transaction
     suspend fun insertQuote(quote: JobQuoteEntity) {
+        val totalMinor = quote.totalQuoteMinor ?: error("quote_needs_reconciliation")
         if (insertQuoteIfAbsent(quote) != -1L) return
         check(updateQuoteWithoutRecovery(quote.id, quote.jobId, quote.workerId, quote.workerName,
-            quote.proposedRateMinor, quote.proposedHours, quote.totalQuoteMinor, quote.notes, quote.status,
+            quote.proposedRateMinor, quote.proposedHours, totalMinor, quote.notes, quote.status,
             quote.submittedAt, quote.respondedAt) == 1) { "quote_needs_reconciliation" }
     }
 
@@ -980,13 +982,13 @@ interface WalletWithdrawalDao {
     // Narrow, typed state transitions driven ONLY by the repository's state machine. `ABORT` on
     // conflict makes the guard part of the SQL WHERE clause atomic: a stale read cannot overwrite.
     @Query("""UPDATE wallet_withdrawals SET status = :toStatus, updatedAt = :timestamp
-        WHERE id = :id AND status = :fromStatus AND NOT EXISTS
+        WHERE id = :id AND status = :fromStatus AND amountMinor IS NOT NULL AND NOT EXISTS
         (SELECT 1 FROM wallet_quarantine WHERE workerId = wallet_withdrawals.workerId) AND NOT EXISTS
         (SELECT 1 FROM wallet_amount_recovery WHERE workerId = wallet_withdrawals.workerId)""")
     suspend fun transitionStatus(id: String, fromStatus: String, toStatus: String, timestamp: Long = System.currentTimeMillis()): Int
 
     @Query("""UPDATE wallet_withdrawals SET status = :toStatus, updatedAt = :timestamp
-        WHERE id = :id AND status = :fromStatus AND NOT EXISTS
+        WHERE id = :id AND status = :fromStatus AND amountMinor IS NOT NULL AND NOT EXISTS
         (SELECT 1 FROM wallet_quarantine WHERE workerId = wallet_withdrawals.workerId) AND NOT EXISTS
         (SELECT 1 FROM wallet_amount_recovery WHERE workerId = wallet_withdrawals.workerId)""")
     fun transitionStatusSync(id: String, fromStatus: String, toStatus: String, timestamp: Long = System.currentTimeMillis()): Int

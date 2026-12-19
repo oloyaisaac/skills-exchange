@@ -2,7 +2,7 @@ package com.example.data.repository
 
 import com.example.data.db.JobQuoteEntity
 
-/** Immutable snapshot of the integer-minor-unit quote terms shown when the resident presses Accept. */
+/** Immutable display snapshot; a null total preserves unavailable legacy money and cannot be accepted. */
 data class QuoteApproval(
     val quoteId: String,
     val jobId: String,
@@ -10,7 +10,7 @@ data class QuoteApproval(
     val workerName: String,
     val rateMinor: Long?,
     val hours: Double,
-    val totalMinor: Long,
+    val totalMinor: Long?,
     val notes: String,
     val submittedAt: Long
 ) {

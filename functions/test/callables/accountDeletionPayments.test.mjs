@@ -7,7 +7,7 @@ const context = () => ({ auth: { uid: "subject", token: { auth_time: Math.floor(
 const bindings = [
   ["payouts", "workerId"], ["payouts", "clientUid"],
   ["momo_payouts", "workerId"], ["momo_payouts", "clientUid"], ["momo_payouts", "releasedBy"],
-  ["wallet_withdrawals", "uid"],
+  ["wallet_withdrawals", "uid"], ["momo_transactions", "clientUid"], ["wallet_entries", "uid"],
 ];
 const statuses = [undefined, null, "", "UNKNOWN", "NEEDS_RECONCILIATION", "RESERVED", "PROCESSING",
   "PENDING", "PAYOUT_RESERVED", "PAYOUT_UNKNOWN", "PAYOUT_PENDING", "PAYOUT_FAILED", "PAYOUT_SUCCESSFUL",
@@ -31,11 +31,25 @@ async function blocked(db) {
 const seed = () => ({ users: { subject: { fullName: "Keep me" } }, jobs: { done: { postedByUid: "subject", status: "COMPLETED" } },
   "jobs/done/messages": { message: { senderId: "subject", text: "keep evidence" } } });
 
-test("FULL-044: compiled deletion blocks every outbound binding and ambiguous status before any purge", async () => {
+test("FULL-044: compiled deletion blocks every direct financial binding and ambiguous status before any purge", async () => {
   for (const [collection, field] of bindings) for (const status of statuses) {
     const row = { [field]: "subject", ...(status === undefined ? {} : { status }) };
     await blocked(new FakeFirestore({ ...seed(), [collection]: { "private-payment-id": row } }));
   }
+});
+
+test("FULL-044: orphaned payer collections and wallet entries block without parent or aggregate records", async () => {
+  const db = new FakeFirestore({
+    "momo_transactions": { "private-collection-id": {
+      clientUid: "subject", jobId: "deleted-parent-job", status: "FAILED",
+    } },
+    "wallet_entries": { "private-entry-id": {
+      uid: "subject", jobId: "deleted-parent-job", kind: "EARNING", direction: "CREDIT", amountUgx: 5000,
+    } },
+  });
+  assert.equal(await hasDeletionPaymentBlocker(db, "subject"), true);
+  assert.equal(db.rows("wallets").has("subject"), false, "no wallet aggregate is present");
+  assert.deepEqual(db.writes, []);
 });
 
 test("FULL-044: compiled deletion refuses malformed and nonzero wallets instead of coercing zero", async () => {

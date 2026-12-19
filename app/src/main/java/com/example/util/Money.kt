@@ -6,17 +6,23 @@ package com.example.util
  * major-unit numbers are accepted only at explicit compatibility edges and must be converted back
  * exactly before becoming stored or actionable values.
  *
- * The current Room schema v36 converts 16 REAL money-shaped fields from the v35 migration input
- * in `MoneySchemaMigration.MIGRATION_35_36` only when the original SQLite INTEGER/REAL value has
- * an exact, safe minor-unit representation. Otherwise the target entity field stays NULL and the
- * original SQLite storage class/value is retained in `money_amount_recovery`. Such values are
- * unavailable to money-sensitive operations; they are not rounded, zeroed, clamped, repriced, or
+ * The current source declares Room schema v37. Its v35→36 migration converts the 16 authorized REAL
+ * money-shaped fields only when the original SQLite INTEGER/REAL value has an exact, safe
+ * minor-unit representation. Otherwise the target entity field stays NULL and the original SQLite
+ * storage class/value is retained in `money_amount_recovery`. The v36→37 migration makes legacy
+ * wallet/quote amounts nullable, nulls only values whose typed recovery proves placeholder
+ * provenance, and preserves unknown/unmarked values. Unrepresentable values remain unavailable to
+ * money-sensitive operations; nothing is rounded, zeroed, clamped, historically repriced, or
  * inferred from wallet displays. Wallet ledger and withdrawal amounts remain integer minor units;
  * profile balance-display fields are never cashout authority. Quote and dispute recovery remain
  * separate because they predate the v35→36 general recovery table.
  *
- * The tracked v36 Room schema records this entity contract; its presence is not test evidence.
- * Android build, migration execution and dependent-flow checks are validated by CI, not this comment.
+ * The Room-generated v37 schema is committed at
+ * `app/schemas/com.example.data.db.AppDatabase/37.json`. Android CI run 50465164175 compiled
+ * the database and passed the migration-chain, quote/wallet unit tests, lint, coverage, and release
+ * build. This is implementation validation, not independent R04 approval or financial enablement;
+ * condition 6 and the separate Firestore/callable compatibility review remain open.
+ *
  * The compatibility helper [toMinorUnits] deliberately rounds new major-unit input and must not
  * be used to migrate historical SQLite values. Use [toMinorUnitsExact] at legacy/wire boundaries.
  *

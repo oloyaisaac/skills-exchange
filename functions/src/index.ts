@@ -15702,8 +15702,9 @@ async function accountDeletionBlockers(uid: string): Promise<DeletionBlocker[]> 
     blockers.push("OPEN_DISPUTE");
   }
 
-  // Modern reservations, ambiguous terminal-looking rows and cashouts remain quarantined until
-  // provider outcome AND internal settlement can be authoritatively reconciled. No client override.
+  // Reservations, payer collections, immutable wallet entries, ambiguous terminal-looking rows and
+  // cashouts require review until provider outcome AND internal settlement are authoritative. No
+  // client override; direct-bound evidence still does not cover every historical job alias.
   if (await hasDeletionPaymentBlocker(db, uid)) blockers.push("PENDING_PAYMENT");
 
   // Refund requestedBy is an operator on admin-initiated refunds, not necessarily the customer.

@@ -1,3 +1,38 @@
+## PR #248 — Room v37 migration implementation and CI evidence
+
+Branch `arena/15535ed2-skills-exchange`; PR #248 carries the Room-generated `37.json`, corrected
+migration fixtures/version assertions, and removal of temporary schema-export instrumentation. The
+75 generated deletions under `functions/coverage/tmp` remain unstaged and excluded. No product story
+status changed in this work.
+
+**PRD eligibility:** FULL-044 remains P0 `IMPLEMENTING` and is not dependency-ready: FULL-019 is
+`NOT_STARTED` and FULL-039 is `IMPLEMENTING`. REM-082's server-only SOS acceptance is separate from
+this database change; the Android run below validates Room, not SOS delivery. REM-047 remains
+`VERIFICATION_PENDING`; the v37 export and Android/Room validation now exist, but do not establish
+story completion. No story is marked complete or promoted from this slice.
+
+**R04 / condition 6 / VC-05:** D-2026-11-24-79 authorizes exact-only conversion of the 16 v35 Room
+money-shaped REAL fields; it does not approve R04 or enable money paths. The 35→36 migration converts
+only exactly representable values and stores typed originals otherwise. The 36→37 migration nulls
+only amounts whose typed recovery proves placeholder provenance, preserves unknown/unmarked values,
+keeps recovered wallets quarantined, and puts recovered quotes under review. Android CI run
+50465164175 passed database compilation, debug assembly, the JVM migration/quote/wallet tests, lint,
+coverage, and release build. This is implementation validation, not independent R04 approval or
+financial enablement. Firestore/callable money contracts and condition 6 / VC-05 remain open.
+
+**Migration review and evidence limits:** the actual Room export is committed at
+`app/schemas/com.example.data.db.AppDatabase/37.json`; normal schema-export, money-representation,
+and migration-safety checks pass locally. The 26-statement Python SQLite replay is supplementary
+smoke evidence, not Room validation. The pre-export full CI run 50465164180 passed every other job but
+the documentation guard correctly failed because `37.json` was not yet tracked; the required CI checks
+on the final PR head remain the merge gate. The local sandbox has no JDK/Android SDK, so the passing
+Android evidence comes from CI. None of this changes balances, quarantine, payout controls, or
+cashout authorization.
+
+**Time representation (separate requirement):** a repository-wide targeted search found four KYC `Long?` fields—`identityDocumentExpiry`, `addressDocumentExpiry`, `addressDocumentUtilityBillDate`, and `incomeDocumentDate`—only in the entity declaration and v11 fixture; no active writer, reader, or documented units were found. `recurringStartDate` is a String read from and serialized to Firestore, but no in-repo editor/authoring path or date-format contract was found (the existing request UI selects schedule cadence only). D-2026-11-20-15 says new persisted event instants use epoch milliseconds, but that does not define these document dates or recurring schedules. The complete field/writer/unit audit remains open; no dates were converted.
+
+**VC-08:** typed recovery remains evidence, not a spendable amount. Existing quarantine is preserved; known recovery and NULL-amount local wallet rows fail closed. The v37 SQL replay passed the quarantine-preservation/addition cases, but no trusted recovery/clearance or authorized unquarantine path exists, device-loss/reinstall retention is unproven, and the recent server statement is not a complete historical reconciliation. No balance adjustment, quarantine release, cashout enablement, or payout change is authorized. FULL-044 and its financial/deletion dependencies remain open; the direct UID probes remain a partial deletion-blocker slice only.
+
 ## Published f2da1b2 — investigation guard and bounded incapacity recovery verified
 
 PR243 OPEN https://github.com/oloyaisaac/skills-exchange/pull/243 ; exact published
