@@ -1,10 +1,11 @@
-## FULL-044 follow-up — legacy job-linked collections and owner alias (local; emulator CI pending)
+## FULL-044 follow-up — legacy job-linked collections and owner alias (PR #250 open; emulator CI pending)
 
 The canonical job-linked collection scan from PR #249 is now merged on the active branch history
 (merge commit `e7a8650f0f64811500a8d4d2622b71ae96d0c086`). That PR's Firestore-emulator regression ran
 successfully in CI run `50469292238` (301/301 handler cases, with the other reported checks passing).
+Follow-up PR #250 is open; its checks are in progress and no review has arrived yet.
 
-This local follow-up preserves the bounded read-only scan through canonical `postedByUid` and
+This follow-up preserves the bounded read-only scan through canonical `postedByUid` and
 `assignedProviderUid` fields and adds the known legacy `clientId` owner fallback, only when
 `postedByUid` is absent/empty or malformed. A different non-empty string `postedByUid` takes
 precedence. `momo_transactions.jobId` is still probed without status filtering; any row, overflow or
