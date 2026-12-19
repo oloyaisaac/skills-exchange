@@ -17,11 +17,12 @@ package com.example.util
  * profile balance-display fields are never cashout authority. Quote and dispute recovery remain
  * separate because they predate the v35→36 general recovery table.
  *
- * The tracked v36 Room schema is from the prior source checkpoint; there is no v37 export. The
- * v36→37 Room migration and Android/JVM tests have not run; do not treat this comment as validation
- * evidence.
- * The compatibility helper [toMinorUnits] deliberately rounds new major-unit input and must not
- * be used to migrate historical SQLite values. Use [toMinorUnitsExact] at legacy/wire boundaries.
+ * The Room-generated v37 schema is committed at
+ * `app/schemas/com.example.data.db.AppDatabase/37.json`. Android CI run 50465164175 compiled
+ * the database and passed the migration-chain, quote/wallet unit tests, lint, coverage, and release
+ * build. This is implementation validation, not independent R04 approval or financial enablement;
+ * condition 6 and the separate Firestore/callable compatibility review remain open.
+ *
  * The compatibility helper [toMinorUnits] deliberately rounds new major-unit input and must not
  * be used to migrate historical SQLite values. Use [toMinorUnitsExact] at legacy/wire boundaries.
  *

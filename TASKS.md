@@ -1,12 +1,33 @@
-## Current working-tree review — nullable Room money follow-up (local, not Room-verified)
+## PR #248 — Room v37 migration implementation and CI evidence
 
-Branch `arena/15535ed2-skills-exchange`; the restored checkout began at base `3a40682929f4b1a2d53dc491eb4c941a25c9a1d7`. For this PR request, the local branch was reconciled with its existing remote head `7fe1d43509fa46c52b8ed2095a8ef15200b00f12`, whose tree matches `origin/main` at `f60907a`; the mixed reset preserved working-tree contents. This pre-publication review keeps the 75 generated coverage deletions unstaged. The current delta does not change story statuses relative to `origin/main`.
+Branch `arena/15535ed2-skills-exchange`; PR #248 carries the Room-generated `37.json`, corrected
+migration fixtures/version assertions, and removal of temporary schema-export instrumentation. The
+75 generated deletions under `functions/coverage/tmp` remain unstaged and excluded. No product story
+status changed in this work.
 
-**PRD eligibility:** FULL-044 remains P0 `IMPLEMENTING` and is not dependency-ready: FULL-019 is `NOT_STARTED` and FULL-039 is `IMPLEMENTING`. The dependency-ready CRITICAL candidate REM-082 depends on REM-081 (`DONE`), but its PRD record explicitly blocks Android implementation while no JDK is available; acceptance requires Android tests proving a server-only SOS reaches the desk. Do not ship an uncompiled life-safety change. REM-047 depends on REM-046 (`DONE`) and remains `VERIFICATION_PENDING`; its stored v35/no-conversion note is stale relative to D-2026-11-24-79 and the current local migration, but neither the v37 schema export nor Room/Android validation exists. No story is marked complete or promoted from this slice.
+**PRD eligibility:** FULL-044 remains P0 `IMPLEMENTING` and is not dependency-ready: FULL-019 is
+`NOT_STARTED` and FULL-039 is `IMPLEMENTING`. REM-082's server-only SOS acceptance is separate from
+this database change; the Android run below validates Room, not SOS delivery. REM-047 remains
+`VERIFICATION_PENDING`; the v37 export and Android/Room validation now exist, but do not establish
+story completion. No story is marked complete or promoted from this slice.
 
-**R04 / condition 6 / VC-05:** D-2026-11-24-79 authorizes exact-only conversion of the 16 v35 Room money-shaped REAL fields; it does not approve R04 or enable money paths. The local 35→36 implementation converts only exactly representable values to minor units, records typed originals otherwise, and does not recalculate historical pricing. The local 36→37 migration makes wallet ledger/withdrawal amounts and quote totals nullable, clears legacy placeholders only where typed recovery proves their provenance, preserves unknown/unmarked values, and keeps recovered wallets quarantined and recovered quotes under review. Earlier invalid wallet/quote conversions now target NULL rather than zero. These changes remain uncompiled and untested. Firestore/callable money contracts still use major-unit Numbers at explicit compatibility boundaries; contract verification and any future migration remain open. `requirement_file.md` §17's statement that job-pricing fields remain Double is stale against D-79/current source and is not treated as proof either way. Condition 6 / VC-05 remain open.
+**R04 / condition 6 / VC-05:** D-2026-11-24-79 authorizes exact-only conversion of the 16 v35 Room
+money-shaped REAL fields; it does not approve R04 or enable money paths. The 35→36 migration converts
+only exactly representable values and stores typed originals otherwise. The 36→37 migration nulls
+only amounts whose typed recovery proves placeholder provenance, preserves unknown/unmarked values,
+keeps recovered wallets quarantined, and puts recovered quotes under review. Android CI run
+50465164175 passed database compilation, debug assembly, the JVM migration/quote/wallet tests, lint,
+coverage, and release build. This is implementation validation, not independent R04 approval or
+financial enablement. Firestore/callable money contracts and condition 6 / VC-05 remain open.
 
-**Migration review and evidence limits:** all 26 SQL statements were extracted from `MIGRATION_36_37` and executed against the tracked v36 JSON schema shape with Python SQLite. The replay passed foreign-key checks, Room-target indexes, typed BLOB/REAL recovery preservation, quote review status, quarantine, and preservation of unmarked zeros; it is not execution of the Kotlin migration or Room validation. Migration-safety normal check and its 5-case self-test pass; schema-export (12/12) and money-representation self-tests pass. Current version documentation is aligned to source v37, but normal `check_room_schema_export` still fails because there is no `37.json` (the directory reaches v36); normal money-representation check fails because AppDatabase v37 does not match newest exported schema v36. `MoneySchemaMigration.kt` is modified relative to the existing v36 branch head, `36.json` is tracked, and there is no v37 export. No JDK is available, so the migration-chain, wallet-security, quote unit tests, Android compile, and generated schema export were not run.
+**Migration review and evidence limits:** the actual Room export is committed at
+`app/schemas/com.example.data.db.AppDatabase/37.json`; normal schema-export, money-representation,
+and migration-safety checks pass locally. The 26-statement Python SQLite replay is supplementary
+smoke evidence, not Room validation. The pre-export full CI run 50465164180 passed every other job but
+the documentation guard correctly failed because `37.json` was not yet tracked; the required CI checks
+on the final PR head remain the merge gate. The local sandbox has no JDK/Android SDK, so the passing
+Android evidence comes from CI. None of this changes balances, quarantine, payout controls, or
+cashout authorization.
 
 **Time representation (separate requirement):** a repository-wide targeted search found four KYC `Long?` fields—`identityDocumentExpiry`, `addressDocumentExpiry`, `addressDocumentUtilityBillDate`, and `incomeDocumentDate`—only in the entity declaration and v11 fixture; no active writer, reader, or documented units were found. `recurringStartDate` is a String read from and serialized to Firestore, but no in-repo editor/authoring path or date-format contract was found (the existing request UI selects schedule cadence only). D-2026-11-20-15 says new persisted event instants use epoch milliseconds, but that does not define these document dates or recurring schedules. The complete field/writer/unit audit remains open; no dates were converted.
 
