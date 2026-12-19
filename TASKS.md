@@ -1,9 +1,6 @@
-## FULL-044 follow-up — legacy job-linked collections and owner alias (PR #250 open; CI passed)
+## FULL-044 follow-up — legacy job-linked collections and owner alias (PR #250 merged; CI passed)
 
-The canonical job-linked collection scan from PR #249 is now merged on the active branch history
-(merge commit `e7a8650f0f64811500a8d4d2622b71ae96d0c086`). That PR's Firestore-emulator regression ran
-successfully in CI run `50469292238` (301/301 handler cases, with the other reported checks passing).
-Follow-up PR #250 is open. CI run `50473409279` passed including the updated Firestore-emulator handler suite; Android run `50473409265` also passed. No review has arrived yet.
+The canonical job-linked collection scan from PR #249 is merged at `e7a8650f0f64811500a8d4d2622b71ae96d0c086`; its Firestore-emulator regression passed in CI run `50469292238` (301/301 handlers). Follow-up PR #250 is merged at `641a8138378b6e2a4cdca3cc3d0ff90f48679b74`. Its final-head CI run `50474242218` passed, including the updated Firestore-emulator handler suite and backend tests; Android run `50474242220` passed compile/unit and release checks. No human review was recorded before the user-requested merge. The latest Arena branch note says `pr_open`, while fresh GitHub reports PR #250 merged and no open PR for this branch.
 
 This follow-up preserves the bounded read-only scan through canonical `postedByUid` and
 `assignedProviderUid` fields and adds the known legacy `clientId` owner fallback, only when
@@ -14,11 +11,13 @@ read failure blocks before purge. Pages remain 50 rows, with at most 200 distinc
 assignments, settlement clearance, a deletion/write fence and FULL-045 resumable erasure remain open.
 
 Local TypeScript build/freshness, focused payment tests 12/12 and full backend suite 2902/2902 pass.
-The canonical-only emulator regression passed in PR #249 CI; the updated handler case covering the
-`clientId` fallback still needs emulator CI. No story status, balance, quarantine, payout, cashout or
-financial authorization changed. FULL-044 remains IMPLEMENTING; R04 condition 6 / VC-05, VC-08 and
+The canonical-only emulator regression passed in PR #249 CI. The updated `clientId` fallback and
+orphan-evidence handler regressions passed in PR #250 CI run `50474242218` (301-handler count pin).
+No story status, balance, quarantine, payout, cashout or financial authorization changed. FULL-044 remains IMPLEMENTING; R04 condition 6 / VC-05, VC-08 and
 FULL-019/FULL-039 dependencies remain open. Keep the 75 `functions/coverage/tmp` deletions unstaged
-and excluded.
+and excluded. The current server writer records `jobId` and `clientUid`; no additional direct UID alias
+for legacy parentless rows is established. Next, obtain an authoritative sanitized historical schema /
+identity inventory before adding any more attribution logic; do not infer identity from phone or status.
 
 ## PR #248 — Room v37 migration implementation and CI evidence
 
