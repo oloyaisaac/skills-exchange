@@ -695,7 +695,8 @@ data class JobQuoteEntity(
     var workerName: String,
     var proposedRateMinor: Long?,
     var proposedHours: Double,
-    var totalQuoteMinor: Long,
+    /** Null when a legacy original cannot be represented; never substitute a numeric placeholder. */
+    var totalQuoteMinor: Long?,
     var notes: String = "",
     var status: String = "PENDING", // "PENDING", "ACCEPTED", "REJECTED", "WITHDRAWN"
     var submittedAt: Long = System.currentTimeMillis(),
@@ -974,7 +975,8 @@ data class WalletLedgerEntity(
      * available balance is a sum of integers and cannot drift; the [entryType] determines whether
      * it raises or lowers available. Never store a `Double` here — see `com.example.util.Money`.
      */
-    var amountMinor: Long,
+    /** Null only when legacy conversion could not preserve an exact amount; such wallets fail closed. */
+    var amountMinor: Long?,
     /** Set when this entry is part of a withdrawal's lifecycle (reserve/release/debit). */
     var withdrawalId: String? = null,
     var description: String = "",
@@ -1010,8 +1012,8 @@ data class WalletWithdrawalEntity(
     @PrimaryKey val id: String,
     /** The wallet owner's authenticated Firebase UID — resolved internally, never trusted from UI. */
     var workerId: String,
-    /** R04-P2-04: exact amount in minor units (1 UGX = 100), never a `Double`. */
-    var amountMinor: Long,
+    /** Null only when a legacy original cannot be represented; such withdrawals require reconciliation. */
+    var amountMinor: Long?,
     /** Normalized mobile-money destination (digits only). NEVER proof of identity. */
     var destinationMomoNumber: String,
     /** PENDING / PROCESSING / COMPLETED / FAILED / CANCELLED / REVERSED. */

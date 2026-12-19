@@ -1994,6 +1994,29 @@ No atomic deletion/write fence, assisted clearance, completed erasure or approve
 Rights deadlines still apply; never delete evidence/force decisions/retain indefinitely as a bypass.
 
 
+## FULL-044 continuation — payer-bound collection and immutable wallet evidence
+
+Before any account erasure, add bounded equality-only existence probes for
+`momo_transactions.clientUid == authenticated uid` and `wallet_entries.uid == authenticated uid`.
+Any matching row requires `PENDING_PAYMENT` review regardless of status; the collection probe must
+still catch a directly bound record if its parent job is absent, and the ledger probe must still catch
+entries if the wallet aggregate is absent. An unavailable probe blocks before purge. Keep all records
+unchanged: no balance adjustment, collection/payout/refund mutation, quarantine release, or cashout
+enablement. Missing wallet alone and unrelated UID rows remain controls.
+
+This closes only direct binding gaps. Historical collection/escrow rows without `clientUid`, worker/
+split obligations without a covered UID binding, missing-parent refunds without direct attribution,
+concurrent inserts/reassignment, authoritative reconciliation/clearance and the deletion/write fence
+remain open. This is not a retention period, full inventory, erasure workflow or R04 approval; track
+rights deadlines and do not retain indefinitely as a bypass.
+
+Regression acceptance: compiled callable/fake-Firestore tests cover all direct payment bindings,
+ambiguous statuses, unavailable reads and no writes; specifically prove a payer collection with a
+deleted parent and wallet-entry evidence with a missing aggregate each blocks. A real Firestore
+assembled-handler test must preserve the orphan collection, ledger and account evidence and write no
+delete audit. No provider call or financial enablement.
+
+
 ## Incapacity transaction contention — bounded pre-write query recovery
 
 Repeated real emulator failures in same/different-party incapacity filing must not be hidden by

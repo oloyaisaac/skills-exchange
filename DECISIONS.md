@@ -4497,8 +4497,20 @@ remaining field/API updates still require migration/rollback tests, CI, and inde
 The authorization supersedes the earlier conservative interpretation of “do the recommended” as a
 no-change deferral. No stored wallet value or quarantine state is changed by recording this decision.
 
-**Current schema (Room v36).** The current Room v36 schema implements the 35→36 exact-only
-conversion; all 16 authorized REAL amount fields are represented as nullable INTEGER minor-unit
-columns, with unrepresentable originals retained in typed recovery. **Current v36 REAL fields:** none of the
-money-shaped fields covered by this conversion remain REAL. The committed schema export and CI
-test gates do not confer independent R04 approval; R04 condition 6 remains open.
+**v36 implementation snapshot (historical, not the current working-tree state).** At the v36
+checkpoint, the Room schema implemented the 35→36 exact-only conversion; all 16 authorized REAL
+amount fields were represented as nullable INTEGER minor-unit columns, with unrepresentable originals
+retained in typed recovery. At that checkpoint, none of the money-shaped fields covered by the
+conversion remained REAL. The current working tree has since advanced `AppDatabase` to v37; the
+tracked v36 export remains the prior snapshot, no v37 export exists, and the v36→37 Kotlin migration
+has not been run through Room or Android/JVM tests. See `VERIFICATION_EXECUTION_STATE.md` for current evidence
+limits. Neither the v36 checkpoint nor current source changes confer independent R04 approval; R04
+condition 6 remains open.
+
+**current Room v37 schema source state (not exported or validated).** `AppDatabase` now declares
+version 37 and the entity source retains the 16 D-79 money fields as nullable INTEGER minor-unit
+columns. **Current v37 REAL fields covered by D-79:** none. This is source inspection, not a generated
+schema or successful Room validation: the tracked v36 JSON is only the prior schema snapshot, no
+`37.json` exists, and Android/JVM migration tests have not run. The `MIGRATION_36_37` source-extracted SQLite replay
+passed its seeded checks, but it does not execute the Kotlin migration. R04 condition 6 / VC-05 remain
+open; wallet quarantine and cashout restrictions remain unchanged.

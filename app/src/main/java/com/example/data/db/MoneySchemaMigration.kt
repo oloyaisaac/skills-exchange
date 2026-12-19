@@ -138,6 +138,126 @@ internal object MoneySchemaMigration {
         }
     }
 
+    /**
+     * v36 used zero placeholders for values already copied to typed recovery by migrations 27→28
+     * and 30→31. Rebuild the amount-bearing rows with nullable minor-unit columns and replace those
+     * placeholders with NULL. Recovery/quarantine rows stay intact; unknown-provenance history is
+     * not guessed at or rewritten.
+     */
+    val MIGRATION_36_37 = object : Migration(36, 37) {
+        override fun migrate(database: SupportSQLiteDatabase) {
+            database.execSQL(
+                "INSERT OR IGNORE INTO wallet_quarantine (workerId, reason) " +
+                    "SELECT DISTINCT workerId, 'LEGACY_AMOUNT_REVIEW' FROM wallet_amount_recovery"
+            )
+            database.execSQL(
+                "INSERT OR IGNORE INTO wallet_quarantine (workerId, reason) " +
+                    "SELECT DISTINCT workerId, 'LEGACY_AMOUNT_REVIEW' FROM wallet_ledger WHERE amountMinor IS NULL " +
+                    "UNION SELECT DISTINCT workerId, 'LEGACY_AMOUNT_REVIEW' FROM wallet_withdrawals WHERE amountMinor IS NULL"
+            )
+
+            database.execSQL(
+                """CREATE TABLE `wallet_ledger_v37` (
+                    `id` TEXT NOT NULL, `workerId` TEXT NOT NULL, `entryType` TEXT NOT NULL,
+                    `amountMinor` INTEGER, `withdrawalId` TEXT, `description` TEXT NOT NULL,
+                    `createdAt` INTEGER NOT NULL, PRIMARY KEY(`id`),
+                    FOREIGN KEY(`workerId`) REFERENCES `user_profiles`(`id`)
+                        ON UPDATE NO ACTION ON DELETE CASCADE
+                )""".trimIndent()
+            )
+            database.execSQL(
+                """INSERT INTO `wallet_ledger_v37` (`id`, `workerId`, `entryType`, `amountMinor`, `withdrawalId`, `description`, `createdAt`)
+                    SELECT ledger.`id`, ledger.`workerId`, ledger.`entryType`,
+                        CASE WHEN EXISTS (
+                            SELECT 1 FROM wallet_amount_recovery recovery
+                            WHERE recovery.sourceTable = 'wallet_ledger' AND recovery.sourceId = ledger.`id`
+                        ) THEN NULL ELSE ledger.`amountMinor` END,
+                        ledger.`withdrawalId`, ledger.`description`, ledger.`createdAt`
+                    FROM `wallet_ledger` ledger"""
+            )
+            database.execSQL("DROP TABLE `wallet_ledger`")
+            database.execSQL("ALTER TABLE `wallet_ledger_v37` RENAME TO `wallet_ledger`")
+            database.execSQL("CREATE INDEX `index_wallet_ledger_workerId` ON `wallet_ledger` (`workerId`)")
+            database.execSQL("CREATE INDEX `index_wallet_ledger_withdrawalId` ON `wallet_ledger` (`withdrawalId`)")
+
+            database.execSQL(
+                """CREATE TABLE `wallet_withdrawals_v37` (
+                    `id` TEXT NOT NULL, `workerId` TEXT NOT NULL, `amountMinor` INTEGER,
+                    `destinationMomoNumber` TEXT NOT NULL, `status` TEXT NOT NULL,
+                    `idempotencyKey` TEXT NOT NULL, `createdAt` INTEGER NOT NULL,
+                    `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`),
+                    FOREIGN KEY(`workerId`) REFERENCES `user_profiles`(`id`)
+                        ON UPDATE NO ACTION ON DELETE CASCADE
+                )""".trimIndent()
+            )
+            database.execSQL(
+                """INSERT INTO `wallet_withdrawals_v37` (`id`, `workerId`, `amountMinor`, `destinationMomoNumber`, `status`, `idempotencyKey`, `createdAt`, `updatedAt`)
+                    SELECT withdrawal.`id`, withdrawal.`workerId`,
+                        CASE WHEN EXISTS (
+                            SELECT 1 FROM wallet_amount_recovery recovery
+                            WHERE recovery.sourceTable = 'wallet_withdrawals' AND recovery.sourceId = withdrawal.`id`
+                        ) THEN NULL ELSE withdrawal.`amountMinor` END,
+                        withdrawal.`destinationMomoNumber`, withdrawal.`status`, withdrawal.`idempotencyKey`,
+                        withdrawal.`createdAt`, withdrawal.`updatedAt`
+                    FROM `wallet_withdrawals` withdrawal"""
+            )
+            database.execSQL("DROP TABLE `wallet_withdrawals`")
+            database.execSQL("ALTER TABLE `wallet_withdrawals_v37` RENAME TO `wallet_withdrawals`")
+            database.execSQL("CREATE INDEX `index_wallet_withdrawals_workerId` ON `wallet_withdrawals` (`workerId`)")
+            database.execSQL("CREATE INDEX `index_wallet_withdrawals_idempotencyKey` ON `wallet_withdrawals` (`idempotencyKey`)")
+
+            // Preserve the recovery row contents before rebuilding their referenced quote parent.
+            database.execSQL(
+                "CREATE TEMP TABLE `r04_quote_recovery_v37` AS SELECT * FROM `quote_amount_recovery`"
+            )
+            database.execSQL("DROP TABLE `quote_amount_recovery`")
+            database.execSQL(
+                """CREATE TABLE `job_quotes_v37` (
+                    `id` TEXT NOT NULL, `jobId` TEXT NOT NULL, `workerId` TEXT NOT NULL,
+                    `workerName` TEXT NOT NULL, `proposedRateMinor` INTEGER, `proposedHours` REAL NOT NULL,
+                    `totalQuoteMinor` INTEGER, `notes` TEXT NOT NULL, `status` TEXT NOT NULL,
+                    `submittedAt` INTEGER NOT NULL, `respondedAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`),
+                    FOREIGN KEY(`jobId`) REFERENCES `job_posts`(`id`)
+                        ON UPDATE NO ACTION ON DELETE CASCADE,
+                    FOREIGN KEY(`workerId`) REFERENCES `service_providers`(`id`)
+                        ON UPDATE NO ACTION ON DELETE CASCADE
+                )""".trimIndent()
+            )
+            database.execSQL(
+                """INSERT INTO `job_quotes_v37` (`id`, `jobId`, `workerId`, `workerName`, `proposedRateMinor`, `proposedHours`, `totalQuoteMinor`, `notes`, `status`, `submittedAt`, `respondedAt`)
+                    SELECT quote.`id`, quote.`jobId`, quote.`workerId`, quote.`workerName`, quote.`proposedRateMinor`,
+                        quote.`proposedHours`,
+                        CASE WHEN EXISTS (
+                            SELECT 1 FROM `r04_quote_recovery_v37` recovery WHERE recovery.`quoteId` = quote.`id`
+                        ) THEN NULL ELSE quote.`totalQuoteMinor` END,
+                        quote.`notes`, quote.`status`, quote.`submittedAt`, quote.`respondedAt`
+                    FROM `job_quotes` quote"""
+            )
+            database.execSQL("DROP TABLE `job_quotes`")
+            database.execSQL("ALTER TABLE `job_quotes_v37` RENAME TO `job_quotes`")
+            database.execSQL("CREATE INDEX `index_job_quotes_jobId` ON `job_quotes` (`jobId`)")
+            database.execSQL("CREATE INDEX `index_job_quotes_workerId` ON `job_quotes` (`workerId`)")
+            database.execSQL(
+                """CREATE TABLE `quote_amount_recovery` (
+                    `quoteId` TEXT NOT NULL, `valueType` TEXT NOT NULL, `originalReal` REAL,
+                    `originalInteger` INTEGER, `originalText` TEXT, `originalBlob` BLOB,
+                    `originalStatus` TEXT NOT NULL, PRIMARY KEY(`quoteId`),
+                    FOREIGN KEY(`quoteId`) REFERENCES `job_quotes`(`id`)
+                        ON UPDATE NO ACTION ON DELETE CASCADE
+                )""".trimIndent()
+            )
+            database.execSQL("INSERT INTO `quote_amount_recovery` SELECT * FROM `r04_quote_recovery_v37`")
+            database.execSQL("DROP TABLE `r04_quote_recovery_v37`")
+            database.execSQL(
+                """UPDATE `job_quotes` SET `status` = 'AMOUNT_REVIEW_REQUIRED'
+                    WHERE `totalQuoteMinor` IS NULL OR EXISTS (
+                        SELECT 1 FROM `quote_amount_recovery` recovery WHERE recovery.`quoteId` = job_quotes.`id`
+                    )"""
+            )
+        }
+    }
+
     private const val MAX_SAFE_MINOR_UNITS = 9_007_199_254_740_991L
     private const val MINOR_UNIT_DECIMAL_PLACES = 2
 
@@ -390,7 +510,7 @@ internal object MoneySchemaMigration {
             """CREATE TABLE `$table` (
                 `id` TEXT NOT NULL, `jobId` TEXT NOT NULL, `workerId` TEXT NOT NULL,
                 `workerName` TEXT NOT NULL, `proposedRateMinor` INTEGER, `proposedHours` REAL NOT NULL,
-                `totalQuoteMinor` INTEGER NOT NULL, `notes` TEXT NOT NULL, `status` TEXT NOT NULL,
+                `totalQuoteMinor` INTEGER, `notes` TEXT NOT NULL, `status` TEXT NOT NULL,
                 `submittedAt` INTEGER NOT NULL, `respondedAt` INTEGER NOT NULL,
                 PRIMARY KEY(`id`),
                 FOREIGN KEY(`jobId`) REFERENCES `job_posts`(`id`)

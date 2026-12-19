@@ -12,10 +12,10 @@ re-verify or erase the 342 historical stories; their objects are unchanged.
 
 | Lifecycle | Count |
 |---|---:|
-| NOT_STARTED | 29 |
+| NOT_STARTED | 28 |
 | INVESTIGATING | 0 |
 | BLOCKED | 4 |
-| IMPLEMENTING | 13 |
+| IMPLEMENTING | 14 |
 | TESTING | 15 |
 | COMPLETED | 0 |
 | VERIFIED_EXTERNALLY | 0 |
@@ -28,7 +28,7 @@ change log, state and decisions are synchronized; legacy evidence rules are pres
 
 User repeated the six-risk fix request. FULL-021/022/023/024 are now IMPLEMENTING, not complete;
 dependencies remain unfinished. All403story IDs and342historical story objects retained. Current
-new-story counts:29NOT_STARTED/4BLOCKED/13IMPLEMENTING/15TESTING,0complete/external. Overall NOT READY.
+iteration30 counts:29NOT_STARTED/4BLOCKED/13IMPLEMENTING/15TESTING,0complete/external; the current counts are in the report header. Overall NOT READY.
 PR239 was merged by someone else after final-head CI49795600994 and Android49795600911 passed;
 remaining push Android49795592633 also passed. That is export-head evidence, not this quote slice.
 
@@ -885,7 +885,7 @@ All rows remain launch gates for the requested full-system completion scope.
 | FULL-041 — NOT_STARTED | Recovery, claims and session mutations require actual security regression tests. | FULL-030, FULL-039 | Implement/finish authentication audit, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-042 — IMPLEMENTING | Caps silently truncate records and modern payouts/nested chat are omitted. | FULL-029 | Implement/finish complete data export, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-043 — IMPLEMENTING | Concurrent requests and pre-response DELIVERED marking lose reliable delivery. | FULL-042 | Implement/finish recoverable export delivery, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
-| FULL-044 — NOT_STARTED | Open jobs and modern financial/investigation states are missing blockers. | FULL-019, FULL-039 | Implement/finish deletion blockers, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
+| FULL-044 — IMPLEMENTING | Direct payer-bound collections and UID-bound wallet ledger rows now block deletion even when parent/aggregate records are missing; remaining non-directly-bound financial/investigation subjects, reconciliation clearance and deletion fencing remain open. | FULL-019, FULL-039 | Continue the fail-closed subject inventory and then satisfy per-story unit/integration/security acceptance; FULL-045 server-discovered erasure remains gated. |
 | FULL-045 — NOT_STARTED | Client-supplied capped job IDs cannot define erasure scope. | FULL-044 | Implement/finish server-discovered deletion, then satisfy per-story unit/integration/security acceptance. Full-scope deployment remains gated. |
 | FULL-046 — IMPLEMENTING | Bounded durable cursor and no-op redaction progress implemented locally; real query/index, source/hold races and deployed latency still unverified. | Independent | Run new emulator/rules cases; verify index rollout/recovery and scheduler SLO. FULL-047 policy approval separate. |
 | FULL-047 — BLOCKED | Legal retention periods and exceptions lack approval; unify implementation only after approved category policy. | FULL-045, FULL-046 | Obtain approved category retention/hold policy, reconcile deletion and sweep behavior, then prove implementation. Privacy release blocked. |

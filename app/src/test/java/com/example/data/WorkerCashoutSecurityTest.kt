@@ -97,7 +97,9 @@ class WorkerCashoutSecurityTest {
     private fun balanceOf(uid: String): Double = runBlocking {
         com.example.util.Money.toMajorUnits(
             computeAvailableBalanceMinor(
-                db.walletLedgerDao().getEntriesForWorker(uid).map { WalletLedgerEntrySnapshot(it.entryType, it.amountMinor, it.withdrawalId) }
+                db.walletLedgerDao().getEntriesForWorker(uid).map {
+                    WalletLedgerEntrySnapshot(it.entryType, it.amountMinor ?: error("unavailable wallet amount"), it.withdrawalId)
+                }
             )
         )
     }
@@ -200,7 +202,7 @@ class WorkerCashoutSecurityTest {
         credit(workerA, 100.0, "c1")
         repository.requestWorkerCashoutInternal(50.0, momo, "k1", workerA)
         val row = db.walletWithdrawalDao().getWithdrawalsForWorker(workerA).single()
-        val snap = WithdrawalSnapshot(row.id, row.workerId, row.amountMinor, row.status)
+        val snap = WithdrawalSnapshot(row.id, row.workerId, row.amountMinor ?: error("valid request must have an exact withdrawal amount"), row.status)
         val outcome = evaluateWithdrawalTransition(snap, WithdrawalStatus.PENDING, WithdrawalStatus.COMPLETED, workerA, actorIsServerAuthority = false)
         assertTrue(outcome is WithdrawalTransitionOutcome.Reject)
     }
@@ -420,7 +422,7 @@ class WorkerCashoutSecurityTest {
         credit(workerA, 100.0, "c1")
         repository.requestWorkerCashoutInternal(60.0, momo, "k1", workerA)
         val row = db.walletWithdrawalDao().getWithdrawalsForWorker(workerA).single()
-        val snap = WithdrawalSnapshot(row.id, row.workerId, row.amountMinor, row.status)
+        val snap = WithdrawalSnapshot(row.id, row.workerId, row.amountMinor ?: error("valid request must have an exact withdrawal amount"), row.status)
         val outcome = evaluateWithdrawalTransition(snap, WithdrawalStatus.PENDING, WithdrawalStatus.FAILED, workerA, actorIsServerAuthority = true)
         val apply = outcome as WithdrawalTransitionOutcome.Apply
         // A FAILED disbursement must reverse the reservation, not destroy the funds.
@@ -432,13 +434,13 @@ class WorkerCashoutSecurityTest {
         credit(workerA, 100.0, "c1")
         repository.requestWorkerCashoutInternal(60.0, momo, "k1", workerA)
         val row = db.walletWithdrawalDao().getWithdrawalsForWorker(workerA).single()
-        val snap = WithdrawalSnapshot(row.id, row.workerId, row.amountMinor, row.status)
+        val snap = WithdrawalSnapshot(row.id, row.workerId, row.amountMinor ?: error("valid request must have an exact withdrawal amount"), row.status)
         val outcome = evaluateWithdrawalTransition(snap, WithdrawalStatus.PENDING, WithdrawalStatus.COMPLETED, workerA, actorIsServerAuthority = true)
         val apply = outcome as WithdrawalTransitionOutcome.Apply
         // Completion is NOT a reversal; the DEBIT is applied exactly once by the disbursement path.
         assertFalse(apply.reversalRequired)
         // Completing an already-COMPLETED withdrawal is a no-op terminal -> cannot pay twice.
-        val already = WithdrawalSnapshot(row.id, row.workerId, row.amountMinor, WithdrawalStatus.COMPLETED.value)
+        val already = WithdrawalSnapshot(row.id, row.workerId, row.amountMinor ?: error("valid request must have an exact withdrawal amount"), WithdrawalStatus.COMPLETED.value)
         val second = evaluateWithdrawalTransition(already, WithdrawalStatus.COMPLETED, WithdrawalStatus.COMPLETED, workerA, actorIsServerAuthority = true)
         assertTrue(second is WithdrawalTransitionOutcome.NoOpTerminal)
     }
@@ -464,6 +466,28 @@ class WorkerCashoutSecurityTest {
         // After cancellation the worker can request again against the restored balance.
         val res = repository.requestWorkerCashoutInternal(100.0, momo, "k2", workerA)
         assertTrue(res is CashoutRequestResult.RequestRecorded)
+    }
+
+    @Test
+    fun nullableLegacyAmountsFailClosedEvenWithoutRecoveryMarkers() = runBlocking {
+        credit(workerA, 100.0, "usable-credit")
+        val created = repository.requestWorkerCashoutInternal(10.0, momo, "known-key", workerA)
+            as CashoutRequestResult.RequestRecorded
+        db.walletLedgerDao().insertEntry(WalletLedgerEntity(
+            id = "unavailable-ledger", workerId = workerA, entryType = "ADJUSTMENT", amountMinor = null
+        ))
+        db.walletWithdrawalDao().insertWithdrawal(WalletWithdrawalEntity(
+            id = "unavailable-withdrawal", workerId = workerA, amountMinor = null,
+            destinationMomoNumber = "", status = "PENDING", idempotencyKey = "unavailable-key"
+        ))
+
+        assertFalse(db.walletRecoveryDao().hasUnresolvedWalletRecovery(workerA))
+        assertEquals(null, repository.getAvailableWalletBalanceMinorFor(workerA))
+        assertTrue(repository.requestWorkerCashoutInternal(1.0, momo, "new-key", workerA) is CashoutRequestResult.LocalHistoryUnavailable)
+        assertTrue(repository.cancelWorkerWithdrawalInternal(created.withdrawalId, workerA) is WithdrawalCancelResult.NeedsReconciliation)
+        assertTrue(repository.cancelWorkerWithdrawalInternal("unavailable-withdrawal", workerA) is WithdrawalCancelResult.NeedsReconciliation)
+        assertTrue(repository.observeLocalWithdrawalsFor(workerA).first() is SkillsExchangeRepository.LocalWalletWithdrawals.NeedsReconciliation)
+        assertEquals(0, db.walletWithdrawalDao().transitionStatus("unavailable-withdrawal", "PENDING", "CANCELLED"))
     }
 
     @Test

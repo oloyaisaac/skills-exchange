@@ -38,11 +38,12 @@ object QuoteMoney {
     }
 
     /** Require the stored total to match the exact whole-UGX product, not just look well-formed. */
-    fun isUsable(totalMinor: Long, rateMinor: Long?, hours: Double): Boolean {
-        if (totalMinor !in 1L..MAX_SAFE_MINOR || totalMinor % MINOR_UNITS_PER_UGX != 0L) return false
+    fun isUsable(totalMinor: Long?, rateMinor: Long?, hours: Double): Boolean {
+        val availableTotal = totalMinor ?: return false
+        if (availableTotal !in 1L..MAX_SAFE_MINOR || availableTotal % MINOR_UNITS_PER_UGX != 0L) return false
         val rate = rateMinor?.takeIf { it in 1L..MAX_SAFE_MINOR } ?: return false
         val rateMajor = Money.toMajorUnitsExact(rate) ?: return false
-        if (Money.toMajorUnitsExact(totalMinor) == null) return false
-        return wholeUgxTotalMinor(rateMajor, hours) == totalMinor
+        if (Money.toMajorUnitsExact(availableTotal) == null) return false
+        return wholeUgxTotalMinor(rateMajor, hours) == availableTotal
     }
 }

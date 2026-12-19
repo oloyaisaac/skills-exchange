@@ -820,7 +820,7 @@ fun QuoteComparisonSheet(
                                     Text(stringResource(R.string.kanban_total), fontSize = 10.sp, color = Slate500, fontWeight = FontWeight.Bold)
                                     val totalLabel = if (!usableAmount)
                                         "Amount needs review — request a new quote"
-                                    else com.example.util.Money.formatUgx(displayedTerms.totalMinor)
+                                    else displayedTerms.totalMinor?.let(com.example.util.Money::formatUgx) ?: "Amount needs review"
                                     Text(totalLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = IndustrialEmeraldDark)
                                 }
                             }

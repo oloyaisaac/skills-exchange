@@ -126,27 +126,32 @@ a gate. FULL-044 remains IMPLEMENTING; FULL-045 actual resumable/discovered eras
 ### Financial eligibility guard (FULL-044, partial)
 
 After fresh authentication and **before any purge**, the server checks scoped job/dispute/payment/
-refund blockers. The financial guard now probes `payouts` by `workerId` and `clientUid`, legacy
-`momo_payouts` by `workerId`, `clientUid` and `releasedBy`, and `wallet_withdrawals` by `uid`.
-Every probe is equality-only and bounded to one record; no status filter can hide malformed rows.
-Any bound record blocks with `DELETION_BLOCKED` / `PENDING_PAYMENT`, including reserved, unknown,
-failed-looking and successful-looking records. Existing outbound paths quarantine historical records:
-a status label alone proves neither provider outcome nor internal settlement. An existing wallet must
-have a numeric safe-integer zero balance; malformed, negative, fractional or nonzero balances block.
-A missing wallet alone does not block. An unavailable financial read also blocks, with no erasure.
-The UID is from authenticated context, never a client override; no private payment IDs are returned.
+refund blockers. The financial guard probes `payouts` by `workerId` and `clientUid`, legacy `momo_payouts` by
+`workerId`, `clientUid` and `releasedBy`, `wallet_withdrawals.uid`, payer-bound
+`momo_transactions.clientUid`, and immutable `wallet_entries.uid`. Every probe is equality-only and
+bounded to one record; no status filter can hide malformed rows. Any bound record blocks with
+`DELETION_BLOCKED` / `PENDING_PAYMENT`, including reserved, unknown, failed-looking and
+successful-looking records. A payer-bound collection blocks even if its parent job is missing; any
+wallet-ledger entry blocks even if the aggregate wallet is missing. Existing outbound paths quarantine
+historical records: a status label alone proves neither provider outcome nor internal settlement. An
+existing wallet must have a numeric safe-integer zero balance; malformed, negative, fractional or
+nonzero balances block. A missing wallet with no ledger/direct payment binding alone does not block.
+An unavailable financial read also blocks, with no erasure. The UID is from authenticated context,
+never a client override; no private payment IDs are returned.
 
 This is an interim fail-closed guard, **not a complete deletion workflow or a new retention period**.
 An authorised reconciliation/clearance mechanism is still unimplemented; contacting support does
 not itself clear this gate. Do not delete/overwrite financial evidence to bypass it or claim a
-payment succeeded/failed. Subject/job-linked collections/escrow, historical assignment
-aliases, investigation coverage, missing wallet aggregates with surviving ledger entries and a
-concurrent-write/deletion fence remain unfinished. FULL-044 depends on unfinished FULL-019/FULL-039;
-this independent safety patch does not complete those dependencies. FULL-045 still needs server-
-discovered resumable deletion: the client-supplied 200-job scope and other purge caps remain.
-Full inventory, held-evidence recovery, mandatory durable deletion audit and legal retention approval
-remain required. A blocked request is not fulfilment of an erasure request or permission to retain
-records indefinitely; operators must track the request/deadline and obtain approved handling.
+payment succeeded/failed. Collections/escrow records that lack a direct payer UID and whose parent is
+missing, worker/split-settlement obligations outside the direct bindings, missing-parent refunds
+without direct attribution, historical assignment aliases, investigation cases outside the covered
+wallet/report bindings and a concurrent-write/deletion fence remain unfinished. FULL-044 depends on
+unfinished FULL-019/FULL-039; this independent safety patch does not complete those dependencies.
+FULL-045 still needs server-discovered resumable deletion: the client-supplied 200-job scope and other
+purge caps remain. Full inventory, held-evidence recovery, mandatory durable deletion audit and legal
+retention approval remain required. A blocked request is not fulfilment of an erasure request or
+permission to retain records indefinitely; operators must track the request/deadline and obtain
+approved handling.
 
 ### Customer refund eligibility (FULL-044 continuation, partial)
 
@@ -168,12 +173,16 @@ technical eligibility limits, **not an erasure scope, retention period or fulfil
 assisted clearance/delivery is not implemented; maintain the rights-request deadline and escalate.
 Never delete a lock/refund to bypass the gate or fabricate a payment outcome.
 
-This inventory is customer-job scoped, not all historical financial subjects. Missing/deleted parent
-jobs without direct subject attribution, worker/split-settlement obligations, collection and escrow
-coverage, historical identity aliases, investigations and concurrent inserts/reassignment before
-purge remain unfinished. Discovery is not an atomic snapshot or a deletion/write fence. The actual
-purge still uses caller-provided capped job IDs (FULL-045); **do not describe it as complete erasure**.
-No payment execution, account authorization, retention period or legal-policy approval is changed.
+This refund inventory is customer-job scoped, not all historical financial subjects. The separate
+financial guard also blocks direct `momo_transactions.clientUid` payer rows and `wallet_entries.uid`
+ledger rows, including records with missing parents/aggregates. Records whose direct UID bindings are
+absent still require historical/parent discovery. Missing/deleted-parent refunds without direct
+attribution, worker/split-settlement obligations, collection/escrow rows without direct payer binding
+and parent, historical identity aliases, investigations outside covered report/wallet records, and
+concurrent inserts/reassignment before purge remain unfinished. Discovery is not an atomic snapshot
+or a deletion/write fence. The actual purge still uses caller-provided capped job IDs (FULL-045);
+**do not describe it as complete erasure**. No payment execution, account authorization, retention
+period or legal-policy approval is changed.
 
 ### Investigation eligibility (FULL-044 continuation, partial)
 

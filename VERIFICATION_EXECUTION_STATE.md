@@ -4,11 +4,13 @@
 numbering R01 → R15 · **Updated:** 2026-11-24 (latest independent R04 verification: `4afb8f2`)
 **Source of truth for this phase:** this file. It is written after each reviewer, never in advance.
 
-**Current-source caveat:** `AppDatabase` now declares version 36 and the source includes a v35→v36 exact-only
-money migration, but the checked-in Room exports still stop at v35. The changed Android source, v36 Room
-validation, migration and dependent tests have not been built or run; the focused static work recorded below
-is not an independent R04 re-verification. The latest full independent R04 verdict remains against schema
-v34 at `4afb8f2`. R04 is still not approved.
+**Current-source caveat (working-tree update; not independent verification):** this checkout remains on
+`arena/15535ed2-skills-exchange` at base HEAD `3a40682` with a large dirty worktree. `AppDatabase` now
+declares version 37; `MoneySchemaMigration.kt` is modified relative to the existing v36 branch head,
+`app/schemas/.../36.json` remains the tracked v36 snapshot, and no v37 export exists. The code contains exact-only 35→36 conversion plus a nullable 36→37 repair, but neither
+the Room migration chain nor Android/JVM tests have run because no JDK is available. A source-extracted
+SQLite replay and static checks are limited evidence, not Room validation. This delta does not update or
+supersede the latest independent R04 verdict against schema v34 at `4afb8f2`. R04 remains not approved.
 
 ## 1. Position
 
@@ -52,9 +54,9 @@ These are records the verifier will not edit (a verifier that fixes what it veri
 | VC-01 | Implementation agent | `prd.json` REM-001 is `VERIFICATION_PENDING` although CI compiles and tests every push — cite the run id and move to `DONE`. REM-004 is `NOT_STARTED` although the duplicate manifest and dead `ActiveJobScreen.kt` are gone and guarded. | R01, caveat B |
 | VC-02 | Implementation agent | The god-class roadmap (D-2026-11-20-1) has no slice started; `SkillsExchangeRepository.kt` and `SkillsExchangeViewModel.kt` grew to 3,357 and 3,429 lines. REM-003 is correctly `NOT_STARTED`; the roadmap must not be cited as decomposition. | R01, caveat A |
 | VC-04 | Implementation agent | `functions/src/index.ts:2215` still says `firestore.indexes.json` "is not part of the project"; four indexes are declared and wired. Stale comment. | R03, §7 |
-| **VC-05** | Implementation agent / owner policy | **Implementation authorized; R04 gate remains open.** The owner selected exact-only conversion of all 16 v35 REAL money fields to minor units and kept condition 6 unchanged (D-2026-11-24-79). The tracked compiler-generated v36 schema and 11→36/direct 35→36 migration tests are present. At PR HEAD `3b17a0b`, CI run 50374427491 and Android run 50374427579 both passed, including backend/handler tests, Firestore/Auth/SOS emulators, documentation and supply-chain checks, Android compile, JVM tests, lint, coverage, and release assembly. The earlier duplicate D-52 heading was renumbered to D-79; current checks are green. Keep VC-05 open pending evidence review and independent R04 re-verification. Do not clear wallet quarantine or authorize affected cashouts; see `verification/reports/VERIFICATION_04.md` §13. | R04 §3, §6; owner decision D-2026-11-24-79 |
+| **VC-05** | Implementation agent / owner policy | **Implementation authorized; R04 gate remains open.** The owner selected exact-only conversion of all 16 v35 REAL money fields to minor units and kept condition 6 unchanged (D-2026-11-24-79). Historical CI on PR HEAD `3b17a0b` passed for the v36 implementation, but it does not cover this dirty v37 working-tree delta. Here, the v36 schema is tracked and the migration source has local v37 changes; v37 schema export and Android/JVM validation are missing. A source-extracted SQLite replay and static checks pass but are not Room validation. Keep VC-05 open pending complete export/build/migration evidence review and independent R04 re-verification. Do not clear wallet quarantine or authorize affected cashouts; see `verification/reports/VERIFICATION_04.md` §13. | R04 §3, §6; owner decision D-2026-11-24-79 |
 | **VC-06** | Implementation agent | **Partly closed 2026-11-24.** The guard exists, `--selftest` passes, and it is CI-wired. VERIFICATION_04 §8's specific criticism — that an unclassified TEXT money field went undetected — is **fixed and regression-tested** (`check_money_representation.mjs:272`). It remains a **lexical heuristic**: nested/raw/dynamic SQL, indirect flows and `JobMoney.splitProbe` provenance are unenforced, so a green run is still not evidence for condition 6. | R04 §6 |
-| VC-07 | Implementation agent | **Schema/export follow-through complete; not independent R04 evidence.** `AppDatabase` declares v36, tracked `36.json` records the Room entity contract, the schema README documents the current version, and the migration-chain tests cover 11→36 and direct 35→36 conversion. The schema-export guard passes and Android CI generated/validated v36. This closes only the version-documentation/export task; R04 condition 6 remains open pending independent review. | R04 §6; current v36 implementation checkpoint |
+| VC-07 | Implementation agent | **Historical v36 schema/export checkpoint; not complete for the current working tree.** `AppDatabase` declares v37, while the tracked schema export remains v36. The schema README and current representation notes accurately describe v37 source and the missing export; normal schema guard fails on absent `37.json`, and the money guard fails because the newest export is v36. No Android/JVM validation has generated or validated v37. Migration-chain tests now expect 11→37 and include v36→37, but have not run. Do not close VC-07 from the earlier v36 CI; R04 condition 6 remains open. | R04 §6; current v37 working-tree delta |
 | VC-03 | Implementation agent | `EscrowAndProofSheet.kt:1430` says "Payout Dispatched" / "Funds sent to … via Mobile Money" while the server has only an accepted `PAYOUT_PENDING` request. Reachable only after server confirmation, so the gate holds; the wording overstates settlement. | R02, §7 |
 
 ## 4. Instruction-file deletion policy (decided)
@@ -916,23 +918,46 @@ This is an implementation authorization, not condition-6 closure or independent 
 35→36 migration, complete field/API conversion, rollback and migration tests, CI, and independent
 re-verification remain required. R04 stays current; R05 remains closed until the gate passes.
 
-### R04 active implementation checkpoint — not validated — 2026-11-24
+### Historical R04 implementation checkpoint — v36 source (2026-11-24; not validated)
 
-Current source declares `AppDatabase` v36 and includes the exact-only 35→36 migration, nullable minor-unit
-entity fields, recovery-aware DAO write protections, remote money-boundary changes, and targeted tests for
-request inputs and dependent rows. The migration test source expects 11→36 and adds a v35 fixture covering
-all listed foreign-key dependents and retention of wallet quarantine. Emergency/material input paths no
-longer pre-round; request/decision state changes preserve their recorded amounts. Material advance remote
-outcomes are minor-unit values, and malformed/ambiguous responses leave local state unchanged. Quote entry,
-server validation, legacy Room submission/acceptance, and connected quote readback now enforce exact
-minor-unit rates plus positive whole-UGX rate-times-hours totals; mismatched server terms are held for review.
+At that earlier checkpoint, `AppDatabase` declared v36 and included the exact-only 35→36 migration,
+nullable minor-unit entity fields, recovery-aware DAO write protections, remote money-boundary changes,
+and targeted tests for request inputs and dependent rows. The migration test source expected 11→36 and
+added a v35 fixture covering listed foreign-key dependents and retention of wallet quarantine.
+Emergency/material input paths no longer pre-rounded; request/decision state changes preserved recorded
+amounts. Material advance remote outcomes used minor units, and malformed/ambiguous responses left local
+state unchanged. Quote entry, server validation, legacy Room submission/acceptance, and connected quote
+readback enforced exact minor-unit rates plus positive whole-UGX rate-times-hours totals; mismatched server
+terms were held for review.
 
-This is source-state only. The exported Room schemas still stop at v35; the migration, DAO queries, and
-Android tests remain uncompiled and unexecuted. The Functions TypeScript build passed and the focused
-quote-workflow suite passed 4/4. The full Functions suite ran 2,897 tests: 2,895 passed and two
-`jobDispatchLocation.test.mjs` assertions failed because the Android Firestore mirror did not meet the
-latitude/longitude expectations. No Java/JDK or Android SDK is available locally, so no Kotlin build, Room
-validation, migration run, rollback test, Android test, or v36 schema export has occurred. Complete
-writer/reader/DAO/remote contract review and independent R04 verification remain outstanding. The wallet
-quarantine guard remains fail-closed, no cashout authority was enabled, and time representation was not
-changed. **R04 remains PARTIALLY VERIFIED — NOT APPROVED; condition 6 remains open. R05 remains closed.**
+This was source-state only. At that checkpoint, exported Room schemas stopped at v35; the migration, DAO
+queries, and Android tests remained uncompiled and unexecuted. The Functions TypeScript build passed and
+the focused quote-workflow suite passed 4/4. The full Functions suite ran 2,897 tests: 2,895 passed and
+two `jobDispatchLocation.test.mjs` assertions failed because the Android Firestore mirror did not meet
+the latitude/longitude expectations. No Java/JDK or Android SDK was available locally, so no Kotlin build,
+Room validation, migration run, rollback test, Android test, or v36 schema export had occurred. This
+historical checkpoint did not complete writer/reader/DAO/remote review or independent R04 verification.
+R04 remained **PARTIALLY VERIFIED — NOT APPROVED; condition 6 open**; R05 remained closed.
+
+### Current v37 working-tree checkpoint — schema and tests pending — 2026-11-24
+
+The current checkout declares `AppDatabase` v37. `MoneySchemaMigration.kt` has local v37 changes,
+while the tracked schema artifact remains v36; no v37 export exists. `DatabaseMigrationChainTest` now expects 11→37 and includes a
+direct v36→37 fixture covering typed recovery, quarantine preservation/addition, nulling of recovery-backed
+placeholders, and preservation of unmarked values. The JUnit/Room migration test has not run.
+
+As limited smoke evidence, all 26 SQL statements were extracted from `MIGRATION_36_37` and replayed
+against a v36-shaped SQLite fixture. Value preservation, typed BLOB/REAL recovery, quote review state,
+quarantine, indexes, and foreign-key checks passed. This did not execute the Kotlin migration or Room.
+Migration-safety normal check and its 5-case self-test pass; schema-export self-test (12 cases) and
+money-representation self-test pass. The current version docs now describe v37 source and disclose the
+missing export. Normal schema-export check fails because `37.json` is absent; normal money-representation
+check fails because AppDatabase declares 37 while the newest export is 36. No JDK is available, so schema
+37 export, migration-chain tests, Android compile, and quote/wallet unit tests remain unrun.
+
+R04 condition 6 / VC-05 and VC-07 remain open; D-2026-11-24-79 authorizes exact-only conversion but does
+not approve R04 or enable financial paths. VC-08 remains open: no trusted recovery/unquarantine path or
+proven device-loss/reinstall retention exists. The time audit remains incomplete: four KYC Long? date
+fields have no active writers/units, and `recurringStartDate` has no established date-format contract.
+No PRD story status changed; no balance adjustment, quarantine release, cashout enablement, or deployment
+occurred. **R04 remains PARTIALLY VERIFIED — NOT APPROVED; R05 remains closed.**

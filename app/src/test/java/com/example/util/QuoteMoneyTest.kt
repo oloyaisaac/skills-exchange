@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.example.data.pricing.AcceptedQuoteAmounts
 
 class QuoteMoneyTest {
     @Test
@@ -30,5 +31,11 @@ class QuoteMoneyTest {
         for (value in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
             assertFalse("hours $value", QuoteMoney.isUsable(100L, 100L, value))
         }
+    }
+
+    @Test
+    fun `unavailable migrated total cannot be accepted or priced for provider`() {
+        assertFalse(QuoteMoney.isUsable(null, 113L, 100.0))
+        assertNull(AcceptedQuoteAmounts.materialsUgx(null, 100L))
     }
 }

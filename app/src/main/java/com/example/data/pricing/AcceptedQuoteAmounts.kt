@@ -19,10 +19,11 @@ object AcceptedQuoteAmounts {
     }
 
     /** The provider's pricing API cannot preserve a fractional shilling, so refuse rather than truncate. */
-    fun materialsUgx(totalQuoteMinor: Long, laborUgx: Long?): Long? {
-        if (laborUgx == null || totalQuoteMinor !in 1L..MAX_SAFE_MINOR) return null
-        if (totalQuoteMinor % MINOR_PER_UGX != 0L) return null
-        val totalWhole = totalQuoteMinor / MINOR_PER_UGX
+    fun materialsUgx(totalQuoteMinor: Long?, laborUgx: Long?): Long? {
+        val availableTotalMinor = totalQuoteMinor ?: return null
+        if (laborUgx == null || availableTotalMinor !in 1L..MAX_SAFE_MINOR) return null
+        if (availableTotalMinor % MINOR_PER_UGX != 0L) return null
+        val totalWhole = availableTotalMinor / MINOR_PER_UGX
         if (totalWhole < laborUgx) return null
         return totalWhole - laborUgx
     }
