@@ -1,20 +1,24 @@
-## FULL-044 continuation — job-linked legacy collection discovery (local; CI pending)
+## FULL-044 follow-up — legacy job-linked collections and owner alias (PR #250 open; CI passed)
 
-Branch `arena/15535ed2-skills-exchange`, working from the v37 implementation head. Added a bounded,
-read-only scan of jobs where the authenticated UID is the canonical `postedByUid` or
-`assignedProviderUid`; each linked `momo_transactions.jobId` is checked even when the legacy transaction
-has no `clientUid`. Any status, an inventory above 200 jobs per role, or a read failure remains blocked
-before purge. This only covers surviving parent jobs with canonical participant bindings; missing-parent
-unbound transactions, historical aliases, settlement clearance, a write fence and FULL-045 resumable
-erasure are still open.
+The canonical job-linked collection scan from PR #249 is now merged on the active branch history
+(merge commit `e7a8650f0f64811500a8d4d2622b71ae96d0c086`). That PR's Firestore-emulator regression ran
+successfully in CI run `50469292238` (301/301 handler cases, with the other reported checks passing).
+Follow-up PR #250 is open. CI run `50473409279` passed including the updated Firestore-emulator handler suite; Android run `50473409265` also passed. No review has arrived yet.
 
-Validation: TypeScript build/freshness, focused payment tests 12/12, full backend suite 2902/2902,
-pure-core and combined coverage pass (95.94/91.20/95.34 and 82.13/86.22/88.76 line/branch/function),
-registration/count pins (2902 backend, 594 callable, 301 emulator-handler tests), CI/workflow integrity,
-query/index, documentation/story, migration/money and whitespace checks pass. The new real-Firestore
-handler regression is syntax-checked and awaits emulator/remote CI execution. No story status, balance,
-quarantine, payout, cashout or financial authorization changed. R04 condition 6 / VC-05 and VC-08 remain
-open. Keep the 75 `functions/coverage/tmp` deletions unstaged and excluded.
+This follow-up preserves the bounded read-only scan through canonical `postedByUid` and
+`assignedProviderUid` fields and adds the known legacy `clientId` owner fallback, only when
+`postedByUid` is absent/empty or malformed. A different non-empty string `postedByUid` takes
+precedence. `momo_transactions.jobId` is still probed without status filtering; any row, overflow or
+read failure blocks before purge. Pages remain 50 rows, with at most 200 distinct jobs per role and
+200 raw matches per identity field. Missing-parent rows, ambiguous worker/catalogue aliases, former
+assignments, settlement clearance, a deletion/write fence and FULL-045 resumable erasure remain open.
+
+Local TypeScript build/freshness, focused payment tests 12/12 and full backend suite 2902/2902 pass.
+The canonical-only emulator regression passed in PR #249 CI; the updated handler case covering the
+`clientId` fallback still needs emulator CI. No story status, balance, quarantine, payout, cashout or
+financial authorization changed. FULL-044 remains IMPLEMENTING; R04 condition 6 / VC-05, VC-08 and
+FULL-019/FULL-039 dependencies remain open. Keep the 75 `functions/coverage/tmp` deletions unstaged
+and excluded.
 
 ## PR #248 — Room v37 migration implementation and CI evidence
 

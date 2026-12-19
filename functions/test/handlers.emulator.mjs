@@ -2205,7 +2205,7 @@ test("FULL-044 orphaned payer collections and wallet ledger entries block before
   assert.equal((await db.collection("account_deletions").where("uid", "==", uid).get()).empty, true);
 });
 
-test("FULL-044 legacy job-linked collections without payer UID block both participants before erasure", async () => {
+test("FULL-044 legacy job-linked collections without payer UID block canonical participants and owner fallback before erasure", async () => {
   await reset();
   const uid = "legacy_collection_deletion_subject";
   const user = db.collection("users").doc(uid);
@@ -2214,14 +2214,15 @@ test("FULL-044 legacy job-linked collections without payer UID block both partic
     assert.equal(e.code, "failed-precondition");assert.equal(e.details?.code, "DELETION_BLOCKED");
     assert.deepEqual(e.details?.blockers, ["PENDING_PAYMENT"]);return true;
   });
-  for (const field of ["postedByUid", "assignedProviderUid"]) {
+  const participantJobs = [
+    { field: "postedByUid", row: { postedByUid: uid, assignedProviderUid: "unrelated_worker" } },
+    { field: "assignedProviderUid", row: { postedByUid: "unrelated_poster", assignedProviderUid: uid } },
+    { field: "clientId", row: { clientId: uid, assignedProviderUid: "unrelated_worker" } },
+  ];
+  for (const { field, row: participant } of participantJobs) {
     const jobId = `legacy-collection-${field}`;
     const job = db.collection("jobs").doc(jobId);
-    const jobRow = {
-      postedByUid: field === "postedByUid" ? uid : "unrelated_poster",
-      assignedProviderUid: field === "assignedProviderUid" ? uid : "unrelated_worker",
-      status: "COMPLETED",
-    };
+    const jobRow = { ...participant, status: "COMPLETED" };
     await job.set(jobRow);
     const collection = db.collection("momo_transactions").doc(`legacy-no-client-${field}`);
     for (const status of [undefined, "PENDING", "SUCCESSFUL", "FAILED", "UNKNOWN", "NEEDS_RECONCILIATION"]) {

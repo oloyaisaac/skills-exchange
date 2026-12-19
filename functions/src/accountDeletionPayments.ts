@@ -5,32 +5,63 @@ import { FieldPath, type Firestore, type DocumentSnapshot } from "firebase-admin
  * This is an eligibility budget, not an erasure scope: an account beyond the limit needs assisted review.
  */
 export const DELETION_COLLECTION_JOB_PAGE_SIZE = 50;
+/** Distinct discovered jobs per role; each legacy-identity query also caps raw matches at this ceiling. */
 export const DELETION_COLLECTION_MAX_JOBS_PER_ROLE = 200;
 const COLLECTION_JOB_PROBE_CONCURRENCY = 10;
-const COLLECTION_JOB_PARTICIPANT_FIELDS = ["postedByUid", "assignedProviderUid"] as const;
+const COLLECTION_JOB_PARTICIPANT_QUERIES = [
+  { field: "postedByUid", role: "owner", legacyOwnerFallback: false },
+  // Legacy server paths use clientId only as an owner fallback when postedByUid is absent.
+  { field: "clientId", role: "owner", legacyOwnerFallback: true },
+  { field: "assignedProviderUid", role: "worker", legacyOwnerFallback: false },
+] as const;
 
 /**
  * Some older `momo_transactions` records have a `jobId` but no reliable `clientUid`. Discover them
- * through the job's canonical owner/assigned-worker identity instead of treating a missing direct
- * binding as proof that no collection exists. Every linked transaction status, including absent or
- * terminal-looking values, remains evidence for review until provider outcome and escrow application
- * are authoritative. This catches surviving parent jobs only; missing-parent rows and historical
- * assignment aliases remain unresolved. The check is not an atomic deletion/write fence.
+ * through the job's canonical owner/assigned-worker identity, plus the established legacy owner
+ * `clientId` fallback when `postedByUid` is absent/empty or malformed (but not when another non-empty
+ * string canonical owner is present). Every linked transaction status, including absent
+ * or terminal-looking values, remains evidence for review until provider outcome and escrow
+ * application are authoritative. This catches surviving parent jobs only; missing-parent rows,
+ * ambiguous worker/catalogue aliases, and former assignments remain unresolved. The check is not an
+ * atomic deletion/write fence.
  */
+function legacyOwnerAliasMayMatch(job: DocumentSnapshot, uid: string): boolean {
+  const canonicalOwner = job.get("postedByUid");
+  if (!canonicalOwner || canonicalOwner === uid) return true;
+  // A malformed canonical owner cannot safely disprove a matching legacy alias.
+  return typeof canonicalOwner !== "string" || canonicalOwner.trim().length === 0;
+}
+
 async function hasJobLinkedCollectionBlocker(db: Firestore, uid: string): Promise<boolean> {
-  for (const field of COLLECTION_JOB_PARTICIPANT_FIELDS) {
-    let count = 0;
+  const jobsByRole = { owner: new Set<string>(), worker: new Set<string>() };
+  const probedJobIds = new Set<string>();
+
+  for (const identity of COLLECTION_JOB_PARTICIPANT_QUERIES) {
+    let fieldCount = 0;
     let cursor: DocumentSnapshot | null = null;
     for (;;) {
-      let query = db.collection("jobs").where(field, "==", uid)
+      let query = db.collection("jobs").where(identity.field, "==", uid)
         .orderBy(FieldPath.documentId()).limit(DELETION_COLLECTION_JOB_PAGE_SIZE);
       if (cursor) query = query.startAfter(cursor);
       const page = await query.get();
-      count += page.size;
-      // Never infer clearance from a successfully scanned prefix of a larger inventory.
-      if (count > DELETION_COLLECTION_MAX_JOBS_PER_ROLE) return true;
-      for (let offset = 0; offset < page.docs.length; offset += COLLECTION_JOB_PROBE_CONCURRENCY) {
-        const evidence = await Promise.all(page.docs.slice(offset, offset + COLLECTION_JOB_PROBE_CONCURRENCY)
+      fieldCount += page.size;
+      // Each alias query and the unique per-role inventory are bounded. Never infer clearance from
+      // a successfully scanned prefix of a larger or ambiguous inventory.
+      if (fieldCount > DELETION_COLLECTION_MAX_JOBS_PER_ROLE) return true;
+
+      const candidates = page.docs.filter(job => !identity.legacyOwnerFallback || legacyOwnerAliasMayMatch(job, uid));
+      const roleJobs = jobsByRole[identity.role];
+      for (const job of candidates) {
+        roleJobs.add(job.id);
+        if (roleJobs.size > DELETION_COLLECTION_MAX_JOBS_PER_ROLE) return true;
+      }
+      const unprobed = candidates.filter(job => {
+        if (probedJobIds.has(job.id)) return false;
+        probedJobIds.add(job.id);
+        return true;
+      });
+      for (let offset = 0; offset < unprobed.length; offset += COLLECTION_JOB_PROBE_CONCURRENCY) {
+        const evidence = await Promise.all(unprobed.slice(offset, offset + COLLECTION_JOB_PROBE_CONCURRENCY)
           .map(job => db.collection("momo_transactions").where("jobId", "==", job.id).limit(1).get()));
         if (evidence.some(snapshot => !snapshot.empty)) return true;
       }
