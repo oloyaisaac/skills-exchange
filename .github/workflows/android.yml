@@ -140,18 +140,20 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import base64
+          import gzip
           import hashlib
           from pathlib import Path
 
           schema = Path("app/schemas/com.example.data.db.AppDatabase/37.json")
           if not schema.is_file():
               raise SystemExit(f"Room did not generate the expected schema: {schema}")
-          payload = base64.b64encode(schema.read_bytes()).decode("ascii")
-          # The Checks API truncates annotation messages at 4 KiB; keep each payload safely below that.
+          raw = schema.read_bytes()
+          payload = base64.b64encode(gzip.compress(raw, mtime=0)).decode("ascii")
+          # Check-run annotation messages are size-limited; gzip keeps the schema in a few small chunks.
           chunk_size = 3000
           chunks = [payload[i:i + chunk_size] for i in range(0, len(payload), chunk_size)]
-          digest = hashlib.sha256(schema.read_bytes()).hexdigest()
-          print(f"::notice title=R04_SCHEMA_META::{len(chunks)}:{len(payload)}:{digest}")
+          digest = hashlib.sha256(raw).hexdigest()
+          print(f"::notice title=R04_SCHEMA_META::{len(chunks)}:{len(payload)}:{len(raw)}:{digest}:gzip")
           for index, chunk in enumerate(chunks):
               print(f"::notice title=R04_SCHEMA_CHUNK_{index:03d}::{chunk}")
           PY
