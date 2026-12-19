@@ -148,7 +148,7 @@ class DatabaseMigrationChainTest {
     }
 
     @Test
-    fun `migration 35 to 36 converts exact money and preserves typed recovery and every foreign key dependent`() = runBlocking {
+    fun `migration 35 to 37 converts exact money and preserves typed recovery and every foreign key dependent`() = runBlocking {
         val file = context.getDatabasePath(dbName)
         file.parentFile?.mkdirs()
         val raw = SQLiteDatabase.openOrCreateDatabase(file, null)
@@ -180,11 +180,20 @@ class DatabaseMigrationChainTest {
             "proposedRate" to "1.125", "proposedHours" to "1.0", "totalQuoteMinor" to "113",
             "status" to "'PENDING'"
         ), version = 35)
+        // A recovery row must correspond to a placeholder total, not the valid quote_exact amount.
+        insertV29Fixture(raw, "job_quotes", mapOf(
+            "id" to "'quote_recovered'", "jobId" to "'job'", "workerId" to "'provider'",
+            "proposedRate" to "25.0", "proposedHours" to "2.0", "totalQuoteMinor" to "0",
+            "status" to "'PENDING'"
+        ), version = 35)
 
         // Keep one row in every table that references a rebuilt money parent (or its dependent).
         insertV29Fixture(raw, "skill_endorsements", mapOf("id" to "'endorsement'", "providerId" to "'provider'"), 35)
         insertV29Fixture(raw, "chat_messages", mapOf("id" to "'chat'", "jobId" to "'job'"), 35)
-        insertV29Fixture(raw, "quote_amount_recovery", mapOf("quoteId" to "'quote_exact'"), 35)
+        insertV29Fixture(raw, "quote_amount_recovery", mapOf(
+            "quoteId" to "'quote_recovered'", "valueType" to "'real'", "originalReal" to "1.125",
+            "originalStatus" to "'PENDING'"
+        ), 35)
         insertV29Fixture(raw, "disputes", mapOf("id" to "'dispute'", "jobId" to "'job'"), 35)
         insertV29Fixture(raw, "dispute_amount_recovery", mapOf("disputeId" to "'dispute'"), 35)
         insertV29Fixture(raw, "ratings", mapOf("id" to "'rating'", "jobId" to "'job'"), 35)
@@ -230,6 +239,13 @@ class DatabaseMigrationChainTest {
         val exactQuote = db!!.jobQuoteDao().getQuoteById("quote_exact")!!
         assertEquals(2_500L, exactQuote.proposedRateMinor)
         assertEquals(5_000L, exactQuote.totalQuoteMinor)
+        val recoveredQuote = db!!.jobQuoteDao().getQuoteById("quote_recovered")!!
+        assertNull(recoveredQuote.totalQuoteMinor)
+        assertEquals("AMOUNT_REVIEW_REQUIRED", recoveredQuote.status)
+        val quoteRecovery = db!!.jobQuoteDao().getAmountRecovery("quote_recovered")!!
+        assertEquals("real", quoteRecovery.valueType)
+        assertEquals(1.125, quoteRecovery.originalReal!!, 0.0)
+        assertEquals("PENDING", quoteRecovery.originalStatus)
         val reviewQuote = db!!.jobQuoteDao().getQuoteById("quote_review")!!
         assertNull(reviewQuote.proposedRateMinor)
         assertEquals("AMOUNT_REVIEW_REQUIRED", reviewQuote.status)
@@ -294,7 +310,7 @@ class DatabaseMigrationChainTest {
             db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
                 .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
             val migrated = db!!.openHelper.writableDatabase
-            assertEquals("v$version", 36, migrated.version)
+            assertEquals("v$version", 37, migrated.version)
             assertNotNull("v$version job", db!!.jobPostDao().getJobById("job"))
             assertNotNull("v$version provider", db!!.serviceProviderDao().getProviderById("provider"))
             assertEquals("v$version quarantine", 1, db!!.walletRecoveryDao().countQuarantine("owner"))
@@ -658,7 +674,7 @@ class DatabaseMigrationChainTest {
             db = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
                 .addMigrations(*AppDatabase.ALL_MIGRATIONS).allowMainThreadQueries().build()
             val migrated = db!!.openHelper.writableDatabase
-            assertEquals("v$version", 36, migrated.version)
+            assertEquals("v$version", 37, migrated.version)
             assertEquals("v$version ledger owner", 1, db!!.walletRecoveryDao().countQuarantine("ledger_owner"))
             assertEquals("v$version withdrawal owner", 1, db!!.walletRecoveryDao().countQuarantine("withdrawal_owner"))
             assertEquals("v$version no local history", 0, db!!.walletRecoveryDao().countQuarantine("empty"))

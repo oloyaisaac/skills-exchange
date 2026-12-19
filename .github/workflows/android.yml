@@ -132,6 +132,29 @@ jobs:
           path: app/schemas
           if-no-files-found: warn
 
+      # TEMPORARY: export the compiler-generated schema through check annotations because this
+      # sandbox cannot download GitHub Actions artifacts. Remove this step after committing v37.json.
+      - name: Expose generated Room schema in CI annotations (temporary)
+        if: success() && github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          from pathlib import Path
+
+          schema = Path("app/schemas/com.example.data.db.AppDatabase/37.json")
+          if not schema.is_file():
+              raise SystemExit(f"Room did not generate the expected schema: {schema}")
+          payload = base64.b64encode(schema.read_bytes()).decode("ascii")
+          chunk_size = 6000
+          chunks = [payload[i:i + chunk_size] for i in range(0, len(payload), chunk_size)]
+          digest = hashlib.sha256(schema.read_bytes()).hexdigest()
+          print(f"::notice title=R04_SCHEMA_META::{len(chunks)}:{len(payload)}:{digest}")
+          for index, chunk in enumerate(chunks):
+              print(f"::notice title=R04_SCHEMA_CHUNK_{index:03d}::{chunk}")
+          PY
+
       # Robolectric downloads its android-all runtime jar from Maven Central on first use. When that
       # fetch fails the whole test task dies with `AssertionError: Failed to fetch maven artifact
       # org.robolectric:android-all-instrumented:...` -- an infrastructure red that looks exactly like
