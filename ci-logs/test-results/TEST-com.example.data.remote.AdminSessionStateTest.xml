@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.AdminSessionStateTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:34.351Z" hostname="runnervmee2he" time="0.005">
+  <properties/>
+  <testcase name="the flag cannot be set from the client without a server answer" classname="com.example.data.remote.AdminSessionStateTest" time="0.002"/>
+  <testcase name="signing out clears every operator queue, not just the flag" classname="com.example.data.remote.AdminSessionStateTest" time="0.002"/>
+  <testcase name="signing out clears the operator flag" classname="com.example.data.remote.AdminSessionStateTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

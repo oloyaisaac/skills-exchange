@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.DistrictVocabularyTest" tests="14" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:42.550Z" hostname="runnervmee2he" time="0.002">
+  <properties/>
+  <testcase name="a city district keeps its own classifier and gains no second one" classname="com.example.util.DistrictVocabularyTest" time="0.001"/>
+  <testcase name="a district containing 'location' as a word is still a real place" classname="com.example.util.DistrictVocabularyTest" time="0.0"/>
+  <testcase name="a subdivision name keeps its own classifier" classname="com.example.util.DistrictVocabularyTest" time="0.0"/>
+  <testcase name="empty and blank are not districts" classname="com.example.util.DistrictVocabularyTest" time="0.001"/>
+  <testcase name="displayName never emits a doubled suffix" classname="com.example.util.DistrictVocabularyTest" time="0.0"/>
+  <testcase name="legacy doubles and register names canonicalise to the same value" classname="com.example.util.DistrictVocabularyTest" time="0.0"/>
+  <testcase name="the Current Location placeholder is not a district" classname="com.example.util.DistrictVocabularyTest" time="0.0"/>
+  <testcase name="sentinel words that name no place are rejected" classname="com.example.util.DistrictVocabularyTest" time="0.0"/>
+  <testcase name="real district names from the picker are accepted" classname="com.example.util.DistrictVocabularyTest" time="0.0"/>
+  <testcase name="canonical strips one or many trailing classifiers" classname="com.example.util.DistrictVocabularyTest" time="0.0"/>
+  <testcase name="a name that already carries the classifier is not given a second one" classname="com.example.util.DistrictVocabularyTest" time="0.0"/>
+  <testcase name="canonical keeps a classifier that is part of the name" classname="com.example.util.DistrictVocabularyTest" time="0.0"/>
+  <testcase name="a bare name receives exactly one classifier" classname="com.example.util.DistrictVocabularyTest" time="0.0"/>
+  <testcase name="blank input renders as an empty string rather than a bare classifier" classname="com.example.util.DistrictVocabularyTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.DisputeFilingReceiptTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:34.762Z" hostname="runnervmee2he" time="0.002">
+  <properties/>
+  <testcase name="only a bound server receipt returns a filed result" classname="com.example.data.remote.DisputeFilingReceiptTest" time="0.002"/>
+  <testcase name="old backend id-only responses stay unconfirmed rather than inventing a case" classname="com.example.data.remote.DisputeFilingReceiptTest" time="0.0"/>
+  <testcase name="missing forged or unbound receipts never imply filing" classname="com.example.data.remote.DisputeFilingReceiptTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

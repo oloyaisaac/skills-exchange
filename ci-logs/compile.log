@@ -1,0 +1,100 @@
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.5.0/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+Calculating task graph as no cached configuration is available for tasks: :app:compileDebugKotlin
+Checking the license for package Android SDK Platform 37.0 in /home/runner/android-sdk/licenses
+License for package Android SDK Platform 37.0 accepted.
+Preparing "Install Android SDK Platform 37.0 (revision 2)".
+"Install Android SDK Platform 37.0 (revision 2)" ready.
+Installing Android SDK Platform 37.0 in /home/runner/android-sdk/platforms/android-37.0
+"Install Android SDK Platform 37.0 (revision 2)" complete.
+"Install Android SDK Platform 37.0 (revision 2)" finished.
+[=========                              ] 25%                                   > Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:processDebugGoogleServices FROM-CACHE
+> Task :app:generateDebugBuildConfig FROM-CACHE
+> Task :app:injectCrashlyticsVersionControlInfoDebug FROM-CACHE
+> Task :app:generateDebugResources FROM-CACHE
+> Task :app:injectCrashlyticsMappingFileIdDebug
+> Task :app:packageDebugResources FROM-CACHE
+> Task :app:processDebugNavigationResources FROM-CACHE
+> Task :app:parseDebugLocalResources FROM-CACHE
+> Task :app:generateDebugRFile FROM-CACHE
+
+> Task :app:kspDebugKotlin
+w: [ksp] /home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/Daos.kt:590:  com.example.`data`.db.UserProfileEntity has some properties [primarySkill, latitude, longitude, address] which are not returned by the query. If they are not supposed to be read from the result, you can mark them with @Ignore annotation. You can suppress this warning by annotating the function with @SuppressWarnings(RoomWarnings.QUERY_MISMATCH). Columns returned by the query: id, phoneNumber, fullName, district, initialRole, currentActiveMode, workerKycStatus, isWorkerActivated, trainingCompleted, nationalIdNumber, additionalSkillsCsv, avatarUrl, backupContactName, backupContactPhone, momoNumber, momoProvider, walletBalanceDisplayMinor, isOnboardingCompleted, createdAtTimestamp, updatedAtTimestamp.
+
+> Task :app:compileDebugKotlin
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/build/generated/ksp/debug/kotlin/com/example/data/db/JobPostDao_Impl.kt:1382:23 This declaration overrides a deprecated member but is not marked as deprecated itself. Add the '@Deprecated' annotation or suppress the diagnostic.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/build/generated/ksp/debug/kotlin/com/example/data/db/ServiceProviderDao_Impl.kt:263:23 This declaration overrides a deprecated member but is not marked as deprecated itself. Add the '@Deprecated' annotation or suppress the diagnostic.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:67:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:133:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:156:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:382:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:389:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:396:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:403:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:418:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:454:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:471:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:486:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:522:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:559:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:565:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:575:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:587:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:596:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:670:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:683:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:720:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:749:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:756:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:801:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/AppDatabase.kt:820:34 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/MoneySchemaMigration.kt:19:30 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/db/MoneySchemaMigration.kt:148:30 The corresponding parameter in the supertype 'Migration' is named 'db'. This may cause problems when calling this function with named arguments.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/remote/FirebaseService.kt:280:17 Condition is always 'true'.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/remote/FirebaseService.kt:2282:82 Unchecked cast of 'Any?' to 'Map<String, Any>'.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/remote/FirebaseService.kt:4214:29 Unchecked cast of 'Any?' to 'List<Map<String, Any>>'.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/remote/FirebaseService.kt:4329:30 Unchecked cast of 'Any?' to 'List<Map<String, Any>>'.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/remote/SkillsExchangeMessagingService.kt:57:45 'val token: Task<String!>' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/remote/SkillsExchangeMessagingService.kt:71:45 'fun deleteToken(): Task<Void!>' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/remote/SkillsExchangeMessagingService.kt:77:18 This declaration overrides a deprecated member but is not marked as deprecated itself. Add the '@Deprecated' annotation or suppress the diagnostic.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/remote/SkillsExchangeMessagingService.kt:78:15 'fun onNewToken(p0: String): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt:1288:30 Condition is always 'true'.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/AccountCenterSheets.kt:164:40 'val Icons.Outlined.ReceiptLong: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Outlined.ReceiptLong.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/ChatDrawer.kt:461:57 'val Icons.Filled.Send: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Send.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/EscrowAndProofSheet.kt:1403:66 'val Icons.Filled.Send: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Send.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/EscrowAndProofSheet.kt:1642:52 Condition is always 'false'.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/FreelancerDashboardView.kt:194:46 'val Icons.Filled.Assignment: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Assignment.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/FreelancerDashboardView.kt:450:13 'fun Divider(modifier: Modifier = ..., thickness: Dp = ..., color: Color = ...): Unit' is deprecated. Renamed to HorizontalDivider.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/FreelancerDashboardView.kt:494:78 'val Icons.Filled.Send: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Send.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/JobPipelineKanban.kt:397:58 'val Icons.Outlined.ReceiptLong: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Outlined.ReceiptLong.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/JobPipelineKanban.kt:502:54 'val Icons.Outlined.Chat: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Outlined.Chat.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/MobileTabIcon.kt:19:47 'val Icons.Outlined.ListAlt: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Outlined.ListAlt.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/NavigationDrawer.kt:542:21 'fun Divider(modifier: Modifier = ..., thickness: Dp = ..., color: Color = ...): Unit' is deprecated. Renamed to HorizontalDivider.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/NavigationDrawer.kt:593:51 'val Icons.Outlined.ReceiptLong: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Outlined.ReceiptLong.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/NavigationDrawer.kt:1012:21 'fun Divider(modifier: Modifier = ..., thickness: Dp = ..., color: Color = ...): Unit' is deprecated. Renamed to HorizontalDivider.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/NavigationDrawer.kt:1026:61 'val Icons.Filled.Logout: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Logout.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/ProviderCard.kt:319:74 'val Icons.Filled.Send: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Send.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/ProviderDetailSheet.kt:840:70 'val Icons.Filled.Send: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Send.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/QuickRequestDrawer.kt:629:53 'val Icons.Filled.ArrowBack: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowBack.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/QuoteSubmissionSheet.kt:259:58 'val Icons.Filled.Send: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.Send.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/components/SearchModal.kt:274:29 Condition is always 'true'.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/screens/OnboardingScreen.kt:242:57 'val Icons.Filled.ArrowBack: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowBack.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/screens/OnboardingScreen.kt:594:57 'val Icons.Filled.ArrowForward: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowForward.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/screens/OnboardingScreen.kt:781:61 'val Icons.Filled.ArrowForward: ImageVector' is deprecated. Use the AutoMirrored version at Icons.AutoMirrored.Filled.ArrowForward.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt:2285:35 Condition is always 'true'.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/util/CurrencyUtils.kt:7:41 'constructor(p0: String!, p1: String!): Locale' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/util/CurrencyUtils.kt:8:39 'constructor(p0: String!, p1: String!): Locale' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/util/CurrencyUtils.kt:9:45 'constructor(p0: String!, p1: String!): Locale' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/util/CurrencyUtils.kt:10:40 'constructor(p0: String!, p1: String!): Locale' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/util/GoogleSignInHelper.kt:7:8 'class GoogleSignInOptions : AbstractSafeParcelable, Api.ApiOptions.Optional, ReflectedParcelable' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/util/GoogleSignInHelper.kt:35:19 'class GoogleSignInOptions : AbstractSafeParcelable, Api.ApiOptions.Optional, ReflectedParcelable' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/util/GoogleSignInHelper.kt:35:47 'class GoogleSignInOptions : AbstractSafeParcelable, Api.ApiOptions.Optional, ReflectedParcelable' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/util/LocationHelper.kt:127:29 'fun requestSingleUpdate(p0: String, p1: LocationListener, p2: Looper?): Unit' is deprecated. Deprecated in Java.
+w: file:///home/runner/work/skills-exchange/skills-exchange/app/src/main/java/com/example/util/LocationHelper.kt:138:58 'fun getFromLocation(p0: Double, p1: Double, p2: Int): (Mutable)List<Address!>?' is deprecated. Deprecated in Java.
+gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_2-1797665476566.json
+
+BUILD SUCCESSFUL in 1m 26s
+11 actionable tasks: 3 executed, 8 from cache
+Configuration cache entry stored.

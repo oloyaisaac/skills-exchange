@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.ServerPricingTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:35.095Z" hostname="runnervmee2he" time="0.002">
+  <properties/>
+  <testcase name="the owner's worked example parses and matches the approved split" classname="com.example.data.remote.ServerPricingTest" time="0.002"/>
+  <testcase name="a response missing any amount field is refused rather than defaulted to zero" classname="com.example.data.remote.ServerPricingTest" time="0.0"/>
+  <testcase name="a rate field neither helps nor changes the parse" classname="com.example.data.remote.ServerPricingTest" time="0.0"/>
+  <testcase name="nothing at all parses to a refusal" classname="com.example.data.remote.ServerPricingTest" time="0.0"/>
+  <testcase name="the type exposes no rate constant a screen could price with" classname="com.example.data.remote.ServerPricingTest" time="0.0"/>
+  <testcase name="materials are reimbursed but never enter the fee base" classname="com.example.data.remote.ServerPricingTest" time="0.0"/>
+  <testcase name="a payload whose deductions do not add up is refused, not rounded" classname="com.example.data.remote.ServerPricingTest" time="0.0"/>
+  <testcase name="a customer platform fee that is not zero is refused" classname="com.example.data.remote.ServerPricingTest" time="0.0"/>
+  <testcase name="a net that does not equal gross minus deductions is refused" classname="com.example.data.remote.ServerPricingTest" time="0.0"/>
+  <testcase name="a non-integer amount is refused" classname="com.example.data.remote.ServerPricingTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

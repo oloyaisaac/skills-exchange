@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.UploadEvidenceContractTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:35.109Z" hostname="runnervmee2he" time="0.013">
+  <properties/>
+  <testcase name="the evidence sheet passes the picked certificate's bytes" classname="com.example.data.remote.UploadEvidenceContractTest" time="0.001"/>
+  <testcase name="the bounded read refuses one byte over the limit" classname="com.example.data.remote.UploadEvidenceContractTest" time="0.002"/>
+  <testcase name="no upload function touches storage without checking an authenticated uid" classname="com.example.data.remote.UploadEvidenceContractTest" time="0.003"/>
+  <testcase name="every returned storage path comes from a reference that was written" classname="com.example.data.remote.UploadEvidenceContractTest" time="0.002"/>
+  <testcase name="the video branch never returns a path it did not upload" classname="com.example.data.remote.UploadEvidenceContractTest" time="0.001"/>
+  <testcase name="no upload reads a whole file before checking its size" classname="com.example.data.remote.UploadEvidenceContractTest" time="0.002"/>
+  <testcase name="every upload that derives its prefix from a uid binds the uid to it" classname="com.example.data.remote.UploadEvidenceContractTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

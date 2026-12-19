@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.DisputeCategoriesTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:04.188Z" hostname="runnervmee2he" time="0.035">
+  <properties/>
+  <testcase name="mapping tolerates case and surrounding whitespace" classname="com.example.DisputeCategoriesTest" time="0.017"/>
+  <testcase name="the mappings are the specific ones, not all the fallback" classname="com.example.DisputeCategoriesTest" time="0.0"/>
+  <testcase name="every client reason maps to a category the server accepts" classname="com.example.DisputeCategoriesTest" time="0.016"/>
+  <testcase name="no server category is unreachable" classname="com.example.DisputeCategoriesTest" time="0.002"/>
+  <testcase name="an unrecognised reason falls back rather than reaching the server" classname="com.example.DisputeCategoriesTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.SpecialistSearchTest" tests="15" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:27.994Z" hostname="runnervmee2he" time="0.03">
+  <properties/>
+  <testcase name="an inactive query matches every provider" classname="com.example.data.SpecialistSearchTest" time="0.001"/>
+  <testcase name="a family query does not widen to every trade in its category" classname="com.example.data.SpecialistSearchTest" time="0.006"/>
+  <testcase name="a catalogue category reaches the providers in it" classname="com.example.data.SpecialistSearchTest" time="0.002"/>
+  <testcase name="an empty query returns everything rather than nothing" classname="com.example.data.SpecialistSearchTest" time="0.0"/>
+  <testcase name="a neighbourhood is searchable" classname="com.example.data.SpecialistSearchTest" time="0.0"/>
+  <testcase name="a legacy provider category matches exactly" classname="com.example.data.SpecialistSearchTest" time="0.003"/>
+  <testcase name="matches agrees with search for every provider and query" classname="com.example.data.SpecialistSearchTest" time="0.014"/>
+  <testcase name="a partial skill-family word reaches the right trade" classname="com.example.data.SpecialistSearchTest" time="0.001"/>
+  <testcase name="a one-letter query is not applied yet" classname="com.example.data.SpecialistSearchTest" time="0.0"/>
+  <testcase name="results preserve the caller's ordering" classname="com.example.data.SpecialistSearchTest" time="0.0"/>
+  <testcase name="a nonsense query returns nothing instead of everything" classname="com.example.data.SpecialistSearchTest" time="0.001"/>
+  <testcase name="a provider name matches partially and case-insensitively" classname="com.example.data.SpecialistSearchTest" time="0.001"/>
+  <testcase name="a service name in the catalogue reaches a provider that never stored that word" classname="com.example.data.SpecialistSearchTest" time="0.0"/>
+  <testcase name="matchReason explains a catalogue-based match and stays quiet otherwise" classname="com.example.data.SpecialistSearchTest" time="0.0"/>
+  <testcase name="a category query does not sweep in an unrelated family that shares the word" classname="com.example.data.SpecialistSearchTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

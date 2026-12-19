@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.CrashSafeReportingTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:42.530Z" hostname="runnervmee2he" time="0.002">
+  <properties/>
+  <testcase name="an identity number in an exception message is masked" classname="com.example.util.CrashSafeReportingTest" time="0.002"/>
+  <testcase name="prose without digits is left alone so reports stay diagnosable" classname="com.example.util.CrashSafeReportingTest" time="0.0"/>
+  <testcase name="the type is the class name and carries no data" classname="com.example.util.CrashSafeReportingTest" time="0.0"/>
+  <testcase name="a phone number in any display format is masked" classname="com.example.util.CrashSafeReportingTest" time="0.0"/>
+  <testcase name="a null message does not throw" classname="com.example.util.CrashSafeReportingTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

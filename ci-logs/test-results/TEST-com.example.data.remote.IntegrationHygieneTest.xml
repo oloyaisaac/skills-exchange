@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.IntegrationHygieneTest" tests="11" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:34.785Z" hostname="runnervmee2he" time="0.011">
+  <properties/>
+  <testcase name="the UgaText client is suspend-only" classname="com.example.data.remote.IntegrationHygieneTest" time="0.0"/>
+  <testcase name="the refund lookup asks the server by job id instead of guessing a refund id" classname="com.example.data.remote.IntegrationHygieneTest" time="0.001"/>
+  <testcase name="escrow release goes through the contracted callable, not a local stub" classname="com.example.data.remote.IntegrationHygieneTest" time="0.001"/>
+  <testcase name="the resident-facing refund path is the read-only callable, not the refreshing one" classname="com.example.data.remote.IntegrationHygieneTest" time="0.0"/>
+  <testcase name="the seeded demo jobs do not claim an unsupported provider" classname="com.example.data.remote.IntegrationHygieneTest" time="0.001"/>
+  <testcase name="mobile money dialog does not request provider PIN or initiate payments" classname="com.example.data.remote.IntegrationHygieneTest" time="0.002"/>
+  <testcase name="every integration client goes through the typed callable contracts" classname="com.example.data.remote.IntegrationHygieneTest" time="0.001"/>
+  <testcase name="collection status does not call replaced handlers" classname="com.example.data.remote.IntegrationHygieneTest" time="0.002"/>
+  <testcase name="wallet safety gates do not call older cashout or refund handlers" classname="com.example.data.remote.IntegrationHygieneTest" time="0.0"/>
+  <testcase name="wallet surfaces do not infer held or released money from local job totals" classname="com.example.data.remote.IntegrationHygieneTest" time="0.001"/>
+  <testcase name="only integrated payment channels can be selected" classname="com.example.data.remote.IntegrationHygieneTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

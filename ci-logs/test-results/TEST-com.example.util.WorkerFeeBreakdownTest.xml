@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.WorkerFeeBreakdownTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:42.629Z" hostname="runnervmee2he" time="0.006">
+  <properties/>
+  <testcase name="the worked example keeps worker deductions separate from the customer total" classname="com.example.util.WorkerFeeBreakdownTest" time="0.001"/>
+  <testcase name="zero negative fractional shilling and unsafe labor do not produce a worker fee" classname="com.example.util.WorkerFeeBreakdownTest" time="0.0"/>
+  <testcase name="half up is applied to the whole shilling deduction" classname="com.example.util.WorkerFeeBreakdownTest" time="0.0"/>
+  <testcase name="commission and maintenance reconstruct the whole shilling deduction" classname="com.example.util.WorkerFeeBreakdownTest" time="0.005"/>
+  <testcase name="customer split stores labor and materials in minor units and excludes the worker fee" classname="com.example.util.WorkerFeeBreakdownTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

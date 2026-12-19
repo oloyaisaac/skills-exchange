@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.AdminAccessParserTest" tests="23" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:34.334Z" hostname="runnervmee2he" time="0.013">
+  <properties/>
+  <testcase name="the failure reason names no token, claim or server detail" classname="com.example.data.remote.AdminAccessParserTest" time="0.002"/>
+  <testcase name="a null response is Unavailable, not NotAdmin" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="a capability list holding a non-string is ignored rather than fatal" classname="com.example.data.remote.AdminAccessParserTest" time="0.006"/>
+  <testcase name="the legacy administrator is reported as NOT provisioned and holds everything" classname="com.example.data.remote.AdminAccessParserTest" time="0.001"/>
+  <testcase name="a support officer can review a recovery but not decide one" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="a network failure is Unavailable, NOT NotAdmin" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="a deadline exceeded is Unavailable" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="unauthenticated IS NotAdmin" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="an UNKNOWN capability name is dropped, not defaulted to granted" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="a response whose admin field is a string is Unavailable, not truthy" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="a MALFORMED claim yields no capabilities even if the server sent some" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="a super admin is granted every capability" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="there are exactly 27 capabilities, matching the server's matrix" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="a read-only auditor may read but may not perform a sensitive action" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="an OLD server with no capability list maps to legacy, not to an empty console" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="a malformed claim's roles are not trusted either" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="every capability has a distinct wire name" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="an empty capability list is a real answer and yields a console with nothing in it" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="admin false is NotAdmin, not a granted empty set" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="permission-denied IS NotAdmin -- the server answered and the answer is no" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="a response with no admin field is Unavailable" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="fromWire is case-sensitive and returns null for an unknown name" classname="com.example.data.remote.AdminAccessParserTest" time="0.0"/>
+  <testcase name="the capability list matches the server's, exactly" classname="com.example.data.remote.AdminAccessParserTest" time="0.003"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

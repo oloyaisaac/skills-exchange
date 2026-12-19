@@ -1,0 +1,1 @@
+/home/runner/work/_temp/56a82e48-2329-4b66-88da-42fff3085461.sh: line 2: sdkmanager: command not found

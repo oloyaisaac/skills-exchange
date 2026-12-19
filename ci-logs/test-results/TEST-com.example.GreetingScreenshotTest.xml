@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.GreetingScreenshotTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:09.200Z" hostname="runnervmee2he" time="4.653">
+  <properties/>
+  <testcase name="greeting_screenshot" classname="com.example.GreetingScreenshotTest" time="4.584"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

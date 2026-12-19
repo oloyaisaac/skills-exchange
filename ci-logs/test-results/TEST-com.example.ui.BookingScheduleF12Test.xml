@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.ui.BookingScheduleF12Test" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:39.171Z" hostname="runnervmee2he" time="0.003">
+  <properties/>
+  <testcase name="a scheduled time in the past is called out before posting" classname="com.example.ui.BookingScheduleF12Test" time="0.001"/>
+  <testcase name="choosing the Scheduled urgency requires a time" classname="com.example.ui.BookingScheduleF12Test" time="0.001"/>
+  <testcase name="the reviewed time and the submitted time are the same value" classname="com.example.ui.BookingScheduleF12Test" time="0.001"/>
+  <testcase name="the confirmation names the scheduled moment, not the word yes" classname="com.example.ui.BookingScheduleF12Test" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

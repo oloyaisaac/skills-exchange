@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.WorkerFilterTest" tests="15" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:30.175Z" hostname="runnervmee2he" time="0.014">
+  <properties/>
+  <testcase name="availability requires both activation and approval" classname="com.example.data.WorkerFilterTest" time="0.007"/>
+  <testcase name="default sort puts available workers first, then rating" classname="com.example.data.WorkerFilterTest" time="0.001"/>
+  <testcase name="verified means KYC approved, not a claim in the profile" classname="com.example.data.WorkerFilterTest" time="0.0"/>
+  <testcase name="a price ceiling that excludes everyone suggests the ceiling, with a measured count" classname="com.example.data.WorkerFilterTest" time="0.001"/>
+  <testcase name="sort is total, so the list does not reshuffle when ratings tie" classname="com.example.data.WorkerFilterTest" time="0.001"/>
+  <testcase name="no workers at all is named as such, not blamed on the filter" classname="com.example.data.WorkerFilterTest" time="0.0"/>
+  <testcase name="a non-empty result has nothing to explain" classname="com.example.data.WorkerFilterTest" time="0.0"/>
+  <testcase name="price sort is cheapest first and experience sort is most completed first" classname="com.example.data.WorkerFilterTest" time="0.002"/>
+  <testcase name="a combination where no single change helps is described as such rather than offering a lie" classname="com.example.data.WorkerFilterTest" time="0.001"/>
+  <testcase name="suggestions are ordered by how much they would help" classname="com.example.data.WorkerFilterTest" time="0.0"/>
+  <testcase name="nothing in this area is distinguished from a filter that is too narrow" classname="com.example.data.WorkerFilterTest" time="0.0"/>
+  <testcase name="no explanation ever proposes a worker who does not exist" classname="com.example.data.WorkerFilterTest" time="0.0"/>
+  <testcase name="no availability now is distinguished from no workers" classname="com.example.data.WorkerFilterTest" time="0.0"/>
+  <testcase name="category, district and price narrow the list" classname="com.example.data.WorkerFilterTest" time="0.001"/>
+  <testcase name="an empty filter keeps everyone, so no constraint hides a worker silently" classname="com.example.data.WorkerFilterTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

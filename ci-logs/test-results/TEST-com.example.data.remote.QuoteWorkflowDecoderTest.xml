@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.QuoteWorkflowDecoderTest" tests="11" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:35.074Z" hostname="runnervmee2he" time="0.011">
+  <properties/>
+  <testcase name="unsafe response amounts and missing receipt do not become a success" classname="com.example.data.remote.QuoteWorkflowDecoderTest" time="0.007"/>
+  <testcase name="legacy proposal is never promoted into an acceptable pending quote" classname="com.example.data.remote.QuoteWorkflowDecoderTest" time="0.0"/>
+  <testcase name="pre acceptance legacy job fields do not manufacture a committed labour price" classname="com.example.data.remote.QuoteWorkflowDecoderTest" time="0.0"/>
+  <testcase name="arrival verification must be an actual server boolean and cannot poison partial read" classname="com.example.data.remote.QuoteWorkflowDecoderTest" time="0.001"/>
+  <testcase name="read validates whole response rather than silently dropping a malformed server job" classname="com.example.data.remote.QuoteWorkflowDecoderTest" time="0.001"/>
+  <testcase name="global merge keeps a confirmed assignment and hydrates a second device without a catalog row" classname="com.example.data.remote.QuoteWorkflowDecoderTest" time="0.0"/>
+  <testcase name="connected quote roundtrips exact shown terms and amount" classname="com.example.data.remote.QuoteWorkflowDecoderTest" time="0.0"/>
+  <testcase name="confirmed global absence withdraws stale worker assignment but preserves owned drafts and open feed" classname="com.example.data.remote.QuoteWorkflowDecoderTest" time="0.0"/>
+  <testcase name="shared selected state is explicitly unfunded with no catalog identity or invented pin" classname="com.example.data.remote.QuoteWorkflowDecoderTest" time="0.0"/>
+  <testcase name="legacy lifecycle refresh replaces stale metadata and arrival flag without mutating Room row" classname="com.example.data.remote.QuoteWorkflowDecoderTest" time="0.0"/>
+  <testcase name="current quote with mismatched rate hours and total is held for review" classname="com.example.data.remote.QuoteWorkflowDecoderTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

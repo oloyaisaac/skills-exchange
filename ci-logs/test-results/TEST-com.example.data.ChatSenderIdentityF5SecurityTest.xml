@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.ChatSenderIdentityF5SecurityTest" tests="16" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:17.902Z" hostname="runnervmee2he" time="1.729">
+  <properties/>
+  <testcase name="durable chat acknowledgement cannot erase a replacement" classname="com.example.data.ChatSenderIdentityF5SecurityTest" time="0.302"/>
+  <testcase name="history value cursor uses the actual Firebase SDK document ID contract" classname="com.example.data.ChatSenderIdentityF5SecurityTest" time="0.536"/>
+  <testcase name="acknowledgement rollback preserves both private draft and exact uncertain retry identity" classname="com.example.data.ChatSenderIdentityF5SecurityTest" time="0.102"/>
+  <testcase name="composer drafts survive recreation and are isolated from other accounts jobs and the drain" classname="com.example.data.ChatSenderIdentityF5SecurityTest" time="0.13"/>
+  <testcase name="test B the newer room row never becomes the sender" classname="com.example.data.ChatSenderIdentityF5SecurityTest" time="0.102"/>
+  <testcase name="test F2 a system notification is never treated as the current user's message" classname="com.example.data.ChatSenderIdentityF5SecurityTest" time="0.118"/>
+  <testcase name="an older acknowledgement preserves a newer composer edit and logout purges all drafts" classname="com.example.data.ChatSenderIdentityF5SecurityTest" time="0.06"/>
+  <testcase name="logout cache purge removes private chat recovery text" classname="com.example.data.ChatSenderIdentityF5SecurityTest" time="0.044"/>
+  <testcase name="test F a legacy message with no senderId is never claimed" classname="com.example.data.ChatSenderIdentityF5SecurityTest" time="0.042"/>
+  <testcase name="durable chat intent survives store recreation but is not automatically replayed" classname="com.example.data.ChatSenderIdentityF5SecurityTest" time="0.045"/>
+  <testcase name="test D an invalid firebase uid also fails closed" classname="com.example.data.ChatSenderIdentityF5SecurityTest" time="0.045"/>
+  <testcase name="exact acknowledgement atomically removes draft and intent so restart does not resend" classname="com.example.data.ChatSenderIdentityF5SecurityTest" time="0.05"/>
+  <testcase name="test E a message authored by uid_A is never treated as uid_B's" classname="com.example.data.ChatSenderIdentityF5SecurityTest" time="0.047"/>
+  <testcase name="test C sending fails closed with no authenticated firebase user" classname="com.example.data.ChatSenderIdentityF5SecurityTest" time="0.034"/>
+  <testcase name="test E2 authorship ignores senderName" classname="com.example.data.ChatSenderIdentityF5SecurityTest" time="0.037"/>
+  <testcase name="test A the author is the authenticated firebase uid not a display string" classname="com.example.data.ChatSenderIdentityF5SecurityTest" time="0.022"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

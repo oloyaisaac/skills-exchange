@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.AvailabilityPublishingTest" tests="14" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:42.525Z" hostname="runnervmee2he" time="0.004">
+  <properties/>
+  <testcase name="location services off is reported as services off, not as a permission problem" classname="com.example.util.AvailabilityPublishingTest" time="0.002"/>
+  <testcase name="every block reason has a distinct wire value" classname="com.example.util.AvailabilityPublishingTest" time="0.0"/>
+  <testcase name="a fix at the interval boundary is refreshed" classname="com.example.util.AvailabilityPublishingTest" time="0.001"/>
+  <testcase name="a never-granted permission is reported as denied" classname="com.example.util.AvailabilityPublishingTest" time="0.0"/>
+  <testcase name="a revoked permission is reported as revoked, not as denied" classname="com.example.util.AvailabilityPublishingTest" time="0.0"/>
+  <testcase name="availability cannot be switched on without a usable location" classname="com.example.util.AvailabilityPublishingTest" time="0.0"/>
+  <testcase name="a first publish is requested when nothing has been published" classname="com.example.util.AvailabilityPublishingTest" time="0.0"/>
+  <testcase name="a fix published a moment ago is not re-requested" classname="com.example.util.AvailabilityPublishingTest" time="0.0"/>
+  <testcase name="a clock that moved backwards does not make a fix permanently fresh" classname="com.example.util.AvailabilityPublishingTest" time="0.0"/>
+  <testcase name="the loop keeps ticking only while the worker wants to be available" classname="com.example.util.AvailabilityPublishingTest" time="0.0"/>
+  <testcase name="being off beats a revoked permission -- no report is sent for a worker who is off" classname="com.example.util.AvailabilityPublishingTest" time="0.001"/>
+  <testcase name="the wire values are exactly the ones the callable accepts" classname="com.example.util.AvailabilityPublishingTest" time="0.0"/>
+  <testcase name="a device that can produce a fix but did not is reported as insufficient settings" classname="com.example.util.AvailabilityPublishingTest" time="0.0"/>
+  <testcase name="a worker who turned availability off is not tracked at all" classname="com.example.util.AvailabilityPublishingTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

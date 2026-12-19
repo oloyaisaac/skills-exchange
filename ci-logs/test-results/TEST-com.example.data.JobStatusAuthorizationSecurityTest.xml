@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.JobStatusAuthorizationSecurityTest" tests="13" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:21.235Z" hostname="runnervmee2he" time="0.331">
+  <properties/>
+  <testcase name="test G invalid and synthetic identities are rejected" classname="com.example.data.JobStatusAuthorizationSecurityTest" time="0.023"/>
+  <testcase name="test D an unrelated worker cannot modify another users job" classname="com.example.data.JobStatusAuthorizationSecurityTest" time="0.031"/>
+  <testcase name="test J the newer room profile cannot influence authorization" classname="com.example.data.JobStatusAuthorizationSecurityTest" time="0.029"/>
+  <testcase name="cancelJob with a non-existent job fails closed" classname="com.example.data.JobStatusAuthorizationSecurityTest" time="0.019"/>
+  <testcase name="test A the owner may perform an authorized client transition" classname="com.example.data.JobStatusAuthorizationSecurityTest" time="0.031"/>
+  <testcase name="test H attribution is preserved and the state machine is still enforced" classname="com.example.data.JobStatusAuthorizationSecurityTest" time="0.037"/>
+  <testcase name="cancelJob with no authenticated user fails closed" classname="com.example.data.JobStatusAuthorizationSecurityTest" time="0.031"/>
+  <testcase name="cancelJob authorization mirrors isJobTransitionAuthorized" classname="com.example.data.JobStatusAuthorizationSecurityTest" time="0.02"/>
+  <testcase name="test E authorization rejects a transition the state machine considers legal" classname="com.example.data.JobStatusAuthorizationSecurityTest" time="0.018"/>
+  <testcase name="test C worker progress is authorized only by the canonical worker uid" classname="com.example.data.JobStatusAuthorizationSecurityTest" time="0.019"/>
+  <testcase name="test C2 a job with no worker uid still fails closed for everyone" classname="com.example.data.JobStatusAuthorizationSecurityTest" time="0.016"/>
+  <testcase name="test F no firebase authentication yields no transition" classname="com.example.data.JobStatusAuthorizationSecurityTest" time="0.025"/>
+  <testcase name="test B another authenticated client cannot modify the job" classname="com.example.data.JobStatusAuthorizationSecurityTest" time="0.024"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

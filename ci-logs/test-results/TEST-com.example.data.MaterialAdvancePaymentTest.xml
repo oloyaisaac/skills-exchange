@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.MaterialAdvancePaymentTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:21.719Z" hostname="runnervmee2he" time="0.164">
+  <properties/>
+  <testcase name="declining writes REJECTED and needs no server call" classname="com.example.data.MaterialAdvancePaymentTest" time="0.032"/>
+  <testcase name="add-on and advance requests persist only exactly representable minor-unit amounts" classname="com.example.data.MaterialAdvancePaymentTest" time="0.043"/>
+  <testcase name="a failed approval leaves a message the worker can read rather than silent success" classname="com.example.data.MaterialAdvancePaymentTest" time="0.034"/>
+  <testcase name="approving an advance does not invent a receipt id" classname="com.example.data.MaterialAdvancePaymentTest" time="0.027"/>
+  <testcase name="approving an advance never fabricates a DISBURSED state when the payout cannot be reached" classname="com.example.data.MaterialAdvancePaymentTest" time="0.025"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

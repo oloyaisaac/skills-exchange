@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.ChatSendCoordinatorTest" tests="16" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:34.611Z" hostname="runnervmee2he" time="0.115">
+  <properties/>
+  <testcase name="draftAccessIsAccountBoundAndSerializedWithPurge" classname="com.example.data.remote.ChatSendCoordinatorTest" time="0.023"/>
+  <testcase name="cancellationKeepsIntent" classname="com.example.data.remote.ChatSendCoordinatorTest" time="0.007"/>
+  <testcase name="concurrentRequestsShareTransport" classname="com.example.data.remote.ChatSendCoordinatorTest" time="0.003"/>
+  <testcase name="uncertainRetryKeepsIdentity" classname="com.example.data.remote.ChatSendCoordinatorTest" time="0.002"/>
+  <testcase name="persistenceFailureNeverStartsTransport" classname="com.example.data.remote.ChatSendCoordinatorTest" time="0.002"/>
+  <testcase name="acknowledgementCannotRacePrivateCachePurge" classname="com.example.data.remote.ChatSendCoordinatorTest" time="0.004"/>
+  <testcase name="cancellingWaiterDoesNotCancelWriter" classname="com.example.data.remote.ChatSendCoordinatorTest" time="0.004"/>
+  <testcase name="cleanupFailureRemainsRecoverable" classname="com.example.data.remote.ChatSendCoordinatorTest" time="0.002"/>
+  <testcase name="exceptionsStayUnconfirmed" classname="com.example.data.remote.ChatSendCoordinatorTest" time="0.002"/>
+  <testcase name="invalidIdentityAndDraft" classname="com.example.data.remote.ChatSendCoordinatorTest" time="0.001"/>
+  <testcase name="privateCachePurgeInvalidatesOlderFlights" classname="com.example.data.remote.ChatSendCoordinatorTest" time="0.003"/>
+  <testcase name="forgedRestoredIntentNeverStartsTransport" classname="com.example.data.remote.ChatSendCoordinatorTest" time="0.002"/>
+  <testcase name="recreationReusesPersistedIntent" classname="com.example.data.remote.ChatSendCoordinatorTest" time="0.003"/>
+  <testcase name="distinctJobsAndDraftsNeverShareIntent" classname="com.example.data.remote.ChatSendCoordinatorTest" time="0.002"/>
+  <testcase name="timeoutKeepsIntent" classname="com.example.data.remote.ChatSendCoordinatorTest" time="0.052"/>
+  <testcase name="accountSwitchDoesNotAcknowledgeOrReuse" classname="com.example.data.remote.ChatSendCoordinatorTest" time="0.003"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

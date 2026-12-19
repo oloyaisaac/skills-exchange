@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.OpportunityPresentationTest" tests="13" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:42.607Z" hostname="runnervmee2he" time="0.003">
+  <properties/>
+  <testcase name="the countdown rounds up so it never shows zero while the server would still accept" classname="com.example.util.OpportunityPresentationTest" time="0.001"/>
+  <testcase name="an offer inside its window is open with a countdown" classname="com.example.util.OpportunityPresentationTest" time="0.0"/>
+  <testcase name="one millisecond past the deadline is expired" classname="com.example.util.OpportunityPresentationTest" time="0.001"/>
+  <testcase name="one millisecond before the deadline is still open" classname="com.example.util.OpportunityPresentationTest" time="0.0"/>
+  <testcase name="a response is recognised whatever its casing" classname="com.example.util.OpportunityPresentationTest" time="0.0"/>
+  <testcase name="a phone slightly ahead is not warned about" classname="com.example.util.OpportunityPresentationTest" time="0.0"/>
+  <testcase name="an already-accepted opportunity says so instead of counting down" classname="com.example.util.OpportunityPresentationTest" time="0.0"/>
+  <testcase name="at the deadline the offer is expired and cannot be answered" classname="com.example.util.OpportunityPresentationTest" time="0.0"/>
+  <testcase name="the attempt number is carried so the screen cannot accept the wrong one" classname="com.example.util.OpportunityPresentationTest" time="0.0"/>
+  <testcase name="an already-declined opportunity says so instead of counting down" classname="com.example.util.OpportunityPresentationTest" time="0.0"/>
+  <testcase name="only the Open state can be responded to" classname="com.example.util.OpportunityPresentationTest" time="0.0"/>
+  <testcase name="an answered offer is still answered after its deadline" classname="com.example.util.OpportunityPresentationTest" time="0.0"/>
+  <testcase name="a wildly wrong clock is reported rather than silently trusted" classname="com.example.util.OpportunityPresentationTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.ui.ActivationOutcomeComposeTest" tests="2" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:38.388Z" hostname="runnervmee2he" time="0.482">
+  <properties/>
+  <testcase name="verification officer can activate without receiving suspension power" classname="com.example.ui.ActivationOutcomeComposeTest" time="0.294"/>
+  <testcase name="an unconfirmed operator action must not claim definite refusal or success" classname="com.example.ui.ActivationOutcomeComposeTest" time="0.186"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

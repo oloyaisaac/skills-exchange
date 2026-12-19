@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.SupportCheckLogicTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:17.844Z" hostname="runnervmee2he" time="0.002">
+  <properties/>
+  <testcase name="a confirmed match is still only CAUTION, because the sentence must appear" classname="com.example.SupportCheckLogicTest" time="0.002"/>
+  <testcase name="a stranger's number is URGENT and an ambiguous one is only CAUTION" classname="com.example.SupportCheckLogicTest" time="0.0"/>
+  <testcase name="an unrecognised verdict is CANNOT_TELL, never a confident answer" classname="com.example.SupportCheckLogicTest" time="0.0"/>
+  <testcase name="every verdict carries the never-asks sentence, including a match" classname="com.example.SupportCheckLogicTest" time="0.0"/>
+  <testcase name="a report can be filed for every verdict, including when the number was ambiguous" classname="com.example.SupportCheckLogicTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

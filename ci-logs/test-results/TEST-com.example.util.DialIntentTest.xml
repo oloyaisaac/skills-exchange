@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.DialIntentTest" tests="13" skipped="0" failures="0" errors="0" timestamp="2026-12-19T07:34:42.546Z" hostname="runnervmee2he" time="0.002">
+  <properties/>
+  <testcase name="a lone plus is refused" classname="com.example.util.DialIntentTest" time="0.001"/>
+  <testcase name="too few digits are refused but three is enough" classname="com.example.util.DialIntentTest" time="0.0"/>
+  <testcase name="the URI never contains a space" classname="com.example.util.DialIntentTest" time="0.0"/>
+  <testcase name="an already-prefixed tel URI is refused rather than doubled" classname="com.example.util.DialIntentTest" time="0.0"/>
+  <testcase name="an international number keeps its plus" classname="com.example.util.DialIntentTest" time="0.0"/>
+  <testcase name="letters and markup are refused" classname="com.example.util.DialIntentTest" time="0.0"/>
+  <testcase name="a plain local number is dialable" classname="com.example.util.DialIntentTest" time="0.0"/>
+  <testcase name="a number longer than E164 allows is refused" classname="com.example.util.DialIntentTest" time="0.0"/>
+  <testcase name="the emergency number the panic screen actually uses is dialable" classname="com.example.util.DialIntentTest" time="0.0"/>
+  <testcase name="emergency short codes are dialable" classname="com.example.util.DialIntentTest" time="0.0"/>
+  <testcase name="a pause or wait character is refused, not dialled" classname="com.example.util.DialIntentTest" time="0.001"/>
+  <testcase name="readability separators are removed" classname="com.example.util.DialIntentTest" time="0.0"/>
+  <testcase name="blank and null are refused" classname="com.example.util.DialIntentTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
