@@ -1,3 +1,11 @@
+## Current continuation — FULL-044 legacy job-linked collections (2026-11-24)
+
+Active checkout remains `arena/15535ed2-skills-exchange` at base implementation head `794324b`; no branch switch. Added a fail-closed, read-only `momo_transactions.jobId` scan for jobs matched by canonical `postedByUid` and `assignedProviderUid`, covering legacy collection rows without `clientUid` while their parent survives. 50-row snapshot-cursor pages, maximum 200 jobs per role; any matching row/status, overflow or read failure blocks deletion before purge. Historical aliases, missing-parent unbound rows, clearance, and a deletion/write fence remain outside this slice.
+
+Local TypeScript build/freshness, focused payment tests 12/12, full backend suite 2902/2902, pure-core/callable-index/combined coverage 95.94/91.20/95.34, 57.83/67.06/64.16, 82.13/86.22/88.76 (line/branch/function), registration/count pins (2902/594/301), CI/workflow integrity, query/index, documentation/story, migration/money and whitespace checks pass. The added Firestore handler test only passed `node --check`; emulator and remote CI execution are pending. No story status or financial data/state changed. FULL-044 remains IMPLEMENTING; FULL-019/FULL-039, FULL-045, R04 condition 6 / VC-05, VC-08, and independent review remain open. No balance adjustments, quarantine release, cashout or payout enablement.
+
+The 75 preexisting `functions/coverage/tmp` deletions remain unstaged; do not include them. Next: run the new handler regression under Firestore emulator CI, inspect results, and then continue only with documented deletion-blocker gaps. No commit/push has been made for this continuation.
+
 ## PR #248 — Room v37 migration implementation and CI evidence
 
 Branch `arena/15535ed2-skills-exchange`; PR #248 carries the Room-generated `37.json`, corrected
