@@ -1,3 +1,19 @@
+## 2026-11-24 continuation — REM-027 PR #252 final-head CI evidence
+
+PR #252 is merged (head `0572e8180336edd7b9834dec9bc7651473000387`, merge commit
+`6baea3019036551435ddadb5aa1fa20c0782f52e`). Final-head GitHub checks passed, including backend
+build/tests, Firestore handler and rules emulators, Auth/SOS emulator jobs, Android compile/unit and
+release build, documentation, secret scan, and supply-chain checks (runs `50625653416` and
+`50625653443`). This supersedes the earlier local-only statement that emulator and Android acceptance
+were outstanding: this sandbox did not run them, but CI did.
+
+Provider acceptance remains unattempted and requires owner-authorized testing in an appropriate
+external environment. `REFUNDS_ENABLED` remains false; no provider request, money movement, or
+deployment occurred. REM-027 remains `IN_PROGRESS`.
+
+Next: obtain owner-authorized provider acceptance evidence before considering status promotion; do not
+enable refunds or infer provider success from CI policy tests.
+
 ## 2026-11-24 continuation — REM-027 refund-history hardening (not complete)
 
 Arena identifies the current branch as `arena/15535ed2-skills-exchange`, status `pr_open`, HEAD

@@ -1,3 +1,11 @@
+## 2026-11-24 — REM-027 PR #252 final-head CI evidence
+
+PR #252 merged at `6baea3019036551435ddadb5aa1fa20c0782f52e`. Its final-head CI passed the backend,
+Firestore handler/rules emulator, Auth/SOS emulator, Android compile/unit/release, documentation,
+secret-scan, and supply-chain jobs (runs `50625653416` and `50625653443`). This updates the earlier
+sandbox-only verification note; the local sandbox did not run the emulator or Android jobs. Provider
+acceptance remains unattempted, `REFUNDS_ENABLED` remains false, and REM-027 stays `IN_PROGRESS`.
+
 ## 2026-11-24 — REM-027 refund history now fails closed on malformed or failed evidence
 
 Selected REM-027 as the highest-priority dependency-ready story in the current order (CRITICAL;
