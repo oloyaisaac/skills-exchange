@@ -10,9 +10,11 @@ HTTP responses, non-accepting responses, and a disconnected refund request.
 
 Verification on the isolated candidate tree: TypeScript build, focused refund tests (13/13), full
 Functions suite (2,902/2,902), story/suite/test-registration checks, and the 95-assertion repository
-guard passed. This is mocked transport evidence only, not MTN sandbox/provider acceptance or end-to-end
-money movement. `REFUNDS_ENABLED` remains false, no provider request or deployment occurred, and
-REM-027 remains `IN_PROGRESS`.
+guard passed. Coverage reporting was rerun after adding the compiled helper; `docs/qa/TEST_STRATEGY.md`
+now reflects the local whole-codebase line measurement (82.22%; CI measured 82.24%), with no threshold
+change. This is mocked transport evidence only, not MTN sandbox/provider acceptance or end-to-end money
+movement. `REFUNDS_ENABLED` remains false, no provider request or deployment occurred, and REM-027
+remains `IN_PROGRESS`.
 
 Next: complete owner-authorized provider sandbox acceptance in an appropriately configured external
 environment; do not treat a stubbed response as external provider evidence.

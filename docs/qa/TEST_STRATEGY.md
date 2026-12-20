@@ -94,10 +94,10 @@ with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-11-24 (No
 
 | | Measurement | Tests | Line | Branch | Function | Enforced? |
 |---|---|---|---|---|---|---|
-| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2308 | **95.94 %** | 91.20 % | 95.34 % | **yes, 90/80/90** |
-| **B** | **Callable suite** — `test/callables/*.test.mjs` | 594 | `index.js` alone: 57.83 % | 67.06 % | 64.16 % | count-pinned, not coverage-gated |
+| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2308 | **95.94 %** | 91.21 % | 95.27 % | **yes, 90/80/90** |
+| **B** | **Callable suite** — `test/callables/*.test.mjs` | 594 | `index.js` alone: 57.90 % | 67.09 % | 64.32 % | count-pinned, not coverage-gated |
 | **C** | **Emulator integration** — handler + SOS tests | 301 + 7 | **not collected** | — | — | count-pinned |
-| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 2902 | **82.13 %** | 86.22 % | 88.76 % | **no floor; reported only** |
+| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 2902 | **82.22 %** | 86.28 % | 88.81 % | **no floor; reported only** |
 
 **A is the gate**, and it describes the pure cores, not the backend. At measurement it covers 121 of
 127 compiled modules. `lib/index.js` is **not** among them: it is {INDEX} of {TOTAL} compiled lines
@@ -184,7 +184,7 @@ follow-up, and it should be raised only against a measured number.
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
-   ({PERCENT} %) and sits at 57.83 % lines, which is why the whole-codebase figure is 82.13 % against a
+   ({PERCENT} %) and sits at 57.90 % lines, which is why the whole-codebase figure is 82.22 % against a
    95.94 % pure-core gate. The 301 handler tests and 594 callable tests exercise the safety and money
    callables; of the 130 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
    test. (Figures remeasured in continuation iteration14 after PR #234 by running all three coverage scopes with

@@ -6,7 +6,9 @@ non-accepting and disconnected outcomes; refund identity, headers and payload ar
 production hard gate and Firestore reservation remain in front of Axios; no live endpoint is used.
 Build, focused refund tests (13/13), full Functions suite (2,902/2,902), and repository guards pass.
 This does not establish provider acceptance. Sandbox credentials are absent, `REFUNDS_ENABLED` remains
-false, no money moved, and REM-027 stays `IN_PROGRESS`.
+false, no money moved, and REM-027 stays `IN_PROGRESS`. Refreshed `docs/qa/TEST_STRATEGY.md` coverage
+figures after the helper extraction (82.22% local whole-codebase line coverage; 82.24% on the first CI
+measurement); coverage thresholds are unchanged.
 
 ## 2026-11-24 — REM-027 PR #252 final-head CI evidence
 
