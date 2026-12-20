@@ -2,8 +2,9 @@ import { hasVerifiedCollectionSuccess, hasRecordedEscrowApplication, type Collec
 
 // REM-027: refund policy. Pure functions only; the provider call lives in index.ts.
 //
-// A refund is allowed only against a settled, successful collection for the same job, for an amount
-// no larger than the settled amount, and never twice for the same transaction.
+// The server reservation binds the request to the exact settled collection and job. This policy then
+// requires exact whole-UGX amounts, caps every request at the verified remaining balance, and refuses
+// malformed, failed, or otherwise unresolved history until an operator reconciles it.
 
 export interface SettledTransactionView extends CollectionEvidenceView {
   amount?: unknown;
@@ -18,13 +19,17 @@ export type RefundDecision =
 
 /** What has already been committed against one settled collection. */
 export interface RefundHistory {
-  /** Conservatively committed amount; RESERVED and PENDING do not prove money moved. */
+  /** Conservatively committed amount; RESERVED, PENDING and unknown states count against the balance. */
   settledOrInFlightUgx?: unknown;
   /**
-   * Amounts independently established as not paid. Historical FAILED alone is not evidence;
-   * the production reservation blocks such rows before using this helper.
+   * Amounts labelled FAILED. A status alone is not independent proof that the provider moved no money,
+   * so any positive failed total requires reconciliation before another refund is permitted.
    */
   failedUgx?: unknown;
+}
+
+function isNonNegativeSafeUgx(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
 export function decideRefund(
@@ -58,12 +63,26 @@ export function decideRefund(
   if (!Number.isSafeInteger(requested) || requested <= 0) {
     return { kind: "REJECT", message: "Refund amount must be a positive whole number of shillings." };
   }
+  // A caller-supplied history is financial evidence, not an optional hint. Do not coerce malformed
+  // values to zero: doing so can turn an unreadable prior refund into permission to return the full
+  // collection again. `undefined` means no history was supplied; every explicit value must be exact.
+  if (history === null || typeof history !== "object" || Array.isArray(history)) {
+    return { kind: "REJECT", message: "Refund history is invalid; reconcile before refunding." };
+  }
+  const committedValue = history.settledOrInFlightUgx === undefined ? 0 : history.settledOrInFlightUgx;
+  const failedValue = history.failedUgx === undefined ? 0 : history.failedUgx;
+  if (!isNonNegativeSafeUgx(committedValue) || !isNonNegativeSafeUgx(failedValue)) {
+    return { kind: "REJECT", message: "Refund history contains an invalid amount; reconcile before refunding." };
+  }
+  if (failedValue > 0) {
+    return { kind: "REJECT", message: "A failed refund record needs reconciliation before another refund." };
+  }
+
   // REM-027: the cap is the MONEY LEFT, not the settled amount. `requested <= settled` alone let a
   // 20,000 refund be followed by a 50,000 refund on the same 50,000 collection -- 70,000 returned for
-  // 50,000 collected. The per-job claim in `refundReservation` does not catch this: it refuses the
-  // second refund outright (so the resident's remaining 30,000 was stranded), and it is released when
-  // the provider FAILS a refund, which re-opens the job with no cumulative record at all.
-  const alreadyCommitted = Math.max(0, Math.round(Number(history.settledOrInFlightUgx) || 0));
+  // 50,000 collected. The per-job claim in `refundReservation` serializes concurrent requests; this
+  // cumulative amount check prevents later requests from exceeding the settled collection.
+  const alreadyCommitted = committedValue;
   const remaining = settled - alreadyCommitted;
   if (remaining <= 0) {
     return { kind: "REJECT", message: "Nothing left to refund: the settled amount has been fully refunded." };
@@ -101,35 +120,38 @@ export interface RefundRecordView {
 }
 
 /**
- * Split a job's refund rows into money that is committed and money that is still available.
+ * Summarise exact whole-shilling refund records without coercion or truncation.
  *
- * Two states are deliberately treated as committed, and both are a judgement call:
- *
- *  * `RESERVED` -- a claim exists but the provider was never asked. This function is called BEFORE a
- *    new claim is taken, so a row it can see belongs to a DIFFERENT, concurrent attempt that has not
- *    decided yet. Counting it refuses the second attempt, which is what the per-job claim does today
- *    and is the safe answer.
- *  * `NEEDS_RECONCILIATION` -- the provider's answer could not be verified, so money may or may not
- *    have moved. Refusing is the safe answer; refunding on top of it risks paying twice.
- *
- * `FAILED` is excluded by this arithmetic helper only if its caller has established non-payment.
- * A historical FAILED status alone is not that evidence: the production reservation refuses it
- * for reconciliation before calling this helper.
- *
- * An unrecognised status counts as committed for the same reason -- an unknown row is not evidence
- * that money did not move.
+ * RESERVED, PENDING, SUCCESS, NEEDS_RECONCILIATION and unknown states count against the balance:
+ * they are not evidence that no money moved. FAILED rows are tallied separately for diagnostics,
+ * but `decideRefund` refuses a positive failed total because that status alone is not independent
+ * proof of non-payment. Malformed amounts and unsafe totals throw so callers must reconcile rather
+ * than treating unreadable history as zero.
  */
 export function summariseRefundHistory(rows: readonly RefundRecordView[]): {
   settledOrInFlightUgx: number;
   failedUgx: number;
 } {
+  if (!Array.isArray(rows)) throw new TypeError("Refund history rows are invalid; reconcile manually.");
   let settledOrInFlightUgx = 0;
   let failedUgx = 0;
   for (const row of rows) {
-    const amount = Math.max(0, Math.round(Number(row?.amount) || 0));
+    const amount = row?.amount;
+    if (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount <= 0) {
+      throw new RangeError("Refund history contains an invalid amount; reconcile manually.");
+    }
     const status = String(row?.status || "").trim().toUpperCase();
-    if (status === "FAILED") failedUgx += amount;
-    else settledOrInFlightUgx += amount;
+    if (status === "FAILED") {
+      failedUgx += amount;
+      if (!Number.isSafeInteger(failedUgx)) {
+        throw new RangeError("Refund history failed total exceeds the safe integer range; reconcile manually.");
+      }
+    } else {
+      settledOrInFlightUgx += amount;
+      if (!Number.isSafeInteger(settledOrInFlightUgx)) {
+        throw new RangeError("Refund history committed total exceeds the safe integer range; reconcile manually.");
+      }
+    }
   }
   return { settledOrInFlightUgx, failedUgx };
 }

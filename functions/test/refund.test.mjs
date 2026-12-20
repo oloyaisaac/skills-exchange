@@ -98,16 +98,15 @@ test("no history means the full settled amount is still available", () => {
   });
 });
 
-test("failed refunds move no money, so they free the amount up again", () => {
-  // A provider rejection must not permanently strand that part of the escrow. A refund the provider
-  // FAILED is not committed; one it might have moved (RESERVED/PENDING/SUCCESS/unknown) is.
-  const history = summariseRefundHistory([
-    { amount: 20000, status: "FAILED" },
-  ]);
+test("a failed refund history remains blocked until reconciliation evidence exists", () => {
+  // A status label alone is not proof that the provider moved no money. Production reservation
+  // refuses failed rows for reconciliation; the pure policy must not let one silently free balance.
+  const history = summariseRefundHistory([{ amount: 20000, status: "FAILED" }]);
   assert.equal(history.failedUgx, 20000);
   assert.equal(history.settledOrInFlightUgx, 0);
-  assert.equal(decideRefund(settled50, 50000, false, history).kind, "REFUND",
-    "a rejected refund must be claimable again");
+  const decision = decideRefund(settled50, 50000, false, history);
+  assert.equal(decision.kind, "REJECT");
+  assert.match(decision.message, /reconcil/i);
 });
 
 test("in-flight and unverifiable refunds count against the balance", () => {
@@ -122,30 +121,46 @@ test("in-flight and unverifiable refunds count against the balance", () => {
   const history = summariseRefundHistory(rows);
   assert.equal(history.settledOrInFlightUgx, 27000, "every non-FAILED state is committed");
   assert.equal(history.failedUgx, 1000);
-  // 27,000 committed leaves 23,000 of the original 50,000.
-  assert.equal(decideRefund(settled50, 23000, false, history).kind, "REFUND");
-  assert.equal(decideRefund(settled50, 23001, false, history).kind, "REJECT");
+  assert.equal(decideRefund(settled50, 23000, false, history).kind, "REJECT",
+    "a failed row without independent non-payment evidence requires reconciliation");
+
+  // Without the failed row, 27,000 committed leaves 23,000 of the original 50,000.
+  const resolvedRows = summariseRefundHistory(rows.filter(row => row.status !== "FAILED"));
+  assert.equal(decideRefund(settled50, 23000, false, resolvedRows).kind, "REFUND");
+  assert.equal(decideRefund(settled50, 23001, false, resolvedRows).kind, "REJECT");
 });
 
-test("a malformed history row cannot inflate the balance", () => {
-  // `remaining` must never be larger because a stored amount was junk, a string, or negative.
-  const history = summariseRefundHistory([
-    { amount: "garbage", status: "SUCCESS" },
-    { amount: -5000, status: "SUCCESS" },
-    { amount: null, status: "FAILED" },
-  ]);
-  assert.equal(history.settledOrInFlightUgx, 0);
-  assert.equal(history.failedUgx, 0);
-  assert.equal(decideRefund(settled50, 50000, false, history).kind, "REFUND");
+test("malformed or unsafe history amounts cannot be coerced to zero and unlock a refund", () => {
+  for (const amount of ["garbage", -5000, null, undefined, 0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(
+      () => summariseRefundHistory([{ amount, status: "SUCCESS" }]),
+      /invalid.*amount/i,
+      `history amount ${String(amount)} must be rejected`,
+    );
+  }
+  for (const history of [
+    { settledOrInFlightUgx: "garbage" },
+    { settledOrInFlightUgx: -1 },
+    { settledOrInFlightUgx: 1.5 },
+    { settledOrInFlightUgx: Number.MAX_SAFE_INTEGER + 1 },
+    { failedUgx: "garbage" },
+    { failedUgx: -1 },
+    null,
+    [],
+  ]) {
+    assert.equal(decideRefund(settled50, 50000, false, history).kind, "REJECT",
+      `invalid refund history ${String(history)} must not open the full balance`);
+  }
 });
 
-test("a history row with an unreadable amount is treated as zero, not as a free pass", () => {
-  // This is the one direction worth being explicit about: an unreadable amount under-counts what has
-  // been refunded, which is the direction that could over-refund. It cannot be fixed here because the
-  // amount genuinely is unknowable; `performEscrowRefund` refuses rather than guesses when the
-  // HISTORY IS TOO LARGE to read, which is the case it can detect.
-  const history = summariseRefundHistory([{ amount: undefined, status: "SUCCESS" }]);
-  assert.equal(history.settledOrInFlightUgx, 0);
+test("a history total beyond safe integer precision requires reconciliation", () => {
+  assert.throws(
+    () => summariseRefundHistory([
+      { amount: Number.MAX_SAFE_INTEGER, status: "SUCCESS" },
+      { amount: 1, status: "SUCCESS" },
+    ]),
+    /total.*safe integer/i,
+  );
 });
 
 test("refunds require positive safe whole-shilling settlement and request amounts", () => {
