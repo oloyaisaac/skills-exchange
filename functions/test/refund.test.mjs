@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { decideRefund, buildRefundPayload, summariseRefundHistory } from "../lib/refund.js";
+import { requestRefundFromProvider } from "../lib/refundProviderRequest.js";
 
 const settled = {
   amount: 50000,
@@ -174,8 +175,85 @@ test("refunds require positive safe whole-shilling settlement and request amount
   assert.equal(decideRefund({ ...tx, amount: 100_000.5 }, 1).kind, "REJECT");
 });
 
-test("provider refund request only accepts confirmed acceptance codes; uncertainty requires reconciliation", async () => {
+test("provider refund transport binds the request and fails closed on uncertain outcomes", async () => {
   const { refundRequestDisposition } = await import("../lib/refund.js");
   for (const code of [200, 201, 202]) assert.equal(refundRequestDisposition(code), "ACCEPTED");
   for (const code of [0, 400, 404, 408, 429, 500, 503]) assert.equal(refundRequestDisposition(code), "RECONCILE");
+
+  const request = {
+    jobId: "job_1",
+    refundRef: "REFUND-job_1-25000-0",
+    amount: 25000,
+    currency: "UGX",
+    providerReferenceId: "collection-ref",
+    config: {
+      baseUrl: "https://sandbox.example",
+      apiUser: "test-user",
+      apiKey: "test-key",
+      subscriptionKey: "test-subscription-key",
+      environment: "sandbox",
+    },
+  };
+  const calls = [];
+  const accepted = await requestRefundFromProvider(request, async (url, body, options) => {
+    calls.push({ url, body, options });
+    return calls.length === 1
+      ? { status: 200, data: { access_token: "test-access-token" } }
+      : { status: 202 };
+  });
+  assert.deepEqual(accepted, { kind: "ACCEPTED", providerStatus: 202 });
+  assert.equal(calls.length, 2, "token is fetched before exactly one refund request");
+  assert.equal(calls[0].url, "https://sandbox.example/collection/token/");
+  assert.deepEqual(calls[0].body, {});
+  assert.equal(calls[0].options.headers.Authorization,
+    `Basic ${Buffer.from("test-user:test-key").toString("base64")}`);
+  assert.equal(calls[0].options.headers["Ocp-Apim-Subscription-Key"], "test-subscription-key");
+  assert.equal(calls[0].options.timeout, 15000);
+  assert.equal(calls[0].options.validateStatus(), true);
+  assert.equal(calls[1].url,
+    "https://sandbox.example/collection/v1_0/requesttopay/collection-ref/refund");
+  assert.deepEqual(calls[1].body, buildRefundPayload(25000, "UGX", "job_1"));
+  assert.equal(calls[1].options.headers.Authorization, "Bearer test-access-token");
+  assert.equal(calls[1].options.headers["X-Reference-Id"], request.refundRef);
+  assert.equal(calls[1].options.headers["X-Target-Environment"], "sandbox");
+  assert.equal(calls[1].options.headers["Ocp-Apim-Subscription-Key"], "test-subscription-key");
+  assert.equal(calls[1].options.timeout, 20000);
+
+  const tokenFailureCases = [
+    async () => { throw new Error("stub token transport failure"); },
+    async () => ({ status: 401, data: {} }),
+    async () => ({ status: 200, data: {} }),
+  ];
+  for (const respondToToken of tokenFailureCases) {
+    let tokenCalls = 0;
+    const outcome = await requestRefundFromProvider(request, async () => {
+      tokenCalls += 1;
+      return respondToToken();
+    });
+    assert.deepEqual(outcome, { kind: "TOKEN_FAILED" });
+    assert.equal(tokenCalls, 1, "failed authentication must not send a refund request");
+  }
+
+  for (const providerResponse of [
+    { status: 400 }, { status: 408 }, { status: 429 }, { status: 500 }, { status: 503 },
+  ]) {
+    let providerCalls = 0;
+    const outcome = await requestRefundFromProvider(request, async () => {
+      providerCalls += 1;
+      return providerCalls === 1
+        ? { status: 200, data: { access_token: "test-access-token" } }
+        : providerResponse;
+    });
+    assert.deepEqual(outcome, { kind: "OUTCOME_UNVERIFIED", providerStatus: providerResponse.status });
+    assert.equal(providerCalls, 2);
+  }
+
+  let disconnectedCalls = 0;
+  const disconnected = await requestRefundFromProvider(request, async () => {
+    disconnectedCalls += 1;
+    if (disconnectedCalls === 1) return { status: 200, data: { access_token: "test-access-token" } };
+    throw new Error("stub refund transport timeout");
+  });
+  assert.deepEqual(disconnected, { kind: "OUTCOME_UNVERIFIED", providerStatus: 0 });
+  assert.equal(disconnectedCalls, 2);
 });

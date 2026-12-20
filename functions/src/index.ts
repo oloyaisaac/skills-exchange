@@ -309,7 +309,7 @@ import {
 import type { ReportRecord, ReportStatus } from "./reports";
 import { applyRating, displayRating, ratingDocumentId, reviewRating } from "./ratingsCore";
 import { describeSosDispatch, dispatchChatMessage } from "./sosStatus";
-import { buildRefundPayload, refundRequestDisposition } from "./refund";
+import { requestRefundFromProvider } from "./refundProviderRequest";
 import { decideRefundStatus, applyRefundToEscrow, customerPaidUgx, refundPendingEscrowStatus, cancellationCollectedUgx } from "./refundStatus";
 import { APP_CHECK, CALLABLE_RUNTIME, PROVIDER_CALL, callable, providerCallable } from "./runtime";
 import { enforceRate, type RateRecord, type RateStore } from "./rateLimit";
@@ -3468,61 +3468,36 @@ async function performEscrowRefund(
   const refundRef = claim.refundRef;
   const refundDocRef = db.collection("refunds").doc(refundRef);
 
-  const basic = Buffer.from(`${config.apiUser}:${config.apiKey}`).toString("base64");
-  // A token failure is known to occur before the refund request. Keep an immutable FAILED row,
-  // so retries have a new attempt id and the audit trail is not erased.
-  let tokenResp: { status: number; data?: { access_token?: string } };
-  try {
-    tokenResp = await axios.post(`${config.baseUrl}/collection/token/`, {}, {
-      headers: { "Authorization": `Basic ${basic}`, "Ocp-Apim-Subscription-Key": config.subscriptionKey },
-      timeout: 15000,
-      validateStatus: () => true,
-    });
-  } catch {
+  // Provider transport is testable through an injected stub, while this callable still supplies
+  // Axios only after `requireRefundsEnabled` and the transactional reservation have passed.
+  const providerOutcome = await requestRefundFromProvider({
+    jobId,
+    refundRef,
+    amount: decision.amount,
+    currency: decision.currency,
+    providerReferenceId: decision.providerReferenceId,
+    config,
+  }, async (url, body, options) => {
+    const response = await axios.post(url, body, options);
+    return { status: response.status, data: response.data };
+  });
+  if (providerOutcome.kind === "TOKEN_FAILED") {
+    // A token failure is known to occur before the refund request. Keep an immutable FAILED row,
+    // so retries have a new attempt id and the audit trail is not erased.
     await refundDocRef.update({ status: "FAILED", statusReason: "token_request_failed_before_refund" });
     throw new functions.https.HttpsError("unavailable", "Could not authenticate with the refund provider; no refund was requested.");
   }
-  if (tokenResp.status !== 200 || !tokenResp.data?.access_token) {
-    await refundDocRef.update({ status: "FAILED", statusReason: "token_request_failed_before_refund" });
-    throw new functions.https.HttpsError("unavailable", "Could not authenticate with the refund provider; no refund was requested.");
-  }
-
-  // The provider reference for this refund is the claim's own id: `X-Reference-Id` must be unique
-  // per request, and reusing the claim id means a retry of a failed refund is a NEW provider request
-  // rather than a mutation of one already answered.
-  let providerStatus = 0;
-  try {
-    const resp = await axios.post(
-      `${config.baseUrl}/collection/v1_0/requesttopay/${decision.providerReferenceId}/refund`,
-      buildRefundPayload(decision.amount, decision.currency, jobId),
-      {
-        headers: {
-          "Authorization": `Bearer ${String(tokenResp.data.access_token)}`,
-          "X-Reference-Id": refundRef,
-          "X-Target-Environment": config.environment,
-          "Ocp-Apim-Subscription-Key": config.subscriptionKey,
-          "Content-Type": "application/json",
-        },
-        timeout: 20000,
-        validateStatus: () => true,
-      }
-    );
-    providerStatus = resp.status;
-  } catch (e: any) {
-    providerStatus = 0;
-  }
-
-  const accepted = refundRequestDisposition(providerStatus) === "ACCEPTED";
-  if (!accepted) {
-    // A timeout, disconnect or non-accepting HTTP response does not establish whether the
-    // provider moved money. Retain the claim and require reconciliation; never invite a retry.
-    await refundDocRef.update({ status: "NEEDS_RECONCILIATION", providerStatus,
+  if (providerOutcome.kind === "OUTCOME_UNVERIFIED") {
+    // A timeout, disconnect or non-accepting response cannot establish whether money moved.
+    // Retain the claim and require reconciliation; never invite an automatic retry.
+    await refundDocRef.update({ status: "NEEDS_RECONCILIATION", providerStatus: providerOutcome.providerStatus,
       statusReason: "provider_outcome_unverified" });
     throw new functions.https.HttpsError("unavailable",
       "The refund outcome is unknown. Do not retry until an operator reconciles it.", { refundRef });
   }
 
   // Preserve the original reservation and attribution while promoting it to pending.
+  const providerStatus = providerOutcome.providerStatus;
   await refundDocRef.update({ status: "PENDING", providerStatus,
     updatedAt: admin.firestore.FieldValue.serverTimestamp() });
 

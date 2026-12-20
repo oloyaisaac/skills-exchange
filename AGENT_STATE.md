@@ -1,3 +1,22 @@
+## 2026-11-24 continuation — REM-027 provider transport testability (mock only)
+
+The first remaining software-verification gap was the provider HTTP branch: the production refund
+callable is deliberately hard-gated, so earlier tests could not exercise token/refund request
+construction. Extracted that transport logic into `refundProviderRequest.ts` with an injected HTTP
+function. Production still supplies Axios only after `requireRefundsEnabled()` and the transactional
+reservation pass; no test override or environment switch was added. Tests use a stub and `.example`
+URL to cover token failure (without a refund request), exact idempotency/header/payload binding, accepted
+HTTP responses, non-accepting responses, and a disconnected refund request.
+
+Verification on the isolated candidate tree: TypeScript build, focused refund tests (13/13), full
+Functions suite (2,902/2,902), story/suite/test-registration checks, and the 95-assertion repository
+guard passed. This is mocked transport evidence only, not MTN sandbox/provider acceptance or end-to-end
+money movement. `REFUNDS_ENABLED` remains false, no provider request or deployment occurred, and
+REM-027 remains `IN_PROGRESS`.
+
+Next: complete owner-authorized provider sandbox acceptance in an appropriately configured external
+environment; do not treat a stubbed response as external provider evidence.
+
 ## 2026-11-24 continuation — REM-027 PR #252 final-head CI evidence
 
 PR #252 is merged (head `0572e8180336edd7b9834dec9bc7651473000387`, merge commit

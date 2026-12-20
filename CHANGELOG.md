@@ -1,3 +1,13 @@
+## 2026-11-24 — REM-027 provider transport coverage without enabling refunds
+
+Extracted refund token/request HTTP construction into an injectable transport helper and covered it
+with a local stub: token failures stop before the refund call; accepted codes are distinguished from
+non-accepting and disconnected outcomes; refund identity, headers and payload are asserted. The
+production hard gate and Firestore reservation remain in front of Axios; no live endpoint is used.
+Build, focused refund tests (13/13), full Functions suite (2,902/2,902), and repository guards pass.
+This does not establish provider acceptance. Sandbox credentials are absent, `REFUNDS_ENABLED` remains
+false, no money moved, and REM-027 stays `IN_PROGRESS`.
+
 ## 2026-11-24 — REM-027 PR #252 final-head CI evidence
 
 PR #252 merged at `6baea3019036551435ddadb5aa1fa20c0782f52e`. Its final-head CI passed the backend,
