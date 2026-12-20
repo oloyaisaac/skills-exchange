@@ -309,8 +309,9 @@ import {
 import type { ReportRecord, ReportStatus } from "./reports";
 import { applyRating, displayRating, ratingDocumentId, reviewRating } from "./ratingsCore";
 import { describeSosDispatch, dispatchChatMessage } from "./sosStatus";
-import { requestRefundFromProvider } from "./refundProviderRequest";
+import { executeRefundProviderStage } from "./refundProviderOutcome";
 import { decideRefundStatus, applyRefundToEscrow, customerPaidUgx, refundPendingEscrowStatus, cancellationCollectedUgx } from "./refundStatus";
+import type { ProviderRefundView } from "./refundStatus";
 import { APP_CHECK, CALLABLE_RUNTIME, PROVIDER_CALL, callable, providerCallable } from "./runtime";
 import { enforceRate, type RateRecord, type RateStore } from "./rateLimit";
 import { withAppCheck } from "./appCheck";
@@ -3466,11 +3467,10 @@ async function performEscrowRefund(
   if (!claim.ok) throw new functions.https.HttpsError("failed-precondition", claim.message);
   const decision = claim;
   const refundRef = claim.refundRef;
-  const refundDocRef = db.collection("refunds").doc(refundRef);
 
-  // Provider transport is testable through an injected stub, while this callable still supplies
-  // Axios only after `requireRefundsEnabled` and the transactional reservation have passed.
-  const providerOutcome = await requestRefundFromProvider({
+  // The provider request and its status writes are exercised with injected HTTP/store doubles.
+  // This callable still supplies Axios and Firestore only after the feature gate and reservation.
+  const providerResult = await executeRefundProviderStage({
     jobId,
     refundRef,
     amount: decision.amount,
@@ -3480,38 +3480,31 @@ async function performEscrowRefund(
   }, async (url, body, options) => {
     const response = await axios.post(url, body, options);
     return { status: response.status, data: response.data };
-  });
-  if (providerOutcome.kind === "TOKEN_FAILED") {
-    // A token failure is known to occur before the refund request. Keep an immutable FAILED row,
-    // so retries have a new attempt id and the audit trail is not erased.
-    await refundDocRef.update({ status: "FAILED", statusReason: "token_request_failed_before_refund" });
+  }, {
+    updateRefund: async (targetRefundRef, patch) => {
+      await db.collection("refunds").doc(targetRefundRef).update(patch);
+    },
+    markJobRefundPending: async (targetJobId) => {
+      // Re-read state transactionally: a release may have completed while the provider was called.
+      const refundJobRef = db.collection("jobs").doc(targetJobId);
+      await db.runTransaction(async (tx) => {
+        const current = await tx.get(refundJobRef);
+        if (!current.exists) throw new functions.https.HttpsError("not-found", "Refund requested but job no longer exists; reconcile manually.");
+        const job = current.data() || {};
+        tx.update(refundJobRef, {
+          escrowStatus: refundPendingEscrowStatus(job.escrowStatus, job.releasePayoutRef),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      });
+    },
+  }, () => admin.firestore.FieldValue.serverTimestamp());
+  if (providerResult.kind === "TOKEN_FAILED") {
     throw new functions.https.HttpsError("unavailable", "Could not authenticate with the refund provider; no refund was requested.");
   }
-  if (providerOutcome.kind === "OUTCOME_UNVERIFIED") {
-    // A timeout, disconnect or non-accepting response cannot establish whether money moved.
-    // Retain the claim and require reconciliation; never invite an automatic retry.
-    await refundDocRef.update({ status: "NEEDS_RECONCILIATION", providerStatus: providerOutcome.providerStatus,
-      statusReason: "provider_outcome_unverified" });
+  if (providerResult.kind === "OUTCOME_UNVERIFIED") {
     throw new functions.https.HttpsError("unavailable",
-      "The refund outcome is unknown. Do not retry until an operator reconciles it.", { refundRef });
+      "The refund outcome is unknown. Do not retry until an operator reconciles it.", { refundRef: providerResult.refundRef });
   }
-
-  // Preserve the original reservation and attribution while promoting it to pending.
-  const providerStatus = providerOutcome.providerStatus;
-  await refundDocRef.update({ status: "PENDING", providerStatus,
-    updatedAt: admin.firestore.FieldValue.serverTimestamp() });
-
-  // Re-read the state transactionally: a release may have completed while the provider was called.
-  const refundJobRef = db.collection("jobs").doc(jobId);
-  await db.runTransaction(async (tx) => {
-    const current = await tx.get(refundJobRef);
-    if (!current.exists) throw new functions.https.HttpsError("not-found", "Refund requested but job no longer exists; reconcile manually.");
-    const job = current.data() || {};
-    tx.update(refundJobRef, {
-      escrowStatus: refundPendingEscrowStatus(job.escrowStatus, job.releasePayoutRef),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-  });
   return { refundRef, status: "PENDING" };
 }
 
@@ -3607,7 +3600,7 @@ async function refreshRefundStatus(refundRef: string): Promise<{ status: string;
   const config = loadMomoConfig(process.env as Record<string, string | undefined>);
   if ("error" in config) return { status: stored || "PENDING", reason: "config_error" };
 
-  let provider: ProviderStatusQueryResult;
+  let provider: ProviderRefundView;
   const providerReferenceId = String(refund.providerReferenceId || "");
   if (!providerReferenceId) {
     provider = { kind: "provider_error", error: "missing provider reference" };
@@ -3622,9 +3615,23 @@ async function refreshRefundStatus(refundRef: string): Promise<{ status: string;
         timeout: 15000,
         validateStatus: () => true,
       });
-      provider = tokenResp.status !== 200 || !tokenResp.data?.access_token
-        ? { kind: "provider_error", error: "token exchange failed" }
-        : await queryMomoProviderStatus(config, String(tokenResp.data.access_token), providerReferenceId);
+      if (tokenResp.status !== 200 || !tokenResp.data?.access_token) {
+        provider = { kind: "provider_error", error: "token exchange failed" };
+      } else {
+        // This legacy query is for the original collection, never the refund operation. Preserve
+        // that distinction in the type so it cannot be passed off as verified refund evidence.
+        const collection = await queryMomoProviderStatus(
+          config, String(tokenResp.data.access_token), providerReferenceId);
+        provider = collection.kind === "ok"
+          ? {
+            kind: "collection_status",
+            operationReference: providerReferenceId,
+            status: collection.status,
+            amount: collection.amount,
+            currency: collection.currency,
+          }
+          : collection;
+      }
     } catch (error) {
       provider = { kind: "provider_error", error: (error as Error).message };
     }

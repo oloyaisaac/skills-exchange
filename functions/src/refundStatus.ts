@@ -19,19 +19,34 @@ export interface RefundView {
   providerReferenceId?: string | null;
 }
 
-export interface ProviderRefundView {
-  /** Internal provenance from a verified refund-specific adapter, NOT fields trusted from a callback.
-   * The current collection-status adapter cannot supply this evidence. Tags alone are not provider
-   * authentication; the adapter must bind its authenticated response to this exact refund request. */
-  operation?: "REFUND_STATUS" | "COLLECTION_STATUS";
-  operationReference?: string;
-  /** Only `"ok"` means the provider answered; every other kind is an unreachable or failed query. */
-  kind: string;
-  status?: string | null;
-  /** Refund-specific adapter output; the amount may be a decimal string, never a boolean or empty value. */
-  amount?: number | string | null;
-  currency?: string | null;
-}
+/**
+ * A parsed refund-specific response is distinct from a collection-status response.
+ * Internal provenance is NOT trusted from a callback. Tags alone are not provider authentication;
+ * only an adapter that verifies its authenticated response and binds it to this exact refund request
+ * may construct the `kind: "ok"` variant.
+ */
+export type ProviderRefundView =
+  | {
+      kind: "ok";
+      operation: "REFUND_STATUS";
+      operationReference: string;
+      status?: string | null;
+      /** Refund-specific adapter output; decimal strings are allowed, booleans and empty strings are not. */
+      amount?: number | string | null;
+      currency?: string | null;
+    }
+  | {
+      /** A collection query is never refund settlement evidence, even if it reports terminal success. */
+      kind: "collection_status";
+      operationReference: string;
+      status?: string | null;
+      amount?: number | string | null;
+      currency?: string | null;
+    }
+  | {
+      kind: "provider_error" | "provider_timeout" | "not_found" | "malformed";
+      error?: string;
+    };
 
 export type RefundAction =
   | { kind: "SETTLE"; status: RefundStatus; note: string }
@@ -49,13 +64,21 @@ const TERMINAL: readonly string[] = ["SUCCESS", "FAILED"];
 export function decideRefundStatus(refund: RefundView, provider: ProviderRefundView): RefundAction {
   const stored = String(refund.status || "").trim().toUpperCase();
   if (TERMINAL.includes(stored)) return { kind: "NOOP", note: "already terminal" };
-  if (provider.kind !== "ok") return { kind: "NOOP", note: `provider ${provider.kind}` };
 
-  const providerStatus = String(provider.status || "").trim().toUpperCase();
-  if (["SUCCESSFUL", "SUCCESS", "FAILED", "REJECTED"].includes(providerStatus) &&
-      (provider.operation !== "REFUND_STATUS" || !refund.refundRef || provider.operationReference !== refund.refundRef)) {
+  const providerStatus = provider.kind === "ok" || provider.kind === "collection_status"
+    ? String(provider.status || "").trim().toUpperCase() : "";
+  const hasExactRefundEvidence = provider.kind === "ok" &&
+    provider.operation === "REFUND_STATUS" &&
+    Boolean(refund.refundRef) &&
+    provider.operationReference === refund.refundRef;
+  if (["SUCCESSFUL", "SUCCESS", "FAILED", "REJECTED"].includes(providerStatus) && !hasExactRefundEvidence) {
     return { kind: "FLAG", status: "NEEDS_RECONCILIATION", note: "refund-specific provider reference evidence is unavailable" };
   }
+  if (provider.kind === "collection_status") {
+    if (providerStatus === "PENDING") return { kind: "NOOP", note: "collection is pending; it is not refund evidence" };
+    return { kind: "FLAG", status: "NEEDS_RECONCILIATION", note: "collection status cannot establish a refund outcome" };
+  }
+  if (provider.kind !== "ok") return { kind: "NOOP", note: `provider ${provider.kind}` };
   if (providerStatus === "SUCCESSFUL" || providerStatus === "SUCCESS") {
     // A success label without the exact monetary evidence does not prove a refund. In particular
     // Number(null), Number("") and Number(true) must not turn missing evidence into money.

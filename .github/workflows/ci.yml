@@ -86,8 +86,8 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            # Re-measured after the FULL-044 job-linked collection deletion-guard regression.
-            grep -qx "# pass 2902" "/tmp/unit-run-$run.log"
+            # Re-measured after the REM-027 provider-outcome persistence regression.
+            grep -qx "# pass 2903" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)

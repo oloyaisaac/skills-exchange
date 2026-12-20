@@ -375,4 +375,14 @@ test("FULL-013: collection status and wrong refund identity never certify a refu
     assert.equal(decideRefundStatus(refund(), { ...money, ...evidence, status: "FAILED" }).kind, "FLAG");
   }
   assert.equal(decideRefundStatus(refund(), { ...money, operation: "REFUND_STATUS", operationReference: "REFUND-1" }).kind, "SETTLE");
+
+  for (const status of ["SUCCESSFUL", "FAILED", "REJECTED"]) {
+    const collection = decideRefundStatus(refund(), {
+      kind: "collection_status", operationReference: "collection-ref", status, amount: 20000, currency: "UGX",
+    });
+    assert.equal(collection.kind, "FLAG", `collection ${status} must not settle a refund`);
+  }
+  assert.equal(decideRefundStatus(refund(), {
+    kind: "collection_status", operationReference: "collection-ref", status: "PENDING",
+  }).kind, "NOOP");
 });
