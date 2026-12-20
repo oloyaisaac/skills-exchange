@@ -1,3 +1,22 @@
+## 2026-11-24 continuation — REM-027 unavailable status evidence requires reconciliation
+
+PR #255 is merged at `193b7623c8f4e081a2b352a989cf5fa1062cf216`; its GitHub checks passed. This
+follow-up found that `provider_error`, `provider_timeout`, `not_found`, and `malformed` status-query
+results returned `NOOP`, leaving a refund apparently `PENDING` despite having no usable status evidence.
+`decideRefundStatus` now flags those non-`ok` results as `NEEDS_RECONCILIATION`; it does not settle a
+refund or infer a provider outcome. Verified refund-specific `PENDING` and the separate collection-status
+policy are unchanged.
+
+Validation: Functions build; focused refund-status tests 27/27; full Functions suite 2,903/2,903;
+repository guard 95 assertions / 0 failures. The provider contract search still found only the stale
+2018 GitHub documentation mirror, with no refund-specific status path. No provider request, sandbox
+E2E, deployment, refund, or money movement occurred. Both refund gates remain false and REM-027 stays
+`IN_PROGRESS`.
+
+Next: obtain the current official refund-status contract and owner authorization for a sandbox-only E2E;
+provision any secrets outside chat. Do not change either gate or claim external acceptance before that
+evidence exists.
+
 ## 2026-11-24 continuation — REM-027 status evidence types separated (no provider acceptance)
 
 The next local safety step was to prevent a generic collection-status response from being represented

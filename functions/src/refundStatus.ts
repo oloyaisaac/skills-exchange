@@ -58,8 +58,8 @@ const TERMINAL: readonly string[] = ["SUCCESS", "FAILED"];
 /**
  * Decide what a pending refund needs given the provider's report.
  *
- * A terminal refund is never re-opened; an unreachable provider settles nothing; a provider amount
- * that differs from the stored amount is flagged for a human instead of being accepted.
+ * A terminal refund is never re-opened; unavailable or uncertain evidence requires reconciliation;
+ * a provider amount that differs from the stored amount is flagged for a human instead of accepted.
  */
 export function decideRefundStatus(refund: RefundView, provider: ProviderRefundView): RefundAction {
   const stored = String(refund.status || "").trim().toUpperCase();
@@ -78,7 +78,13 @@ export function decideRefundStatus(refund: RefundView, provider: ProviderRefundV
     if (providerStatus === "PENDING") return { kind: "NOOP", note: "collection is pending; it is not refund evidence" };
     return { kind: "FLAG", status: "NEEDS_RECONCILIATION", note: "collection status cannot establish a refund outcome" };
   }
-  if (provider.kind !== "ok") return { kind: "NOOP", note: `provider ${provider.kind}` };
+  if (provider.kind !== "ok") {
+    return {
+      kind: "FLAG",
+      status: "NEEDS_RECONCILIATION",
+      note: `refund status evidence is unavailable: provider ${provider.kind}`,
+    };
+  }
   if (providerStatus === "SUCCESSFUL" || providerStatus === "SUCCESS") {
     // A success label without the exact monetary evidence does not prove a refund. In particular
     // Number(null), Number("") and Number(true) must not turn missing evidence into money.
