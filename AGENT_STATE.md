@@ -1,39 +1,76 @@
-## 2026-11-24 continuation — REM-027 provider transport testability (mock only)
+## 2026-11-24 continuation — REM-027 status evidence types separated (no provider acceptance)
 
-The first remaining software-verification gap was the provider HTTP branch: the production refund
-callable is deliberately hard-gated, so earlier tests could not exercise token/refund request
-construction. Extracted that transport logic into `refundProviderRequest.ts` with an injected HTTP
-function. Production still supplies Axios only after `requireRefundsEnabled()` and the transactional
-reservation pass; no test override or environment switch was added. Tests use a stub and `.example`
-URL to cover token failure (without a refund request), exact idempotency/header/payload binding, accepted
-HTTP responses, non-accepting responses, and a disconnected refund request.
+The next local safety step was to prevent a generic collection-status response from being represented
+as a successful refund-status adapter result. `ProviderRefundView` is now a discriminated union: only
+`kind: "ok"` carries `operation: "REFUND_STATUS"` and an operation reference; collection queries are a
+separate `collection_status` variant. The legacy collection query is explicitly mapped to that
+non-settling variant, and terminal collection SUCCESS/FAILED/REJECTED values require reconciliation.
+Existing checks still require an exact matching refund reference, positive exact UGX amount, and
+currency. This is a type/policy boundary only, not a provider adapter or external verification. The existing
+provider-outcome test also verifies that a failed refund-document update propagates before any job
+state transition.
 
-Verification on the isolated candidate tree: TypeScript build, focused refund tests (13/13), full
-Functions suite (2,902/2,902), story/suite/test-registration checks, and the 95-assertion repository
-guard passed. Coverage reporting was rerun after adding the compiled helper; `docs/qa/TEST_STRATEGY.md`
-now reflects the local whole-codebase line measurement (82.22%; CI measured 82.24%), with no threshold
-change. This is mocked transport evidence only, not MTN sandbox/provider acceptance or end-to-end money
-movement. `REFUNDS_ENABLED` remains false, no provider request or deployment occurred, and REM-027
-remains `IN_PROGRESS`.
+Validation in the current checkout: TypeScript build; combined refund/refundStatus tests 41/41; full
+Functions suite 2,903/2,903; pure-core coverage 95.94/91.22/95.28 line/branch/function; callable suite
+594/594; whole-codebase coverage 82.22/86.30/88.70; suite-count/test-registration/story checks and
+repository integrity guard passed. Firestore emulator tests were not run: Java and the Firebase CLI are
+unavailable. No provider request, deployment, or money movement occurred. Both refund gates remain
+false; REM-027 remains `IN_PROGRESS`.
 
-Next: complete owner-authorized provider sandbox acceptance in an appropriately configured external
-environment; do not treat a stubbed response as external provider evidence.
+A bounded provider-contract search found no refund-specific status contract in this repository. The
+GitHub search surfaced `sparkplug/mtn-momo-api-documentation`, a public mirror last pushed in 2018 with
+no refund-related paths in its tree; that is not sufficient/current evidence for a refund-status API.
 
-## 2026-11-24 continuation — REM-027 PR #252 final-head CI evidence
+Next: obtain the current official refund-specific status contract and explicit owner authorization for
+a sandbox-only E2E, with test configuration provisioned outside chat. Do not infer provider behavior,
+change gates, or promote the story from these local tests.
 
-PR #252 is merged (head `0572e8180336edd7b9834dec9bc7651473000387`, merge commit
-`6baea3019036551435ddadb5aa1fa20c0782f52e`). Final-head GitHub checks passed, including backend
-build/tests, Firestore handler and rules emulators, Auth/SOS emulator jobs, Android compile/unit and
-release build, documentation, secret scan, and supply-chain checks (runs `50625653416` and
-`50625653443`). This supersedes the earlier local-only statement that emulator and Android acceptance
-were outstanding: this sandbox did not run them, but CI did.
+## 2026-11-24 continuation — REM-027 provider outcome persistence (mock only)
 
-Provider acceptance remains unattempted and requires owner-authorized testing in an appropriate
-external environment. `REFUNDS_ENABLED` remains false; no provider request, money movement, or
-deployment occurred. REM-027 remains `IN_PROGRESS`.
+Live PR state was rechecked: PR #254 is merged at `99b57b8f3b53bece5830366097e976cd4e11856e`; the
+current branch remains `arena/15535ed2-skills-exchange` at `125c137271199eb76860cc56cbe2f3501a31cd29`.
+The branch tree equals `origin/main`. The existing dirty worktree was preserved and not staged.
 
-Next: obtain owner-authorized provider acceptance evidence before considering status promotion; do not
-enable refunds or infer provider success from CI policy tests.
+The focused refund-test failure from the discarded attempt was recreated with retained output and
+identified exactly: the new persistence-error assertion double-counted a token event in its test
+recorder, while the orchestration behavior passed. The harness now records HTTP call count separately.
+The extracted `executeRefundProviderStage` is called by production only after `requireRefundsEnabled()`
+and transactional reservation; it injects only the HTTP transport and refund/job writer. Stub coverage
+checks strict non-empty/no-whitespace access tokens, token failure recorded as `FAILED` without a refund
+request, uncertain HTTP/disconnect recorded as `NEEDS_RECONCILIATION` without a job transition, accepted
+200/201/202 recorded as `PENDING` before the job transaction, and propagation of a job-persistence
+error. No gate override or real endpoint was added.
+
+The isolated candidate passed, and its exact source patch was then validated in the current checkout:
+root and Functions dependency installs, Functions TypeScript build, refund tests 14/14, full Functions
+suite 2,903/2,903, pure-core coverage (95.94/91.22/95.28 line/branch/function), separate callable
+suite 594/594, build freshness, suite-count, test-registration, story, documentation and
+money-movement checks, and repository CI-integrity guard (95 assertions) all passed. A documentation
+coverage check attempted before compiling initially failed because ignored `functions/lib` output was
+absent; after install/build, the same check passed. The optional `npm run lint` command was also
+attempted but cannot start: `functions/package.json` references a `tslint` binary absent from its
+package/lock, and no TSLint config exists; CI does not invoke this backend lint script. Suite-count
+documentation is synchronized to 2,309 pure-core + 594 callable = 2,903. A first debug focused run was
+13/14 due solely to the assertion recorder defect; the corrected focused and full suites passed.
+
+Evidence remains mock-only. `REFUNDS_ENABLED` is still false; no provider sandbox request, deployment,
+refund, or money movement occurred. No provider acceptance or verified provider-specific settlement
+adapter is claimed. REM-027 remains `IN_PROGRESS`; owner-authorized sandbox evidence and the provider
+contract/status adapter remain outstanding.
+
+A follow-up source audit confirmed why no adapter can safely be inferred from the current code:
+`refreshRefundStatus` is behind both false gates; its legacy post-gate path queries collection status with
+the stored `providerReferenceId` (the original collection reference), and `ProviderStatusQueryResult`
+does not carry a refund operation/reference. `decideRefundStatus` flags terminal data unless it is
+bound to the exact `REFUND_STATUS` operation and refund reference, so this path cannot settle a refund.
+Do not reuse that query or infer provider response fields.
+
+Recommended sequencing: first review the official provider contract for the refund-status endpoint,
+reference binding, status semantics, and amount/currency fields; do not infer these from the collection
+API. Then obtain explicit owner authorization and provision sandbox-only configuration outside chat. Run
+a separately scoped sandbox test without changing either production gate, capture sanitized provider
+and ledger evidence, and review it before any status decision. No secret values should be pasted here.
+Keep both gates false and REM-027 `IN_PROGRESS` until the verified evidence exists.
 
 ## 2026-11-24 continuation — REM-027 refund-history hardening (not complete)
 

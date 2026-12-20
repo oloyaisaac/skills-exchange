@@ -44,7 +44,8 @@ export type RefundProviderOutcome =
 function readAccessToken(data: unknown): string | undefined {
   if (data === null || typeof data !== "object" || Array.isArray(data)) return undefined;
   const token = (data as { access_token?: unknown }).access_token;
-  return token ? String(token) : undefined;
+  return typeof token === "string" && token.length > 0 && token.trim() === token && !/\s/.test(token)
+    ? token : undefined;
 }
 
 /**

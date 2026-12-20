@@ -1,22 +1,28 @@
-## 2026-11-24 — REM-027 provider transport coverage without enabling refunds
+## 2026-11-24 — REM-027 verifies refund-write failure stops before job state update
 
-Extracted refund token/request HTTP construction into an injectable transport helper and covered it
-with a local stub: token failures stop before the refund call; accepted codes are distinguished from
-non-accepting and disconnected outcomes; refund identity, headers and payload are asserted. The
-production hard gate and Firestore reservation remain in front of Axios; no live endpoint is used.
-Build, focused refund tests (13/13), full Functions suite (2,902/2,902), and repository guards pass.
-This does not establish provider acceptance. Sandbox credentials are absent, `REFUNDS_ENABLED` remains
-false, no money moved, and REM-027 stays `IN_PROGRESS`. Refreshed `docs/qa/TEST_STRATEGY.md` coverage
-figures after the helper extraction (82.22% local whole-codebase line coverage; 82.24% on the first CI
-measurement); coverage thresholds are unchanged.
+Extended the mocked provider-outcome regression to make the refund-document writer fail after an
+accepted request. It asserts the error propagates and the job writer is never invoked. Refund tests
+remain 14/14; no suite count or provider behavior changed. No provider call or money movement occurred.
 
-## 2026-11-24 — REM-027 PR #252 final-head CI evidence
+## 2026-11-24 — REM-027 prevents collection status from entering the refund adapter type
 
-PR #252 merged at `6baea3019036551435ddadb5aa1fa20c0782f52e`. Its final-head CI passed the backend,
-Firestore handler/rules emulator, Auth/SOS emulator, Android compile/unit/release, documentation,
-secret-scan, and supply-chain jobs (runs `50625653416` and `50625653443`). This updates the earlier
-sandbox-only verification note; the local sandbox did not run the emulator or Android jobs. Provider
-acceptance remains unattempted, `REFUNDS_ENABLED` remains false, and REM-027 stays `IN_PROGRESS`.
+Made the provider refund view a discriminated union so an authenticated generic collection query is
+represented as `collection_status`, not a refund `kind: "ok"` result. Terminal collection status now
+flags reconciliation; only the future refund-specific adapter variant can carry the exact refund
+operation/reference into the settlement policy. Added a regression for collection SUCCESS/FAILED/
+REJECTED and pending results. Build and focused tests pass (41/41); full Functions suite remains
+2,903/2,903. Coverage docs were remeasured. No verified provider adapter, provider call, deployment,
+refund, or money movement is claimed; both gates remain false.
+
+## 2026-11-24 — REM-027 provider outcome persistence is mock-testable
+
+Extracted the post-provider outcome/status writes behind an injected writer used by the production
+callable only after its hard gate and transactional reservation. Stub tests cover malformed access
+tokens, pre-request token failure, uncertain HTTP/disconnect outcomes, accepted 200/201/202 ordering,
+and persistence-error propagation. Refund tests pass 14/14 and the full Functions suite 2,903/2,903;
+coverage and suite-count documentation were refreshed. This remains mock-only: provider sandbox
+acceptance and the verified refund-specific status adapter are outstanding. `REFUNDS_ENABLED` remains
+false; no provider call, deployment, or money movement occurred.
 
 ## 2026-11-24 — REM-027 refund history now fails closed on malformed or failed evidence
 

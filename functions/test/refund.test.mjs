@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { decideRefund, buildRefundPayload, summariseRefundHistory } from "../lib/refund.js";
 import { requestRefundFromProvider } from "../lib/refundProviderRequest.js";
+import { executeRefundProviderStage } from "../lib/refundProviderOutcome.js";
 
 const settled = {
   amount: 50000,
@@ -221,8 +222,14 @@ test("provider refund transport binds the request and fails closed on uncertain 
 
   const tokenFailureCases = [
     async () => { throw new Error("stub token transport failure"); },
+    async () => ({ status: 201, data: { access_token: "wrong-status-token" } }),
     async () => ({ status: 401, data: {} }),
     async () => ({ status: 200, data: {} }),
+    async () => ({ status: 200, data: { access_token: "" } }),
+    async () => ({ status: 200, data: { access_token: "   " } }),
+    async () => ({ status: 200, data: { access_token: "token with spaces" } }),
+    async () => ({ status: 200, data: { access_token: 12345 } }),
+    async () => ({ status: 200, data: { access_token: { token: "not-a-token" } } }),
   ];
   for (const respondToToken of tokenFailureCases) {
     let tokenCalls = 0;
@@ -256,4 +263,119 @@ test("provider refund transport binds the request and fails closed on uncertain 
   });
   assert.deepEqual(disconnected, { kind: "OUTCOME_UNVERIFIED", providerStatus: 0 });
   assert.equal(disconnectedCalls, 2);
+});
+
+test("refund provider outcomes persist fail-closed state before returning", async () => {
+  const request = {
+    jobId: "job_1",
+    refundRef: "REFUND-job_1-25000-0",
+    amount: 25000,
+    currency: "UGX",
+    providerReferenceId: "collection-ref",
+    config: {
+      baseUrl: "https://sandbox.example",
+      apiUser: "test-user",
+      apiKey: "test-key",
+      subscriptionKey: "test-subscription-key",
+      environment: "sandbox",
+    },
+  };
+  const writerFor = (events, jobError) => ({
+    updateRefund: async (refundRef, patch) => { events.push(["refund", refundRef, patch]); },
+    markJobRefundPending: async (jobId) => {
+      events.push(["job", jobId]);
+      if (jobError) throw jobError;
+    },
+  });
+  const noTimestamp = () => { throw new Error("a non-accepted provider outcome must not timestamp a pending refund"); };
+
+  const tokenCalls = [];
+  const tokenEvents = [];
+  const tokenFailure = await executeRefundProviderStage(request, async (url) => {
+    tokenCalls.push(url);
+    return { status: 401, data: {} };
+  }, writerFor(tokenEvents), noTimestamp);
+  assert.deepEqual(tokenFailure, { kind: "TOKEN_FAILED" });
+  assert.deepEqual(tokenCalls, ["https://sandbox.example/collection/token/"],
+    "a failed token request must not issue a refund call");
+  assert.deepEqual(tokenEvents, [["refund", request.refundRef, {
+    status: "FAILED", statusReason: "token_request_failed_before_refund",
+  }]]);
+
+  for (const failure of [
+    { label: "HTTP 503", providerResponse: { status: 503 } },
+    { label: "disconnect", disconnect: true },
+  ]) {
+    const calls = [];
+    const events = [];
+    const unverified = await executeRefundProviderStage(request, async (url) => {
+      calls.push(url);
+      if (calls.length === 1) return { status: 200, data: { access_token: "test-access-token" } };
+      if (failure.disconnect) throw new Error("stub refund timeout");
+      return failure.providerResponse;
+    }, writerFor(events), noTimestamp);
+    const providerStatus = failure.disconnect ? 0 : failure.providerResponse.status;
+    assert.deepEqual(unverified, {
+      kind: "OUTCOME_UNVERIFIED", refundRef: request.refundRef, providerStatus,
+    }, failure.label);
+    assert.equal(calls.length, 2, `${failure.label}: token then one refund request`);
+    assert.deepEqual(events, [["refund", request.refundRef, {
+      status: "NEEDS_RECONCILIATION",
+      providerStatus,
+      statusReason: "provider_outcome_unverified",
+    }]], `${failure.label}: never move the job to refund-pending`);
+  }
+
+  for (const providerStatus of [200, 201, 202]) {
+    const calls = [];
+    const events = [];
+    const timestamp = { sentinel: "server timestamp" };
+    let timestampCalls = 0;
+    const accepted = await executeRefundProviderStage(request, async (url) => {
+      calls.push(url);
+      return calls.length === 1
+        ? { status: 200, data: { access_token: "test-access-token" } }
+        : { status: providerStatus };
+    }, writerFor(events), () => { timestampCalls += 1; return timestamp; });
+    assert.deepEqual(accepted, { kind: "ACCEPTED", refundRef: request.refundRef, providerStatus });
+    assert.equal(calls.length, 2);
+    assert.equal(timestampCalls, 1);
+    assert.deepEqual(events, [
+      ["refund", request.refundRef, { status: "PENDING", providerStatus, updatedAt: timestamp }],
+      ["job", request.jobId],
+    ], "the refund record is marked pending before the job state transition");
+  }
+
+  const persistenceError = new Error("stub job update failure");
+  const partialEvents = [];
+  let persistenceTransportCalls = 0;
+  await assert.rejects(executeRefundProviderStage(request, async () => {
+    persistenceTransportCalls += 1;
+    return persistenceTransportCalls === 1
+      ? { status: 200, data: { access_token: "test-access-token" } }
+      : { status: 202 };
+  }, writerFor(partialEvents, persistenceError), () => ({ sentinel: "server timestamp" })),
+  error => error === persistenceError);
+  assert.equal(persistenceTransportCalls, 2, "the transport is called once for token and once for refund");
+  assert.deepEqual(partialEvents.map(event => event[0]), ["refund", "job"],
+    "a failed job transaction propagates instead of reporting a completed orchestration");
+
+  const refundWriteError = new Error("stub refund record update failure");
+  const refundWriteEvents = [];
+  let refundWriteTransportCalls = 0;
+  await assert.rejects(executeRefundProviderStage(request, async () => {
+    refundWriteTransportCalls += 1;
+    return refundWriteTransportCalls === 1
+      ? { status: 200, data: { access_token: "test-access-token" } }
+      : { status: 202 };
+  }, {
+    updateRefund: async (refundRef, patch) => {
+      refundWriteEvents.push(["refund", refundRef, patch]);
+      throw refundWriteError;
+    },
+    markJobRefundPending: async (jobId) => { refundWriteEvents.push(["job", jobId]); },
+  }, () => ({ sentinel: "server timestamp" })), error => error === refundWriteError);
+  assert.equal(refundWriteTransportCalls, 2);
+  assert.deepEqual(refundWriteEvents.map(event => event[0]), ["refund"],
+    "a failed refund-document update must propagate before any job transition");
 });
