@@ -4533,3 +4533,19 @@ that summary. Unknown and in-flight states remain counted against refundable bal
 establish a provider outcome, approve automatic retries, change refund amounts or any business fee,
 enable a money path, or authorize provider calls. `REFUNDS_ENABLED` remains false. The story stays
 IN_PROGRESS pending emulator, Android and authorized provider verification.
+
+## D-2026-11-24-81 — Test refund transport without enabling the money path
+
+**Context.** `performEscrowRefund` is intentionally behind a hard-coded `REFUNDS_ENABLED = false`
+gate, while the repository has no MTN sandbox API user and the provider branch had no direct test seam.
+Changing the gate or calling a provider from CI would be unsafe and would not be an authorized sandbox
+acceptance.
+
+**Decision.** Isolate the token/refund HTTP construction behind an injected transport. Production
+continues to use Axios only after the hard-coded gate and transactional refund reservation. Tests use a
+local stub to verify request binding and conservative outcome classification; no environment override,
+real endpoint, or provider credential is introduced.
+
+**Limits.** Stub tests are implementation evidence only. They do not prove provider contract behavior,
+refund settlement, or end-to-end money movement. `REFUNDS_ENABLED` stays false and REM-027 remains
+`IN_PROGRESS` pending owner-authorized provider sandbox acceptance.
