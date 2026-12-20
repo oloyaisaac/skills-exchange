@@ -1,3 +1,26 @@
+## 2026-11-24 — REM-027 refund history now fails closed on malformed or failed evidence
+
+Selected REM-027 as the highest-priority dependency-ready story in the current order (CRITICAL;
+REM-002 and REM-026 are DONE). Its remaining external provider verification is not claimed here.
+
+The old pure refund-history helper coerced malformed amounts to zero and allowed a summary containing
+only a FAILED row to leave the full collection balance refundable. That conflicts with the server
+reservation's existing fail-closed rule: historical FAILED alone does not prove non-payment. The pure
+policy now requires exact positive safe whole-UGX history amounts, rejects unsafe totals, and refuses
+malformed summaries or any positive failed total pending reconciliation. Reservation converts unsafe
+summary errors into a manual-reconciliation refusal. Existing partial-refund headroom and duplicate
+reservation behavior are unchanged.
+
+Regression first run before the implementation: 9/13 pass, 4 fail on the unsafe history cases. The
+first post-fix targeted rerun was 12/13 because the overflow assertion's regex did not match the
+correct error wording; the assertion matcher was corrected, and the final targeted run passed 13/13.
+After implementation: TypeScript build, full Functions suite 2902/2902 (0 failures/skips), build
+freshness and refund/money-movement safety guards pass. Added an aggregate-overflow/no-lock assertion to
+the existing Firestore handler regression; syntax check passes, but Java is unavailable, so the
+Firestore emulator, Android and provider acceptance were not run. `REFUNDS_ENABLED` remains false; no
+provider request, money movement, deployment or story completion/status promotion occurred. REM-027
+remains IN_PROGRESS.
+
 ## 2026-11-24 — FULL-044 follow-up: legacy owner alias for job-linked collections (PR #250 merged; CI passed)
 
 The bounded, read-only `momo_transactions.jobId` deletion check now also recognizes the known legacy

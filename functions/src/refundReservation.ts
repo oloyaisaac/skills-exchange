@@ -206,7 +206,12 @@ export async function reserveRefundAgainstCollection(
         if (historyRows.some(row => !["SUCCESS", "FAILED"].includes(String(row.status || "").trim().toUpperCase()))) {
           return { ok: false as const, message: "An earlier refund is unresolved; reconcile it before another request." };
         }
-        const summary = summariseRefundHistory(historyRows);
+        let summary: ReturnType<typeof summariseRefundHistory>;
+        try {
+          summary = summariseRefundHistory(historyRows);
+        } catch {
+          return { ok: false as const, message: "Refund history total is unsafe; reconcile manually." };
+        }
         if (!Number.isSafeInteger(summary.settledOrInFlightUgx) || !Number.isSafeInteger(summary.failedUgx)) {
           return { ok: false as const, message: "Refund history total is unsafe; reconcile manually." };
         }

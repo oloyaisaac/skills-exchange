@@ -1,3 +1,39 @@
+## 2026-11-24 continuation — REM-027 refund-history hardening (not complete)
+
+Arena identifies the current branch as `arena/15535ed2-skills-exchange`, status `pr_open`, HEAD
+`3a40682929f4b1a2d53dc491eb4c941a25c9a1d7`. Preserve the large pre-existing worktree: before this
+slice it had 215 modified tracked files, 4 tracked deletions, and 737 untracked paths. No broad stage,
+reset, restore, branch change or commit was performed; only REM-027 files and its tracking records were
+edited.
+
+**PRD selection:** REM-027 is CRITICAL, `IN_PROGRESS`, and both dependencies (REM-002/REM-026) are
+`DONE`; it is the first dependency-ready CRITICAL item in the current task order. REM-082 is also
+CRITICAL and dependency-ready but follows it in the register and was not changed. FULL-044 is not
+eligible yet (FULL-019 is `NOT_STARTED`; FULL-039 is `IMPLEMENTING`). REM-027 remains the only story
+worked in this continuation.
+
+**Finding and fix:** `summariseRefundHistory` previously coerced unreadable/fractional/negative amounts
+to zero, and `decideRefund` could accept that history as permission to refund the full settled amount.
+It also treated a `FAILED`-only summary as available balance, although a status label alone does not
+prove the provider moved no money. The helper now accepts only positive safe whole-shilling row amounts,
+rejects unsafe totals, and the policy refuses malformed history or any positive failed total until
+reconciliation. The transactional reservation maps a summary error to a fail-closed manual-reconciliation
+result. No price, balance, refund state, policy amount, feature flag, or provider request was changed.
+
+**Verification:** the new regressions were run before the implementation and failed 4 cases (9/13
+passed), reproducing the unsafe paths. The first post-fix targeted rerun was 12/13 because the
+overflow-test regex did not match the correct error wording; only the matcher was corrected, and the
+final targeted run passed 13/13. TypeScript build passes; full Functions `npm test` passes 2,902/2,902
+with 0 failures/skips; build freshness and
+`check_payout_enablement.mjs`, `check_money_moves_are_claimed.mjs`, and
+`check_money_callables_are_not_retried.mjs` pass. Added an aggregate-overflow/no-lock assertion to the
+existing Firestore handler regression; syntax check passes, but Java is unavailable so emulator and
+Android acceptance were not run. No real provider test, deployment, or live-money action. `REFUNDS_ENABLED`
+remains false and REM-027 stays `IN_PROGRESS`; its sandbox/provider and end-to-end acceptance remain open.
+
+Next: obtain emulator/CI and owner-authorized provider evidence before considering status promotion; do
+not enable refunds or infer provider success from these local policy tests.
+
 ## Current continuation — FULL-044 after legacy owner-alias merge (2026-11-24)
 
 Active checkout remains `arena/15535ed2-skills-exchange`, now aligned locally to its existing remote head `0cb3ee3`; no branch switch. PR #249 is merged at `e7a8650f0f64811500a8d4d2622b71ae96d0c086`, and PR #250 is merged at `641a8138378b6e2a4cdca3cc3d0ff90f48679b74`. The latest Arena note says `pr_open`, but fresh GitHub reports PR #250 `MERGED` and no open PR for this branch. Before aligning, all 1,279 tracked remote-branch paths matched the worktree byte-for-byte and mode-for-mode except the 75 missing `functions/coverage/tmp` artifacts; `git reset --mixed` advanced only HEAD/index and preserved those deletions. The index is clean.

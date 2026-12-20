@@ -1114,6 +1114,20 @@ test("a terminal partial refund permits only the remaining balance, and malforme
   await db.collection("refunds").doc(second.refundRef).update({ status: "FAILED" });
   await db.collection("refunds").doc("malformed").set({ jobId: "refund-job", status: "SUCCESS", amount: "bad" });
   assert.equal((await attempt(1)).ok, false);
+
+  // Individual amounts can be valid while their aggregate exceeds JS's exact integer range.
+  // The reservation must refuse before writing its lock or a new refund record.
+  await reset();
+  await db.collection("jobs").doc("refund-job").set({ postedByUid: "owner", activeCollectionId: "payment", escrowLockedByTransactionId: "payment" });
+  await db.collection("momo_transactions").doc("payment").set({ jobId: "refund-job", clientUid: "owner", status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234,
+    amount: 100000, currency: "UGX", providerReferenceId: "collection-ref" });
+  await db.collection("refunds").doc("large-history").set({ jobId: "refund-job", status: "SUCCESS", amount: Number.MAX_SAFE_INTEGER });
+  await db.collection("refunds").doc("overflow-history").set({ jobId: "refund-job", status: "SUCCESS", amount: 1 });
+  const overflow = await attempt(1);
+  assert.equal(overflow.ok, false);
+  assert.match(overflow.message, /total is unsafe/i);
+  assert.equal((await db.collection("refund_reservation_locks").doc("refund-job").get()).exists, false);
+  assert.equal((await db.collection("refunds").where("jobId", "==", "refund-job").get()).size, 2);
 });
 
 test("historical failed refunds require reconciliation before a new reservation", async () => {

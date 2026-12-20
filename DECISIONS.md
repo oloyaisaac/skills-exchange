@@ -4514,3 +4514,22 @@ CI run 50465164175 compiled the database, generated the export, and passed the m
 unit tests, lint, coverage, and release build. The source-extracted SQLite replay is supplementary,
 not the migration validation. These results establish implementation evidence only; R04 condition 6 /
 VC-05 and independent review remain open. Wallet quarantine and cashout restrictions are unchanged.
+
+## D-2026-11-24-80 — Refund history is evidence, not a default-zero hint
+
+**Context.** The pure refund-history summarizer converted unreadable, fractional, negative or unsafe
+amounts to zero. The pure decision then treated an invalid summary as if no refund had happened; it also
+allowed a summary with a positive FAILED amount to make the full balance available. The production
+reservation already rejects malformed amounts and holds FAILED records for reconciliation, because a
+status alone does not prove whether an external request moved money.
+
+**Decision.** Refund history must be exact positive safe whole-shilling amounts, and aggregate totals
+must stay within safe integer precision. Invalid rows/totals fail closed for manual reconciliation.
+Any positive FAILED history total remains unavailable until independent reconciliation evidence is
+provided; do not infer non-payment from the label or permit retry just because the pure policy receives
+that summary. Unknown and in-flight states remain counted against refundable balance.
+
+**Scope and limits.** This aligns the pure policy with the existing server reservation; it does not
+establish a provider outcome, approve automatic retries, change refund amounts or any business fee,
+enable a money path, or authorize provider calls. `REFUNDS_ENABLED` remains false. The story stays
+IN_PROGRESS pending emulator, Android and authorized provider verification.
