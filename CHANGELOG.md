@@ -1,3 +1,12 @@
+## 2026-11-24 — REM-027 flags unavailable refund-status evidence for reconciliation
+
+Changed `provider_error`, `provider_timeout`, `not_found`, and `malformed` refund-status results from a
+silent no-op to `NEEDS_RECONCILIATION`. This avoids leaving a refund apparently pending when no usable
+status evidence exists; it does not certify success or failure. Functions build, focused refund-status
+tests (27/27), full Functions suite (2,903/2,903), and the repository guard (95 assertions) pass. The
+current provider-specific contract and owner-authorized sandbox E2E remain outstanding; both gates stay
+false and no provider request or money movement occurred.
+
 ## 2026-11-24 — REM-027 verifies refund-write failure stops before job state update
 
 Extended the mocked provider-outcome regression to make the refund-document writer fail after an

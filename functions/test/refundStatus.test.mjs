@@ -29,10 +29,12 @@ test("refund: a terminal refund is never re-opened", () => {
   }
 });
 
-test("refund: an unreachable provider leaves the refund pending", () => {
-  for (const kind of ["provider_error", "provider_timeout", "networkError"]) {
+test("refund: unavailable or uncertain provider evidence requires reconciliation", () => {
+  for (const kind of ["provider_error", "provider_timeout", "not_found", "malformed"]) {
     const action = decideRefundStatus(refund(), { kind });
-    assert.equal(action.kind, "NOOP");
+    assert.equal(action.kind, "FLAG", `${kind} must not leave the refund apparently pending`);
+    assert.equal(action.status, "NEEDS_RECONCILIATION");
+    assert.match(action.note, new RegExp(`provider ${kind}`));
   }
 });
 
