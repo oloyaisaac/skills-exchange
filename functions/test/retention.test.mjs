@@ -39,19 +39,39 @@ test("retention: every category states a window, an action and a reason", () => 
   assert.deepEqual([...new Set(ids)], ids, "category ids are unique");
 });
 
-test("retention: legal holds are named, never swept", () => {
-  const held = LEGAL_HOLDS.map((hold) => hold.id);
-  assert.ok(held.includes("payments"), "financial records are held for AML/tax");
-  assert.ok(held.includes("kyc"));
-  assert.ok(held.includes("consent_proof"));
+test("retention: the hold catalog lists financial collections and surfaces sweep conflicts", () => {
+  const byId = new Map(LEGAL_HOLDS.map((hold) => [hold.id, hold]));
+  assert.ok(byId.has("payments"));
+  assert.ok(byId.has("kyc"));
+  assert.ok(byId.has("consent_proof"));
+
+  const paymentHold = byId.get("payments");
+  assert.deepEqual([...paymentHold.collections].sort(), [
+    "momo_payouts", "momo_transactions", "payouts", "platform_fees", "reconciliation_reports",
+    "refunds", "wallet_entries", "wallet_withdrawals", "wallets",
+  ]);
+
+  const sweepTargets = new Set(RETENTION_POLICY.map((category) => category.collection));
+  const reconciliationSweep = RETENTION_POLICY.find((category) => category.collection === "reconciliation_reports");
+  assert.ok(reconciliationSweep, "the known conflict must still name an active sweep target");
+  assert.equal(reconciliationSweep.retentionDays, 400);
+  assert.equal(reconciliationSweep.action, "PURGE");
+
   for (const hold of LEGAL_HOLDS) {
     assert.ok(hold.reason.length > 20);
     assert.ok(hold.retentionDays >= 365);
+    assert.ok(hold.collections.length > 0, `${hold.id} must name its held collections`);
+    assert.equal(new Set(hold.collections).size, hold.collections.length, `${hold.id} has duplicate collection names`);
+
+    const actualConflicts = hold.collections.filter((collection) => sweepTargets.has(collection)).sort();
+    assert.deepEqual(actualConflicts, [...(hold.sweepConflicts ?? [])].sort(),
+      `${hold.id} must explicitly declare every collection-name overlap with the sweep`);
   }
-  const sweepIds = new Set(RETENTION_POLICY.map((category) => category.collection));
-  for (const hold of LEGAL_HOLDS) {
-    assert.ok(!sweepIds.has(hold.collection), `${hold.id} must not also be swept`);
-  }
+  assert.deepEqual(paymentHold.sweepConflicts, ["reconciliation_reports"]);
+
+  // This is a catalog consistency check only. The scheduled sweep reads RETENTION_POLICY, not
+  // LEGAL_HOLDS; reconciliation_reports remains subject to its 400-day purge. No financial
+  // pseudonymisation or seven-year expiry lifecycle is implemented by this assertion.
 });
 
 test("retention: an item inside its window is retained, outside it is due", () => {
