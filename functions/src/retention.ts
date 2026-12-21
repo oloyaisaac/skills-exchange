@@ -5,10 +5,9 @@
 // nobody had decided how long they were needed. "We keep everything" is not a neutral default under
 // the DPPA — it is a failure of storage limitation.
 //
-// The policy lives here as data, so the schedule, the report and the privacy documents can never
-// disagree about what happens to a category. Legal holds (financial and KYC records) are listed
-// separately and are never swept: retention obligations and erasure duties point in opposite
-// directions, and the honest answer is to name which one wins for which category.
+// The scheduled sweep reads `RETENTION_POLICY` only. `LEGAL_HOLDS` is a declarative catalog; it is
+// not consulted by the sweep. Tests can detect collection-name overlaps between the two catalogs,
+// but that check neither changes the sweep nor implements a held-record lifecycle.
 
 export type RetentionAction = "PURGE" | "ANONYMISE";
 
@@ -30,8 +29,12 @@ export interface RetentionCategory {
 
 export interface LegalHold {
   id: string;
-  collection: string;
+  /** Firestore collection or collection-group names covered by this declared hold. */
+  collections: string[];
+  /** Known name-level overlaps with RETENTION_POLICY; this metadata does not prevent the sweep. */
+  sweepConflicts?: string[];
   retentionDays: number;
+  /** Declared retention intent; this field does not implement expiry or pseudonymisation. */
   reason: string;
 }
 
@@ -113,12 +116,15 @@ export const RETENTION_POLICY: readonly RetentionCategory[] = [
     basis: "Same as the OTP counters: the limit is per minute, the record is per day.",
   },
   {
+    // This collection-wide target also reaches reports that account deletion classifies as financial.
+    // The overlap with the seven-year payment catalog is exposed below; this row still executes and
+    // `LEGAL_HOLDS` does not exempt any document from the 400-day purge.
     id: "reconciliation_reports",
     collection: "reconciliation_reports",
     timestampField: "generatedAt",
     retentionDays: 400,
     action: "PURGE",
-    basis: "A sweep report outlives its usefulness after a year; the payouts it describes are held separately.",
+    basis: "Operational reports have a 400-day age-out target, but this collection also contains financial reconciliation reports; resolve the catalog conflict before claiming seven-year retention.",
   },
   {
     id: "retention_reports",
@@ -138,23 +144,33 @@ export const RETENTION_POLICY: readonly RetentionCategory[] = [
   },
 ] as const;
 
-/** Categories that are deliberately NOT swept, and why. Sweeping these would break the law. */
+/**
+ * Declarative retention-intent catalog, separate from the scheduled sweep. The sweep executes only
+ * `RETENTION_POLICY` and does not consult this list; `sweepConflicts` makes known name-level overlaps
+ * explicit but does not prevent purges or implement post-window pseudonymisation/expiry.
+ */
 export const LEGAL_HOLDS: readonly LegalHold[] = [
   {
     id: "payments",
-    collection: "momo_transactions, payouts, momo_payouts, refunds, platform_fees, wallet_entries",
+    collections: [
+      "momo_transactions", "payouts", "momo_payouts", "refunds", "platform_fees",
+      "reconciliation_reports", "wallet_entries", "wallets", "wallet_withdrawals",
+    ],
+    // Account-deletion source classifies this collection as financial, but the active 400-day sweep
+    // above purges the collection without consulting this declaration.
+    sweepConflicts: ["reconciliation_reports"],
     retentionDays: 2555,
-    reason: "Financial records are kept seven years for AML/tax; they are pseudonymised, not deleted.",
+    reason: "Seven-year financial retention is declared metadata only; financial pseudonymisation/expiry is not implemented, and reconciliation_reports conflicts with the 400-day sweep.",
   },
   {
     id: "kyc",
-    collection: "worker_kyc, guarantor_submissions, guarantors, users/*/verification",
+    collections: ["worker_kyc", "guarantor_submissions", "guarantors", "verification"],
     retentionDays: 1825,
-    reason: "Identity verification evidence is held five years after the relationship ends (AML), then reviewed.",
+    reason: "Identity verification evidence is declared for five years after the relationship ends (AML), then review.",
   },
   {
     id: "consent_proof",
-    collection: "users/*/consents, users/*/guarantor_consents",
+    collections: ["consents", "guarantor_consents"],
     retentionDays: 2190,
     reason: "Consent must be demonstrable for as long as processing relies on it.",
   },

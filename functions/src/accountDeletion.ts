@@ -193,11 +193,12 @@ export function messagesHeldForModeration(
 }
 
 /**
- * The records the platform keeps after an erasure, in plain language.
+ * Static, user-facing retention disclosures, in plain language.
  *
- * These are the legal holds from the retention policy, phrased for the person receiving the notice.
- * Naming them is the point: a deletion that silently keeps the payment books is a dark pattern, and
- * a deletion that destroys them is a compliance failure.
+ * These rows are not derived from `LEGAL_HOLDS` and do not prove that a scheduled retention lifecycle
+ * enforces their periods. Account deletion preserves payment evidence, but the later sweep is governed
+ * separately by `RETENTION_POLICY`; its current 400-day `reconciliation_reports` target conflicts with
+ * the financial hold catalog and must not be described as an implemented seven-year hold.
  */
 export function retainedRecords(): Array<{ category: string; reason: string; retentionDays: number }> {
   return [
