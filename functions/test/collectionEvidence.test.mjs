@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { hasVerifiedCollectionSuccess, hasRecordedEscrowApplication } from "../lib/collectionEvidence.js";
+import { hasVerifiedCollectionSuccess, hasRecordedEscrowApplication, resolveFeeCollectionTransactionId } from "../lib/collectionEvidence.js";
 import { decideRefund } from "../lib/refund.js";
+import { FakeFirestore } from "./support/fakeFirestore.mjs";
+import { readFileSync } from "node:fs";
+
+const indexSource = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 const verified = { status: "SUCCESSFUL", successEvidenceVersion: 1, amount: 50000,
   currency: "UGX", providerReferenceId: "ref", escrowLockedAt: 1234 };
 
@@ -42,4 +46,117 @@ test("FULL-010: refund inputs cannot coerce currency or fractional/string moneta
     assert.equal(decideRefund({ ...verified, currency }, 10000).kind, "REJECT");
   }
   assert.equal(decideRefund({ ...verified, amount: "50000" }, 10000).kind, "REJECT");
+});
+
+test("FULL-001: fee link follows the exact job-bound collection, not an unordered legacy SUCCESS match", async () => {
+  const db = new FakeFirestore({
+    momo_transactions: {
+      legacy_first: { jobId: "job_1", clientUid: "owner", status: "SUCCESS", transactionRef: "old-ref" },
+      payment_current: {
+        transactionId: "payment_current", jobId: "job_1", clientUid: "owner", status: "SUCCESSFUL",
+        successEvidenceVersion: 1, escrowLockedAt: 1234, providerReferenceId: "provider-ref",
+      },
+      legacy_second: { jobId: "job_1", clientUid: "owner", status: "SUCCESS", transactionRef: "other-old-ref" },
+    },
+  });
+
+  const linked = await resolveFeeCollectionTransactionId(db, "job_1", {
+    postedByUid: "owner", escrowLockedByTransactionId: "payment_current",
+  });
+
+  assert.equal(linked, "payment_current", "the fee ledger stores the exact collection document id");
+  assert.deepEqual(db.reads, [{ doc: "momo_transactions/payment_current" }],
+    "the resolver must not scan by job/status or choose a first match");
+});
+
+test("FULL-001: missing or malformed job binding never falls back to a legacy status scan", async () => {
+  const db = new FakeFirestore({
+    momo_transactions: { legacy: { jobId: "job_1", clientUid: "owner", status: "SUCCESS", amount: 50000 } },
+  });
+
+  for (const transactionId of [undefined, null, "", " payment", "payment/child", 42]) {
+    assert.equal(await resolveFeeCollectionTransactionId(db, "job_1", {
+      postedByUid: "owner", activeCollectionId: "legacy", escrowLockedByTransactionId: transactionId,
+    }), null);
+  }
+  for (const postedByUid of [undefined, null, "", " owner", 42]) {
+    assert.equal(await resolveFeeCollectionTransactionId(db, "job_1", {
+      postedByUid, escrowLockedByTransactionId: "payment",
+    }), null);
+  }
+  assert.equal(await resolveFeeCollectionTransactionId(db, "job_1", {
+    postedByUid: "owner", activeCollectionId: "legacy",
+  }), null);
+  for (const invalidJobId of ["", " job_1", "job_1/child", null]) {
+    assert.equal(await resolveFeeCollectionTransactionId(db, invalidJobId, {
+      postedByUid: "owner", escrowLockedByTransactionId: "payment",
+    }), null);
+  }
+  for (const invalidJobData of [null, [], "not-an-object"]) {
+    assert.equal(await resolveFeeCollectionTransactionId(db, "job_1", invalidJobData), null);
+  }
+  assert.deepEqual(db.reads, [], "no pointer or malformed job input means no read and no legacy fallback");
+});
+
+test("FULL-001: fee link rejects missing, mismatched, legacy, and unverified collection evidence", async () => {
+  const canonical = {
+    jobId: "job_1", clientUid: "owner", status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234,
+  };
+  const cases = [
+    { name: "missing document", row: null },
+    { name: "wrong job", row: { ...canonical, jobId: "other_job" } },
+    { name: "wrong payer", row: { ...canonical, clientUid: "other_owner" } },
+    { name: "legacy status alias", row: { ...canonical, status: "SUCCESS" } },
+    { name: "missing evidence version", row: { ...canonical, successEvidenceVersion: undefined } },
+    { name: "unsupported evidence version", row: { ...canonical, successEvidenceVersion: 2 } },
+    { name: "missing escrow application", row: { ...canonical, escrowLockedAt: null } },
+    { name: "invalid escrow timestamp", row: { ...canonical, escrowLockedAt: true } },
+    { name: "invalid Timestamp value", row: { ...canonical, escrowLockedAt: { toMillis: () => 0 } } },
+  ];
+
+  for (const { name, row } of cases) {
+    const db = new FakeFirestore({ momo_transactions: row ? { payment: row } : {} });
+    const linked = await resolveFeeCollectionTransactionId(db, "job_1", {
+      postedByUid: "owner", escrowLockedByTransactionId: "payment",
+    });
+    assert.equal(linked, null, name);
+    assert.deepEqual(db.reads, [{ doc: "momo_transactions/payment" }], `${name}: exact document only`);
+  }
+});
+
+test("FULL-001: a fee-link read failure preserves the optional null link", async () => {
+  const db = new FakeFirestore();
+  const collection = db.collection.bind(db);
+  const requestedIds = [];
+  const unavailable = new Error("read unavailable");
+  db.collection = name => {
+    const ref = collection(name);
+    if (name === "momo_transactions") {
+      const doc = ref.doc.bind(ref);
+      ref.doc = id => {
+        requestedIds.push(id);
+        const document = doc(id);
+        document.get = async () => { throw unavailable; };
+        return document;
+      };
+    }
+    return ref;
+  };
+
+  const linked = await resolveFeeCollectionTransactionId(db, "job_1", {
+    postedByUid: "owner", escrowLockedByTransactionId: "payment",
+  });
+
+  assert.equal(linked, null);
+  assert.deepEqual(requestedIds, ["payment"]);
+  assert.equal(db.writes.length, 0);
+});
+
+test("FULL-001: recordPlatformFee is wired to the canonical resolver and contains no collection query", () => {
+  const start = indexSource.indexOf("async function recordPlatformFee(");
+  const end = indexSource.indexOf("/** Map a payout failure", start);
+  assert.ok(start >= 0 && end > start, "recordPlatformFee source range must be found");
+  const body = indexSource.slice(start, end);
+  assert.match(body, /resolveFeeCollectionTransactionId\(db, jobId, jobData\)/);
+  assert.doesNotMatch(body, /\.where\(/, "the fee writer must not select an arbitrary transaction query result");
 });

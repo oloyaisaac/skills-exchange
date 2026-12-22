@@ -270,6 +270,7 @@ import { decideMaterialAdvance } from "./materialAdvance";
 // refuses every correctly priced job. A comment at the call site already said so; the import made the
 // mistake one autocomplete away.
 import { calculateWorkerDeductedQuote } from "./workerDeductedQuote";
+import { resolveFeeCollectionTransactionId } from "./collectionEvidence";
 import { buildFeeLedger, buildWorkerDeductedFeeLedger, validateFeeLedger, feeLedgerId, platformRevenueByStream } from "./feeLedger";
 import type { FeeLedgerEntry as FeeLedgerEntryRecord } from "./feeLedger";
 import {
@@ -2306,18 +2307,9 @@ async function recordPlatformFee(
     }
     return;
   }
-  let collectionTransactionId: string | null = null;
-  try {
-    const txSnap = await db
-      .collection("momo_transactions")
-      .where("jobId", "==", jobId)
-      .where("status", "==", "SUCCESS")
-      .limit(1)
-      .get();
-    collectionTransactionId = txSnap.empty ? null : String(txSnap.docs[0].get("transactionRef") || txSnap.docs[0].id);
-  } catch {
-    collectionTransactionId = null;
-  }
+  // The collection link is optional evidence: follow only the job's exact escrow binding and reject
+  // legacy/unversioned rows rather than selecting the first `SUCCESS` match for this job.
+  const collectionTransactionId = await resolveFeeCollectionTransactionId(db, jobId, jobData);
   // THE COMMITTED SNAPSHOT, when the job carries one, is what the ledger must record.
   //
   // `escrowRelease` paid the snapshot's `workerNetEarningsUgx` verbatim; recomputing the same job here
