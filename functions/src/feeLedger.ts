@@ -59,7 +59,7 @@ export interface FeeLedgerEntry {
   grandTotalUgx: number;
   /** What the worker is paid out of escrow (labour only). */
   workerPayoutUgx: number;
-  /** Provider collection reference that funded this escrow, when known. */
+  /** Exact `momo_transactions` document id bound to this escrow, when canonical evidence is available. */
   collectionTransactionId: string | null;
   /** Payout record created for the worker release, when known. */
   payoutId: string | null;
