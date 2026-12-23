@@ -1090,6 +1090,7 @@ fun MainScreen(
             postError = quickRequestError,
             isAudioRecording = isAudioRecording,
             isAudioTranscribing = isAudioTranscribing,
+            onPhotoUriRemoved = { uri -> viewModel.releaseUnusedJobPhotoPermission(uri) },
             onDismiss = { viewModel.setQuickRequestOpen(false) }
         )
     }

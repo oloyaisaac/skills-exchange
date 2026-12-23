@@ -103,6 +103,35 @@ class JobSyncRetryQueueTest {
     }
 
     @Test
+    fun `discarded picker grant is released only when no saved upload still references it`() = runBlocking {
+        val uri = Uri.parse("content://photos/discarded")
+        val released = mutableListOf<Uri>()
+        val queue = JobPhotoUploadRetryQueue(
+            db = db,
+            upload = { _, _ -> error("no photo upload should be drained") },
+            releaseSourcePermission = { candidate ->
+                released += candidate
+                true
+            }
+        )
+
+        assertTrue(queue.releaseSelectionPermissionIfUnreferenced(uri))
+        db.jobPostDao().insertJob(job())
+        db.jobPhotoUploadDao().insertUpload(
+            JobPhotoUploadEntity(
+                id = "photo-still-pending",
+                jobId = "job-a2l",
+                ordinal = 0,
+                sourceUri = uri.toString(),
+                objectName = "stable_photo-still-pending"
+            )
+        )
+
+        assertFalse(queue.releaseSelectionPermissionIfUnreferenced(uri))
+        assertEquals(listOf(uri), released)
+    }
+
+    @Test
     fun `restart adopts an unqueued local job and photo exactly once`() = runBlocking {
         db.jobPostDao().insertJob(job()) // models a process stop before a legacy retry row exists
         insertPhoto("photo-restart", ordinal = 0)

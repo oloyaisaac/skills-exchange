@@ -36,6 +36,24 @@ class JobPhotoUploadRetryQueue(
 
     private val drainMutex = Mutex()
 
+    /**
+     * Release a grant when a user removes or discards an unsubmitted picker selection. Keep it if
+     * any durable upload row still references the URI; its retry queue owns that grant until upload
+     * acknowledgement and the normal post-upload cleanup succeeds.
+     */
+    suspend fun releaseSelectionPermissionIfUnreferenced(uri: Uri): Boolean = db.withTransaction {
+        if (db.jobPhotoUploadDao().countUploadsUsingSourceUri(uri.toString()) > 0) {
+            return@withTransaction false
+        }
+        try {
+            releaseSourcePermission(uri)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /** Called during reconciliation to recover a photo row even if queue creation was interrupted. */
     suspend fun adoptIncomplete(uid: String): Int {
         if (uid.isBlank()) return 0

@@ -1281,6 +1281,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    /** Release a removed/discarded picker selection unless a durable upload still needs its URI. */
+    fun releaseUnusedJobPhotoPermission(uri: Uri) {
+        viewModelScope.launch {
+            repository.releaseUnusedJobPhotoPermission(uri)
+        }
+    }
+
     fun postQuickJob(
         title: String,
         category: String,

@@ -155,7 +155,8 @@ fun JobPhotoPicker(
     selectedUris: List<Uri>,
     onUrisChange: (List<Uri>) -> Unit,
     maxPhotos: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onUriRemoved: (Uri) -> Unit = {}
 ) {
     var showPicker by remember { mutableStateOf(false) }
 
@@ -173,7 +174,11 @@ fun JobPhotoPicker(
                         modifier = Modifier.size(72.dp).clip(RoundedCornerShape(6.dp))
                     )
                     IconButton(
-                        onClick = { onUrisChange(selectedUris - uri) },
+                        onClick = {
+                            val remaining = selectedUris.filterNot { it == uri }
+                            onUrisChange(remaining)
+                            if (uri !in remaining) onUriRemoved(uri)
+                        },
                         // R12-P2-04: 48dp touch target for removing a photo.
                         modifier = Modifier.size(48.dp).align(Alignment.TopEnd)
                     ) {
@@ -506,6 +511,7 @@ fun QuickRequestDrawer(
     postError: String? = null,
     isAudioRecording: Boolean = false,
     isAudioTranscribing: Boolean = false,
+    onPhotoUriRemoved: (Uri) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var step by remember { mutableIntStateOf(1) }
@@ -661,7 +667,12 @@ fun QuickRequestDrawer(
                     onClick = {
                         // Step 1 closes the flow; later steps go back one, which is what a back arrow
                         // that is always in the same place should do.
-                        if (step > 1) step -= 1 else onDismiss()
+                        if (step > 1) {
+                            step -= 1
+                        } else {
+                            photoUris.forEach(onPhotoUriRemoved)
+                            onDismiss()
+                        }
                     }
                 ) {
                     Icon(
@@ -858,7 +869,8 @@ fun QuickRequestDrawer(
                 JobPhotoPicker(
                     selectedUris = photoUris,
                     onUrisChange = { photoUris = it },
-                    maxPhotos = 3
+                    maxPhotos = 3,
+                    onUriRemoved = onPhotoUriRemoved
                 )
 
                 Spacer(Modifier.height(10.dp))

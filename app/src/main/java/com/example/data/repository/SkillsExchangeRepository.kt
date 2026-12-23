@@ -99,6 +99,10 @@ class SkillsExchangeRepository(
             releaseSourcePermission = { uri -> firebaseService.releasePersistedPhotoPermission(uri) }
         )
     }
+    /** Release an unsubmitted picker grant only when no durable photo row still references it. */
+    suspend fun releaseUnusedJobPhotoPermission(uri: Uri): Boolean =
+        jobPhotoRetries.releaseSelectionPermissionIfUnreferenced(uri)
+
     private val jobStatusRetries: JobStatusRetryQueue by lazy {
         JobStatusRetryQueue(
             db,

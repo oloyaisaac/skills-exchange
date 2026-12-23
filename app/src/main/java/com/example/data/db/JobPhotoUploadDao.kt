@@ -19,6 +19,10 @@ interface JobPhotoUploadDao {
     @Query("SELECT * FROM job_photo_uploads WHERE id = :id LIMIT 1")
     suspend fun getUploadById(id: String): JobPhotoUploadEntity?
 
+    /** Keep a shared picker grant while any durable job still references its device-local URI. */
+    @Query("SELECT COUNT(*) FROM job_photo_uploads WHERE sourceUri = :sourceUri")
+    suspend fun countUploadsUsingSourceUri(sourceUri: String): Int
+
     @Query("SELECT * FROM job_photo_uploads WHERE jobId = :jobId ORDER BY ordinal ASC")
     suspend fun getUploadsForJob(jobId: String): List<JobPhotoUploadEntity>
 
