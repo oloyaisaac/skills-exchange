@@ -126,7 +126,7 @@ class JobPhotoUploadRetryQueue(
             if (photo == null || job == null) {
                 attempted++
                 val outcome = failAction(action, if (photo == null) FAILURE_MISSING_PHOTO else FAILURE_MISSING_LOCAL_JOB)
-                if (outcome) abandoned++ else retryScheduled++
+                if (outcome == Outcome.ABANDONED) abandoned++ else retryScheduled++
                 continue
             }
             if (!job.firestoreMirrored) {

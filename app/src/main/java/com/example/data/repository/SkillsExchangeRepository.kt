@@ -3937,7 +3937,7 @@ class SkillsExchangeRepository(
      * joins the queue: `drainPendingActionQueue` gains one more executable branch, and an unknown
      * type keeps its existing bounded-retry-then-dead-letter treatment.
      */
-    private const val ACTION_SYNC_JOB = JobMirrorRetryQueue.ACTION_TYPE
+    private val ACTION_SYNC_JOB = JobMirrorRetryQueue.ACTION_TYPE
 
     /** Legacy dispute mirrors are preserved as failed work, never replayed as new filings. */
     private val ACTION_SYNC_DISPUTE = "SYNC_DISPUTE"
