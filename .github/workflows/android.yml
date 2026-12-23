@@ -138,9 +138,8 @@ jobs:
           path: app/schemas
           if-no-files-found: warn
 
-      # GitHub Actions artifacts are not reachable from the constrained remediation workspace. This
-      # opt-in manual path uses the same successful JDK/Android compile to commit the generated Room
-      # export to the workflow's current branch; normal PR/push builds remain read-only.
+      # Opt-in maintenance path for committing the generated Room export from the Java-enabled runner.
+      # Normal PR/push validation uploads the schema artifact but remains read-only.
       - name: Commit generated Room schema 38 (manual opt-in)
         if: github.event_name == 'workflow_dispatch' && inputs.commit_room_schemas == true
         run: |
