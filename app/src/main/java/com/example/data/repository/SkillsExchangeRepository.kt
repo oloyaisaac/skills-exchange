@@ -8,6 +8,9 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import com.example.data.remote.WorkerTrainingStatus
+import com.example.data.remote.WorkerTrainingServerState
+import com.example.data.remote.TrainingReviewRequestOutcome
+import com.example.data.remote.TrainingReviewRequestResult
 import android.util.Log
 import android.net.Uri
 import androidx.room.withTransaction
@@ -2042,14 +2045,43 @@ class SkillsExchangeRepository(
         return db.pendingActionDao().getPendingActionsList()
     }
 
-    /** Legacy finish action is readback only: module taps do not certify the required programme. */
-    suspend fun completeTraining(userId: String, isCurrent: () -> Boolean): WorkerTrainingStatus {
-        if (firebaseService.getCurrentUser()?.uid != userId) return WorkerTrainingStatus.UNCONFIRMED
-        val status = firebaseService.fetchMyWorkerTrainingStatus()
-        if (firebaseService.getCurrentUser()?.uid != userId) return WorkerTrainingStatus.UNCONFIRMED
-        if (!isCurrent()) return WorkerTrainingStatus.UNCONFIRMED
-        db.userProfileDao().updateTrainingStatus(userId, status == WorkerTrainingStatus.COMPLETED)
-        return status
+    /** Read server training/review state; local study notes never establish either state. */
+    suspend fun refreshMyWorkerTrainingState(
+        userId: String,
+        isCurrent: () -> Boolean
+    ): WorkerTrainingServerState {
+        if (firebaseService.getCurrentUser()?.uid != userId) return WorkerTrainingServerState.UNCONFIRMED
+        val state = firebaseService.fetchMyWorkerTrainingState()
+        if (firebaseService.getCurrentUser()?.uid != userId || !isCurrent()) return WorkerTrainingServerState.UNCONFIRMED
+        applyServerTrainingState(userId, state, isCurrent)
+        return state
+    }
+
+    /** Record a request for future trusted training verification; the request itself cannot mark completion. */
+    suspend fun requestMyWorkerTrainingReview(
+        userId: String,
+        isCurrent: () -> Boolean
+    ): TrainingReviewRequestResult {
+        if (firebaseService.getCurrentUser()?.uid != userId) {
+            return TrainingReviewRequestResult(TrainingReviewRequestOutcome.FAILED_UNAUTHENTICATED)
+        }
+        val result = firebaseService.requestMyWorkerTrainingReview()
+        if (firebaseService.getCurrentUser()?.uid != userId || !isCurrent()) {
+            return TrainingReviewRequestResult(TrainingReviewRequestOutcome.FAILED_ACCOUNT_CHANGED)
+        }
+        result.state?.let { applyServerTrainingState(userId, it, isCurrent) }
+        return result
+    }
+
+    private suspend fun applyServerTrainingState(
+        userId: String,
+        state: WorkerTrainingServerState,
+        isCurrent: () -> Boolean
+    ) {
+        if (firebaseService.getCurrentUser()?.uid != userId || !isCurrent()) return
+        // Only the exact COMPLETED status grants the cached training fact; unknown clears any legacy
+        // self-written grant. Module notes are in a different table and remain untouched.
+        db.userProfileDao().updateTrainingStatus(userId, state.status == WorkerTrainingStatus.COMPLETED)
     }
 
     companion object {

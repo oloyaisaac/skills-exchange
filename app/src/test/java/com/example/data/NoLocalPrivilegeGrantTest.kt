@@ -85,34 +85,37 @@ class NoLocalPrivilegeGrantTest {
     }
 
     @Test
-    fun `training completion is only cached after a current server observation`() {
-        // FULL-038: a study tap is not certification. Keep the existing writer-count/placement
-        // checks and additionally require server readback, owner/latest-response guards and no grant.
+    fun `training profile fact is only cached after a current server observation`() {
+        // FULL-038: local study taps only request operator verification; they cannot certify training.
         val source = repositorySource()
         val writerCall = "userProfileDao().updateTrainingStatus("
         val callLines = source.lines().filter {
             it.contains(writerCall) && !it.trimStart().startsWith("//") && !it.trimStart().startsWith("*")
         }
         assertEquals(
-            "expected exactly one legitimate writer of training completion, found ${callLines.size}: $callLines",
+            "expected exactly one server-projection writer of training completion, found ${callLines.size}: $callLines",
             1,
             callLines.size
         )
 
-        val completion = source.substringAfter("suspend fun completeTraining(").substringBefore("companion object")
-        assertTrue(completion.contains("fetchMyWorkerTrainingStatus()"))
-        assertTrue(completion.contains("if (!isCurrent()) return WorkerTrainingStatus.UNCONFIRMED"))
-        assertTrue(completion.contains("status == WorkerTrainingStatus.COMPLETED"))
-        assertTrue(!completion.contains("updateTrainingStatus(userId, true)"))
-        assertTrue(!completion.contains("workerTrainingDao().completeTraining"))
-        val completionFnIndex = source.indexOf("suspend fun completeTraining(")
-        assertTrue("completeTraining must still exist", completionFnIndex >= 0)
-        val writerIndex = source.indexOf(writerCall)
-        val activationIndex = source.indexOf("suspend fun activateWorker(")
-        assertTrue(
-            "the training writer must live in completeTraining, not in activateWorker or later",
-            writerIndex > completionFnIndex && (activationIndex < 0 || writerIndex < activationIndex)
-        )
+        val refresh = source.substringAfter("suspend fun refreshMyWorkerTrainingState(")
+            .substringBefore("suspend fun requestMyWorkerTrainingReview(")
+        assertTrue(refresh.contains("fetchMyWorkerTrainingState()"))
+        assertTrue(refresh.contains("firebaseService.getCurrentUser()?.uid != userId"))
+        assertTrue(refresh.contains("!isCurrent()"))
+        val request = source.substringAfter("suspend fun requestMyWorkerTrainingReview(")
+            .substringBefore("private suspend fun applyServerTrainingState(")
+        assertTrue(request.contains("firebaseService.requestMyWorkerTrainingReview()"))
+        assertTrue(request.contains("firebaseService.getCurrentUser()?.uid != userId"))
+        assertTrue(request.contains("!isCurrent()"))
+        assertTrue(!request.contains("workerTrainingDao().completeTraining"))
+        assertTrue(!request.contains("completedModulesCsv"))
+        val projection = source.substringAfter("private suspend fun applyServerTrainingState(")
+            .substringBefore("companion object")
+        assertTrue(projection.contains("state.status == WorkerTrainingStatus.COMPLETED"))
+        assertTrue(projection.indexOf("if (firebaseService.getCurrentUser()?.uid != userId || !isCurrent())") <
+            projection.indexOf(writerCall))
+        assertTrue(!projection.contains("workerTrainingDao().completeTraining"))
     }
 
     @Test

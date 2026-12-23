@@ -4887,19 +4887,67 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /** Only the protected server record can report training completion. Network failure is unknown. */
-    suspend fun fetchMyWorkerTrainingStatus(): WorkerTrainingStatus {
-        val uid = auth?.currentUser?.uid ?: return WorkerTrainingStatus.UNCONFIRMED
+    suspend fun fetchMyWorkerTrainingState(): WorkerTrainingServerState {
+        val uid = auth?.currentUser?.uid ?: return WorkerTrainingServerState.UNCONFIRMED
         return try {
-            val result = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = FirebaseFunctions.getInstance()
                 .getHttpsCallable("getMyWorkerTrainingState")
                 .call(CallableContracts.payload("getMyWorkerTrainingState")).await()
-            if (auth?.currentUser?.uid != uid) WorkerTrainingStatus.UNCONFIRMED
-            else WorkerTrainingStatus.fromPayload(result.data)
+            if (auth?.currentUser?.uid != uid) WorkerTrainingServerState.UNCONFIRMED
+            else WorkerTrainingServerState.fromPayload(result.data)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
             Log.w("FirebaseService", "Training status unconfirmed: ${e.javaClass.simpleName}")
-            WorkerTrainingStatus.UNCONFIRMED
+            WorkerTrainingServerState.UNCONFIRMED
+        }
+    }
+
+    suspend fun fetchMyWorkerTrainingStatus(): WorkerTrainingStatus = fetchMyWorkerTrainingState().status
+
+    /** Submit only a review request. The server derives the UID; local module ticks are not sent. */
+    suspend fun requestMyWorkerTrainingReview(): TrainingReviewRequestResult {
+        val uid = auth?.currentUser?.uid
+            ?: return TrainingReviewRequestResult(TrainingReviewRequestOutcome.FAILED_UNAUTHENTICATED)
+        return try {
+            val result = FirebaseFunctions.getInstance()
+                .getHttpsCallable("requestMyWorkerTrainingReview")
+                .call(CallableContracts.payload("requestMyWorkerTrainingReview")).await()
+            if (auth?.currentUser?.uid != uid) {
+                return TrainingReviewRequestResult(TrainingReviewRequestOutcome.FAILED_ACCOUNT_CHANGED)
+            }
+            val payload = result.data as? Map<*, *>
+                ?: return TrainingReviewRequestResult(TrainingReviewRequestOutcome.FAILED_SERVER)
+            val state = WorkerTrainingServerState.fromPayload(payload)
+            if (state.status == WorkerTrainingStatus.UNCONFIRMED ||
+                state.reviewStatus == WorkerTrainingReviewStatus.UNCONFIRMED) {
+                return TrainingReviewRequestResult(TrainingReviewRequestOutcome.FAILED_SERVER)
+            }
+            val outcome = when {
+                payload["alreadyCompleted"] == true -> TrainingReviewRequestOutcome.ALREADY_COMPLETED
+                payload["alreadyPending"] == true -> TrainingReviewRequestOutcome.ALREADY_PENDING
+                state.reviewStatus == WorkerTrainingReviewStatus.PENDING_REVIEW -> TrainingReviewRequestOutcome.SUBMITTED
+                else -> TrainingReviewRequestOutcome.FAILED_SERVER
+            }
+            TrainingReviewRequestResult(outcome, state)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: FirebaseFunctionsException) {
+            Log.w("FirebaseService", "Training review request refused: ${e.code}")
+            val outcome = when (e.code) {
+                FirebaseFunctionsException.Code.UNAUTHENTICATED -> TrainingReviewRequestOutcome.FAILED_UNAUTHENTICATED
+                FirebaseFunctionsException.Code.FAILED_PRECONDITION -> TrainingReviewRequestOutcome.FAILED_PREREQUISITE
+                FirebaseFunctionsException.Code.UNAVAILABLE,
+                FirebaseFunctionsException.Code.DEADLINE_EXCEEDED -> TrainingReviewRequestOutcome.FAILED_NETWORK
+                else -> TrainingReviewRequestOutcome.FAILED_SERVER
+            }
+            TrainingReviewRequestResult(outcome)
+        } catch (e: FirebaseNetworkException) {
+            Log.w("FirebaseService", "Training review request network failure")
+            TrainingReviewRequestResult(TrainingReviewRequestOutcome.FAILED_NETWORK)
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "Training review request could not be confirmed: ${e.javaClass.simpleName}")
+            TrainingReviewRequestResult(TrainingReviewRequestOutcome.FAILED_NETWORK)
         }
     }
 

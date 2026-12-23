@@ -5577,16 +5577,16 @@ test("FULL-038: training readback observes the protected server record and never
   const owner = { auth: { uid: "worker_training_readback", token: {} } };
   const ref = db.collection("worker_training").doc(owner.auth.uid);
   await ref.delete();
-  assert.deepEqual(await callable.trainingState({}, owner), { status: "NOT_STARTED" });
+  assert.deepEqual(await callable.trainingState({}, owner), { status: "NOT_STARTED", reviewStatus: "NOT_REQUESTED" });
   assert.equal((await ref.get()).exists, false);
   await ref.set({ status: "IN_PROGRESS", privateNotes: "not returned" });
   const before = await ref.get();
-  assert.deepEqual(await callable.trainingState({}, owner), { status: "IN_PROGRESS" });
+  assert.deepEqual(await callable.trainingState({}, owner), { status: "IN_PROGRESS", reviewStatus: "NOT_REQUESTED" });
   assert.ok((await ref.get()).updateTime.isEqual(before.updateTime));
   await assert.rejects(callable.trainingState({ status: "COMPLETED" }, owner), e => e.code === "invalid-argument");
   await assert.rejects(callable.trainingState({}, {}), e => e.code === "unauthenticated");
   await ref.update({ status: "COMPLETED" });
-  assert.deepEqual(await callable.trainingState({}, owner), { status: "COMPLETED" });
+  assert.deepEqual(await callable.trainingState({}, owner), { status: "COMPLETED", reviewStatus: "NOT_REQUESTED" });
   await ref.delete();
 });
 

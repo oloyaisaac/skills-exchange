@@ -37,6 +37,7 @@ export type AdminAuditAction =
   | "KYC_RESUBMIT"
   | "WORKER_ACTIVATE"
   | "WORKER_SUSPEND"
+  | "WORKER_TRAINING_REVIEW"
   | "DISPUTE_RESOLVE"
   // GAP-005: closing out a reconciliation record whose original decision could not be audited.
   | "RECONCILIATION_COMPLETE"
@@ -219,6 +220,7 @@ export const ADMIN_AUDIT_ACTIONS: readonly AdminAuditAction[] = [
   "KYC_RESUBMIT",
   "WORKER_ACTIVATE",
   "WORKER_SUSPEND",
+  "WORKER_TRAINING_REVIEW",
   "DISPUTE_RESOLVE",
   "RECONCILIATION_COMPLETE",
   "REVIEW_MODERATION",

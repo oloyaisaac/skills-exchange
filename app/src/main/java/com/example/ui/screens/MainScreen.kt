@@ -765,14 +765,20 @@ fun MainScreen(
 
                         if (kycStatus == "APPROVED" && !isTrainingDone) {
                             val authority by viewModel.trainingAuthorityState.collectAsStateWithLifecycle()
-                            androidx.compose.runtime.LaunchedEffect(viewerUid) { viewModel.completeTraining() }
+                            androidx.compose.runtime.LaunchedEffect(viewerUid) { viewModel.refreshTrainingStatus() }
                             WorkerTrainingScreen(
                                 training = training?.takeIf { it.userId == viewerUid },
                                 serverStatus = if (authority.ownerUid == viewerUid) authority.status
                                     else com.example.data.remote.WorkerTrainingStatus.UNCONFIRMED,
+                                serverReviewStatus = if (authority.ownerUid == viewerUid) authority.reviewStatus
+                                    else com.example.data.remote.WorkerTrainingReviewStatus.UNCONFIRMED,
+                                reviewFeedback = authority.reviewFeedback.takeIf { authority.ownerUid == viewerUid },
+                                reviewRequestOutcome = if (authority.ownerUid == viewerUid) authority.requestOutcome
+                                    else com.example.data.remote.TrainingReviewRequestOutcome.IDLE,
                                 onStartTraining = { viewModel.startTraining() },
                                 onCompleteModule = { modules, index -> viewModel.completeTrainingModule(modules, index) },
-                                onCompleteTraining = { viewModel.completeTraining() },
+                                onRefreshTrainingStatus = { viewModel.refreshTrainingStatus() },
+                                onRequestTrainingReview = { viewModel.requestTrainingReview() },
                                 onSwitchToClientMode = { viewModel.setUserRoleMode("Hire a Neighbor") },
                                 modifier = Modifier.fillMaxSize()
                             )

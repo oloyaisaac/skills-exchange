@@ -69,6 +69,7 @@ object CallableContracts {
         ),
         CallableContract(name = "getQuoteState", optional = mapOf("jobId" to CallableValueType.STRING)),
         CallableContract(name = "getMyWorkerTrainingState"),
+        CallableContract(name = "requestMyWorkerTrainingReview"),
         CallableContract(name = "getMyKycSubmissionState"),
         CallableContract(
             name = "resubmitWorkerKyc",

@@ -892,7 +892,7 @@
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="acctdlg_complete">Complete</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="acctdlg_complete_all_modules_to_activate_your">Training covers platform rules, escrow guidelines, and customer safety. Studying these notes does not certify the required 2–3 day programme; operator verification and separate activation are required.</string>
+    <string name="acctdlg_complete_all_modules_to_activate_your">Mafunzo yanahusu kanuni za jukwaa, miongozo ya malipo yaliyohifadhiwa, na usalama wa wateja. Kujifunza maelezo haya hakuthibitishi kukamilika kwa programu ya siku 2–3. Uthibitishaji wa kukamilika haupatikani hadi chanzo kinachoaminika cha kozi na ushahidi wa mahudhurio kiunganishwe; uanzishaji tofauti na msimamizi bado unahitajika.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="acctdlg_delete">DELETE</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -1581,9 +1581,20 @@
     <string name="impersonation_open_action">Mtu alidai kuwa msaada</string>
     <string name="drawer_sub_needs_incident_read">Jukumu lako haliendi pamoja na uwezo wa kusoma matukio, kwa hivyo dawati hili halionyeshi chochote.</string>
     <string name="drawer_sub_needs_verification_review">Jukumu lako linaweza kufungua foleni hii lakini haliwezi kukagua maombi.</string>
-    <string name="training_local_notes_only">Module ticks are study notes saved on this device only. They are not verified training completion or activation.</string>
-    <string name="training_check_server_status">Check server training status</string>
-    <string name="training_status_unconfirmed">Training status could not be confirmed. Check your connection and try again. No completion or activation is assumed.</string>
+    <string name="training_local_notes_only">Alama za moduli ni kumbukumbu za kujifunza zilizohifadhiwa kwenye kifaa hiki pekee; si ushahidi wa kozi. Uthibitishaji wa kukamilika haupatikani hadi chanzo kinachoaminika cha kozi na ushahidi wa mahudhurio kiunganishwe. Mafunzo hayaamilishi akaunti yako.</string>
+    <string name="training_check_server_status">Angalia hali ya mafunzo kwenye seva</string>
+    <string name="training_status_unconfirmed">Hali ya mafunzo haikuweza kuthibitishwa. Angalia muunganisho wako kisha ujaribu tena. Hakuna kukamilika au uanzishaji unaodhaniwa.</string>
+    <string name="training_review_pending">Ombi lako limehifadhiwa. Mafunzo bado yanaendelea; hakuna kukamilika kulikothibitishwa. Uidhinishaji unasubiri chanzo kinachoaminika cha kozi na ushahidi wa mahudhurio.</string>
+    <string name="training_review_changes_required">The verification officer requested changes before training can be certified.</string>
+    <string name="training_request_review">Request operator training review</string>
+    <string name="training_review_sending">Sending review request…</string>
+    <string name="training_review_request_sent">Ombi la ukaguzi limehifadhiwa. Kukamilika kwa mafunzo na uanzishaji havijathibitishwa.</string>
+    <string name="training_review_already_pending">Ombi la ukaguzi limeshatumwa. Onyesha hali upya; kutuma tena ni salama. Kukamilika bado kunahitaji chanzo kinachoaminika cha kozi na mahudhurio.</string>
+    <string name="training_review_auth_required">Sign in again to request training review.</string>
+    <string name="training_review_kyc_required">Worker KYC must be approved before you can request training review.</string>
+    <string name="training_review_unconfirmed">Could not confirm the request. Your study notes are kept. Refresh status or retry; duplicate submissions are safe.</string>
+    <string name="training_review_failed">The server did not accept the review request. No training completion is assumed. Please try again later.</string>
+    <string name="training_review_account_changed">Your account changed during the request. Sign in to the same account and refresh training status.</string>
     <string name="training_mark_studied">Mark studied</string>
     <string name="training_start_local_study">Start local study notes</string>
     <string name="chat_delivery_unconfirmed">Haijathibitishwa kama ujumbe umetumwa. Rasimu yako bado ipo. Jaribu tena kukagua ujumbe huohuo.</string>

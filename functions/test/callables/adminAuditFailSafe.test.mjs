@@ -550,8 +550,8 @@ test("C2: no production caller catches a mandatory audit failure", () => {
     // the grant stands. Walked with `enclosingTry`; the exemption is checked by compensation marker.
       // FULL-042/043 adds preparation and explicit acknowledgement inside the request transaction.
       // Both propagate; subjectExportFlow injects each audit commit failure and proves rollback/retry.
-      29, // FULL-055 previously added the activation-specific transactional audit.
-    `expected 29 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
+      30, // FULL-038 adds the transactional changes-required training review; completion approval stays blocked.
+    `expected 30 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
       "re-verify each new one propagates rather than assuming"
   );
 

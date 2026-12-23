@@ -1080,9 +1080,15 @@ data class TrainingModule(
 fun WorkerTrainingScreen(
     training: com.example.data.db.WorkerTrainingEntity?,
     serverStatus: WorkerTrainingStatus = WorkerTrainingStatus.UNCONFIRMED,
+    serverReviewStatus: com.example.data.remote.WorkerTrainingReviewStatus =
+        com.example.data.remote.WorkerTrainingReviewStatus.UNCONFIRMED,
+    reviewFeedback: String? = null,
+    reviewRequestOutcome: com.example.data.remote.TrainingReviewRequestOutcome =
+        com.example.data.remote.TrainingReviewRequestOutcome.IDLE,
     onStartTraining: () -> Unit,
     onCompleteModule: (String, Int) -> Unit,
-    onCompleteTraining: () -> Unit,
+    onRefreshTrainingStatus: () -> Unit,
+    onRequestTrainingReview: () -> Unit,
     onSwitchToClientMode: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1094,13 +1100,17 @@ fun WorkerTrainingScreen(
         )
     }
 
+    val hasLocalStudyNotes = (training?.startedAt ?: 0) > 0 ||
+        !training?.completedModulesCsv.isNullOrBlank()
     val status = when {
         serverStatus == WorkerTrainingStatus.COMPLETED -> "COMPLETED"
+        serverStatus == WorkerTrainingStatus.IN_PROGRESS || hasLocalStudyNotes -> "IN_PROGRESS"
         serverStatus == WorkerTrainingStatus.UNCONFIRMED -> "UNCONFIRMED"
-        serverStatus == WorkerTrainingStatus.IN_PROGRESS || (training?.startedAt ?: 0) > 0 -> "IN_PROGRESS"
         else -> "NOT_STARTED"
     }
     val completedModules = training?.completedModulesCsv?.split(",")?.filter { id -> modules.any { it.id == id } }?.toSet() ?: emptySet()
+    val allLocalNotesMarked = completedModules.containsAll(modules.map { it.id })
+    val requestInFlight = reviewRequestOutcome == com.example.data.remote.TrainingReviewRequestOutcome.SUBMITTING
 
     Column(
         modifier = modifier
@@ -1183,11 +1193,26 @@ fun WorkerTrainingScreen(
         }
 
         Text(stringResource(R.string.training_local_notes_only), fontSize = 11.sp, color = Slate600)
-        OutlinedButton(onClick = onCompleteTraining, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = onRefreshTrainingStatus, modifier = Modifier.fillMaxWidth()) {
             Text(stringResource(R.string.training_check_server_status))
         }
+        if (serverStatus == WorkerTrainingStatus.UNCONFIRMED) {
+            Text(stringResource(R.string.training_status_unconfirmed), color = Slate600)
+        }
+        val requestOutcomeMessage = when (reviewRequestOutcome) {
+            com.example.data.remote.TrainingReviewRequestOutcome.SUBMITTED -> R.string.training_review_request_sent
+            com.example.data.remote.TrainingReviewRequestOutcome.ALREADY_PENDING -> R.string.training_review_already_pending
+            com.example.data.remote.TrainingReviewRequestOutcome.FAILED_UNAUTHENTICATED -> R.string.training_review_auth_required
+            com.example.data.remote.TrainingReviewRequestOutcome.FAILED_PREREQUISITE -> R.string.training_review_kyc_required
+            com.example.data.remote.TrainingReviewRequestOutcome.FAILED_NETWORK -> R.string.training_review_unconfirmed
+            com.example.data.remote.TrainingReviewRequestOutcome.FAILED_SERVER -> R.string.training_review_failed
+            com.example.data.remote.TrainingReviewRequestOutcome.FAILED_ACCOUNT_CHANGED -> R.string.training_review_account_changed
+            else -> null
+        }
+        requestOutcomeMessage?.let { Text(stringResource(it), color = Slate600) }
+
         when (status) {
-            "UNCONFIRMED" -> Text(stringResource(R.string.training_status_unconfirmed), color = Slate600)
+            "UNCONFIRMED" -> Unit
             "COMPLETED" -> {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
@@ -1262,6 +1287,34 @@ fun WorkerTrainingScreen(
                     }
                 }
 
+                when (serverReviewStatus) {
+                    com.example.data.remote.WorkerTrainingReviewStatus.PENDING_REVIEW ->
+                        Text(stringResource(R.string.training_review_pending), color = Slate600)
+                    com.example.data.remote.WorkerTrainingReviewStatus.CHANGES_REQUIRED -> {
+                        Text(stringResource(R.string.training_review_changes_required), color = Slate600)
+                        reviewFeedback?.let { Text(it, color = Slate600, fontSize = 12.sp) }
+                    }
+                    com.example.data.remote.WorkerTrainingReviewStatus.APPROVED ->
+                        Text(stringResource(R.string.training_status_unconfirmed), color = Slate600)
+                    else -> Unit
+                }
+
+                if (allLocalNotesMarked && serverReviewStatus != com.example.data.remote.WorkerTrainingReviewStatus.PENDING_REVIEW &&
+                    serverReviewStatus != com.example.data.remote.WorkerTrainingReviewStatus.APPROVED) {
+                    Button(
+                        onClick = onRequestTrainingReview,
+                        enabled = !requestInFlight,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = SignalBlue)
+                    ) {
+                        if (requestInFlight) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text(stringResource(if (requestInFlight) R.string.training_review_sending else R.string.training_request_review))
+                    }
+                }
             }
             else -> {
                 Button(

@@ -131,6 +131,17 @@ class CallableContractTest {
     }
 
     @Test
+    fun `worker training review request sends no UID or client completion evidence`() {
+        assertEquals(emptyMap<String, Any>(), CallableContracts.payload("requestMyWorkerTrainingReview"))
+        try {
+            CallableContracts.payload("requestMyWorkerTrainingReview", "userId" to "another_worker")
+            fail("training review identity must come from Firebase auth")
+        } catch (error: CallableContractException) {
+            assertTrue(error.message!!.contains("userId"))
+        }
+    }
+
+    @Test
     fun `an unregistered callable name fails loudly`() {
         try {
             CallableContracts.payload("deleteEverything", "x" to 1)
