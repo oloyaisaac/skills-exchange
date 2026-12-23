@@ -95,6 +95,7 @@ An independent review programme (2026-11-19) defines 15 specialist reviewers cov
 | [`REVIEW_PLAN.md`](REVIEW_PLAN.md) | Execution waves, evidence protocol, report template |
 | [`PRODUCTION_READINESS.md`](PRODUCTION_READINESS.md) | Per-domain release gates and blockers |
 | [`reviewers/`](reviewers/) | One instruction file per reviewer + `reports/` output convention |
+| [Kampala pilot integrated audit](reviewers/reports/INTEGRATED_AUDIT_2026-11-24.md) | Supplemental NO-GO snapshot and current-checkout revalidation; outside the 15-reviewer count |
 
 **Review cycle complete (2026-11-19):** all 15 reviews executed against baseline `6b39a10`; **0 PASS / 15 FAIL**. Readiness: 0 of 13 domains. See [`reviewers/reports/`](reviewers/reports/) and [`PRODUCTION_READINESS.md`](PRODUCTION_READINESS.md).
 

@@ -58,3 +58,11 @@ A reviewer who could not execute the required checks must not issue `PASS`.
 | 13 | Performance & Reliability | FAIL | [REVIEW_13](REVIEW_13.md) |
 | 14 | DevOps & Supply Chain | FAIL | [REVIEW_14](REVIEW_14.md) |
 | 15 | Documentation & Traceability | FAIL | [REVIEW_15](REVIEW_15.md) |
+
+## Supplemental integrated audit (outside R01–R15)
+
+The additional report below is a pilot-specific integrated audit, **not reviewer #16**. It does not change the 15 numbered verdicts or the separate Prompt-5 verification state. Its revalidation addendum records that the original SHA is unavailable in the current shallow clone and carefully scopes current-worktree test results.
+
+| Report | Verdict | Scope |
+|---|---|---|
+| [Integrated Skills Exchange Audit — Kampala Pilot (2026-11-24)](INTEGRATED_AUDIT_2026-11-24.md) | **FAIL / NO-GO on available evidence** | Proposed 2027-03-22 Kampala pilot; source, test, deployment and operational evidence limits are recorded in the report. |
