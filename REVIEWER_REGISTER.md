@@ -201,3 +201,11 @@ blockers are tracked in `REVIEWER_EXECUTION_STATE.md`; the current-cycle report 
 | R15 Documentation & Traceability | submitted | **FAIL** (112 unevidenced completions, 13% traceability, stale onboarding) | `review_results/prompt2/REVIEW_15.md` |
 
 **Prompt-2 cycle complete: 15/15 examined, 15 FAIL.**
+
+## 9. Supplemental integrated pilot audit (not a reviewer slot)
+
+This append-only entry records the additional Kampala pilot audit without changing the R01–R15 roster, verdicts, historical gates, or the separate Prompt-5 sequential status in `VERIFICATION_MASTER_REGISTER.md` / `VERIFICATION_EXECUTION_STATE.md`.
+
+| Date | Scope | Status | Report |
+|---|---|---|---|
+| 2026-11-24 | Proposed Kampala pilot on 2027-03-22; current-checkout revalidation | **FAIL / NO-GO on available evidence; 0/10 pilot-specific gates pass.** Functions build, 2,913 unit tests, coverage and 594 callable tests passed on the dirty worktree; the Functions high-severity dependency audit fails; Android/emulator/live deployment evidence remains unverified. The original report SHA is unavailable in this shallow clone, as documented in §2 of the report. | [`INTEGRATED_AUDIT_2026-11-24`](reviewers/reports/INTEGRATED_AUDIT_2026-11-24.md) |

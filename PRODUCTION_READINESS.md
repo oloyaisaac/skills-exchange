@@ -46,6 +46,17 @@
 > blockers did not remove the money, assignment and deployment defects; the current, evidenced list is
 > `REMAINING_TASKS.md` → "NOT DONE — required before production".
 
+> ### Supplemental Kampala pilot overlay (2026-11-24)
+>
+> **NO-GO / NOT READY ON AVAILABLE EVIDENCE** for the proposed 2027-03-22 Kampala pilot; **0/10
+> pilot-specific gates pass** in the [integrated audit](reviewers/reports/INTEGRATED_AUDIT_2026-11-24.md).
+> This pilot overlay is separate from the historical 13-domain production score and the Prompt-5
+> reviewer state. Current dirty-worktree Functions build/unit/coverage/callable checks passed, but the
+> Functions dependency audit fails, the ledger-rule change is uncommitted and untested in an emulator,
+> and Android/device, Firebase deployment, participant, provider-delivery, safety-staffing and live
+> retention evidence remain unavailable. The report's original SHA is not present in this shallow clone;
+> its §2 addendum states what was revalidated and what was not.
+
 ## 1. Readiness summary
 
 | # | Domain | Gate | Status | Blocking reason (evidence) |

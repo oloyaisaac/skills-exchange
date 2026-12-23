@@ -329,6 +329,10 @@ finding; the finding text in §6 is left unchanged.
 
 **Programme outcome: 0 PASS / 0 PASS WITH CONDITIONS / 15 FAIL. Gates G0–G8 all closed. Readiness re-scored to 0/13 domains PASS.**
 
+## 6c. Supplemental Kampala pilot audit (2026-11-24)
+
+The separate [Integrated Skills Exchange Audit — Kampala Pilot](reviewers/reports/INTEGRATED_AUDIT_2026-11-24.md) evaluates the proposed 2027-03-22 pilot, not the historical R01–R15 cycle. It recommends **NO-GO on available evidence** and records eleven findings, pilot-specific gates, test results and explicit unverified operational items. Revalidation on the current dirty worktree found the Functions build, 2,913 unit tests, coverage command and 594 callable tests passing, while `npm audit --audit-level=high` fails and Android/emulator/live deployment tests remain unavailable. The report also flags the current clone's shallow-history limitation: its original reviewed SHA cannot be resolved here. This supplement does not rewrite §6b, claim a production certification, or change the Prompt-5 status.
+
 ## 7. Risk Register (programme level)
 
 | Risk | Likelihood | Impact | Mitigation / owner |
