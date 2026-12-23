@@ -2,8 +2,8 @@
 
 **Status:** internal design draft for safety, training, operations, privacy and legal review — **not approved, implemented or a qualification**
 **Draft identifier:** `SE-TAS-A2D-DRAFT-0.1` (document label only; no programme-version or assessment-record schema currently exists in the app)
-**Scope:** assesses Layer A general onboarding, Layer B safety, and each of the 14 P0 service-specific Layer C modules individually.
-**Decision:** retain all 14 P0 services as first-wave programme candidates. A failed assessment or unresolved service-specific gate means the particular service is not yet eligible for activation; it does not remove that service from the first-wave programme pool.
+**Scope:** assesses the current A2-D draft’s eight Layer A modules, ten Layer B modules, and 14 distinct Layer C service candidates individually.
+**Decision:** retain all 14 as independent training-design candidates with no cross-service credit. This does **not** approve any service for the March 2027 Kampala pilot, live training, activation or eligibility to quote. A failed assessment or unresolved gate blocks the affected outcome; it does not remove a service from the design pool.
 
 > **Authority boundary.** This is a proposed internal assessment standard, not a national qualification, certificate, trade licence, government approval or authority-issued competency award. Passing it does not verify identity, verify an external credential, satisfy a legal requirement, approve KYC/guarantors, or activate a worker. Do not describe a pass as a licence or government-recognised qualification. The repository's server-side training approval path currently refuses `APPROVE` while a trusted course/attendance evidence source is not configured. This document does not provide that source, create any completion record or authorize changing that fail-closed behavior.
 
@@ -37,8 +37,8 @@ Assessment is **criterion-referenced**, not a competition or a ranking. Assess t
 1. **Layer A:** eight common onboarding modules. Each module is assessed; the worker must pass every mandatory module.
 2. **Layer B:** ten safety modules. Each module is assessed; the worker must pass every critical question/checkpoint and the relevant drill. Safety criticals are hard gates.
 3. **Layer C:** one distinct assessment for each exact service ID requested. No family-level inference: passing `srv_036` does not pass `srv_037`, and passing photography does not pass videography.
-4. **External evidence disposition:** a separate authorized reviewer determines whether a licence, qualification, registration, permit or other external condition is required and, if so, whether authoritative evidence is adequate. Internal assessment is never a substitute.
-5. **Final administrator review:** a reviewer verifies the evidence package and records an internal training outcome. It does not itself change identity/KYC, credential status or worker activation.
+4. **Separate experience/external disposition (not a course assessment):** an authorized owner determines how the catalogue `EXPERIENCE` signal is evidenced and whether a licence, qualification, registration, permit or other external condition applies; a credential reviewer uses an appropriate authoritative source when required. Record these decisions separately. They are not course scores and cannot be inferred from an internal training result. Any required unresolved gate holds the relevant downstream service eligibility/activation decision.
+5. **Final internal-training review:** a reviewer verifies the approved course version, identity binding, attendance, knowledge and practical evidence, critical gates and evidence integrity, then records an internal training outcome only. It does not decide KYC/guarantors, experience, external credentials, legal status, per-service approval/eligibility or worker activation.
 
 ### Proposed pass rule — provisional 80% standard
 
@@ -49,7 +49,7 @@ The following is the recommended draft rule for owner approval:
 - **Practical demonstration:** at least **80/100 on that module's practical rubric**, and every separate binary critical checkpoint must be recorded `PASS`. `FAIL` or `NOT_OBSERVED` on a critical checkpoint means no practical pass. A high non-critical score cannot compensate.
 - **Attendance/participation:** attend and participate in all required taught content and exercise; make up any absence in an approved equivalent session. Attendance alone never passes an assessment. Elapsed time alone is not learning evidence.
 - **Integrity and comprehension:** demonstrate the required decision/skill independently, without an assessor giving the answer, performing the action for the learner or steering a critical response. A translated or accessible mode is permitted as set out in §8, but must test the same learning objective.
-- **Overall result:** all mandatory A/B modules, the exact requested C module, any required practicals, and independent verification gates must pass. No aggregate programme score substitutes for a failed component.
+- **Overall internal-training result:** all mandatory A/B modules and the exact requested C module must meet the approved course attendance, knowledge, critical-item and practical requirements. No aggregate score substitutes for a failed component. Identity/KYC/guarantor, `EXPERIENCE`, external qualification/licence/legal, per-service approval/eligibility and activation decisions remain separate; an unresolved required downstream gate holds service readiness/activation but is not converted into an internal course score or credential finding.
 
 The 80% threshold is a proposed starting point, not a statistically validated cut score. Before a live cohort, owners should review item difficulty and consequence, pilot with trained assessors, check whether each item distinguishes a safe response, and approve the threshold. Do not lower the critical gate to improve completion rates.
 
@@ -109,7 +109,7 @@ Use observable drills, not only written answers. At minimum, observe a safe stop
 | Factual incident/near-miss reporting | 15 | Records what was seen/done, time and support contacted; avoids speculation and false claims. |
 | **Total** | **100** | **Proposed pass: ≥80 plus every critical knowledge and practical checkpoint `PASS`.** |
 
-Layer B modules with no physical task may use a structured role-play and verbal teach-back; not every safety module needs a live hazardous object. Simulations must be controlled, clearly labelled and never expose a learner to real chemicals, traffic, heights, live power, sharps or an uncontrolled emergency.
+Layer B modules with no physical task may use a structured role-play and verbal teach-back; not every safety module needs a live hazardous object. Simulations must be controlled, clearly labelled and never expose a learner to real chemicals, traffic, heights, live power, sharps or an uncontrolled emergency. Each Layer A and B `Critical rule` in the programme must also map to a named, observed binary checkpoint in its role-play, app-practice or drill; a knowledge score alone cannot clear a critical practical behavior.
 
 ### 3.4 Layer C practical demonstrations
 
@@ -118,6 +118,7 @@ Layer B modules with no physical task may use a structured role-play and verbal 
 - At the start, confirm worker, exact service ID, scope, equipment, PPE, consent to participate and stop signal. Explain the task and rubric without giving away assessed answers. Use mock/simulation equipment by default; no real customer job, home or vehicle as an assessment site unless separately approved by safety, insurance, privacy and operations owners.
 - Ask the learner to talk through decisions as they work where practical. Score actions and safe decision-making, not accent, speed or polished explanation. If an unexpected hazard appears, stop the test safely and mark the affected checkpoint incomplete; do not reward risk-taking for task completion.
 - A technique can be technically neat but still fail for unsafe scope, missing consent, unsafe product/tool, customer exposure, privacy breach or concealed damage. Critical gates are independent of craftsmanship points.
+- Before delivery, convert every item in each Layer C `Critical failures` list into a separately named binary practical checkpoint (`PASS`, `FAIL` or `NOT_OBSERVED`). A rubric heading or high aggregate score cannot substitute for these checkpoint results; if a listed condition cannot be safely simulated, test the decision with a controlled scenario.
 
 ## 4. Critical failures and fail-closed handling
 
@@ -169,7 +170,7 @@ Every requested service has a unique assessment key and independent result. The 
 | `srv_122` | Event Photography & Portrait Shoots | `Personal` → `CateringEvents` | `EXPERIENCE` | C13 |
 | `srv_123` | Event Videography & Highlight Reel | `Personal` → `CateringEvents` | `EXPERIENCE` | C14 |
 
-Every row above currently has `primaryEligible = true` and `additionalEligible = true` in the source. `P0` is the audit's proposed label, not a catalogue field. The user-selected programme scope retains all 14 as first-wave candidates; each still needs an independent service outcome and blocker review.
+Every row above currently has `primaryEligible = true` and `additionalEligible = true` in the source. `P0` is the audit's proposed label, not a catalogue field. All 14 remain training-design candidates only; no March 2027 pilot approval is implied. Each still needs an independent service outcome and blocker review.
 
 | Service IDs | Separate content to assess | Mandatory critical control examples from the programme draft |
 |---|---|---|
@@ -177,7 +178,7 @@ Every row above currently has `primaryEligible = true` and `additionalEligible =
 | `srv_044`, `srv_045`, `srv_046` | Laundry label/sort/wash; hot iron/electrical/wardrobe boundaries; shoe material/spot-test limits. | Respect care labels; no unattended hot iron/damaged electrical tool; stop after adverse dye/material test; no unknown solvents/contamination. |
 | `srv_050`, `srv_051` | Plant/bed identification, ground conditions and safe manual waste/raking scope. | No unapproved pesticide/herbicide, unknown buried service or plant handling; no sharps bare-handed, burning or dumping to drains/roads. |
 | `srv_102`, `srv_104` | Vehicle wash/foam/vacuum vs interior shampoo/leather/material treatment; parking/runoff, vehicle systems and product limits. | Do not drive or disassemble vehicle; no unsafe water/electrical setup or unauthorized discharge; no seat/restraint/airbag work; stop after adverse test/contamination. |
-| `srv_106`, `srv_107`, `srv_109` | Haircut/beard, braiding/dreadlocks/weaving and makeup remain distinct; consent, hygiene, product and service limits. | Stop on non-consent, pain, skin/eye reaction; no reuse of single-use tools; no unapproved chemical/medical/permanent procedure. |
+| `srv_106`, `srv_107`, `srv_109` | Haircut/beard, braiding/dreadlocks/weaving and makeup remain distinct; consent, hygiene, product and service limits. | Stop on non-consent, pain, skin/eye reaction; no reuse of single-use tools; no unapproved chemical/medical/permanent procedure. C10 excludes live blade/sharps handling; use inert refusal simulations only unless a future scope is separately approved. |
 | `srv_122`, `srv_123` | Still portrait/event photography vs video/audio capture, file handling, venue and image consent. | No covert capture; no unauthorized minor capture/publication; honor no-photo/no-film boundaries; keep exits/cables clear and files secure. |
 
 This grouping is for navigation only. It does not allow one service pass to cover any other ID. The exact lesson, answer key, practical demonstration, rubric, external-credential questions and blockers for each ID are in the corresponding C1–C14 module of the programme draft.
@@ -244,7 +245,7 @@ The standard is the worker's ability to make the required safe decision and perf
 
 ### Equivalent assessment routes
 
-- Offer a clear, private choice of written, read-aloud/oral, picture-supported, demonstration/teach-back, or combined route where it tests the same objective. Allow worker-requested Luganda/Swahili or another supported language with a competent interpreter/assessor; do not assume a language from the worker's name or location.
+- Offer a clear, private choice of written, read-aloud/oral, picture-supported, demonstration/teach-back, or combined route where it tests the same objective. English is the base language of this draft; no Luganda/Swahili translation is complete or approved. If requested, use a competent interpreter or a translation completed by a competent speaker and independently reviewed; defer assessment if equivalent support is unavailable. Do not assume a language from the worker's name or location.
 - The assessor may read the question verbatim and repeat it without adding hints. A translated form must be reviewed for equivalent meaning, especially safety terms. If competent language support is unavailable, defer and reschedule; do not use an untrained bystander who may coach, intimidate or disclose sensitive results.
 - Accept a correct plain-language explanation, pointing to a safe option, or demonstration where the item is about action. Do not require technical vocabulary when the worker accurately identifies the hazard and safe response.
 - For a written assessment, use plain language, one concept per question, large readable type, familiar examples, accessible contrast and no unnecessary time limit. Provide reasonable breaks and a quiet area. Allow extra time if speed is not part of the objective.
@@ -314,7 +315,7 @@ The independent reviewer checks each box before recording an internal pass:
 - [ ] Practical score is ≥80/100 for every required module/station; no `NOT_OBSERVED` critical item.
 - [ ] Accommodation/language was offered and recorded where used; it did not coach or alter the objective.
 - [ ] Assessor competence, impartiality and evidence provenance are acceptable.
-- [ ] `EXPERIENCE` evidence has the owner-approved disposition; any external credential/legal condition has a distinct status and authorized reviewer.
+- [ ] `EXPERIENCE` evidence and any external credential/legal condition have distinct dispositions recorded by the relevant authorized owner. Any unresolved required gate leaves downstream service eligibility/activation on hold; it is not inferred from or folded into the internal training score.
 - [ ] No open incident, safety stop, unresolved data-integrity concern or service-specific blocker is being concealed by a score.
 - [ ] Worker was told the outcome, reason, remediation/appeal path and that internal training does not activate the account or confer a licence.
 
@@ -354,4 +355,4 @@ Before this standard is used with a real worker, the accountable owners must app
 
 This draft defines a reasoned, proposed 80% assessment approach; individual module gates; non-compensable critical failures; practical rubrics; remediation and reassessment; accessible oral/practical routes; assessors and evidence controls; and the separation of internal training from identity, external qualifications, licensing and activation.
 
-**Not complete / not verified as operational:** no full versioned question bank, approved answer-key translation, live instructor/assessor roster, calibration study, per-service attendance/practical evidence store, per-service approval UI/server path, current external credential verification for the 14 services, Ugandan legal opinion, approved evidence retention schedule, or per-service activation gate was created or tested in A2-D. No worker was assessed, marked trained, approved or activated. No tests were run for this documentation-only milestone. The current server-side `APPROVE` refusal remains in effect until its separately owned trusted evidence prerequisite is addressed.
+**Not complete / not verified as operational:** no full versioned question bank, approved answer-key translation, live instructor/assessor roster, calibration study, per-service attendance/practical evidence store, per-service approval UI/server path, current external credential verification for the 14 services, Ugandan legal opinion, approved evidence retention schedule, or per-service activation gate was created or tested in A2-D. No worker was assessed, marked trained, approved or activated; no service was approved for the March 2027 Kampala pilot. No application/unit/integration/security tests were run for this documentation-only milestone; only targeted document consistency checks and a diff check were performed. The current server-side `APPROVE` refusal remains in effect until its separately owned trusted evidence prerequisite is addressed.
