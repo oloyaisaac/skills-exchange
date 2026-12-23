@@ -5,6 +5,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.example.data.db.WorkerTrainingEntity
+import com.example.data.remote.TrainingReviewRequestOutcome
+import com.example.data.remote.WorkerTrainingReviewStatus
 import com.example.data.remote.WorkerTrainingStatus
 import com.example.ui.components.WorkerTrainingScreen
 import org.junit.Assert.assertTrue
@@ -14,7 +16,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** WRITTEN NOT RUN locally: legacy local completion must not render a verified-completion claim. */
+/** WRITTEN NOT RUN locally: local study notes and review requests never render as verified completion. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class TrainingAuthorityComposeTest {
@@ -28,7 +30,8 @@ class TrainingAuthorityComposeTest {
                 training = WorkerTrainingEntity(userId = "worker", status = "COMPLETED"),
                 serverStatus = WorkerTrainingStatus.UNCONFIRMED,
                 onStartTraining = {}, onCompleteModule = { _, _ -> },
-                onCompleteTraining = { refreshed = true }, onSwitchToClientMode = {}
+                onRefreshTrainingStatus = { refreshed = true }, onRequestTrainingReview = {},
+                onSwitchToClientMode = {}
             )
         }
         compose.onNodeWithText("Training Completed").assertDoesNotExist()
@@ -43,11 +46,58 @@ class TrainingAuthorityComposeTest {
                 training = WorkerTrainingEntity(userId = "worker", status = "NOT_STARTED"),
                 serverStatus = WorkerTrainingStatus.COMPLETED,
                 onStartTraining = {}, onCompleteModule = { _, _ -> },
-                onCompleteTraining = {}, onSwitchToClientMode = {}
+                onRefreshTrainingStatus = {}, onRequestTrainingReview = {}, onSwitchToClientMode = {}
             )
         }
         compose.onNodeWithText("Training Completed").assertExists()
         compose.onNodeWithText("The server records training as completed. Separate operator activation and other verification checks are still required.").assertExists()
-        compose.onNodeWithText("Finish Training & Activate").assertDoesNotExist()
+        compose.onNodeWithText("Request operator training review").assertDoesNotExist()
+    }
+
+    @Test
+    fun `pending review stays in progress and local module notes remain available`() {
+        compose.setContent {
+            WorkerTrainingScreen(
+                training = WorkerTrainingEntity(
+                    userId = "worker",
+                    status = "IN_PROGRESS",
+                    startedAt = 1,
+                    completedModulesCsv = "platform_rules,escrow_guidelines,customer_etiquette"
+                ),
+                serverStatus = WorkerTrainingStatus.IN_PROGRESS,
+                serverReviewStatus = WorkerTrainingReviewStatus.PENDING_REVIEW,
+                reviewRequestOutcome = TrainingReviewRequestOutcome.ALREADY_PENDING,
+                onStartTraining = {}, onCompleteModule = { _, _ -> },
+                onRefreshTrainingStatus = {}, onRequestTrainingReview = {}, onSwitchToClientMode = {}
+            )
+        }
+        compose.onNodeWithText("Training Completed").assertDoesNotExist()
+        compose.onNodeWithText("Your request is recorded. Training remains in progress; no completion is confirmed. Certification is waiting on a trusted course and attendance evidence source.").assertExists()
+        compose.onNodeWithText("A review request is already recorded. Refresh status; retries are safe. Completion still needs a trusted course and attendance evidence source.").assertExists()
+        compose.onNodeWithText("Request operator training review").assertDoesNotExist()
+    }
+
+    @Test
+    fun `review request action reports success without claiming completion`() {
+        var requested = false
+        compose.setContent {
+            WorkerTrainingScreen(
+                training = WorkerTrainingEntity(
+                    userId = "worker",
+                    status = "IN_PROGRESS",
+                    startedAt = 1,
+                    completedModulesCsv = "platform_rules,escrow_guidelines,customer_etiquette"
+                ),
+                serverStatus = WorkerTrainingStatus.IN_PROGRESS,
+                reviewRequestOutcome = TrainingReviewRequestOutcome.SUBMITTED,
+                onStartTraining = {}, onCompleteModule = { _, _ -> },
+                onRefreshTrainingStatus = {}, onRequestTrainingReview = { requested = true },
+                onSwitchToClientMode = {}
+            )
+        }
+        compose.onNodeWithText("Training Completed").assertDoesNotExist()
+        compose.onNodeWithText("Request operator training review").performScrollTo().performClick()
+        assertTrue(requested)
+        compose.onNodeWithText("Review request recorded. Completion and activation are not confirmed.").assertExists()
     }
 }

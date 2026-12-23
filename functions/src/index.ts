@@ -6473,17 +6473,172 @@ export const resubmitWorkerKyc = functions.runWith(callable()).https.onCall(asyn
   }
 });
 
-/** FULL-038: read-only training authority. Local study taps cannot certify completion. */
+/** FULL-038: owner-only status plus review state; study notes are never completion evidence. */
 export const getMyWorkerTrainingState = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to view your training status.");
   if (data != null && (typeof data !== "object" || Array.isArray(data) || Object.keys(data).length !== 0)) {
     throw new functions.https.HttpsError("invalid-argument", "No account selector or completion evidence is accepted.");
   }
   const snapshot = await db.collection("worker_training").doc(context.auth.uid).get();
-  if (!snapshot.exists) return { status: "NOT_STARTED" };
+  if (!snapshot.exists) return { status: "NOT_STARTED", reviewStatus: "NOT_REQUESTED" };
   const status = snapshot.get("status");
+  const reviewStatus = snapshot.get("reviewStatus");
   // No trimming/coercion, profile fallback or inferred completion from module count/time.
-  return { status: status === "NOT_STARTED" || status === "IN_PROGRESS" || status === "COMPLETED" ? status : "UNCONFIRMED" };
+  return {
+    status: status === "NOT_STARTED" || status === "IN_PROGRESS" || status === "COMPLETED" ? status : "UNCONFIRMED",
+    reviewStatus: reviewStatus === "NOT_REQUESTED" || reviewStatus === "PENDING_REVIEW" ||
+      reviewStatus === "CHANGES_REQUIRED" || reviewStatus === "APPROVED" ? reviewStatus :
+      reviewStatus === undefined ? "NOT_REQUESTED" : "UNCONFIRMED",
+    ...(typeof snapshot.get("reviewFeedback") === "string" ? { reviewFeedback: snapshot.get("reviewFeedback") } : {}),
+  };
+});
+
+/** FULL-038: the worker may request review, but never submit module flags, scores or a completion claim. */
+export const requestMyWorkerTrainingReview = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to request training review.");
+  if (data != null && (typeof data !== "object" || Array.isArray(data) || Object.keys(data).length !== 0)) {
+    throw new functions.https.HttpsError("invalid-argument", "No UID, module flags, score or completion claim is accepted.");
+  }
+
+  const uid = context.auth.uid;
+  const trainingRef = db.collection("worker_training").doc(uid);
+  const kycRef = db.collection("worker_kyc").doc(uid);
+  try {
+    return await db.runTransaction(async transaction => {
+      const [kyc, training] = await Promise.all([transaction.get(kycRef), transaction.get(trainingRef)]);
+      if (kyc.get("status") !== "APPROVED") {
+        throw new functions.https.HttpsError("failed-precondition", "Worker KYC must be approved before training review can be requested.");
+      }
+      const currentStatus = training.get("status");
+      const currentReviewStatus = training.get("reviewStatus");
+      if (currentStatus === "COMPLETED") {
+        return { status: "COMPLETED", reviewStatus: "APPROVED", alreadyCompleted: true, alreadyPending: false };
+      }
+      if (currentStatus !== undefined && currentStatus !== "IN_PROGRESS") {
+        throw new functions.https.HttpsError("failed-precondition", "Training must be in progress before review can be requested.");
+      }
+      if (currentReviewStatus === "PENDING_REVIEW") {
+        return { status: "IN_PROGRESS", reviewStatus: "PENDING_REVIEW", alreadyCompleted: false, alreadyPending: true };
+      }
+      if (currentReviewStatus !== undefined && currentReviewStatus !== "NOT_REQUESTED" && currentReviewStatus !== "CHANGES_REQUIRED") {
+        throw new functions.https.HttpsError("failed-precondition", "Training review state is not eligible for another request.");
+      }
+
+      const now = admin.firestore.FieldValue.serverTimestamp();
+      const fields = {
+        status: "IN_PROGRESS",
+        reviewStatus: "PENDING_REVIEW",
+        reviewRequestedAt: now,
+        reviewRequestedBy: uid,
+        updatedAt: now,
+        ...(currentReviewStatus === "CHANGES_REQUIRED" ? { reviewFeedback: admin.firestore.FieldValue.delete() } : {}),
+      };
+      if (training.exists) transaction.update(trainingRef, fields);
+      else transaction.create(trainingRef, { ...fields, createdAt: now });
+      return { status: "IN_PROGRESS", reviewStatus: "PENDING_REVIEW", alreadyCompleted: false, alreadyPending: false };
+    });
+  } catch (error) {
+    if (error instanceof functions.https.HttpsError) throw error;
+    throw new functions.https.HttpsError("unavailable", "The review request could not be confirmed. Refresh training status and retry; duplicate requests are safe.");
+  }
+});
+
+/** FULL-038: a verification reviewer can inspect the queue without receiving training evidence. */
+export const getPendingWorkerTrainingReviews = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to view training reviews.");
+  await requireCapability(context, "verification.review");
+  if (data != null && (typeof data !== "object" || Array.isArray(data) ||
+      Object.keys(data).some(key => key !== "limit"))) {
+    throw new functions.https.HttpsError("invalid-argument", "Only an optional queue limit is accepted.");
+  }
+  const requested = typeof data?.limit === "number" && Number.isFinite(data.limit) && data.limit > 0 ? data.limit : 50;
+  const limit = Math.min(Math.floor(requested), 100);
+  const snapshot = await db.collection("worker_training")
+    .where("reviewStatus", "==", "PENDING_REVIEW")
+    .limit(limit)
+    .get();
+  const reviews = snapshot.docs.map(doc => ({
+    userId: doc.id,
+    requestedAt: doc.get("reviewRequestedAt") ?? null,
+    status: doc.get("status") === "IN_PROGRESS" ? "IN_PROGRESS" : "UNCONFIRMED",
+  }));
+  return { count: reviews.length, reviews };
+});
+
+/**
+ * FULL-038: operators may request corrections, but completion approval stays unavailable until a trusted
+ * course/attendance evidence source exists. A free-form reviewer-supplied reference is not verification.
+ * Worker activation remains a separate administrator decision.
+ */
+export const reviewWorkerTraining = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to review worker training.");
+  const reviewerUid = await requireCapability(context, "verification.review");
+  if (!data || typeof data !== "object" || Array.isArray(data) ||
+      Object.keys(data).some(key => !["userId", "decision", "reason"].includes(key))) {
+    throw new functions.https.HttpsError("invalid-argument", "Only a worker, review decision and reason are accepted.");
+  }
+
+  const { userId, decision } = data;
+  if (typeof userId !== "string" || !/^[A-Za-z0-9_-]{6,128}$/.test(userId) || userId === "." || userId === "..") {
+    throw new functions.https.HttpsError("invalid-argument", "A valid worker UID is required.");
+  }
+  if (userId === reviewerUid) {
+    throw new functions.https.HttpsError("permission-denied", "A reviewer cannot review their own training.");
+  }
+  if (decision === "APPROVE") {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "Training completion cannot be certified until a trusted course and attendance evidence source is configured."
+    );
+  }
+  if (decision !== "CHANGES_REQUIRED") {
+    throw new functions.https.HttpsError("invalid-argument", "Decision must be CHANGES_REQUIRED.");
+  }
+  const reason = sanitizeReason(data.reason);
+  if (reason.length < REASON_MIN_LENGTH) {
+    throw new functions.https.HttpsError("invalid-argument", `A review reason of at least ${REASON_MIN_LENGTH} characters is required.`);
+  }
+
+  const trainingRef = db.collection("worker_training").doc(userId);
+  const kycRef = db.collection("worker_kyc").doc(userId);
+  try {
+    return await db.runTransaction(async transaction => {
+      const [kyc, training] = await Promise.all([transaction.get(kycRef), transaction.get(trainingRef)]);
+      const currentStatus = training.get("status");
+      const currentReviewStatus = training.get("reviewStatus");
+      if (currentStatus === "IN_PROGRESS" && currentReviewStatus === "CHANGES_REQUIRED") {
+        return { success: true, userId, status: "IN_PROGRESS", reviewStatus: "CHANGES_REQUIRED", alreadyReviewed: true };
+      }
+      if (kyc.get("status") !== "APPROVED") {
+        throw new functions.https.HttpsError("failed-precondition", "Worker KYC must remain approved for training review.");
+      }
+      if (!training.exists || currentStatus !== "IN_PROGRESS" || currentReviewStatus !== "PENDING_REVIEW") {
+        throw new functions.https.HttpsError("failed-precondition", "A pending training review is required; no decision was recorded.");
+      }
+
+      const now = admin.firestore.FieldValue.serverTimestamp();
+      transaction.update(trainingRef, {
+        reviewStatus: "CHANGES_REQUIRED",
+        reviewFeedback: reason,
+        reviewedAt: now,
+        reviewedBy: reviewerUid,
+        updatedAt: now,
+      });
+      await recordAdminDecision({
+        action: "WORKER_TRAINING_REVIEW",
+        targetUid: userId,
+        actor: reviewerUid,
+        reason,
+        before: { status: currentStatus, reviewStatus: currentReviewStatus },
+        after: { status: "IN_PROGRESS", reviewStatus: "CHANGES_REQUIRED" },
+        transaction,
+      });
+      return { success: true, userId, status: "IN_PROGRESS", reviewStatus: "CHANGES_REQUIRED", alreadyReviewed: false };
+    });
+  } catch (error) {
+    if (error instanceof functions.https.HttpsError) throw error;
+    throw new functions.https.HttpsError("unavailable", "Training review could not be confirmed. Refresh the queue before retrying; duplicate decisions are safe.");
+  }
 });
 
 export const getPendingVerificationQueue = functions.runWith(callable()).https.onCall(async (data, context) => {

@@ -57,19 +57,19 @@ must not automatically have payment administration permissions" — is violated 
 ### KYC and identity — `kyc.document.read`
 
 `worker_kyc` (update/delete), `guarantors` (read), `guarantor_submissions` (read),
-`guarantor_intake_audit` (read), `worker_training` (read/create/update/delete), `verification` (read/write).
+`guarantor_intake_audit` (read), `worker_training` (owner/admin read; client writes denied), `verification` (read/write).
 
 Source: `kyc_document → kyc.document.read`; `reviewWorkerApplication`,
 `getGuarantorSubmission`, `reviewGuarantorSubmission` and `reviewWorkerApplication` all require
 `verification.review`, and the documents they decide on are the KYC record. The brief is explicit:
 "a customer support officer must not automatically access private KYC documents." Today they can.
 
-**`worker_training` is the one judgement call here.** It is not an ID document — it is the rule-training
-progress record for a worker. But it is read by the same reviewer working the verification queue, it
-contains no identity evidence, and giving it its own capability would mean inventing a capability the
-server does not have, which would put the rules ahead of the server rather than beside it. It is grouped
-with KYC because it is *the same operator doing the same job*, and the alternative — leaving it on
-`isAdmin()` — hands a support officer a worker's training state for no reason.
+**`worker_training` is the one judgement call here.** It is not an identity document, but the training
+review queue is handled by the same verification role that reads KYC. Owners and `canReadKyc()`-authorized
+reviewers can read the record; direct client create/update/delete are denied. FULL-038 provides an
+authenticated, UID-derived review request and a `verification.review` queue/changes-required decision.
+The server still refuses completion approval until a trusted course and attendance evidence source exists.
+Review status is not completion evidence and does not grant worker activation.
 
 ### Disputes — `dispute.read`
 

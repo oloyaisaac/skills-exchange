@@ -1,7 +1,11 @@
 package com.example.ui.viewmodel
 
 import com.example.data.remote.WorkerTrainingStatus
+import com.example.data.remote.WorkerTrainingReviewStatus
+import com.example.data.remote.WorkerTrainingServerState
 import com.example.data.remote.TrainingAuthorityState
+import com.example.data.remote.TrainingReviewRequestOutcome
+import com.example.data.remote.TrainingReviewRequestResult
 import android.app.Application
 import android.util.Log
 import android.net.Uri
@@ -4405,23 +4409,76 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun completeTraining() {
-        val userId = currentAuthenticatedUid() ?: return
+    fun refreshTrainingStatus() {
+        val userId = currentAuthenticatedUid()
+        if (userId == null) {
+            trainingAuthorityState.value = TrainingAuthorityState(
+                requestOutcome = TrainingReviewRequestOutcome.FAILED_UNAUTHENTICATED
+            )
+            return
+        }
         val generation = ++trainingReadGeneration
-        trainingAuthorityState.value = TrainingAuthorityState(userId)
+        trainingAuthorityState.value = TrainingAuthorityState(ownerUid = userId)
         viewModelScope.launch {
-            val status = try {
-                repository.completeTraining(userId) {
+            val state = try {
+                repository.refreshMyWorkerTrainingState(userId) {
                     generation == trainingReadGeneration && currentAuthenticatedUid() == userId
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 android.util.Log.w(TAG, "Training status could not be applied")
-                WorkerTrainingStatus.UNCONFIRMED
+                WorkerTrainingServerState.UNCONFIRMED
             }
             if (generation == trainingReadGeneration && currentAuthenticatedUid() == userId) {
-                trainingAuthorityState.value = TrainingAuthorityState(userId, status)
+                trainingAuthorityState.value = TrainingAuthorityState(
+                    ownerUid = userId,
+                    status = state.status,
+                    reviewStatus = state.reviewStatus,
+                    reviewFeedback = state.reviewFeedback
+                )
+            }
+        }
+    }
+
+    fun requestTrainingReview() {
+        val userId = currentAuthenticatedUid()
+        if (userId == null) {
+            trainingAuthorityState.value = TrainingAuthorityState(
+                requestOutcome = TrainingReviewRequestOutcome.FAILED_UNAUTHENTICATED
+            )
+            return
+        }
+        if (trainingAuthorityState.value.requestOutcome == TrainingReviewRequestOutcome.SUBMITTING) return
+        val generation = ++trainingReadGeneration
+        trainingAuthorityState.value = TrainingAuthorityState(
+            ownerUid = userId,
+            status = trainingAuthorityState.value.status.takeIf { trainingAuthorityState.value.ownerUid == userId }
+                ?: WorkerTrainingStatus.UNCONFIRMED,
+            reviewStatus = trainingAuthorityState.value.reviewStatus.takeIf { trainingAuthorityState.value.ownerUid == userId }
+                ?: WorkerTrainingReviewStatus.UNCONFIRMED,
+            requestOutcome = TrainingReviewRequestOutcome.SUBMITTING
+        )
+        viewModelScope.launch {
+            val result = try {
+                repository.requestMyWorkerTrainingReview(userId) {
+                    generation == trainingReadGeneration && currentAuthenticatedUid() == userId
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w(TAG, "Training review request could not be confirmed")
+                TrainingReviewRequestResult(TrainingReviewRequestOutcome.FAILED_NETWORK)
+            }
+            if (generation == trainingReadGeneration && currentAuthenticatedUid() == userId) {
+                val state = result.state ?: WorkerTrainingServerState.UNCONFIRMED
+                trainingAuthorityState.value = TrainingAuthorityState(
+                    ownerUid = userId,
+                    status = state.status,
+                    reviewStatus = state.reviewStatus,
+                    reviewFeedback = state.reviewFeedback,
+                    requestOutcome = result.outcome
+                )
             }
         }
     }

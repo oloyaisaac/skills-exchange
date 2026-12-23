@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /** Written here, not executed locally without the JDK/Android toolchain. */
@@ -26,5 +27,33 @@ class WorkerTrainingStatusTest {
         assertEquals(WorkerTrainingStatus.UNCONFIRMED, WorkerTrainingStatus.fromPayload(
             mapOf("completedModules" to listOf(1, 2, 3), "trainingCompleted" to true)
         ))
+    }
+
+    @Test
+    fun `operator review status is parsed strictly and stays separate from completion`() {
+        assertEquals(WorkerTrainingReviewStatus.PENDING_REVIEW, WorkerTrainingReviewStatus.fromPayload("PENDING_REVIEW"))
+        assertEquals(WorkerTrainingReviewStatus.CHANGES_REQUIRED, WorkerTrainingReviewStatus.fromPayload("CHANGES_REQUIRED"))
+        assertEquals(WorkerTrainingReviewStatus.UNCONFIRMED, WorkerTrainingReviewStatus.fromPayload("APPROVED "))
+        val pending = WorkerTrainingServerState.fromPayload(mapOf("status" to "IN_PROGRESS", "reviewStatus" to "PENDING_REVIEW"))
+        assertEquals(WorkerTrainingStatus.IN_PROGRESS, pending.status)
+        assertEquals(WorkerTrainingReviewStatus.PENDING_REVIEW, pending.reviewStatus)
+        assertNull(pending.reviewFeedback)
+    }
+
+    @Test
+    fun `only exact server completion yields a completed training snapshot`() {
+        assertEquals(
+            WorkerTrainingStatus.IN_PROGRESS,
+            WorkerTrainingServerState.fromPayload(mapOf(
+                "status" to "IN_PROGRESS",
+                "reviewStatus" to "APPROVED",
+                "completedModules" to listOf("platform_rules", "escrow_guidelines", "customer_etiquette"),
+                "score" to 100
+            )).status
+        )
+        assertEquals(
+            WorkerTrainingStatus.COMPLETED,
+            WorkerTrainingServerState.fromPayload(mapOf("status" to "COMPLETED", "reviewStatus" to "APPROVED")).status
+        )
     }
 }

@@ -129,9 +129,10 @@ class SecurityRulesInvariantsTest {
 
     @Test
     fun `a worker cannot certify their own training or verification`() {
-        // FULL-039: document-read capability is not audited decision authority. All clients,
-        // including admins, are denied mutations; KYC uses the existing server callables. The
-        // approved training completion programme/writer remains unfinished, not an implied callable.
+        // FULL-038/FULL-039: document-read capability is not direct client write authority. All
+        // clients, including admins, are denied mutations. Training completion approval remains blocked
+        // until a trusted programme/attendance evidence source is configured; the server paths currently
+        // permit status reads, review requests and non-completing CHANGES_REQUIRED decisions only.
         for (name in listOf("worker_kyc", "worker_training")) {
             val record = block(firestore, "match /$name/{userId}")
             for (action in listOf("create", "update", "delete")) {
