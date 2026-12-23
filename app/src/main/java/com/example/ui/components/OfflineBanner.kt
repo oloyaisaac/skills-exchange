@@ -28,15 +28,15 @@ fun OfflineStatusBar(
     // R13-P2-01: how much work is queued. Shown while offline *and* while online-but-draining, so a
     // user never has to guess whether their action was kept.
     queuedActions: Int = 0,
-    // N11: how much work was given up on. Kept separate from [queuedActions] because the two mean
-    // opposite things -- "still going to happen" versus "will not happen" -- and showing only the
-    // first is what let the app claim "0 queued" while holding work it had already abandoned.
+    // Failed work remains in Room for explicit recovery; it is separate from queued work because it
+    // will not be retried automatically after its bounded budget is exhausted.
     failedActions: Int = 0,
+    onReviewProblems: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
-        // Visible while offline, while something is still queued after reconnect, and while any
-        // work has been abandoned and not yet acknowledged.
+        // Visible while offline, while something is still queued after reconnect, and while failed
+        // work is retained for the user to review or retry.
         visible = !isOnline || queuedActions > 0 || failedActions > 0,
         enter = expandVertically(),
         exit = shrinkVertically(),
@@ -48,29 +48,48 @@ fun OfflineStatusBar(
                 .background(AmberUrgent)
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Icon(
-                imageVector = Icons.Default.CloudOff,
-                contentDescription = "Offline Mode",
-                tint = Slate900,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                // R12-P2-01: externalised so the offline state is translatable.
-                // R12-P2-02: losing the network is a change of state — it is announced.
-                // A loss outranks a pending count: if anything was abandoned, say that first.
-                text = when {
-                    failedActions > 0 -> stringResource(R.string.offline_banner_failed, failedActions)
-                    queuedActions > 0 -> stringResource(R.string.offline_banner_queued, queuedActions)
-                    else -> stringResource(R.string.offline_banner)
-                },
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = Slate900,
-                modifier = Modifier.announcementLiveRegion()
-            )
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Start
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CloudOff,
+                    contentDescription = "Offline Mode",
+                    tint = Slate900,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    // R12-P2-01: externalised so the offline state is translatable.
+                    // R12-P2-02: losing the network is a change of state — it is announced.
+                    // A failed sync outranks a pending count: tell the user what needs review.
+                    text = when {
+                        failedActions > 0 -> stringResource(R.string.offline_banner_failed, failedActions)
+                        queuedActions > 0 -> stringResource(R.string.offline_banner_queued, queuedActions)
+                        else -> stringResource(R.string.offline_banner)
+                    },
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Slate900,
+                    modifier = Modifier.announcementLiveRegion()
+                )
+            }
+            if (failedActions > 0 && onReviewProblems != null) {
+                androidx.compose.material3.TextButton(
+                    onClick = onReviewProblems,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.offline_banner_review),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Slate900
+                    )
+                }
+            }
         }
     }
 }

@@ -12,6 +12,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ServiceProviderEntity::class,
         SkillEndorsementEntity::class,
         JobPostEntity::class,
+        JobPhotoUploadEntity::class,
         ChatMessageEntity::class,
         UserProfileEntity::class,
         WorkerKycEntity::class,
@@ -33,7 +34,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WalletWithdrawalEntity::class,
         SosIncidentEntity::class
     ],
-    version = 37,
+    version = 38,
     exportSchema = true
 )
 @androidx.room.TypeConverters(TypeConverters::class)
@@ -58,6 +59,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun walletWithdrawalDao(): WalletWithdrawalDao
     abstract fun sosIncidentDao(): SosIncidentDao
     abstract fun jobProofPhotoDao(): JobProofPhotoDao
+    abstract fun jobPhotoUploadDao(): JobPhotoUploadDao
 
     companion object {
         @Volatile
@@ -830,6 +832,35 @@ abstract class AppDatabase : RoomDatabase() {
         val MIGRATION_36_37 = MoneySchemaMigration.MIGRATION_36_37
 
         /**
+         * A2-L: durable job mirror acknowledgements, failure codes and per-photo upload journals.
+         * Existing job rows are considered mirrored, so upgrading never replays a stale cached job.
+         * New posts explicitly write `firestoreMirrored = 0` in the same transaction as their
+         * stable retry action and selected-photo records.
+         */
+        val MIGRATION_37_38 = object : Migration(37, 38) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("ALTER TABLE `job_posts` ADD COLUMN `firestoreMirrored` INTEGER NOT NULL DEFAULT 1")
+                database.execSQL("ALTER TABLE `pending_actions` ADD COLUMN `failureReason` TEXT")
+                database.execSQL("""CREATE TABLE IF NOT EXISTS `job_photo_uploads` (
+                    `id` TEXT NOT NULL,
+                    `jobId` TEXT NOT NULL,
+                    `ordinal` INTEGER NOT NULL,
+                    `sourceUri` TEXT NOT NULL,
+                    `objectName` TEXT NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `downloadUrl` TEXT,
+                    `objectPath` TEXT,
+                    `failureReason` TEXT,
+                    `createdAt` INTEGER NOT NULL,
+                    PRIMARY KEY(`id`),
+                    FOREIGN KEY(`jobId`) REFERENCES `job_posts`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                )""".trimIndent())
+                database.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_job_photo_uploads_jobId_ordinal` ON `job_photo_uploads` (`jobId`, `ordinal`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_job_photo_uploads_jobId_status` ON `job_photo_uploads` (`jobId`, `status`)")
+            }
+        }
+
+        /**
          * R04-P2-02: every retained migration, in order. `getDatabase` applies this array and the
          * migration test walks it, so a migration cannot exist without being exercised.
          */
@@ -839,7 +870,7 @@ abstract class AppDatabase : RoomDatabase() {
             MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23,
             MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
             MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34,
-            MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37
+            MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38
         )
 
         fun getDatabase(context: Context): AppDatabase {

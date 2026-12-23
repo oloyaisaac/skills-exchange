@@ -78,6 +78,33 @@
     <!-- N11: work that exhausted its retries and will never run by itself. This is a loss, so it is
          stated plainly rather than folded into the "waiting" count, which would imply it still might. -->
     <string name="offline_banner_failed">%1$d change(s) need review. Delivery is not confirmed. Check the job status before trying again.</string>
+    <string name="offline_banner_review">Review</string>
+    <string name="job_sync_title">Sync needs attention</string>
+    <string name="job_sync_logout_blocked_title">Saved work is not synced</string>
+    <string name="job_sync_intro">These items were not confirmed by the server.</string>
+    <string name="job_sync_saved_warning">The original job and selected photos are still saved on this device. Do not clear app data while these are unresolved.</string>
+    <string name="job_sync_no_failed">No failed items remain.</string>
+    <string name="job_sync_job_title">Job request not confirmed</string>
+    <string name="job_sync_photo_title">Selected job photo not uploaded</string>
+    <string name="job_sync_status_title">Job status change not confirmed</string>
+    <string name="job_sync_other_title">Saved change needs attention</string>
+    <string name="job_sync_unconfirmed">The server did not confirm this change. The saved local item has not been removed.</string>
+    <string name="job_sync_local_edit">The job was edited while syncing. The newer local version is retained and will be retried.</string>
+    <string name="job_sync_photo_source">The selected image can no longer be read. Its local reference is retained; keep app data and retry only if the source becomes available.</string>
+    <string name="job_sync_photo_type">The selected item was not recognized as an image. Its job data is retained, but this upload cannot be retried here. Keep app data and contact support for recovery.</string>
+    <string name="job_sync_photo_missing">The local photo record is missing, so this upload cannot be retried. The remaining job data is retained; contact support for reconciliation.</string>
+    <string name="job_sync_photo_authorization">The signed-in account could not attach this image to the job. The local image reference is retained; sign in with the job participant account before retrying.</string>
+    <string name="job_sync_photo_conflict">An existing storage object did not match this selected image. It was not reused or overwritten; this item cannot be retried from the app. Keep app data and contact support.</string>
+    <string name="job_sync_status_conflict">The job changed elsewhere. This status update was not applied locally; check the current job before resolving it.</string>
+    <string name="job_sync_status_unauthorized">The server did not authorize this status change. The job remains at its last confirmed local status.</string>
+    <string name="job_sync_missing_local">A local record needed for this change is missing. The remaining saved recovery details are preserved.</string>
+    <string name="job_sync_manual_help">This saved change cannot be retried or discarded here. Keep app data and contact support for reconciliation.</string>
+    <string name="job_sync_retry">Retry</string>
+    <string name="job_sync_discard_title">Discard this status change?</string>
+    <string name="job_sync_discard_body">This removes only the failed status intent. The job stays at its current local status. Do this only after checking the current job; job requests and photos cannot be discarded here.</string>
+    <string name="job_sync_discard_status">Discard status change</string>
+    <string name="job_sync_keep_status">Keep it</string>
+    <string name="job_sync_close">Close</string>
 
     <!-- R04: the quote sheet and connected callable share the exact-rate, whole-UGX total contract. -->
     <string name="quote_reach_local_only">Server confirmed submission. The customer can refresh shared quotes. This is a labour-only proposal; the rate must be exact to two decimal places and rate times hours must be a whole-UGX total.</string>
@@ -546,6 +573,7 @@
     <string name="quickreq_materials">Materials</string>
     <string name="quickreq_no_amount_was_heard_enter_it">No amount was heard. Enter it yourself.</string>
     <string name="quickreq_no_photos_selected_yet">No photos selected yet.</string>
+    <string name="quickreq_photo_access_not_retained">We couldn’t keep access to one or more photos. Please add them again before continuing.</string>
     <string name="quickreq_post_micro_job_request">POST MICRO-JOB REQUEST</string>
     <string name="quickreq_pick_time_2">Pick time</string>
     <string name="quickreq_rate_ugx_hour">Rate (UGX/hour)</string>

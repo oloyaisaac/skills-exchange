@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.net.Uri
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -208,13 +209,16 @@ fun PhotoPickerDialog(
     onUrisSelected: (List<Uri>) -> Unit,
     maxPhotos: Int
 ) {
+    val context = LocalContext.current
     var selectedList by remember { mutableStateOf(initialUriList) }
+    var photoAccessError by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxOf(2, maxPhotos))
     ) { uris ->
         if (uris.isNotEmpty()) {
-            selectedList = (selectedList + uris).take(maxPhotos)
+            selectedList = (selectedList + uris).distinct().take(maxPhotos)
+            photoAccessError = false
         }
     }
 
@@ -236,14 +240,49 @@ fun PhotoPickerDialog(
                         }
                     }
                 }
+                if (photoAccessError) {
+                    Text(
+                        text = stringResource(R.string.quickreq_photo_access_not_retained),
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp
+                    )
+                }
             }
         },
         confirmButton = {
             TextButton(
                 enabled = selectedList.isNotEmpty(),
                 onClick = {
-                    onUrisSelected(selectedList)
-                    onDismissRequest()
+                    val resolver = context.contentResolver
+                    val unretained = selectedList.filterNot { uri ->
+                        try {
+                            fun hasPersistedReadGrant() = resolver.persistedUriPermissions.any {
+                                it.uri == uri && it.isReadPermission
+                            }
+                            if (!hasPersistedReadGrant()) {
+                                resolver.takePersistableUriPermission(
+                                    uri,
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                )
+                            }
+                            hasPersistedReadGrant()
+                        } catch (_: Exception) {
+                            false
+                        }
+                    }
+                    if (unretained.isNotEmpty()) {
+                        // Do not hand a temporary-only URI to the durable upload queue. Keep only
+                        // references whose read access will survive process death and let the user
+                        // reselect any rejected photo.
+                        val rejected = unretained.toSet()
+                        selectedList = selectedList.filterNot { it in rejected }
+                        onUrisSelected(selectedList)
+                        photoAccessError = true
+                    } else {
+                        photoAccessError = false
+                        onUrisSelected(selectedList)
+                        onDismissRequest()
+                    }
                 }
             ) { Text(stringResource(R.string.quickreq_done)) }
         },

@@ -4507,13 +4507,20 @@ conversion remained REAL. The current implementation has since advanced `AppData
 remains the historical v36 snapshot. Neither that earlier checkpoint nor the later implementation
 changes confer independent R04 approval; R04 condition 6 remains open.
 
-**current Room v37 schema implementation checkpoint (generated and CI-tested; independent review pending).**
-`AppDatabase` declares version 37 and Room's generated `37.json` is committed. The 16 D-79 money fields
-remain nullable INTEGER minor-unit columns; **Current v37 REAL fields covered by D-79:** none. Android
+**v37 Room schema implementation checkpoint (historical; generated and CI-tested; independent review pending).**
+`AppDatabase` declared version 37 at that checkpoint and Room's generated `37.json` is committed. The 16 D-79 money fields
+remain nullable INTEGER minor-unit columns; **v37 REAL fields covered by D-79:** none. Android
 CI run 50465164175 compiled the database, generated the export, and passed the migration-chain/JVM
 unit tests, lint, coverage, and release build. The source-extracted SQLite replay is supplementary,
 not the migration validation. These results establish implementation evidence only; R04 condition 6 /
 VC-05 and independent review remain open. Wallet quarantine and cashout restrictions are unchanged.
+
+**current Room v38 schema implementation checkpoint (A2-L; Android validation pending).**
+`AppDatabase` now declares version 38 and `MIGRATION_37_38` adds durable mirror/photo recovery state.
+The last checked-in schema export is `37.json`; Room must generate and commit `38.json` during a
+successful KSP compile before merge. **Current v38 REAL fields covered by D-79:** none. The v37 CI
+result above does not validate this migration or the A2-L queues; wallet quarantine and cashout
+restrictions remain unchanged.
 
 ## D-2026-11-24-80 — Refund history is evidence, not a default-zero hint
 

@@ -83,6 +83,15 @@ data class CancellationOutcome(
     val message: String
 )
 
+/** Result of one compare-and-set status write; only retryable failures consume the outbox budget. */
+sealed class JobStatusWriteResult {
+    object Applied : JobStatusWriteResult()
+    object AlreadyApplied : JobStatusWriteResult()
+    object Conflict : JobStatusWriteResult()
+    object Unauthorized : JobStatusWriteResult()
+    object RetryableFailure : JobStatusWriteResult()
+}
+
 /**
  * MATCH-011: the attempt document as the opportunity screen needs it.
  *
@@ -2736,6 +2745,8 @@ class FirebaseService(private val context: Context? = null) {
      */
     suspend fun syncJobToFirestore(job: JobPostEntity): Boolean {
         val db = firestore ?: return false
+        val actorUid = auth?.currentUser?.uid ?: return false
+        if (actorUid.isBlank() || (actorUid != job.postedByUid && actorUid != job.assignedProviderUid)) return false
         if (!job.hasRepresentableMoneyFields) return false
         // Firestore/Cloud Functions v1 still expects major-unit Numbers. Cross that compatibility
         // boundary only when the numeric round trip reproduces the exact stored minor units.
@@ -2829,6 +2840,58 @@ class FirebaseService(private val context: Context? = null) {
             // diverged, which is the one thing an offline-first sync must not hide.
             Log.w("FirebaseService", "Firestore sync job REJECTED ${job.id}: ${CrashSafeReporting.message(e)}")
             return false
+        }
+    }
+
+    /**
+     * Applies one job-status edge with a Firestore document transaction instead of replaying a full
+     * stale job snapshot. The exact source state is a compare-and-set precondition; a competing
+     * server update becomes `Conflict`, never an out-of-order overwrite. A retry that observes the
+     * requested target is idempotently acknowledged after rechecking actor and job bindings.
+     */
+    suspend fun applyJobStatusTransition(
+        job: JobPostEntity,
+        expectedLocalStatus: String,
+        targetLocalStatus: String,
+        actorUid: String
+    ): JobStatusWriteResult {
+        val db = firestore ?: return JobStatusWriteResult.RetryableFailure
+        val authUid = auth?.currentUser?.uid
+        if (authUid.isNullOrBlank() || authUid != actorUid || job.id.isBlank() || '/' in job.id) {
+            return JobStatusWriteResult.Unauthorized
+        }
+        val expected = JobStatusVocabulary.firestoreValue(expectedLocalStatus)
+        val target = JobStatusVocabulary.firestoreValue(targetLocalStatus)
+        if (expected.isBlank() || target.isBlank()) return JobStatusWriteResult.Conflict
+        val ref = db.collection("jobs").document(job.id)
+        return try {
+            db.runTransaction { transaction ->
+                if (auth?.currentUser?.uid != actorUid) return@runTransaction JobStatusWriteResult.Unauthorized
+                val snapshot = transaction.get(ref)
+                if (!snapshot.exists()) return@runTransaction JobStatusWriteResult.Conflict
+                val ownerUid = snapshot.getString("postedByUid").orEmpty()
+                val assignedUid = snapshot.getString("assignedProviderUid").orEmpty()
+                if (ownerUid != job.postedByUid.orEmpty() ||
+                    assignedUid != job.assignedProviderUid.orEmpty() ||
+                    (actorUid != ownerUid && actorUid != assignedUid)
+                ) return@runTransaction JobStatusWriteResult.Unauthorized
+
+                val current = snapshot.getString("status").orEmpty()
+                when {
+                    current == target -> JobStatusWriteResult.AlreadyApplied
+                    current != expected -> JobStatusWriteResult.Conflict
+                    expected == target -> JobStatusWriteResult.AlreadyApplied
+                    else -> {
+                        transaction.update(ref, "status", target)
+                        JobStatusWriteResult.Applied
+                    }
+                }
+            }.await()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "Job status transaction unconfirmed: ${e.javaClass.simpleName}")
+            JobStatusWriteResult.RetryableFailure
         }
     }
 
@@ -3239,6 +3302,39 @@ class FirebaseService(private val context: Context? = null) {
         photoUri: Uri,
         slot: String = ProofPhotoPaths.INITIAL_PHOTOS
     ): String? = proofPhotoUploader.upload(jobId, photoUri, slot)
+
+    /** Initial-photo recovery uses a stable object name and validates existing immutable metadata. */
+    suspend fun uploadJobPostPhotoIdempotently(
+        jobId: String,
+        photoUri: Uri,
+        objectName: String
+    ): JobProofPhotoUploader.UploadOutcome = proofPhotoUploader.uploadIdempotently(
+        jobId,
+        photoUri,
+        ProofPhotoPaths.INITIAL_PHOTOS,
+        objectName
+    )
+
+    /** Releases the Photo Picker's persisted read grant after its bytes are safely uploaded. */
+    fun releasePersistedPhotoPermission(uri: Uri): Boolean {
+        val resolver = context?.contentResolver ?: return false
+        return try {
+            resolver.releasePersistableUriPermission(
+                uri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+            true
+        } catch (_: SecurityException) {
+            // Providers may not have issued a persistable grant; no sensitive URI is logged.
+            true
+        } catch (_: IllegalArgumentException) {
+            // A grant may already have been released by the picker/provider.
+            true
+        } catch (_: Exception) {
+            // Keep the local URI so a later recovery pass can retry grant release.
+            false
+        }
+    }
 
     /**
      * Requirement 39: upload and then RECORD the evidence on the server.

@@ -92,6 +92,22 @@ class SkillsExchangeRepository(
     private val proofPhotoRecorder: ProofPhotoRecorder by lazy {
         ProofPhotoRecorder(db, firebaseService) { id -> db.jobPostDao().getJobById(id)?.let { syncJobWithRetry(it) } }
     }
+    private val jobPhotoRetries: JobPhotoUploadRetryQueue by lazy {
+        JobPhotoUploadRetryQueue(
+            db,
+            upload = { job, photo -> proofPhotoRecorder.uploadInitialPhoto(job, photo) },
+            releaseSourcePermission = { uri -> firebaseService.releasePersistedPhotoPermission(uri) }
+        )
+    }
+    private val jobStatusRetries: JobStatusRetryQueue by lazy {
+        JobStatusRetryQueue(
+            db,
+            authorize = { actorUid, job, target -> isJobTransitionAuthorized(actorUid, job, target) },
+            applyRemote = { job, from, to, actorUid ->
+                firebaseService.applyJobStatusTransition(job, from, to, actorUid)
+            }
+        )
+    }
     // R04-P2-06: both feeds are viewer-scoped. Providers must be KYC-approved to be listed; jobs
     // are open work plus the viewer's own or assigned jobs. Neither flow is an authorization
     // boundary — every mutation still reloads the row and checks the actor.
@@ -736,12 +752,51 @@ class SkillsExchangeRepository(
             escrowStatus = "QUOTE_PENDING",
             doorstepPin = randomDoorstepPin,
             jobType = jobType,
-            recurringSchedule = if (jobType == "RECURRING") recurringSchedule else ""
+            recurringSchedule = if (jobType == "RECURRING") recurringSchedule else "",
+            firestoreMirrored = false
         )
-        db.jobPostDao().insertJob(job)
 
-        // SEC-008: photos AFTER the mirror -- `storage.rules` authorizes on the job document.
-        if (firebaseService.syncJobToFirestore(job)) proofPhotoRecorder.fileInitialPhotos(newJobId, photoUris)
+        // The job row, mirror outbox item, and picked-photo references are one Room transaction.
+        // A process death can therefore leave either all recoverable state or none of the post.
+        val initialPhotos = photoUris.distinctBy { it.toString() }.take(3).mapIndexed { index, uri ->
+            val objectName = java.util.UUID.randomUUID().toString()
+            JobPhotoUploadEntity(
+                id = java.util.UUID.randomUUID().toString(),
+                jobId = newJobId,
+                ordinal = index,
+                sourceUri = uri.toString(),
+                objectName = objectName
+            )
+        }
+        db.withTransaction {
+            db.jobPostDao().insertJob(job)
+            db.pendingActionDao().insertAction(
+                PendingActionEntity(
+                    id = JobMirrorRetryQueue.actionId(newJobId),
+                    actionType = JobMirrorRetryQueue.ACTION_TYPE,
+                    payloadJson = newJobId
+                )
+            )
+            if (initialPhotos.isNotEmpty()) db.jobPhotoUploadDao().insertUploads(initialPhotos)
+            initialPhotos.forEach { photo ->
+                db.pendingActionDao().insertAction(
+                    PendingActionEntity(
+                        id = JobPhotoUploadRetryQueue.actionId(photo.id),
+                        actionType = JobPhotoUploadRetryQueue.ACTION_TYPE,
+                        payloadJson = photo.id
+                    )
+                )
+            }
+        }
+
+        // The first mirror is attempted only after all recovery state is durable. Photos are not
+        // uploaded until Storage can authorize the mirrored job document. Stable per-photo object
+        // names let the next attempt recover an upload whose server acknowledgement was interrupted.
+        val mirrored = syncJobWithRetry(job)
+        if (mirrored && initialPhotos.isNotEmpty()) {
+            jobPhotoRetries.drain()
+            db.jobPostDao().getJobById(newJobId)?.let { syncJobWithRetry(it) }
+        }
 
         // R07-P2-01: hand the PIN to the server (hashed) so verification never depends on a value the
         // caller supplies. Best-effort here: the first verification attempt registers it if the
@@ -864,22 +919,18 @@ class SkillsExchangeRepository(
             else -> null
         }
         if (mappedJobStatus != null) {
-            // C2-2 job-status authorization: this used to write `job_posts.status` unconditionally,
-            // so ANY caller reaching this method could move any job's status as a side effect of an
-            // escrow write. It is now gated on the authenticated actor being the job OWNER, the one
-            // relationship the client can decide safely (see [isJobTransitionAuthorized]).
-            //
-            // NOTE (reported, not silently changed): these mapped values are DISPLAY strings
-            // ("In Progress"/"Review"/"Completed") that are not members of the `JobStatus` enum, so
-            // they deliberately do NOT go through [transitionJobStatus] -- routing them through the
-            // state machine would require changing the status vocabulary, which is out of scope for
-            // an authorization fix. The ownership gate is applied instead, and the vocabulary
-            // mismatch is recorded in AGENT_STATE.md as an open correctness item.
-            val actorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
-            val isJobOwner = actorUid != null && job != null &&
-                job.postedByUid != null && job.postedByUid == actorUid
-            if (isJobOwner) {
-                db.jobPostDao().updateJobStatus(jobId, mappedJobStatus)
+            // Never write job_posts.status as a side effect of an escrow field. Route the mapped
+            // canonical edge through the same actor/state CAS outbox as every other status change;
+            // an illegal, stale or non-participant edge leaves job status untouched.
+            val latestJob = db.jobPostDao().getJobById(jobId)
+            if (latestJob != null &&
+                JobStatusVocabulary.canonical(latestJob.status) != JobStatusVocabulary.canonical(mappedJobStatus)
+            ) {
+                transitionJobStatus(
+                    jobId = jobId,
+                    fromStatus = latestJob.status,
+                    toStatus = mappedJobStatus
+                )
             }
         }
 
@@ -1969,14 +2020,31 @@ class SkillsExchangeRepository(
         return db.pendingActionDao().getFailedActions()
     }
 
+    suspend fun getFailedActionsCount(): Int = db.pendingActionDao().countFailedActions()
+
     /**
-     * N11: discard a dead letter the user has acknowledged. Returns false when nothing was deleted,
-     * which is the honest answer for an unknown id or a row that is not actually `FAILED` -- the
-     * DAO's `AND status = 'FAILED'` means this can never delete work that may still be executed.
+     * Explicit discard is allowed only for a failed status intent, whose job row stays unchanged.
+     * Job creation and photo failures cannot be discarded here: the local request/photo is the only
+     * copy and must remain retryable until it is confirmed remotely.
      */
-    suspend fun discardFailedAction(actionId: String): Boolean {
-        return db.pendingActionDao().discardFailedAction(actionId) == 1
+    suspend fun retryFailedAction(actionId: String): Boolean {
+        val action = db.pendingActionDao().getActionById(actionId) ?: return false
+        if (action.status != "FAILED") return false
+        return when (action.actionType) {
+            JobMirrorRetryQueue.ACTION_TYPE -> jobMirrorRetries.retryFailed(action.payloadJson)
+            JobPhotoUploadRetryQueue.ACTION_TYPE -> jobPhotoRetries.retryFailed(action.payloadJson)
+            JobStatusRetryQueue.ACTION_TYPE -> jobStatusRetries.retryFailed(action.id)
+            else -> false
+        }
     }
+
+    /**
+     * Discard is intentionally narrower than the DAO primitive: only an explicit failed status intent
+     * may be dropped. Job creation/photo failures remain retained because deleting their retry row
+     * could strand customer data without a server copy.
+     */
+    suspend fun discardFailedAction(actionId: String): Boolean =
+        jobStatusRetries.discardFailed(actionId)
 
     suspend fun markActionCompleted(actionId: String) {
         db.pendingActionDao().deleteAction(actionId)
@@ -3497,115 +3565,50 @@ class SkillsExchangeRepository(
     }
 
     /**
-     * The single SECURED boundary for moving a job's status — identity (F6), authorization and
-     * structural legality are all decided here, in that order, and the caller is trusted for none
-     * of them:
-     *
-     * 1. The actor is resolved from `FirebaseAuth.currentUser.uid` via [resolveAuthoritativeUid]
-     *    (F6 attribution). It is NOT a caller-supplied parameter, the legacy newest-Room-row
-     *    `currentUser` flow is not consulted, and with no authoritative uid the method returns
-     *    `false` before any write — nothing is ever recorded against `"system"`, `"unknown"` or
-     *    any other fabricated actor.
-     * 2. The REAL job row is loaded by id; the caller-supplied `fromStatus` is never trusted for
-     *    the decision.
-     * 3. [isJobTransitionAuthorized] decides whether that actor may perform that transition on
-     *    that job — checked BEFORE the structural check so an unauthorized caller learns nothing
-     *    about which transitions are legal.
-     * 4. [JobStatus.isValidTransition] checks structural legality against the STORED status, so
-     *    the audit `fromStatus` cannot disagree with the row that was actually changed.
-     *
-     * Only after all four checks pass are the job status and the audit row (with `changedBy =
-     * actorUid`) written. Any failure returns `false` with the database untouched.
+     * Secured status boundary with a durable, server-first compare-and-set outbox. Identity,
+     * authorization and the legal edge are checked against the stored Room job; then a stable action
+     * records the exact expected and target states before transport. Firestore updates only `status`
+     * inside a document transaction and refuses a stale source state. The local status/audit are
+     * committed only after that transaction is acknowledged (or an idempotent retry observes the
+     * target already in place). Cancellation is deliberately excluded and must use [cancelJob].
      */
     suspend fun transitionJobStatus(jobId: String, fromStatus: String, toStatus: String, reason: String = ""): Boolean {
-        // F6: the ONLY acceptable actor identity. Never the newest Room row, never a display
-        // name/phone/district, never "unknown"/"system"/a synthetic or anonymous id.
-        val actorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
-            ?: return false
-
-        // C2-2 authorization: load the REAL job. `fromStatus` is a caller-supplied parameter and is
-        // therefore NOT trusted for the authorization decision -- only the stored row is. A caller
-        // that lies about the current status cannot thereby gain authorization.
+        // F6: the ONLY acceptable actor identity. Never infer it from a Room profile row.
+        val actorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid) ?: return false
         val job = db.jobPostDao().getJobById(jobId) ?: return false
+        val target = JobStatusVocabulary.canonical(toStatus) ?: return false
 
-        // Authorization BEFORE the structural check, so an unauthorized caller learns nothing about
-        // which transitions are legal and can never move the job at all.
-        //
-        // N4: both sides are resolved through JobStatusVocabulary, because the caller sends display
-        // labels ("Accepted", "In Progress", "Review") and rows created by addJobPost store
-        // "Requested". Neither is a JobStatus value, so both used to resolve to null and every
-        // transition failed closed -- the Next button did nothing, always. An unrecognised value
-        // still returns null, so this keeps failing closed for anything that is not a real status.
-        val target = JobStatusVocabulary.canonical(toStatus)
-        if (target == null || !isJobTransitionAuthorized(actorUid, job, target)) {
-            return false
-        }
-
-        // `JobStatus.isValidTransition` remains solely responsible for structural legality (STEP 9).
-        // It is checked against the STORED status, not the caller-supplied `fromStatus`, so the
-        // recorded audit `fromStatus` cannot disagree with the row that was actually changed.
+        // Cancellation has money and refund semantics and must always use the server callable first.
+        if (target == JobStatus.CANCELLED || !isJobTransitionAuthorized(actorUid, job, target)) return false
         val storedFrom = job.status
-        val canonicalFrom = JobStatusVocabulary.canonical(storedFrom)
-        if (canonicalFrom == null) {
-            // Legacy row with a status no version of this app understands. Refuse rather than
-            // guess a position in the state machine.
-            return false
-        }
-        if (!JobStatus.canTransition(canonicalFrom, target)) {
-            return false
-        }
+        val canonicalFrom = JobStatusVocabulary.canonical(storedFrom) ?: return false
+        val requestedFrom = JobStatusVocabulary.canonical(fromStatus) ?: return false
+        // The caller's state is a stale-write guard, not authority. A screen that rendered an older
+        // job must refresh instead of turning an intent for that version into a transition from a
+        // newer stored state.
+        if (requestedFrom != canonicalFrom || !JobStatus.canTransition(canonicalFrom, target)) return false
 
-        // Store the canonical value. Writing the display label is what created the drift in the
-        // first place; every reader normalises, but new rows should not need rescuing.
-        val storedTo = target.value
-        db.jobPostDao().updateJobStatus(jobId, storedTo)
-        db.jobStatusAuditDao().insertAuditEntry(
-            JobStatusAuditEntity(
-                id = newLocalId("audit"),
-                jobId = jobId,
-                fromStatus = storedFrom,
-                toStatus = storedTo,
-                // F6: authoritative actor (authenticated uid), still resolved here, never supplied.
-                changedBy = actorUid,
-                reason = reason
-            )
-        )
+        // Do not place a state change ahead of an unconfirmed job-create/photo mirror. Status edges
+        // are a separate durable CAS outbox, not a full stale-document replay.
+        if (!job.firestoreMirrored) return false
+        val mirrorAction = db.pendingActionDao().getActionById(JobMirrorRetryQueue.actionId(jobId))
+        if (mirrorAction != null) return false
 
-        // T5 / REM-118: MIRROR THE TRANSITION. Until now this method wrote Room and returned, and Room
-        // is a phone. The status change was real on the device that made it and invisible everywhere
-        // else: the other party never saw it, `onJobChanged` never recorded it in the immutable history,
-        // the dispatcher still saw the old status, and a reinstall or a second device showed the previous
-        // state. Every progress move in the app goes through here.
-        //
-        // The SERVER is the authority for whether the move is allowed (`decideTransition` in
-        // functions/src/jobTransitions.ts, plus `firestore.rules`), and this local check is only a
-        // fast path that avoids sending a request that will obviously be refused. So the mirror's answer
-        // decides: if the server refuses, the local write is rolled back rather than left as a status
-        // only this phone believes in.
-        //
-        // `syncJobToFirestore` returns false rather than throwing on a refusal (AUDIT-R20), and it does
-        // not enqueue a retry for a hard refusal -- a retry cannot turn "not your job" into "your job".
-        // Re-read so the mirrored document carries the NEW status rather than the row loaded before the
-        // write. `job` was read at the top of this method and its `status` field is now stale.
-        val updated = db.jobPostDao().getJobById(jobId) ?: job
-        val mirrored = firebaseService.syncJobToFirestore(updated)
-        if (!mirrored) {
-            // Put the row back. A local status the server does not share is worse than no status change:
-            // it makes the app disagree with every other reader, and the disagreement is invisible.
-            db.jobPostDao().updateJobStatus(jobId, storedFrom)
-            db.jobStatusAuditDao().insertAuditEntry(
-                JobStatusAuditEntity(
-                    id = newLocalId("audit"),
-                    jobId = jobId,
-                    fromStatus = storedTo,
-                    toStatus = storedFrom,
-                    changedBy = actorUid,
-                    reason = "REVERTED: the server refused this transition ($reason)"
-                )
-            )
-            return false
-        }
-        return true
+        val actionId = jobStatusRetries.enqueue(
+            job = job,
+            expectedStoredStatus = storedFrom,
+            targetStatus = target,
+            actorUid = actorUid,
+            reason = reason
+        ) ?: return false
+        jobStatusRetries.drain()
+
+        // A true result means the server CAS (or an idempotent read-after-unknown-outcome) and the
+        // local compare-and-set both completed. Failure leaves the durable action for bounded retry;
+        // Room never claims a status the remote document has not confirmed.
+        val latest = db.jobPostDao().getJobById(jobId) ?: return false
+        return db.pendingActionDao().getActionById(actionId) == null &&
+            JobStatusVocabulary.canonical(latest.status) == target
     }
 
     /** Cancel a job owned by the authenticated client. Dispatches through the
@@ -3667,6 +3670,17 @@ class SkillsExchangeRepository(
 
     // ==================== AUTH-003: Logout & Session Clearing ====================
 
+    /** True while a job mirror, status intent, selected photo, or picker grant still needs resolution. */
+    suspend fun hasUnresolvedJobWork(): Boolean {
+        // Grant release is local-only and safe to retry even when the network is unavailable. Give
+        // logout/deletion preflights a chance to finish an acknowledged upload's cleanup first.
+        jobPhotoRetries.releaseAcknowledgedSourcePermissions()
+        return db.jobPostDao().countUnmirroredJobs() > 0 ||
+            db.jobPhotoUploadDao().countIncompleteUploads() > 0 ||
+            db.jobPhotoUploadDao().countUploadedAwaitingGrantRelease() > 0 ||
+            db.pendingActionDao().countUnresolvedJobActions() > 0
+    }
+
     /** Local evidence is not a server-wide account or wallet check. */
     suspend fun hasLocalWalletHistory(uid: String): Boolean = db.walletRecoveryDao().hasLocalWalletHistory(uid)
 
@@ -3675,6 +3689,15 @@ class SkillsExchangeRepository(
         db.walletRecoveryDao().hasAnyLocalQuoteOrDisputeRecovery()
 
     suspend fun clearAllUserData() {
+        // Uploaded Photo Picker URIs can outlive a process death between the durable upload receipt
+        // and grant release. Retry that local permission cleanup before deleting its only URI copy.
+        jobPhotoRetries.releaseAcknowledgedSourcePermissions()
+        // This is a cache purge, not permission to erase a job/photo/status intent that has not been
+        // confirmed remotely or a picker grant that still needs cleanup. Logout and account deletion
+        // preflight this same guard; keep it here too so a future caller cannot bypass the boundary.
+        check(!hasUnresolvedJobWork()) {
+            "Unconfirmed job data must be synced or explicitly resolved before local account data is cleared."
+        }
         // Profile parents of local wallet/recovery rows must survive logout's cache clearing.
         //
         // AUDIT-R22: `sos_incidents` is cleared here by name. It is a per-account record (raiser uid
@@ -3914,7 +3937,7 @@ class SkillsExchangeRepository(
      * joins the queue: `drainPendingActionQueue` gains one more executable branch, and an unknown
      * type keeps its existing bounded-retry-then-dead-letter treatment.
      */
-    private val ACTION_SYNC_JOB = "SYNC_JOB_POST"
+    private const val ACTION_SYNC_JOB = JobMirrorRetryQueue.ACTION_TYPE
 
     /** Legacy dispute mirrors are preserved as failed work, never replayed as new filings. */
     private val ACTION_SYNC_DISPUTE = "SYNC_DISPUTE"
@@ -3929,7 +3952,6 @@ class SkillsExchangeRepository(
     )
 
     private val jobMirrorRetries = JobMirrorRetryQueue(db)
-    private suspend fun enqueueJobMirrorRetry(jobId: String) { jobMirrorRetries.enqueue(jobId) }
 
     /**
      * Mirrors a job and, when the server refuses it, queues the retry it promised.
@@ -3938,9 +3960,23 @@ class SkillsExchangeRepository(
      * makes the promise true rather than optimistic.
      */
     suspend fun syncJobWithRetry(job: JobPostEntity): Boolean {
-        val accepted = firebaseService.syncJobToFirestore(job)
-        if (!accepted) enqueueJobMirrorRetry(job.id)
-        return accepted
+        val current = db.jobPostDao().getJobById(job.id) ?: return false
+        val actionId = JobMirrorRetryQueue.actionId(job.id)
+        val existing = db.pendingActionDao().getActionById(actionId)
+        if (existing != null) {
+            check(existing.actionType == JobMirrorRetryQueue.ACTION_TYPE && existing.payloadJson == job.id) {
+                "Job retry binding conflict"
+            }
+            if (existing.status == "FAILED") return false
+        } else if (current.firestoreMirrored) {
+            return true
+        } else {
+            jobMirrorRetries.enqueue(job.id)
+        }
+
+        jobMirrorRetries.drain { snapshot -> firebaseService.syncJobToFirestore(snapshot) }
+        val latest = db.jobPostDao().getJobById(job.id) ?: return false
+        return latest.firestoreMirrored && db.pendingActionDao().getActionById(actionId) == null
     }
 
     /** FULL-040: do not enqueue/replay local disputes as new authoritative filings. */
@@ -3999,8 +4035,13 @@ class SkillsExchangeRepository(
     internal suspend fun reconcilePendingMirrors(
         sync: (suspend (SosIncidentEntity) -> Boolean)? = null
     ): MirrorReconciliationReport {
-        // 1. ADOPT
+        // 1. ADOPT durable local rows whose network attempt never reached a queue action.
         var adopted = 0
+        val uid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
+        if (uid != null) {
+            adopted += jobMirrorRetries.adoptUnmirrored(uid)
+            adopted += jobPhotoRetries.adoptIncomplete(uid)
+        }
         for (incident in db.sosIncidentDao().getUnmirroredIncidents()) {
             if (incident.status != SosIncidentEntity.STATUS_ACTIVE) {
                 // Server lifecycle callable already applied this transition; do not enqueue intake.
@@ -4082,12 +4123,8 @@ class SkillsExchangeRepository(
         // on failure -- that would reset the row it is already stepping toward its cap.
         syncJob: suspend (JobPostEntity) -> Boolean = { firebaseService.syncJobToFirestore(it) }
     ): PendingDrainReport {
-        // 1. Re-mirror un-synced SOS incidents (idempotent, capped).
+        // 1. Adopt local jobs/photos that were committed before a process stopped, then sync jobs.
         val mirror = reconcilePendingMirrors(syncIncident)
-
-        // 2. Job mirrors the server refused (F-24.1). The queues that tell a user "it will be
-        //    retried" need something that retries; this is it, with the same cap and dead-letter
-        //    treatment as every other action type.
         var attempted = mirror.attempted
         var succeeded = mirror.succeeded
         var retryScheduled = mirror.retryScheduled
@@ -4100,17 +4137,47 @@ class SkillsExchangeRepository(
         retryScheduled += jobs.retryScheduled
         abandoned += jobs.abandoned
 
+        // 2. Upload only photos whose parent job mirror was acknowledged. Each object path is stable;
+        // successful upload state is committed with the local URL and a new job-mirror outbox row.
+        val photos = jobPhotoRetries.drain()
+        attempted += photos.attempted
+        succeeded += photos.succeeded
+        retryScheduled += photos.retryScheduled
+        abandoned += photos.abandoned
+        if (photos.succeeded > 0) {
+            val photoMirrors = jobMirrorRetries.drain(syncJob)
+            attempted += photoMirrors.attempted
+            succeeded += photoMirrors.succeeded
+            retryScheduled += photoMirrors.retryScheduled
+            abandoned += photoMirrors.abandoned
+        }
+
+        // 3. Status outbox uses a Firestore compare-and-set; cancellation remains callable-first.
+        val statuses = jobStatusRetries.drain()
+        attempted += statuses.attempted
+        succeeded += statuses.succeeded
+        retryScheduled += statuses.retryScheduled
+        abandoned += statuses.abandoned
+
         // FULL-040: a legacy mirror is not an idempotent server filing request. Preserve its row
         // and payload for manual reconciliation; never replay, delete, reset its cap or claim sent.
         for (action in db.pendingActionDao().getPendingActionsList().filter { it.actionType == ACTION_SYNC_DISPUTE }) {
-            db.pendingActionDao().updateActionStatus(action.id, "FAILED", action.retryCount)
+            db.pendingActionDao().updateActionStatus(
+                action.id,
+                "FAILED",
+                action.retryCount,
+                "MANUAL_RECONCILIATION_REQUIRED"
+            )
             unsupported++
             abandoned++
         }
 
         // 4. Anything else: bounded retries, then dead-letter. Never deleted while still PENDING.
         for (action in db.pendingActionDao().getPendingActionsList().filter {
-            it.actionType != ACTION_SYNC_SOS && it.actionType != ACTION_SYNC_JOB && it.actionType != ACTION_SYNC_DISPUTE
+            it.actionType != ACTION_SYNC_SOS && it.actionType != ACTION_SYNC_JOB &&
+                it.actionType != JobPhotoUploadRetryQueue.ACTION_TYPE &&
+                it.actionType != JobStatusRetryQueue.ACTION_TYPE &&
+                it.actionType != ACTION_SYNC_DISPUTE
         }) {
             unsupported++
             if (advanceOrDeadLetter(action)) abandoned++
@@ -4137,10 +4204,10 @@ class SkillsExchangeRepository(
     private suspend fun advanceOrDeadLetter(action: PendingActionEntity): Boolean {
         val nextRetry = action.retryCount + 1
         return if (nextRetry >= action.maxRetries) {
-            db.pendingActionDao().updateActionStatus(action.id, "FAILED", nextRetry)
+            db.pendingActionDao().updateActionStatus(action.id, "FAILED", nextRetry, "UNSUPPORTED_ACTION")
             true
         } else {
-            db.pendingActionDao().updateActionStatus(action.id, "PENDING", nextRetry)
+            db.pendingActionDao().updateActionStatus(action.id, "PENDING", nextRetry, "UNSUPPORTED_ACTION")
             false
         }
     }

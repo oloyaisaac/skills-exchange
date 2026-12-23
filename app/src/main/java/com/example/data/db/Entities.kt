@@ -5,6 +5,7 @@ import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Ignore
 import androidx.room.PrimaryKey
+import androidx.room.ColumnInfo
 // JOB-012: Job Address Fields
 data class JobAddress(
     var streetAddress: String = "",
@@ -381,7 +382,9 @@ data class JobPostEntity(
     var recurringStartDate: String = "",
     var recurringContractProposal: String = "", // JSON or description of negotiated terms
     var recurringNegotiatedRateMinor: Long? = 0L, // Worker's proposed rate for recurring contract
-    var recurringProposalStatus: String = "NONE" // "NONE", "PENDING", "ACCEPTED", "REJECTED"
+    var recurringProposalStatus: String = "NONE", // "NONE", "PENDING", "ACCEPTED", "REJECTED"
+    /** Local mirror acknowledgement; old rows migrate as mirrored to avoid replaying stale snapshots. */
+    @ColumnInfo(defaultValue = "1") var firestoreMirrored: Boolean = true
 ) {
     /** Any NULL here is an unconverted or absent legacy price; money-sensitive actions must refuse. */
     @get:Ignore
@@ -767,7 +770,40 @@ data class PendingActionEntity(
     var createdAt: Long = System.currentTimeMillis(),
     var retryCount: Int = 0,
     var maxRetries: Int = 3,
-    var status: String = "PENDING" // "PENDING", "SYNCING", "COMPLETED", "FAILED"
+    var status: String = "PENDING", // "PENDING", "SYNCING", "COMPLETED", "FAILED"
+    /** Safe machine code only; never store exception messages, paths, URIs or photo URLs here. */
+    var failureReason: String? = null
+)
+
+/** Private, per-photo durable upload journal for attachments selected while posting a job. */
+@Entity(
+    tableName = "job_photo_uploads",
+    foreignKeys = [
+        ForeignKey(
+            entity = JobPostEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["jobId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["jobId", "ordinal"], unique = true),
+        Index(value = ["jobId", "status"])
+    ]
+)
+data class JobPhotoUploadEntity(
+    @PrimaryKey val id: String,
+    val jobId: String,
+    val ordinal: Int,
+    /** Device-local content URI only. Never mirrored to Firestore or written to logs. */
+    var sourceUri: String,
+    /** Stable random Storage object name reused across retries; Storage remains create-only. */
+    val objectName: String,
+    var status: String = "PENDING", // PENDING / UPLOADING / FAILED / UPLOADED
+    var downloadUrl: String? = null,
+    var objectPath: String? = null,
+    var failureReason: String? = null,
+    var createdAt: Long = System.currentTimeMillis()
 )
 
 // DISP-001: Dispute Entity
