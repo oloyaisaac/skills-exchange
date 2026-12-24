@@ -518,7 +518,9 @@ test("invalid or legacy jobs retain provider success without locking escrow", as
   ]) {
     await reset();
     const { ref, record } = await seedConfirmablePayment("atomic-success", overrides);
-    const result = await commitSuccessfulConfirmation(db, record, { status: "SUCCESSFUL" });
+    const result = await commitSuccessfulConfirmation(db, record, {
+      status: "SUCCESSFUL", successEvidenceVersion: 1, jobReferenceEvidenceVersion: 1,
+    });
     assert.equal(result.applied, true);
     assert.equal(result.locked, false);
     const payment = await ref.get();
@@ -550,17 +552,27 @@ test("a rejected success write cannot partially lock the job", async () => {
   assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "QUOTE_PENDING");
 });
 
-test("concurrent confirmation results apply at most once to the same snapshot", async () => {
+test("concurrent nonterminal confirmation updates apply at most once to the same snapshot", async () => {
   await reset();
   const ref = db.collection("momo_transactions").doc("race");
   await ref.set({ status: "PENDING", jobId: "job_1", clientUid: "owner_1", amount: 50000 });
   const snap = await ref.get();
   const record = { transactionId: ref.id, ...snap.data(), revision: confirmationRevision(snap.updateTime) };
-  const results = await Promise.all(["NEEDS_RECONCILIATION", "FAILED", "UNKNOWN", "PENDING"].map(status =>
-    updateConfirmationIfUnchanged(db, record, { status, lastStatusCheckReason: `result-${status}` })));
+  await assert.rejects(
+    updateConfirmationIfUnchanged(db, record, { status: "FAILED" }),
+    /Terminal provider evidence must use its dedicated atomic commit\./,
+  );
+  assert.equal((await ref.get()).get("status"), "PENDING");
+  const outcomes = ["NEEDS_RECONCILIATION", "UNKNOWN", "PENDING", "UNKNOWN"].map((status, index) => ({
+    status, reason: `result-${status}-${index}`,
+  }));
+  const results = await Promise.all(outcomes.map(({ status, reason }) =>
+    updateConfirmationIfUnchanged(db, record, { status, lastStatusCheckReason: reason })));
   assert.equal(results.filter(Boolean).length, 1);
+  const winner = outcomes[results.findIndex(Boolean)];
   const after = await ref.get();
-  assert.equal(after.get("lastStatusCheckReason"), `result-${after.get("status")}`);
+  assert.equal(after.get("status"), winner.status);
+  assert.equal(after.get("lastStatusCheckReason"), winner.reason);
   assert.equal(await updateConfirmationIfUnchanged(db, record, { status: "PENDING" }), false);
 });
 
@@ -601,7 +613,8 @@ test("concurrent collection reservations serialize on the job and preserve one r
   assert.equal(records.size, 1);
   const job = await db.collection("jobs").doc("job_1").get();
   assert.equal(job.get("activeCollectionId"), records.docs[0].id);
-  assert.equal(records.docs[0].get("status"), "PENDING");
+  assert.equal(records.docs[0].get("status"), "INITIATED");
+  assert.equal(records.docs[0].get("initiationState"), "INITIATED");
 });
 
 test("collection reservation refuses stale freezes and terminal escrow without creating a claim", async () => {
