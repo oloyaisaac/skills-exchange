@@ -132,6 +132,29 @@ test("FULL-001: malformed failure evidence is rejected without mutating payment 
   assert.equal(await read(db, `momo_transactions/${stored.transactionId}/events`, paymentAuditEventId(2)), null);
 });
 
+test("FULL-001: failed confirmation evidence cannot retarget a collection provider alias", async () => {
+  const forbiddenBindings = [
+    ["providerReferenceId", "different-provider-request"],
+    ["transactionId", "different-payment-document"],
+    ["jobId", "different-job"],
+    ["clientUid", "different-payer"],
+    ["amount", 1],
+    ["currency", "USD"],
+  ];
+
+  for (const [field, value] of forbiddenBindings) {
+    const db = makeDb();
+    const stored = await loadStored(db);
+    await assert.rejects(
+      commitFailedConfirmation(db, stored, { ...failurePatch(), [field]: value }),
+      /confirmation patch/i,
+      `provider failure evidence must not change ${field}`,
+    );
+    assert.deepEqual(await read(db, "momo_transactions", stored.transactionId), pendingPayment);
+    assert.equal(await read(db, `momo_transactions/${stored.transactionId}/events`, paymentAuditEventId(2)), null);
+  }
+});
+
 test("FULL-001: failed commits reject unsupported or rebound versioned contract rows", async () => {
   const invalidRecords = [
     { ...pendingPayment, paymentContractVersion: 2 },

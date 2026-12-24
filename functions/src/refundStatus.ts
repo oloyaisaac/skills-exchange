@@ -8,6 +8,67 @@
 // The decision table is pure. `applyRefundToEscrow` computes the escrow that remains after a
 // provider-confirmed refund, which is what the release, the advance and the ledger must work from.
 
+import { hasRecordedEscrowApplication, type CollectionEvidenceView } from "./collectionEvidence";
+
+export type RefundFundingFailure =
+  | "invalid_job_binding"
+  | "collection_binding_missing"
+  | "collection_missing"
+  | "collection_binding_mismatch"
+  | "collection_success_unverified"
+  | "collection_currency_invalid"
+  | "collection_amount_invalid";
+
+export type RefundFundingResolution =
+  | { kind: "VERIFIED"; collectionId: string; fundedUgx: number }
+  | { kind: "RECONCILIATION_REQUIRED"; reason: RefundFundingFailure };
+
+/**
+ * Reconcile the funded-amount reader used after a provider-confirmed refund.
+ *
+ * A job price is not evidence of money received, and an unordered `status == SUCCESS` scan can select
+ * a different legacy attempt (or miss current `SUCCESSFUL` rows). Refund arithmetic may use only the
+ * exact collection document both job markers name, bound to this job and payer, with versioned provider
+ * success, a recorded escrow application, and an exact positive UGX amount. This does not migrate or
+ * certify historical collection rows; absent or contradictory evidence requires operator reconciliation.
+ */
+export function resolveRefundFunding(
+  jobId: unknown,
+  job: unknown,
+  collectionId: unknown,
+  payment: unknown,
+): RefundFundingResolution {
+  const validId = (value: unknown): value is string =>
+    typeof value === "string" && value.length > 0 && value.trim() === value && !value.includes("/");
+  if (!validId(jobId) || job === null || typeof job !== "object" || Array.isArray(job)) {
+    return { kind: "RECONCILIATION_REQUIRED", reason: "invalid_job_binding" };
+  }
+  const jobData = job as Record<string, unknown>;
+  if (!validId(collectionId) || jobData.activeCollectionId !== collectionId ||
+      jobData.escrowLockedByTransactionId !== collectionId) {
+    return { kind: "RECONCILIATION_REQUIRED", reason: "collection_binding_missing" };
+  }
+  if (payment === null || typeof payment !== "object" || Array.isArray(payment)) {
+    return { kind: "RECONCILIATION_REQUIRED", reason: "collection_missing" };
+  }
+  const paymentData = payment as Record<string, unknown>;
+  const ownerUid = jobData.postedByUid;
+  if (!validId(ownerUid) || paymentData.jobId !== jobId || paymentData.clientUid !== ownerUid ||
+      (paymentData.transactionId !== undefined && paymentData.transactionId !== collectionId)) {
+    return { kind: "RECONCILIATION_REQUIRED", reason: "collection_binding_mismatch" };
+  }
+  if (!hasRecordedEscrowApplication(paymentData as CollectionEvidenceView)) {
+    return { kind: "RECONCILIATION_REQUIRED", reason: "collection_success_unverified" };
+  }
+  if (paymentData.currency !== "UGX") {
+    return { kind: "RECONCILIATION_REQUIRED", reason: "collection_currency_invalid" };
+  }
+  if (typeof paymentData.amount !== "number" || !Number.isSafeInteger(paymentData.amount) || paymentData.amount <= 0) {
+    return { kind: "RECONCILIATION_REQUIRED", reason: "collection_amount_invalid" };
+  }
+  return { kind: "VERIFIED", collectionId, fundedUgx: paymentData.amount };
+}
+
 export type RefundStatus = "PENDING" | "SUCCESS" | "FAILED";
 
 export interface RefundView {

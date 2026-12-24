@@ -233,7 +233,7 @@ export function mayProduceExport(request: AccessRequest): { ok: true } | { ok: f
 export function refuseAccessRequest(
   request: AccessRequest,
   reason: string,
-  now: number
+  _now: number
 ): { ok: true; request: AccessRequest } | { ok: false; reason: string } {
   if (request.status !== "RECEIVED" && request.status !== "VERIFIED") {
     return { ok: false, reason: `A ${request.status.toLowerCase()} request cannot be refused.` };

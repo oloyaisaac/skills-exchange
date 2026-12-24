@@ -219,6 +219,12 @@ class SecurityRulesInvariantsTest {
             transactions.contains("allow update: if canSettlePayments()")
         )
 
+        val referenceClaims = block(firestore, "match /momo_transaction_reference_registry/{referenceHash}")
+        assertTrue(
+            "collection alias claims are private and Admin-SDK-only",
+            referenceClaims.contains("allow read, write: if false")
+        )
+
         // FULL-001 is limited to momo_transactions. Keep the existing payout authorization pinned.
         val payouts = block(firestore, "match /momo_payouts/{payoutId}")
         assertTrue(payouts.contains("allow create: if canSettlePayments()"))

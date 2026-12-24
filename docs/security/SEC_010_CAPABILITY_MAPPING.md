@@ -17,11 +17,12 @@ The single most important fact, and the reason this change is safe to make at al
 | malformed claim (`"support_officer"`, `[1,2]`) | true | **false** | **narrowed** (matches the server) |
 
 Every helper in `firestore.rules` falls through to `!request.auth.token.keys().hasAny(['adminRoles'])`,
-which is true for the legacy shape. So a pre-migration administrator keeps every access it has today.
-What changes is exactly the case the brief asks about: a **role-scoped** token stops being a
-super-administrator. That is the entire point of GAP-006, and it means the blast radius is confined to
-tokens that carry `adminRoles` — that is, tokens written by the provisioning CLI, which are the ones we
-control.
+which is true for the legacy shape. Under the original SEC-010 role migration, a pre-migration
+administrator retained the existing role-mapped capability scope; this does not exempt that token from
+later collection-specific policies such as FULL-001's server-only ledger writes. What changes in
+SEC-010 is exactly the case the brief asks about: a **role-scoped** token stops being a
+super-administrator. That is the point of GAP-006, and the narrowing applies to tokens that carry
+`adminRoles` — the ones written by the provisioning CLI.
 
 ## Authority for each mapping
 
@@ -38,31 +39,46 @@ Three sources, in priority order:
 
 ## The table
 
-Legend: **capability** is what the rules will require; *grantee roles* is derived by
-`scripts/check_firestore_rules_capability_coverage.mjs` from `GRANTS`, not written by hand.
+Legend: **capability** is the role capability mapped to the administrative read; the grantee roles are
+verified against server `GRANTS` by the SEC-010 role-parity test, not written by hand.
 
 ### Money — `payment.read`
 
 `payouts`, `wallet_entries`, `wallets`, `wallet_withdrawals`, `platform_fees`,
 `reconciliation_reports`, `momo_transactions` (read), `momo_payouts` (read).
 
-Source: `payment_record → payment.read` in `RECORD_CAPABILITY`; `refundEscrow` requires `payment.refund`;
-`resolveDispute` (which releases money) requires `dispute.decide`. Today every one of the seven roles can
-read the full money books, including `support_officer` and `read_only_auditor`, because the gate is flat
-`isAdmin()` and `canReadPayments()` was never wired. The brief's own example — "a verification officer
-must not automatically have payment administration permissions" — is violated on nine collections.
+`momo_transactions` writes are intentionally outside this client capability map: client create/update/delete
+are denied, including for `payment_administrator` and `super_admin`. Settlement workflows mutate this ledger
+through the Admin SDK; `payment.refund` remains the role-scoped rule for `momo_payouts`.
 
-`refunds` already sits beside these and follows the same capability.
+Source: `payment_record → payment.read` in `RECORD_CAPABILITY`; `refundEscrow` requires `payment.refund`;
+`resolveDispute` (which releases money) requires `dispute.decide`. At the original SEC-010 baseline, the
+administrator read branch was flat `isAdmin()`, so every role could read the money books. That interim
+finding is superseded by the wiring recorded in §6 of `SEC_010_RULES_VERIFICATION.md`: current source
+rules route administrative reads through `canReadPayments()`. Role-scoped tokens need `super_admin` or
+`payment_administrator`; the documented absent/empty `adminRoles` legacy shape still resolves to all
+roles. Owner-read branches remain separate where defined.
+
+This mapping concerns read capability, not settlement writes. Under FULL-001, clients cannot create,
+update or delete `momo_transactions`; settlement writes use the Admin SDK. The existing
+`canSettlePayments()` create/update authorization on `momo_payouts` is unchanged. `refunds` follows the
+same payment-read capability.
 
 ### KYC and identity — `kyc.document.read`
 
-`worker_kyc` (update/delete), `guarantors` (read), `guarantor_submissions` (read),
-`guarantor_intake_audit` (read), `worker_training` (owner/admin read; client writes denied), `verification` (read/write).
+Administrative reads of `worker_kyc`, `guarantors`, `guarantor_submissions`, `worker_training`, and
+`users/{uid}/verification` use `canReadKyc()`; owner-scoped reads remain where defined. The
+`guarantor_intake_audit` trail is listed under Audit. Client create/update/delete are denied for these
+identity-decision stores; implemented intake/review mutations use Admin-SDK workflows. The worker
+training completion workflow remains unfinished (FULL-038), so its read rule does not imply that an
+authoritative completion writer is available.
 
 Source: `kyc_document → kyc.document.read`; `reviewWorkerApplication`,
-`getGuarantorSubmission`, `reviewGuarantorSubmission` and `reviewWorkerApplication` all require
-`verification.review`, and the documents they decide on are the KYC record. The brief is explicit:
-"a customer support officer must not automatically access private KYC documents." Today they can.
+`getGuarantorSubmission`, `reviewGuarantorSubmission` and `reviewWorkerApplication` require
+`verification.review`, and the records they decide on are the KYC record. The brief is explicit:
+"a customer support officer must not automatically access private KYC documents." That was the
+pre-SEC-010 failure; current source rules gate the administrative read branch with `canReadKyc()`
+(`super_admin`, `verification_officer`).
 
 **`worker_training` is the one judgement call here.** It is not an identity document, but the training
 review queue is handled by the same verification role that reads KYC. Owners and `canReadKyc()`-authorized
@@ -73,23 +89,27 @@ Review status is not completion evidence and does not grant worker activation.
 
 ### Disputes — `dispute.read`
 
-`disputes` (read). Writes already require `canReadDisputes()`; only the read was left flat.
+`disputes` reads are available to the parties and to `canReadDisputes()`. Direct client create/update/delete
+are deny-all; filing and decisions use server callables (Admin SDK). `canReadDisputes()` is a read gate,
+not a client settlement-write grant.
 
 ### Safety / incidents — `incident.read`
 
-`sosIncidents` (read, update, delete), `history`, `revisions`, `messages` (read).
+`sosIncidents` (party create/read; safety-role read/update/delete), job `history` and `revisions` (participant
+or safety-role read), and nested `messages` (participant read/create; selected investigator-role read).
+Client edits/deletes for history, revisions and messages are denied.
 
 Source: `sos_incident → incident.read`; `getSosQueue`, `getSafetyMetrics`, `getReportsQueue`,
-`getIncapacityQueue` and `getImpersonationQueue` all require `incident.read`; `acknowledgeSos`,
-`resolveSosIncident` and `resolveReport` require `incident.investigate`. The `sosIncidents` **update and
-delete** are lifecycle mutations and map to `incident.investigate`, not `incident.read`, because
-acknowledging or clearing a live alarm is an act, not a read.
+`getIncapacityQueue` and `getImpersonationQueue` require `incident.read`; `acknowledgeSos`,
+`resolveSosIncident` and `resolveReport` require `incident.investigate`. The `sosIncidents` update and
+delete gates use `canInvestigateIncidents()`, not the read helper, because acknowledging or clearing a live
+alarm is a lifecycle mutation.
 
-`history` and `revisions` are job lifecycle records; `messages` is chat. All three are
-`evidence.read`/`message.read` territory on the server (`private_message → message.read`), and both of
-those are held by `dispute_investigator` and `safety_officer` — the two roles that investigate. Using
-`incident.read` for `messages` would be wrong: `verification_officer` and `payment_administrator` do not
-hold `incident.read`, and today they can read any job's chat.
+Job `history` and `revisions` use participant reads plus `canReadIncidents()`; their client writes are
+denied. Chat uses participant reads/creation and `canReadMessages()` for administrative reads; that helper
+maps to `message.read` (`private_message → message.read`) and grants `super_admin`, `dispute_investigator`
+and `safety_officer`. The old flat-admin baseline allowed verification/payment roles to read any job's
+chat; current source rules exclude those roles from the administrative chat branch.
 
 ### Audit — `audit.read`
 
@@ -122,7 +142,6 @@ already documented that way.
 | `dispatch_attempts` | `job.monitor` | dispatch telemetry |
 | `providers` | `job.monitor` | provider rows are the supply side of the marketplace |
 | `jobs` | `job.monitor` | the job itself |
-| `momo_transactions` (update) | `payment.refund` | mutation of the ledger is settlement |
 
 ## What is deliberately NOT changed
 
@@ -135,14 +154,15 @@ already documented that way.
 
 ## Verification
 
-`scripts/check_firestore_rules_capability_coverage.mjs` enforces the outcome mechanically:
+The current guards enforce the mapping in separate, executable checks:
 
-1. **No administrative `allow` statement may be gated on flat `isAdmin()` alone** — a ratchet with the
-   currently-exempt list pinned, so the exempt set can only shrink.
-2. Every `canRead*()` helper must be **called by at least one rule** (the dead-helper ratchet, extended).
-3. The roles each helper names must equal the roles `GRANTS` gives the corresponding capability —
-   `functions/test/firestoreRulesRoleParity.test.mjs`, already present, extended to the new helpers.
+1. `scripts/check_firestore_rules_admin_gating.mjs` rejects administrative statements gated only by
+   flat `isAdmin()` and pins the documented helper-internal exemptions.
+2. `scripts/check_rules_helpers_called.mjs` rejects unused rule helpers.
+3. `functions/test/rulesCollectionRoleMatrix.test.mjs` and
+   `functions/test/firestoreRulesRoleParity.test.mjs` compare actual rule wiring and role grants with
+   the server's `GRANTS` table.
 
-This is a static proof. It does not prove the emulator accepts the rules; that needs the emulator, which
-this sandbox cannot fetch. `docs/security/SEC_010_RULES_VERIFICATION.md` records that distinction and
-this document must not be cited as if it closed it.
+These are static/source tests. They do not prove the emulator accepts the rules; that requires an
+emulator run, which this sandbox cannot perform. `docs/security/SEC_010_RULES_VERIFICATION.md` records
+that distinction, and this document must not be cited as if it closed it.

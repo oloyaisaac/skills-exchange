@@ -1,3 +1,43 @@
+## 2026-11-24 — FULL-001 claims new collection references and verifies refund funding
+
+New collection reservations claim SHA-256-keyed registry documents for the payment document ID and
+provider-facing alias atomically with the payment row, audit event, and job marker. Legacy collision
+reads remain; this is prospective enforcement only, not a history backfill or historical uniqueness
+claim. `applyRefundEffect` now uses the exact bound collection with verified v1 success, escrow
+application, payer/job binding, and positive UGX amount; the old unordered `SUCCESS` scan and quoted-job
+fallback are removed. Missing evidence and history/cap or effect failures attempt a fail-closed
+reconciliation marker. Functions build and the 2,946-test Functions suite pass; pure-core coverage is
+95.17/90.68/95.00. Firestore emulator, Android, provider/operator acceptance, and the provider-backed
+refund effect remain unverified. No deployment or production money movement occurred; gates remain off.
+
+## 2026-11-24 — FULL-001 makes MoMo transaction ledger writes Admin-SDK-only
+
+A rules-writer audit found `momo_transactions` still allowed `canSettlePayments()` clients to update
+ledger rows, contrary to its server-owned contract. Client create/update/delete are now denied for every
+actor, including payment administrators and super admins; settlement mutations remain in Admin-SDK
+workflows. The owner-scoped read is unchanged, and the role-scoped `momo_payouts` authorization is
+intentionally unchanged. The Firestore emulator test covers ordinary owners, legacy admins, and all
+role-scoped admin roles; the Kotlin source invariant pins both the ledger denial and payout rule.
+
+Functions build, role-matrix/parity tests (25/25), the full Functions suite (2,908/2,908), coverage,
+repository/story/test-registration/suite-count guards, and source syntax checks pass. The actual rules
+emulator and Android/Kotlin test could not run locally (Java and Firebase CLI unavailable). FULL-001
+remains IMPLEMENTING; no deployment, provider action, or money movement occurred.
+
+## 2026-11-24 — FULL-001 makes collection confirmation patches preserve payment bindings
+
+The Firestore compare-and-swap helpers accepted generic patch maps. They now permit only reviewed
+provider status/evidence metadata; `SUCCESSFUL` cannot use the ordinary status updater, and the atomic
+success helper rejects attempts to rewrite transaction/provider references, job, payer, provider, amount,
+currency, creation time, or caller-supplied escrow markers. The success helper still writes its escrow
+marker only inside the same transaction that persists provider success.
+
+Added fail-first FakeFirestore regressions for the immutable bindings, success-only fields and allowlisted
+writes. Functions build and focused reservation/confirmation tests (61/61) pass; the full Functions
+suite passes 2,908/2,908. The handler emulator suite was not run locally (Java/Firebase CLI unavailable).
+FULL-001 remains IMPLEMENTING: no real Firestore, Android, provider, or cross-system acceptance is
+claimed. No provider call, deployment, money movement, policy/feature-flag change, or story promotion.
+
 ## 2026-11-24 — REM-027 flags unavailable refund-status evidence for reconciliation
 
 Changed `provider_error`, `provider_timeout`, `not_found`, and `malformed` refund-status results from a
