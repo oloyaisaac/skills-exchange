@@ -132,6 +132,41 @@ class JobSyncRetryQueueTest {
     }
 
     @Test
+    fun `restart cleanup releases orphaned grants but keeps grants owned by saved uploads`() = runBlocking {
+        val orphaned = Uri.parse("content://photos/abandoned-form")
+        val retained = Uri.parse("content://photos/durable-upload")
+        val released = mutableListOf<Uri>()
+        db.jobPostDao().insertJob(job())
+        db.jobPhotoUploadDao().insertUpload(
+            JobPhotoUploadEntity(
+                id = "photo-durable",
+                jobId = "job-a2l",
+                ordinal = 0,
+                sourceUri = retained.toString(),
+                objectName = "stable_photo-durable"
+            )
+        )
+        db.close()
+        db = openDatabase()
+
+        val queue = JobPhotoUploadRetryQueue(
+            db = db,
+            upload = { _, _ -> error("startup grant reconciliation must not upload photos") },
+            releaseSourcePermission = { uri ->
+                released += uri
+                true
+            }
+        )
+        val settled = queue.releaseSelectionPermissionsIfUnreferenced(
+            listOf(orphaned, retained, orphaned)
+        )
+
+        assertEquals(1, settled)
+        assertEquals(listOf(orphaned), released)
+        assertEquals(1, db.jobPhotoUploadDao().countUploadsUsingSourceUri(retained.toString()))
+    }
+
+    @Test
     fun `restart adopts an unqueued local job and photo exactly once`() = runBlocking {
         db.jobPostDao().insertJob(job()) // models a process stop before a legacy retry row exists
         insertPhoto("photo-restart", ordinal = 0)

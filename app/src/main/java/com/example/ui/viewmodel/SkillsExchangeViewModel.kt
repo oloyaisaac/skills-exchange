@@ -372,6 +372,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             }
         }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            // A persisted picker grant may outlive a quick-request form that died before its photo
+            // references were committed. On restart, release only grants without a durable Room row.
+            try {
+                repository.cleanupOrphanedJobPhotoPermissions()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w(TAG, "Orphaned picker-grant cleanup failed", error)
+            }
             // R04: seeding is best-effort device bootstrap. It used to run on the main dispatcher
             // and its failures escaped as uncaught coroutine exceptions (which surfaced as the
             // intermittent CI failure in the Compose tests). It now runs off the main thread and

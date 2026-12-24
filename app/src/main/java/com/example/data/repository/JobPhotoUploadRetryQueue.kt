@@ -54,6 +54,18 @@ class JobPhotoUploadRetryQueue(
         }
     }
 
+    /**
+     * Reconcile picker grants after process restart. A grant can outlive a form that was lost before
+     * its job/photo rows were committed; release that orphan, but leave every URI owned by an upload.
+     */
+    suspend fun releaseSelectionPermissionsIfUnreferenced(uris: Iterable<Uri>): Int {
+        var settled = 0
+        for (uri in uris.distinct()) {
+            if (releaseSelectionPermissionIfUnreferenced(uri)) settled++
+        }
+        return settled
+    }
+
     /** Called during reconciliation to recover a photo row even if queue creation was interrupted. */
     suspend fun adoptIncomplete(uid: String): Int {
         if (uid.isBlank()) return 0

@@ -3315,6 +3315,22 @@ class FirebaseService(private val context: Context? = null) {
         objectName
     )
 
+    /** Snapshot persisted read grants so Room can release only URIs with no durable upload owner. */
+    fun persistedReadUriGrantUris(): List<Uri> {
+        val resolver = context?.contentResolver ?: return emptyList()
+        return try {
+            resolver.persistedUriPermissions
+                .asSequence()
+                .filter { it.isReadPermission }
+                .map { it.uri }
+                .distinct()
+                .toList()
+        } catch (_: Exception) {
+            // Recovery is best-effort; do not log the selected URI or block app startup.
+            emptyList()
+        }
+    }
+
     /** Releases the Photo Picker's persisted read grant after its bytes are safely uploaded. */
     fun releasePersistedPhotoPermission(uri: Uri): Boolean {
         val resolver = context?.contentResolver ?: return false
