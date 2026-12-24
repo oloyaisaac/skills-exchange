@@ -127,7 +127,8 @@ test("FULL-040 source contract: legacy mirrors and queue replay cannot fabricate
   assert.ok(mirror.startsWith("    suspend fun syncDisputeToFirestore(dispute: DisputeEntity): Boolean {\n        return false\n    }"));
   assert.ok(!service.includes('db.collection("disputes")'));
   const repo = read("app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt");
-  assert.ok(repo.includes('updateActionStatus(action.id, "FAILED", action.retryCount)'));
+  const legacyMirror = repo.slice(repo.indexOf("// FULL-040: a legacy mirror"), repo.indexOf("// 4. Anything else"));
+  assert.match(legacyMirror, /updateActionStatus\(\s*action\.id,\s*"FAILED",\s*action\.retryCount,\s*"MANUAL_RECONCILIATION_REQUIRED"\s*\)/);
   assert.ok(!repo.includes("syncDispute(dispute)"));
   assert.ok(!repo.includes("enqueueDisputeMirrorRetry"));
   assert.ok(!repo.includes("db.disputeDao().updateDisputeStatus("));
