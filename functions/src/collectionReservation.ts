@@ -1,5 +1,9 @@
 import type { Firestore } from "firebase-admin/firestore";
 import {
+  COLLECTION_REFERENCE_REGISTRY,
+  collectionReferenceRegistryDocumentId,
+} from "./collectionReferenceRegistry";
+import {
   buildPaymentAuditEvent,
   collectionIdempotencyKey,
   createCollectionPayment,
@@ -10,6 +14,18 @@ import {
   type PaymentReconciliationState,
 } from "./paymentContract";
 import { validateCollectionInput, type InitiateInput, type ProviderInitiationOutcome, type ValidateCollectionResult, type JobRecord } from "./momoCollection";
+
+function referenceCollision(): ValidateCollectionResult {
+  return { ok: false, error: { code: "invalid_job_state",
+    message: "Collection reference collision needs reconciliation; no new request was submitted." } };
+}
+
+function isFirestoreContention(error: unknown): boolean {
+  if (error === null || typeof error !== "object") return false;
+  const code = (error as { code?: unknown }).code;
+  return code === 6 || code === 10 || code === "6" || code === "10" ||
+    code === "already-exists" || code === "aborted" || code === "ALREADY_EXISTS" || code === "ABORTED";
+}
 
 /**
  * Serializes new attempts on the job document. No automatic expiry or clearing: even a crash or
@@ -38,92 +54,121 @@ export async function reserveCollectionTransaction(
   const transactionRef = db.collection("momo_transactions").doc(transactionId);
   const priorCollections = db.collection("momo_transactions").where("jobId", "==", input.jobId).limit(1);
   const priorIdempotencyKey = db.collection("momo_transactions").where("idempotencyKey", "==", idempotencyKey).limit(1);
-  return db.runTransaction(async tx => {
-    const jobSnapshot = await tx.get(jobRef);
-    const prior = await tx.get(priorCollections);
-    const priorByIdempotency = await tx.get(priorIdempotencyKey);
-    const job = jobSnapshot.exists ? jobSnapshot.data() || {} : null;
-    const validation = validateCollectionInput({ job, callerUid,
-      requestedAmountUgx: input.requestedAmountUgx, clientPhone: input.clientPhone });
-    if (!validation.ok) return validation;
-    // A request must not silently change price, split, payer, ownership or state while waiting for
-    // provider credentials, even when the optional client amount was absent.
-    // GAP-026: the committed pricing snapshot is pinned too.
-    //
-    // This list previously stopped at the fields the collection itself reads, and the snapshot was not
-    // among them -- so the amount collected was re-validated inside the transaction while the figure
-    // the PAYOUT will reconcile against could change underneath it. A snapshot rewritten between the
-    // first validation and this commit would have produced a collection priced against one snapshot
-    // and a release priced against another, with neither side noticing. `escrowRelease` reads
-    // `customerTotalUgx` and pays `workerNetEarningsUgx`, so both are pinned here; the version field is
-    // pinned because it is what marks a job as snapshot-bearing at all.
-    const pinnedFields: (keyof JobRecord)[] = ["postedByUid", "assignedProviderId", "assignedProviderUid", "assignedProvider", "assignedWorkerId", "escrowAmount", "status", "escrowStatus", "moneyMovementFrozen", "grandTotal",
-      "budget", "laborTotal", "materialsSubtotal", "additionalChargesUgx", "platformFee", "momoPhoneNumber", "currency",
-      "customerTotalUgx", "workerNetEarningsUgx", "pricingSnapshotVersion"];
-    if (pinnedFields.some(key => !Object.is(job?.[key], expectedJob[key]))) {
-      return { ok: false, error: { code: "amount_mismatch", message: "Job pricing or state changed; review before retrying." } };
-    }
-    const marker = job?.activeCollectionId;
-    if (marker != null && (typeof marker !== "string" || !marker.trim() || marker.includes("/"))) {
-      return { ok: false, error: { code: "invalid_job_state", message: "Collection reservation needs reconciliation before another request." } };
-    }
-    const existing = typeof marker === "string" ? marker : prior.empty ? null : prior.docs[0].id;
-    if (existing) return { ok: false, error: {
-      code: "duplicate_request", message: "A collection for this job needs resolution before another request.",
-      transactionId: existing,
-    } };
-    if (!priorByIdempotency.empty) {
-      const priorDoc = priorByIdempotency.docs[0];
-      const priorData = priorDoc.data();
-      if (priorData.jobId !== input.jobId || priorData.clientUid !== callerUid ||
-          priorData.purpose !== "ESCROW_COLLECTION") {
-        return { ok: false, error: { code: "invalid_job_state",
-          message: "Payment idempotency binding conflicts with an existing record; reconciliation is required." } };
+  const candidateReferences = [...new Set([transactionId, providerReferenceId])];
+  const referenceClaims = candidateReferences.map(reference => ({
+    reference,
+    ref: db.collection(COLLECTION_REFERENCE_REGISTRY)
+      .doc(collectionReferenceRegistryDocumentId(reference)),
+  }));
+  try {
+    return await db.runTransaction(async tx => {
+      const jobSnapshot = await tx.get(jobRef);
+      const prior = await tx.get(priorCollections);
+      const priorByIdempotency = await tx.get(priorIdempotencyKey);
+      const job = jobSnapshot.exists ? jobSnapshot.data() || {} : null;
+      const validation = validateCollectionInput({ job, callerUid,
+        requestedAmountUgx: input.requestedAmountUgx, clientPhone: input.clientPhone });
+      if (!validation.ok) return validation;
+      // A request must not silently change price, split, payer, ownership or state while waiting for
+      // provider credentials, even when the optional client amount was absent.
+      // GAP-026: the committed pricing snapshot is pinned too.
+      //
+      // This list previously stopped at the fields the collection itself reads, and the snapshot was not
+      // among them -- so the amount collected was re-validated inside the transaction while the figure
+      // the PAYOUT will reconcile against could change underneath it. A snapshot rewritten between the
+      // first validation and this commit would have produced a collection priced against one snapshot
+      // and a release priced against another, with neither side noticing. `escrowRelease` reads
+      // `customerTotalUgx` and pays `workerNetEarningsUgx`, so both are pinned here; the version field is
+      // pinned because it is what marks a job as snapshot-bearing at all.
+      const pinnedFields: (keyof JobRecord)[] = ["postedByUid", "assignedProviderId", "assignedProviderUid", "assignedProvider", "assignedWorkerId", "escrowAmount", "status", "escrowStatus", "moneyMovementFrozen", "grandTotal",
+        "budget", "laborTotal", "materialsSubtotal", "additionalChargesUgx", "platformFee", "momoPhoneNumber", "currency",
+        "customerTotalUgx", "workerNetEarningsUgx", "pricingSnapshotVersion"];
+      if (pinnedFields.some(key => !Object.is(job?.[key], expectedJob[key]))) {
+        return { ok: false, error: { code: "amount_mismatch", message: "Job pricing or state changed; review before retrying." } };
       }
-      return { ok: false, error: { code: "duplicate_request",
-        message: "This payment request already has a durable attempt; resolve it before retrying.",
-        transactionId: priorDoc.id } };
-    }
-    // A UUID-derived id prevents collisions between normal new writers, but legacy/imported
-    // rows may use arbitrary document ids or duplicate provider aliases. Check both namespaces
-    // in this same transaction before reserving the job; never create a row status lookup would
-    // have to reject as ambiguous. All reads precede writes and are bounded.
-    const canonical = await tx.get(transactionRef);
-    const providerDocument = transactionId === providerReferenceId ? canonical
-      : await tx.get(db.collection("momo_transactions").doc(providerReferenceId));
-    const aliases = await tx.get(db.collection("momo_transactions")
-      .where("providerReferenceId", "in", [...new Set([transactionId, providerReferenceId])])
-      .limit(1));
-    if (canonical.exists || providerDocument.exists || !aliases.empty) {
-      // This can belong to another payer/job. Do not disclose its document or provider identity.
-      return { ok: false, error: { code: "invalid_job_state",
-        message: "Collection reference collision needs reconciliation; no new request was submitted." } };
-    }
-    const payment = createCollectionPayment({
-      transactionId,
-      providerReferenceId,
-      jobId: input.jobId,
-      clientUid: callerUid,
-      amount: validation.amountUgx,
-      createdAt: now,
+      const marker = job?.activeCollectionId;
+      if (marker != null && (typeof marker !== "string" || !marker.trim() || marker.includes("/"))) {
+        return { ok: false, error: { code: "invalid_job_state", message: "Collection reservation needs reconciliation before another request." } };
+      }
+      const existing = typeof marker === "string" ? marker : prior.empty ? null : prior.docs[0].id;
+      if (existing) return { ok: false, error: {
+        code: "duplicate_request", message: "A collection for this job needs resolution before another request.",
+        transactionId: existing,
+      } };
+      if (!priorByIdempotency.empty) {
+        const priorDoc = priorByIdempotency.docs[0];
+        const priorData = priorDoc.data();
+        if (priorData.jobId !== input.jobId || priorData.clientUid !== callerUid ||
+            priorData.purpose !== "ESCROW_COLLECTION") {
+          return { ok: false, error: { code: "invalid_job_state",
+            message: "Payment idempotency binding conflicts with an existing record; reconciliation is required." } };
+        }
+        return { ok: false, error: { code: "duplicate_request",
+          message: "This payment request already has a durable attempt; resolve it before retrying.",
+          transactionId: priorDoc.id } };
+      }
+      // Legacy/imported rows may use arbitrary document ids or duplicate provider aliases. Keep the
+      // bounded reads to detect those rows while a history migration is pending, but do not mistake an
+      // empty query for a lock against a concurrent insert with a different document ID. This reservation
+      // helper also reads and creates deterministic claims for BOTH public locator forms; a shared claim document
+      // makes concurrent reservations contend even when their jobs and payment document IDs differ.
+      const claimSnapshots = [];
+      for (const claim of referenceClaims) claimSnapshots.push(await tx.get(claim.ref));
+
+      const canonical = await tx.get(transactionRef);
+      const providerDocument = transactionId === providerReferenceId ? canonical
+        : await tx.get(db.collection("momo_transactions").doc(providerReferenceId));
+      const aliases = await tx.get(db.collection("momo_transactions")
+        .where("providerReferenceId", "in", candidateReferences)
+        .limit(1));
+      if (claimSnapshots.some(snapshot => snapshot.exists) || canonical.exists || providerDocument.exists || !aliases.empty) {
+        // This can belong to another payer/job. Do not disclose its document or provider identity.
+        return referenceCollision();
+      }
+      const payment = createCollectionPayment({
+        transactionId,
+        providerReferenceId,
+        jobId: input.jobId,
+        clientUid: callerUid,
+        amount: validation.amountUgx,
+        createdAt: now,
+      });
+      tx.create(transactionRef, payment);
+      for (const claim of referenceClaims) {
+        tx.create(claim.ref, {
+          registryVersion: 1,
+          reference: claim.reference,
+          transactionId,
+          claimedAt: now,
+        });
+      }
+      tx.create(
+        db.collection(`momo_transactions/${transactionId}/events`).doc(paymentAuditEventId(1)),
+        buildPaymentAuditEvent(payment, {
+          sequence: 1,
+          kind: "COLLECTION_RESERVED",
+          fromStatus: null,
+          toStatus: "INITIATED",
+          initiationState: "INITIATED",
+          reconciliationState: "NOT_REQUIRED",
+          reason: "collection_reserved_before_provider_request",
+          recordedAt: now,
+        }),
+      );
+      tx.update(jobRef, { activeCollectionId: transactionId });
+      return validation;
     });
-    tx.create(transactionRef, payment);
-    tx.create(
-      db.collection(`momo_transactions/${transactionId}/events`).doc(paymentAuditEventId(1)),
-      buildPaymentAuditEvent(payment, {
-        sequence: 1,
-        kind: "COLLECTION_RESERVED",
-        fromStatus: null,
-        toStatus: "INITIATED",
-        initiationState: "INITIATED",
-        reconciliationState: "NOT_REQUIRED",
-        reason: "collection_reserved_before_provider_request",
-        recordedAt: now,
-      }),
-    );
-    tx.update(jobRef, { activeCollectionId: transactionId });
-    return validation;
-  });
+  } catch (error) {
+    if (isFirestoreContention(error)) {
+      try {
+        const claims = await Promise.all(referenceClaims.map(claim => claim.ref.get()));
+        if (claims.some(snapshot => snapshot.exists)) return referenceCollision();
+      } catch {
+        // Preserve the transaction error if the diagnostic read is unavailable.
+      }
+    }
+    throw error;
+  }
 }
 
 /** Persist provider-request acceptance separately from provider-confirmed collection success. */

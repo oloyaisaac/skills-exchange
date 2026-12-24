@@ -47,8 +47,8 @@ test("retention: the hold catalog lists financial collections and surfaces sweep
 
   const paymentHold = byId.get("payments");
   assert.deepEqual([...paymentHold.collections].sort(), [
-    "momo_payouts", "momo_transactions", "payouts", "platform_fees", "reconciliation_reports",
-    "refunds", "wallet_entries", "wallet_withdrawals", "wallets",
+    "momo_payouts", "momo_transaction_reference_registry", "momo_transactions", "payouts", "platform_fees",
+    "reconciliation_reports", "refunds", "wallet_entries", "wallet_withdrawals", "wallets",
   ]);
 
   const sweepTargets = new Set(RETENTION_POLICY.map((category) => category.collection));

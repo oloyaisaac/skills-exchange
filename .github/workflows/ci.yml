@@ -98,6 +98,7 @@ jobs:
             exit 1
           }
           echo "audit passed: no high or critical advisories"
+      - run: npm run lint
       - run: npm run build
       # R16-2: after the build, prove the compiled artifact is newer than every source. This is the
       # job that compiles; the documentation job has no `lib/` and must not run the live check.
@@ -116,8 +117,8 @@ jobs:
             # comparison below only proves the three runs AGREE -- which three empty runs do. Pin the
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
-            # FULL-001 canonical payment contract and FULL-038 review regressions; pin the exact total.
-            grep -qx "# pass 2940" "/tmp/unit-run-$run.log"
+            # Re-measured with the FULL-001/003 additions, retaining pre-existing messaging tests.
+            grep -qx "# pass 2946" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -208,7 +209,7 @@ jobs:
           set -o pipefail
           npm run test:callables 2>&1 | tee /tmp/callables.log | grep -E "^# (pass|fail) "
           grep -qx "# fail 0" /tmp/callables.log
-          grep -qx "# pass 605" "/tmp/callables.log"
+          grep -qx "# pass 608" "/tmp/callables.log"
 
   supply-chain:
     name: Supply chain (SBOM, licences, hygiene)
@@ -281,7 +282,7 @@ jobs:
           # The step only passes when exactly the handler tests ran and none failed: an exact count
           # makes a suite that silently runs nothing a failure rather than a green check.
           [ "$status" -eq 0 ] || exit "$status"
-          grep -qx "# pass 302" "$RUNNER_TEMP/handlers.log"
+          grep -qx "# pass 303" "$RUNNER_TEMP/handlers.log"
           grep -qx "# fail 0" "$RUNNER_TEMP/handlers.log"
 
       # A failing handler test is worth more than a red mark: this sandbox cannot read GitHub's log
@@ -386,12 +387,11 @@ jobs:
           # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
           # well so `pass` and `tests` cannot disagree.
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
-          # 193/180: 174 Firestore assertions plus the must-succeed regression test for the
-          # jobs-update evaluation error found in run 48863643737, plus 13 Storage tests that are
-          # skipped by default for the REM-014 reason recorded in storage.rules.test.mjs, plus the
-          # 5 SEC-003 assertions that prove a "denied" test can tell a rule from a broken transport.
-          grep -qx "# tests 231" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 218" "$RUNNER_TEMP/rules.log"
+          # The configured suite has 232 test cases: 219 executable by default and 13 gated
+          # Storage cases. FULL-003 adds registry-denial coverage; exact TAP totals are pinned below.
+          # The gated Storage cases remain disabled for the documented storage/unknown emulator issue.
+          grep -qx "# tests 232" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 219" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing

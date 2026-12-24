@@ -7,8 +7,9 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
-import { decideRefundStatus, applyRefundToEscrow, advanceStillFunded, customerPaidUgx } from "../lib/refundStatus.js";
+import { decideRefundStatus, applyRefundToEscrow, advanceStillFunded, customerPaidUgx, resolveRefundFunding } from "../lib/refundStatus.js";
 import { cancelJob as cancelJobDecision } from "../lib/cancellation.js";
 
 const refund = (overrides = {}) => ({
@@ -387,4 +388,53 @@ test("FULL-013: collection status and wrong refund identity never certify a refu
   assert.equal(decideRefundStatus(refund(), {
     kind: "collection_status", operationReference: "collection-ref", status: "PENDING",
   }).kind, "NOOP");
+});
+
+test("FULL-001: refund escrow uses only the exact applied collection and parks unverifiable history", () => {
+  const job = { postedByUid: "owner", activeCollectionId: "payment", escrowLockedByTransactionId: "payment" };
+  const payment = { transactionId: "payment", jobId: "job", clientUid: "owner", amount: 150000, currency: "UGX",
+    status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234 };
+  assert.deepEqual(resolveRefundFunding("job", job, "payment", payment), {
+    kind: "VERIFIED", collectionId: "payment", fundedUgx: 150000,
+  });
+
+  const invalid = [
+    ["bad job id", "job/child", job, "payment", payment, "invalid_job_binding"],
+    ["mismatched collection pointer", "job", job, "other-payment", payment, "collection_binding_missing"],
+    ["missing active marker", "job", { ...job, activeCollectionId: undefined }, "payment", payment, "collection_binding_missing"],
+    ["missing applied pointer", "job", { ...job, escrowLockedByTransactionId: undefined }, "payment", payment, "collection_binding_missing"],
+    ["missing payment row", "job", job, "payment", null, "collection_missing"],
+    ["wrong job", "job", job, "payment", { ...payment, jobId: "other-job" }, "collection_binding_mismatch"],
+    ["wrong payer", "job", job, "payment", { ...payment, clientUid: "other-owner" }, "collection_binding_mismatch"],
+    ["wrong embedded transaction id", "job", job, "payment", { ...payment, transactionId: "other-payment" }, "collection_binding_mismatch"],
+    ["legacy collection status alias", "job", job, "payment", { ...payment, status: "SUCCESS" }, "collection_success_unverified"],
+    ["unapplied success", "job", job, "payment", { ...payment, escrowLockedAt: null }, "collection_success_unverified"],
+    ["wrong currency", "job", job, "payment", { ...payment, currency: "USD" }, "collection_currency_invalid"],
+    ["malformed amount", "job", job, "payment", { ...payment, amount: "150000" }, "collection_amount_invalid"],
+  ];
+  for (const [label, jobId, jobData, collectionId, paymentData, reason] of invalid) {
+    assert.deepEqual(resolveRefundFunding(jobId, jobData, collectionId, paymentData), {
+      kind: "RECONCILIATION_REQUIRED", reason,
+    }, label);
+  }
+
+  const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  const start = source.indexOf("async function applyRefundEffect(");
+  const end = source.indexOf("/** Read a refund without provider calls", start);
+  assert.ok(start >= 0 && end > start, "the refund effect source section is present");
+  const effectSource = source.slice(start, end);
+  assert.match(effectSource, /resolveRefundFunding\(jobId, current, collectionId, payment\)/);
+  assert.match(effectSource, /tx\.get\(db\.collection\("momo_transactions"\)\.doc\(collectionId\)\)/);
+  assert.match(effectSource, /remainingEscrowUgx: null/,
+    "unverifiable funding must block payout rather than assume a job-price fallback");
+  const historyRead = effectSource.indexOf('const previousSnap = await db.collection("refunds")');
+  const historyGuard = effectSource.lastIndexOf("try {", historyRead);
+  const protectedFailure = effectSource.indexOf("} catch (error) {", historyRead);
+  const failClosedWrite = effectSource.indexOf("remainingEscrowUgx: null", protectedFailure);
+  assert.ok(historyRead >= 0 && historyGuard >= 0 && historyGuard < historyRead &&
+    protectedFailure > historyRead && failClosedWrite > protectedFailure,
+  "history query/cap failures must enter the same null-balance reconciliation path");
+  assert.doesNotMatch(effectSource, /customerPaidUgx\(/);
+  assert.doesNotMatch(effectSource, /db\.collection\("momo_transactions"\)[\s\S]{0,180}\.where\(/,
+    "refund funding must not select an unordered legacy SUCCESS row");
 });

@@ -70,16 +70,21 @@ refuses it rather than widening it, and the rules agree. An empty array is *not*
 absorbs `[]` into the absent branch, because a revocation that wrote `[]` and an account that predates
 provisioning are the same state.
 
-### 2.3 Write paths narrowed
+### 2.3 Original SEC-010 write-path changes (historical)
 
-- `disputes` update/delete: `isAdmin()` → `canReadDisputes()`. Resolutions arrive through
-  `resolveDispute` (Admin SDK bypasses rules); this covers a direct client write.
+This subsection records the original SEC-010 delta, not the current writer grants. Later hardening
+supersedes some of these statements: FULL-040 denies all direct client writes to `disputes`, and FULL-001
+denies all client create/update/delete on `momo_transactions`. See the current rules and capability map
+for the present policy.
+
+- At the original SEC-010 snapshot, `disputes` update/delete changed from `isAdmin()` to
+  `canReadDisputes()`; resolutions used the `resolveDispute` Admin-SDK path.
 - `account_recovery_requests` update/delete: `isAdmin()` → `canReadRecovery()`.
 - `platform_config` write and its `history` create: `isAdmin()` → `hasRole('super_admin')`.
 - `platform_config` read and `history` read: `isAdmin()` → `canReadAudit()`, i.e. all seven, unchanged
   in effect but stated in the role vocabulary so a later narrowing is one edit.
 
-### 2.4 What was NOT changed, and why
+### 2.4 What was NOT changed by the original SEC-010 slice, and why
 
 - **Every ordinary user path.** Jobs, messages, ratings, quotes, offers and profiles keep their existing
   owner/participant rules. SEC-010 is about administrators; weakening a client's access to its own data
@@ -110,27 +115,31 @@ declare local variables and are compiled as one file. A stray `const` is a compi
 **entire** ruleset unusable — every rules test and every handler test fails with
 `Error compiling rules`. All 35 functions, including the eleven new ones, are in scope.
 
-### 3.2 Role-parity tests — 12 assertions, all pass
+### 3.2 Role-parity tests — 15 tests, all pass
 
-`functions/test/firestoreRulesRoleParity.test.mjs` reads `firestore.rules` as text, parses each
-capability helper, and compares its role list to `GRANTS[role]` in the compiled server module. It fails if:
+`functions/test/firestoreRulesRoleParity.test.mjs` reads `firestore.rules` as text, parses role helpers
+and collection rules, and compares their role lists to `GRANTS` in the compiled server module. The
+current file has 15 top-level Node tests. The former 12-test count in this section was stale; §6.2 had
+the current count.
 
-- the rules name a role that is not one of the seven;
-- `canReadKyc`'s grantees differ from the roles holding `kyc.document.read` (and likewise for disputes /
-  `dispute.read`, safety / `incident.read`, payments / `payment.read`, recovery / `recovery.decide`);
-- `canReadAudit` stops covering every role;
-- the absent-claim legacy branch is removed from `hasRole`/`hasAnyRole`;
-- the `is list` / `size() > 0` checks disappear;
-- any of the five sensitive collections goes back to a flat `isAdmin()` read;
-- `platform_config` write stops being super-admin only;
-- any rules function loses its `return`, or the file's braces stop balancing.
+The suite checks that:
 
-This is the check that makes the TypeScript/rules duplication safe. Without it the two tables drift
-silently, and the failure reads to an operator as "the console is broken".
+- every role literal in the rules is a server role;
+- `canReadKyc`, `canReadDisputes`, `canReadSafety`, `canReadPayments`, and `canReadRecovery` match their
+  server capabilities, and all nine additional wiring helpers match their `GRANTS` capabilities;
+- payout settlement remains role-scoped while `momo_transactions` client mutations remain denied;
+- every role helper is called, sensitive collections are role-gated, and `canReadAudit` covers every role;
+- absent `adminRoles` retains the legacy branch while malformed claims are not treated as legacy;
+- the sensitive-read regression cases reject flat `isAdmin()` gates and `platform_config` writes remain
+  super-admin-only; and
+- every rules function returns and the file's braces remain balanced.
+
+This is static source/test evidence, not Firestore emulator acceptance. It helps keep the TypeScript/rules
+role model aligned; emulator behavior remains a separate verification requirement.
 
 ```
 cd functions && node --test test/firestoreRulesRoleParity.test.mjs
-# tests 12 / pass 12 / fail 0
+# tests 15 / pass 15 / fail 0
 ```
 
 ### 3.3 Backend suite — 2099/2099
@@ -216,11 +225,11 @@ Alternatives considered and rejected, with the reason:
   `[1,2]`, `["wizard"]`) and permits the ones it should (`["verification_officer"]`, absent, `[]`);
 - that the 174 assertions pass, and that the 3 new Storage tests pass when gated on.
 
-What IS proven without the emulator: the rule text parses as a coherent policy, the role→capability parity
-between `firestore.rules` and `functions/src/adminRoles.ts` is pinned by
-`functions/test/firestoreRulesRoleParity.test.mjs` (12 assertions, passing in this sandbox), and the
-storage↔firestore drift guard in `rules-test/storage.rules.check.mjs` is demonstrated to fail when the two
-role lists diverge.
+What IS proven without the emulator: source-level structural and role-parity checks pass. The current
+`functions/test/firestoreRulesRoleParity.test.mjs` contains 15 top-level tests (not the earlier 12-test
+count) and pins role/capability parity between `firestore.rules` and `functions/src/adminRoles.ts`. The
+storage↔firestore drift guard in `rules-test/storage.rules.check.mjs` is also demonstrated to fail when
+the two role lists diverge. These checks do not establish Firestore rules-engine acceptance.
 
 ### 4.4 The exact remaining requirement
 
@@ -314,39 +323,19 @@ a comment as a rule. Fixed at the comment, not by loosening the guard.
 - That the Android client's gating matches. Uncompiled: no SDK, no Gradle distribution, and
   `repo.maven.apache.org` is also unreachable.
 
-## 7. Finding from executing the role predicates: SEC-010 was PARTIALLY wired (superseded by §6)
+## 7. Historical finding: initial SEC-010 wiring gap (superseded by §6 and §6.2)
 
+This section replaces an interim audit note that was left in place after its source-state claims became
+stale. At that earlier snapshot, several role helpers were unused and many administrative statements
+still used flat `isAdmin()` gates. Do **not** read the former counts or helper list as the current rules
+state.
 
+The later source audit in §6 records the completed wiring: no administrative `allow` statement remains
+gated on flat `isAdmin()` alone; the payment read helper is used for administrative money-ledger reads;
+and the other helpers are either wired or deliberately deleted. The current role-matrix/parity checks
+pass 25/25 locally. This is source/test evidence only: the Firestore emulator has not been run in this
+sandbox, so rule-engine acceptance and deployment remain unverified.
 
-Section 2.1 lists nine role helpers. An executable check (`scripts/check_rules_helpers_called.mjs`) now
-counts their call sites, and four were **called by nothing**: `canReadPayments()`, `canReadAccounts()`,
-`hasMalformedRoles()` and `isPrivatePhotoPath()`. A helper no rule calls enforces nothing, however well it
-is documented and however many tests assert its return value.
-
-The consequence is concrete. `canReadPayments()` is the role restriction for the money books, and every
-money collection (`payouts`, `wallet_entries`, `wallets`, `wallet_withdrawals`, `platform_fees`,
-`reconciliation_reports`, `refunds`, `momo_transactions`, `momo_payouts`) is gated by the flat `isAdmin()`
-instead. Under a role-scoped token every one of the seven roles can therefore read the books, where the
-table above says only `super_admin` and `payment_administrator` may. The `174`-assertion suite cannot see
-this: it exercises exactly one administrator shape, `adminAuth()` (`{ admin: true }`, no `adminRoles`),
-which is the legacy branch and resolves to all seven roles by design. A single-admin-shape suite cannot
-distinguish "this role may read" from "every role may read".
-
-The same shape of gap runs wider than payments: **49 `allow` statements across 39 collections** are gated
-only by flat `isAdmin()`, including `worker_kyc`, `verification`, `guarantors`, `account_deletions`,
-`data_access_requests` and `sensitive_access_ledger`. The role helpers exist and are correct; most of the
-rules that should call them do not.
-
-### What this means for the milestone
-
-SEC-010 is **not complete**. It adds the role vocabulary and proves the vocabulary is right, and its own
-claims about which role holds which capability are true of the helpers. It does not narrow the 49 admin
-statements, so the enforcement boundary is still "any administrator" for almost everything. Closing it is
-a rules change with a real blast radius — narrowing `worker_kyc` to `canReadKyc()` would revoke KYC reads
-from five of the seven roles the moment it deployed — so it is not something to slip in under a
-verification pass, and it is not done here. It is recorded so the next phase starts from the measurement
-rather than from section 2.1's table.
-
-`scripts/check_rules_helpers_called.mjs` is wired into the guard suite as a **ratchet**: it fails on any
-helper defined and never called, and it currently pins the four known offenders by name, so wiring one into
-its rule or deleting it shrinks the list and a fifth cannot be added silently.
+FULL-001 separately makes `momo_transactions` client create/update/delete deny-all while retaining
+Admin-SDK settlement writes. The unrelated `momo_payouts` create/update rules remain gated by
+`canSettlePayments()`.

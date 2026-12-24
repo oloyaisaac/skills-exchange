@@ -180,7 +180,6 @@ import {
   maskPhone,
   evaluateSendRate,
   evaluateVerifyRate,
-  OTP_TTL_MS,
 } from "./otp";
 import type { OtpRateRecord } from "./otp";
 import { assessGuarantorRisk } from "./guarantorRisk";
@@ -195,7 +194,6 @@ import {
   buildConsentRecord,
   consentSourceFor,
   buildDsarEnvelope,
-  sanitiseGuarantorForExport,
   buildGuarantorConsentRecord,
   buildConsentWithdrawal,
   buildOptionalWithdrawal,
@@ -208,7 +206,6 @@ import {
   AGE_POLICY_VERSION,
   decideAgeEligibility,
   decideRegistrationAge,
-  type AgeRefusal,
 } from "./ageEligibility";
 import { buildLicenceQueueRows, validateLicenceSubmission, requiresLicence } from "./tradeLicensing";
 import { quoteContactIsBlocked } from "./blockEnforcement";
@@ -223,7 +220,6 @@ import {
   refusalForSosTransition,
 } from "./sosAbuse";
 import {
-  hasAdminClaim,
   buildAdminAuditRecord,
   evaluateAdminAccess,
   sanitizeReason,
@@ -234,7 +230,6 @@ import {
   MEDICAL_EMERGENCY_NOTICE,
   DUPLICATE_WINDOW_MS,
   abuseRiskSignals,
-  acknowledge,
   fileIncapacityReport,
   handlingFor,
   isDuplicateOf,
@@ -272,7 +267,7 @@ import { decideMaterialAdvance } from "./materialAdvance";
 // mistake one autocomplete away.
 import { calculateWorkerDeductedQuote } from "./workerDeductedQuote";
 import { resolveFeeCollectionTransactionId } from "./collectionEvidence";
-import { buildFeeLedger, buildWorkerDeductedFeeLedger, validateFeeLedger, feeLedgerId, platformRevenueByStream } from "./feeLedger";
+import { buildWorkerDeductedFeeLedger, validateFeeLedger, feeLedgerId, platformRevenueByStream } from "./feeLedger";
 import type { FeeLedgerEntry as FeeLedgerEntryRecord } from "./feeLedger";
 import {
   RETENTION_POLICY,
@@ -284,7 +279,6 @@ import {
   summariseRetention,
 } from "./retention";
 import {
-  sanitiseGuarantorSubmissionForExport,
   ninFingerprint,
   maskNin,
   scrubForLog,
@@ -299,7 +293,6 @@ import {
 } from "./guarantorIntake";
 import type { ExistingGuarantor, GuarantorCandidate } from "./guarantorIntake";
 import {
-  MAX_DETAILS_LENGTH,
   REPORT_STATUS,
   decideMessageReport,
   buildReportRecord,
@@ -312,9 +305,9 @@ import type { ReportRecord, ReportStatus } from "./reports";
 import { applyRating, displayRating, ratingDocumentId, reviewRating } from "./ratingsCore";
 import { describeSosDispatch, dispatchChatMessage } from "./sosStatus";
 import { executeRefundProviderStage } from "./refundProviderOutcome";
-import { decideRefundStatus, applyRefundToEscrow, customerPaidUgx, refundPendingEscrowStatus, cancellationCollectedUgx } from "./refundStatus";
+import { decideRefundStatus, applyRefundToEscrow, customerPaidUgx, refundPendingEscrowStatus, cancellationCollectedUgx, resolveRefundFunding } from "./refundStatus";
 import type { ProviderRefundView } from "./refundStatus";
-import { APP_CHECK, CALLABLE_RUNTIME, PROVIDER_CALL, callable, providerCallable } from "./runtime";
+import { PROVIDER_CALL, callable, providerCallable } from "./runtime";
 import { enforceRate, type RateRecord, type RateStore } from "./rateLimit";
 import { withAppCheck } from "./appCheck";
 import { withProviderRetry } from "./providerRetry";
@@ -458,7 +451,6 @@ import {
 import {
   type MaintainableCapability,
   closeWindow,
-  maintenanceModeBlocks,
   maintenanceRefusalForFlag,
   maySuspend,
   validateMaintenanceRequest,
@@ -473,7 +465,6 @@ import {
 import {
   type Announcement,
   announcementIdempotencyKey,
-  type AnnouncementView,
   announcementsFor,
   canAcknowledge,
   canWithdraw,
@@ -523,7 +514,6 @@ import {
   inspectConfiguration,
   type ConfigurationReport,
 } from "./messaging/configuration";
-import type { CostLimits } from "./messaging/deliveryTracking";
 import {
   buildPending,
   decideDispatch,
@@ -539,13 +529,11 @@ import {
   buildReference,
   checkIssuedReference,
   isWellFormedReference,
-  checkReference,
   referenceDay,
   REFERENCE_SECRET_ENV,
 } from "./messaging/opportunityLinks";
 import { buildSuppression, suppressionId, type SuppressionRow } from "./messaging/optOut";
 import { canonicalDeliveryEvent, verifyWebhook } from "./messaging/webhookSignature";
-import { createHmac } from "node:crypto";
 import {
   applyDeliveryObservation,
   firestoreStore,
@@ -3398,7 +3386,6 @@ export const sweepEventQueue = functions.pubsub.schedule("every 1 minutes").onRu
     .limit(100)
     .get();
 
-  let advanced = 0;
   let deadLettered = 0;
   for (const doc of due.docs) {
     const event = { id: doc.id, ...(doc.data() as Record<string, unknown>) } as never;
@@ -3411,7 +3398,6 @@ export const sweepEventQueue = functions.pubsub.schedule("every 1 minutes").onRu
       now
     );
     await doc.ref.set(next, { merge: true });
-    advanced += 1;
     if (next.status === "DEAD_LETTER") deadLettered += 1;
   }
 
@@ -3693,80 +3679,97 @@ async function applyRefundEffect(refundRef: string, refund: Record<string, unkno
   // leaves 3500 where 500 is right. Over-stated escrow is money a worker can be paid twice.
   //
   // A cap remains, because an unbounded read is its own hazard, but it is now high enough to be a
-  // backstop rather than an accounting limit, and exceeding it is a REFUSAL: refunding against an
-  // escrow whose history could not be fully read is exactly the case where guessing is worst.
+  // backstop rather than an accounting limit, and reaching it is a REFUSAL: a capped result cannot
+  // establish that the complete refund history was read, which is exactly where guessing is worst.
   const MAX_REFUND_HISTORY = 500;
-  const previousSnap = await db.collection("refunds")
-    .where("jobId", "==", jobId)
-    .where("status", "==", "SUCCESS")
-    .orderBy("createdAt", "asc")
-    .limit(MAX_REFUND_HISTORY)
-    .get();
-  if (previousSnap.size >= MAX_REFUND_HISTORY) {
-    throw new functions.https.HttpsError(
-      "failed-precondition",
-      "This job has too many refunds to reconcile automatically. Flag it for manual reconciliation.",
-    );
-  }
-  const previouslyRefunded = previousSnap.docs
-    .filter((doc) => doc.id !== refundRef)
-    .reduce((total, doc) => total + (Math.round(Number(doc.get("amount")) || 0)), 0);
-
   const jobRef = db.collection("jobs").doc(jobId);
-  const jobSnap = await jobRef.get();
-  if (!jobSnap.exists) return;
-  const job = jobSnap.data() || {};
 
-  // `customerTotalUgx` FIRST, for the same reason `cancelJob` reads it first: it is the committed
-  // price a job priced under D-2026-11-24-48 carries, and such a job has NO `grandTotal`.
-  //
-  // Measured before this fix, on 100,000 labour + 50,000 materials (customer paid 150,000): the
-  // chain fell through to `laborTotal`, so `funded` was 100,000 and a 100,000 partial refund was
-  // recorded as `fullyRefunded: true` with `remainingEscrowUgx: 0` -- 50,000 of the resident's money
-  // marked settled when it was still owed. `grandTotal` and `budget` remain the fallbacks for rows
-  // written before the snapshot existed; `laborTotal` is the last resort it always was.
-  const fundedFromJob = Number(customerPaidUgx(job, ["grandTotal", "laborTotal", "budget"]) ?? 0);
-  let funded = Math.round(fundedFromJob);
+  // Read the current job and its exact applied collection in the same transaction that writes the
+  // escrow effect. A quote/job total is not proof of money received, and a legacy unordered
+  // `momo_transactions.status == SUCCESS` scan can select another attempt (or miss current
+  // `SUCCESSFUL` records). Missing, mismatched, or unverified collection evidence parks the job for
+  // reconciliation and writes a null remaining balance, which fails closed at the payout gate.
+  let escrow: { remainingEscrowUgx: number | null; refundedTotalUgx: number; fullyRefunded: boolean; notificationUserId: string };
   try {
-    const txSnap = await db.collection("momo_transactions")
+    // Include history reads and the cap refusal in the protected scope: after provider-confirmed
+    // success, even an unavailable/oversized history must park payout rather than leave the old
+    // remaining balance eligible.
+    const previousSnap = await db.collection("refunds")
       .where("jobId", "==", jobId)
       .where("status", "==", "SUCCESS")
-      .limit(1)
+      .orderBy("createdAt", "asc")
+      .limit(MAX_REFUND_HISTORY)
       .get();
-    if (!txSnap.empty) {
-      funded = Math.round(Number(txSnap.docs[0].get("amount")) || funded);
+    if (previousSnap.size >= MAX_REFUND_HISTORY) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "This job has too many refunds to reconcile automatically. Flag it for manual reconciliation.",
+      );
     }
-  } catch {
-    // keep the job-derived amount
+    const previouslyRefunded = previousSnap.docs
+      .filter((doc) => doc.id !== refundRef)
+      .reduce((total, doc) => total + (Math.round(Number(doc.get("amount")) || 0)), 0);
+
+    escrow = await db.runTransaction(async (tx) => {
+      const fresh = await tx.get(jobRef);
+      if (!fresh.exists) throw new functions.https.HttpsError("not-found", "Refund settled but job no longer exists; reconcile manually.");
+      const current = fresh.data() || {};
+      const collectionId = current.escrowLockedByTransactionId;
+      let payment: Record<string, unknown> | null = null;
+      if (typeof collectionId === "string" && collectionId && collectionId.trim() === collectionId && !collectionId.includes("/")) {
+        const paymentSnap = await tx.get(db.collection("momo_transactions").doc(collectionId));
+        if (paymentSnap.exists) payment = paymentSnap.data() || null;
+      }
+      const funding = resolveRefundFunding(jobId, current, collectionId, payment);
+      const notificationUserId = typeof current.postedByUid === "string" ? current.postedByUid : "";
+      if (funding.kind !== "VERIFIED") {
+        tx.update(jobRef, {
+          remainingEscrowUgx: null,
+          refundEscrowReconciliationRequired: true,
+          lastRefundRef: refundRef,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        return { remainingEscrowUgx: null, refundedTotalUgx: 0, fullyRefunded: false, notificationUserId };
+      }
+
+      const result = applyRefundToEscrow({
+        fundedUgx: funding.fundedUgx,
+        previouslyRefundedUgx: previouslyRefunded,
+        refundAmountUgx: refundedThisTime,
+        currentEscrowStatus: current.escrowStatus,
+        releasePayoutRef: current.releasePayoutRef,
+      });
+      tx.update(jobRef, {
+        escrowStatus: result.escrowStatus,
+        refundedUgx: result.refundedTotalUgx,
+        remainingEscrowUgx: result.remainingEscrowUgx,
+        ...(result.remainingEscrowUgx === null || result.refundedTotalUgx > funding.fundedUgx
+          ? { refundEscrowReconciliationRequired: true } : {}),
+        lastRefundRef: refundRef,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return { ...result, notificationUserId };
+    });
+  } catch (error) {
+    // The provider outcome is already confirmed, so a refund-history read/cap failure or effect
+    // transaction error must not leave the previous escrow balance payable. Null is invalid at payout.
+    try {
+      await jobRef.update({
+        remainingEscrowUgx: null,
+        refundEscrowReconciliationRequired: true,
+        lastRefundRef: refundRef,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    } catch {
+      throw new functions.https.HttpsError("failed-precondition",
+        "A provider-confirmed refund could not be applied or safely blocked; manual reconciliation is required before any payout.",
+        { refundRef });
+    }
+    throw error;
   }
 
-  // Read the state in the transaction that writes it: a payout may have been recorded since
-  // the earlier read. Never turn a terminal release/refund back into funded escrow.
-  const escrow = await db.runTransaction(async (tx) => {
-    const fresh = await tx.get(jobRef);
-    if (!fresh.exists) throw new functions.https.HttpsError("not-found", "Refund settled but job no longer exists; reconcile manually.");
-    const current = fresh.data() || {};
-    const result = applyRefundToEscrow({
-      fundedUgx: funded,
-      previouslyRefundedUgx: previouslyRefunded,
-      refundAmountUgx: refundedThisTime,
-      currentEscrowStatus: current.escrowStatus,
-      releasePayoutRef: current.releasePayoutRef,
-    });
-    tx.update(jobRef, {
-      escrowStatus: result.escrowStatus,
-      refundedUgx: result.refundedTotalUgx,
-      remainingEscrowUgx: result.remainingEscrowUgx,
-      ...(result.remainingEscrowUgx === null || result.refundedTotalUgx > funded
-        ? { refundEscrowReconciliationRequired: true } : {}),
-      lastRefundRef: refundRef,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-    return result;
-  });
-
   await db.collection("notifications").add({
-    userId: job.postedByUid || "",
+    userId: escrow.notificationUserId,
     type: escrow.fullyRefunded ? "REFUND_COMPLETED" : "REFUND_PARTIAL",
     jobId,
     message: escrow.remainingEscrowUgx === null
@@ -4897,7 +4900,7 @@ export const alertRepeatedRefusals = functions.pubsub.schedule("every 15 minutes
   // is ever reached, the run says so instead of silently monitoring a prefix of the hour -- the same
   // "monitor that lies" shape the audit-chain sweep's row cap exists to avoid.
   const REFUSAL_PAGE_SIZE = 500;
-  let rows: Array<{ actorUid: string; capability: string; hourBucket: number; count: number }> = [];
+  const rows: Array<{ actorUid: string; capability: string; hourBucket: number; count: number }> = [];
   let truncated = false;
   try {
     for (const bucket of windowBuckets) {
@@ -6031,6 +6034,7 @@ function isAdmin(context: functions.https.CallableContext): boolean {
  * ledger is the only tamper-evident store that can, which is why a refusal is written as well as a
  * grant (the same reasoning as the sensitive-read ledger).
  */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Existing policy helper; wiring is outside this gate task.
 async function requireAgeEligible(
   context: functions.https.CallableContext,
   purpose: string
@@ -7171,7 +7175,7 @@ function privatePhotoBucket() {
   try {
     const storage = admin.storage();
     return STORAGE_BUCKET_NAME.length > 0 ? storage.bucket(STORAGE_BUCKET_NAME) : storage.bucket();
-  } catch (error) {
+  } catch {
     return null;
   }
 }
@@ -7206,7 +7210,7 @@ async function mintPrivatePhotoUrls(
         .getSignedUrl({ action: "read", expires: expiresAt, version: "v4" });
       urlsByPath[path] =
         typeof url === "string" && url.length > 0 ? { url } : { url: null, error: "URL_MINT_FAILED" };
-    } catch (error) {
+    } catch {
       urlsByPath[path] = { url: null, error: "URL_MINT_FAILED" };
     }
   }
@@ -11494,7 +11498,7 @@ export const getMoMoPayoutStatus = functions.runWith(callable()).https.onCall(as
     );
   }
 
-  let deposit = await db.collection("payouts").doc(payoutRef).get();
+  const deposit = await db.collection("payouts").doc(payoutRef).get();
   if (!deposit.exists) {
     // R08-P2-04: the older release path wrote `momo_payouts/PAYOUT-<jobId>` and nothing ever read
     // it. Those records still exist, so a status query falls back to them instead of reporting the
@@ -16240,7 +16244,7 @@ export const clearMyPushTokens = functions.runWith(callable()).https.onCall(asyn
     const snapshot = await db.collection("users").doc(uid).collection("push_tokens").get();
     for (const doc of snapshot.docs) await doc.ref.delete();
     return { cleared: true, count: snapshot.size };
-  } catch (error: any) {
+  } catch {
     throw new functions.https.HttpsError("internal", "Could not clear push tokens.", {
       code: "PUSH_CLEAR_FAILED",
     });

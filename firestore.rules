@@ -1041,6 +1041,13 @@ service cloud.firestore {
       }
     }
 
+    // FULL-003: document-ID/provider-reference claims are a private uniqueness index. Only the
+    // Admin SDK reservation transaction reads/writes this registry; the alias is already present in
+    // the payer-readable payment row where an authorized client is permitted to see it.
+    match /momo_transaction_reference_registry/{referenceHash} {
+      allow read, write: if false;
+    }
+
     // SEC-006: Rules for momo_payouts (read-only for users)
     match /momo_payouts/{payoutId} {
       allow read: if isAuthenticated() &&

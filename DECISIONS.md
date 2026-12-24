@@ -4556,3 +4556,67 @@ real endpoint, or provider credential is introduced.
 **Limits.** Stub tests are implementation evidence only. They do not prove provider contract behavior,
 refund settlement, or end-to-end money movement. `REFUNDS_ENABLED` stays false and REM-027 remains
 `IN_PROGRESS` pending owner-authorized provider sandbox acceptance.
+
+## D-2026-11-24-82 — Collection confirmation updates preserve immutable bindings
+
+**Decision.** A provider status update may write only allowlisted status and evidence metadata. The
+transaction document ID, stored provider reference, job, payer, provider, amount, currency, and creation
+time are immutable through confirmation writers. `SUCCESSFUL` must be persisted only by the atomic
+success helper, which decides and writes any escrow application in the same transaction; ordinary
+compare-and-swap status updates cannot set success or its evidence markers. Caller-provided escrow
+markers are never accepted.
+
+Both low-level Firestore persistence boundaries enforce this contract at runtime, not only through the
+current caller's TypeScript shape. Unknown or `undefined` fields fail before writes. Reconciliation,
+historical repair, and alias uniqueness across legacy/imported records remain separate controls; this
+does not assert global alias uniqueness.
+
+**Scope and limits.** This decision codifies a storage-write invariant; it does not change provider
+contracts, collection/refund eligibility, amounts or fee policy, feature flags, rules/indexes, stored
+history, or settlement semantics. It does not enable any money path or establish actual Firestore,
+Android, sandbox, provider, or production acceptance. No provider request, deployment, or money movement
+is authorized by this decision.
+
+## D-2026-11-24-83 — MoMo transaction ledger is Admin-SDK-only
+
+**Context.** The Firestore rule comment called `momo_transactions` server-owned, but its update branch
+allowed `canSettlePayments()` role-scoped clients to change arbitrary ledger fields. The user selected
+the server-only client-write contract.
+
+**Decision.** Client create, update, and delete are denied on `momo_transactions` for every caller,
+including legacy administrators, `payment_administrator`, and `super_admin`. Owner-scoped reads remain
+unchanged. Settlement mutations stay in Admin-SDK workflows. `canSettlePayments()` and its create/update
+authorization on `momo_payouts` are unchanged and remain outside this slice.
+
+**Scope and limits.** This rule change does not change payout authorization, provider contracts, financial
+amounts, fee/refund policy, flags, indexes or stored history. The emulator and Android/Kotlin tests were
+not run locally; no deployment, provider request, refund, payout, or other money movement is authorized.
+FULL-001 remains IMPLEMENTING pending its broader canonical writer/history audit and actual Firestore,
+Android, provider, and production acceptance.
+
+## D-2026-11-24-84 — Deterministic claims for new collection references
+
+**Context.** The reservation's bounded document-ID and provider-reference checks still had no explicit
+shared write target when separate jobs minted separate payment document IDs with the same provider
+alias. A synchronized FakeFirestore regression reproduced the risk: both transactions observed an empty
+alias query and both returned success. That is evidence about the fake's query-phantom model, not proof
+of real Firestore isolation; the emulator was unavailable locally.
+
+**Decision.** `reserveCollectionTransaction` now reads and creates deterministic SHA-256-keyed documents
+in the Admin-SDK-only `momo_transaction_reference_registry` for both the internal payment document ID
+and provider-facing reference. Claims commit atomically with the payment row, initial audit event, and
+job reservation marker. An existing claim or legacy document/query collision fails closed without
+revealing another payment's identity. The bounded legacy checks remain while historical rows are not
+backfilled. Client rules deny registry reads and writes; `LEGAL_HOLDS` includes the new index but remains
+declarative and is not enforced by the scheduled sweep.
+
+**Limits.** This is prospective enforcement for the current reservation path, not a history migration or
+proof of global uniqueness across old rows. The source inventory found four direct `momo_transactions`
+mutation helpers: reservation creates a row; guarded status, verified-failure and verified-success
+helpers update existing rows. No separate production importer/create or delete path was found. Any
+future privileged importer or alternate payment creator must claim references too; Admin-SDK writes can
+bypass Firestore rules. Historical conflict inventory/backfill and real-emulator contention remain open.
+The legacy `applyRefundEffect` funded-amount scan/job-price fallback is removed, but the provider-backed
+refund effect, Android integration, authorized provider/operator acceptance, and legal retention
+enforcement remain unverified. Refund/payout/provider gates and production money movement are unchanged
+and remain disabled.

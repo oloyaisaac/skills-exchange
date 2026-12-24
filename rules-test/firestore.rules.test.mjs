@@ -960,6 +960,32 @@ test("the MoMo ledger is server-only, including for settlement administrators", 
   }
 });
 
+test("FULL-003: collection-reference registry claims are Admin-SDK-only", async () => {
+  const actors = [
+    { uid: OWNER, token: freshAuth() },
+    { uid: ADMIN, token: adminAuth() },
+    { uid: "reference_legacy_admin", token: roleAuth() },
+    ...[
+      "super_admin",
+      "verification_officer",
+      "dispute_investigator",
+      "payment_administrator",
+      "safety_officer",
+      "support_officer",
+      "read_only_auditor",
+    ].map(role => ({ uid: `reference_${role}`, token: roleAuth(role) })),
+  ];
+
+  for (const { uid, token } of actors) {
+    const db = as(uid, token);
+    const claim = doc(db, "momo_transaction_reference_registry", `claim_${uid}`);
+    await assertFails(getDoc(claim));
+    await assertFails(setDoc(claim, { reference: "private-reference", transactionId: "payment" }));
+    await assertFails(updateDoc(claim, { transactionId: "rebound-payment" }));
+    await assertFails(deleteDoc(claim));
+  }
+});
+
 test("a chat message using the payload the app actually sends is accepted", async () => {
   // REM-050 regression. `FirebaseService.sendChatMessage` writes exactly these four fields.
   // The rule previously required a fifth (`senderName`) that no build had sent since R39, so the

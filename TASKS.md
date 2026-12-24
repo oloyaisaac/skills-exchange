@@ -1,3 +1,87 @@
+## FULL-001 current continuation — prospective reference claims and refund funding (2026-11-24)
+
+New collection reservations now claim deterministic registry documents for both the internal payment ID
+and provider-facing alias atomically with payment, audit, and job reservation writes. Existing legacy
+collision reads remain; this is prospective uniqueness only, with no registry backfill or historical
+uniqueness claim. Firestore rules deny client access to the registry.
+
+`applyRefundEffect` now reads funding only from the exact collection named by the job's
+`escrowLockedByTransactionId` inside its effect transaction. It requires matching active/applied markers,
+job/payer identity, versioned provider-success plus recorded escrow application, and an exact positive UGX
+amount. It has no unordered `momo_transactions.status == "SUCCESS"` lookup or job-price fallback. Missing
+or contradictory evidence marks reconciliation and writes `remainingEscrowUgx: null` to block payout;
+refund-history read/cap failures and ambiguous effect-transaction failures attempt the same fail-closed marker. No history is backfilled.
+
+Local evidence: Functions build passed; `npm test` 2,946/2,946; `npm run test:coverage` passed with
+2,338 pure-core tests and 95.17/90.68/95.00 line/branch/function coverage; refund funding and binding
+focus 35/35. Coverage transparency reports 608 callable tests and 2,946 total tests. The pure fake tests
+do not prove Firestore contention; the real emulator test is present but unavailable locally (no Java or
+Firebase CLI). Android rules/client containment source tests exist but Kotlin tests are unrun. No
+provider/operator acceptance, provider call, deployment or production money movement is claimed; refund
+and payout gates remain false. This PR scopes only FULL-001/003 work; unrelated worktree edits remain
+separate and unstaged. FULL-001 remains IMPLEMENTING.
+
+## FULL-001 canonical fee-link reader — IMPLEMENTING (initial reader slice, 2026-11-24)
+
+User-selected scope: migrate only `recordPlatformFee`'s optional collection link. It now follows the
+job's exact `escrowLockedByTransactionId` to one `momo_transactions/{id}` document and accepts the link
+only when the row matches the job and payer and carries `SUCCESSFUL` version-1 evidence plus a valid
+escrow-application marker. It does not scan by job/status or select a `transactionRef` alias. Missing,
+malformed, mismatched or unreadable evidence still yields the optional `null` link. The ledger stores the
+internal transaction document ID. At that initial slice, fee arithmetic, payout behavior, `applyRefundEffect`,
+and the refund/provider gates were unchanged. The funded-amount reader was reconciled in the continuation
+below; both refund gates remain false.
+
+Five regressions were added to `collectionEvidence.test.mjs`: exact pointer selection despite legacy
+matches, no fallback without a pointer, binding/status/evidence rejection, read-error fallback, and
+`recordPlatformFee` source wiring. Functions build passed; focused collection evidence tests 9/9;
+`npm test` 2,913/2,913; `npm run test:coverage` passed at 95.87/91.00/95.33 (line/branch/function);
+coverage transparency reported callable-only 57.91/67.09/64.01 and whole-suite 82.27/86.40/88.75;
+suite-count guard passed. The actual release callable is not exercised because outbound payouts remain
+hard-disabled; no Firestore emulator, Android, provider, deployment or production acceptance is claimed.
+FULL-001 remains IMPLEMENTING. At that checkpoint the worktree was left unstaged; no broad staging,
+commit, push, or PR action occurred.
+
+## FULL-001 server-only MoMo transaction ledger — IMPLEMENTING (2026-11-24)
+
+A writer audit found that `momo_transactions` was documented as Admin-SDK-only but still allowed
+`canSettlePayments()` clients to update arbitrary ledger fields. The selected contract is now explicit:
+client create/update/delete are denied for everyone, including legacy admins and role-scoped
+`payment_administrator`/`super_admin`; settlement remains in Admin-SDK workflows. Owner-scoped reads
+are unchanged. The existing `canSettlePayments()` create/update rules for `momo_payouts` are unchanged.
+
+The Kotlin source invariant now pins deny-all client ledger mutations and the unchanged payout gate. The
+Firestore rules test exercises create/update/delete denials for owners, legacy admins, and all seven
+role-scoped admins. The capability mapping documents ledger writes as Admin-SDK-only rather than a
+`payment.refund` client grant.
+
+Validation: Functions build; focused role-matrix/parity tests 25/25; full Functions suite 2,908/2,908;
+pure-core coverage 95.86/90.96/95.32 and whole-code coverage 82.23/86.37/88.74 (line/branch/function);
+CI integrity (95 assertions), suite-count, story-status, test-registration, helper/gating guards, and
+rules-test JavaScript syntax pass. Firestore emulator and Kotlin tests remain unexecuted locally because
+Java and Firebase CLI are unavailable. FULL-001 remains IMPLEMENTING; broader canonical/history/writer
+audits and actual Firestore, Android, provider, and production acceptance remain open. No payout policy,
+provider call, deployment, or money movement changed.
+
+**Source inventory follow-up (2026-11-24):** A source search found four direct production `momo_transactions` mutation helpers: `collectionReservation.ts` creates the pending row, `confirmationUpdate.ts` performs allowlisted non-success CAS updates, `confirmationFailure.ts` commits versioned provider-verified failure and audit without changing escrow, and `confirmationSuccess.ts` commits versioned provider-success evidence with any eligible escrow lock atomically. No explicit production delete of `momo_transactions` was found in `functions/src`.
+
+**History/retention follow-up (updated 2026-11-24):** `recordPlatformFee` now resolves its optional payment link only from the exact `escrowLockedByTransactionId` document after job/payer, `SUCCESSFUL` version-1, and escrow-application checks; it has no first-match status query or legacy fallback. `applyRefundEffect` no longer queries the first `momo_transactions` row with `status == "SUCCESS"` and no longer treats a job price as proof of funding. Inside the transaction that applies the job effect it reads the exact document named by `escrowLockedByTransactionId`, checks both job collection markers, job/payer binding, verified collection success and escrow application, and an exact positive UGX amount. Missing or contradictory evidence sets `remainingEscrowUgx: null` and `refundEscrowReconciliationRequired`; a failed/ambiguous transaction makes a best-effort fail-closed job update, otherwise surfaces manual reconciliation. This is not a history backfill: legacy rows without the binding/evidence stay unresolved. The separate `refunds.status == "SUCCESS"` history query is still the refund record's vocabulary, not collection-success evidence. Exact fee-reader tests and a refund-funding/source-wiring regression cover the helper and the absence of the legacy scan; the real post-provider effect remains unexecuted. Refund request/status gates remain false; no provider call, deployment, or production money movement occurred.
+
+`LEGAL_HOLDS` is a declarative catalog, not consumed by the scheduled sweep. Its payments entry now names ten financial collections, including the private `momo_transaction_reference_registry`: `momo_transactions`, `momo_transaction_reference_registry`, `momo_payouts`, `payouts`, `refunds`, `platform_fees`, `reconciliation_reports`, `wallet_entries`, `wallets`, and `wallet_withdrawals`. The sweep still targets all of `reconciliation_reports` for 400-day purge, while `accountDeletion.ts` also classifies that collection as financial and the hold catalog declares 2,555 days. The updated test compares individual collection names and pins this single known overlap as `sweepConflicts`; that is catalog consistency/conflict detection, not a sweep exclusion or legal-hold enforcement. Source inventory found three report writers in `index.ts`: `ESCROW` stores an at-risk total and per-job items, `AUDIT_CHAIN` stores ledger IDs/findings, and `REFUNDS` stores aggregate counts. No server-side reader/export was found, and the collection-wide sweep has no `kind` filter. These shapes show that the collection contains financial/audit summaries, but do not resolve the legal retention period; owner/legal review is needed before changing either catalog or sweep. No financial pseudonymization or seven-year expiry lifecycle is implemented. Account-deletion payment checks block deletion; they do not pseudonymize records. Historical retention checkpoint: `npm test` passed 2,908/2,908 and `check_retention_targets.mjs --verbose` passed all 9 configured rows; PR #257's prior CI evidence is historical. The current continuation has separate source-wiring coverage for the exact fee reader and exact refund funded-amount reader; refund helper and binding tests pass, but the disabled provider-backed refund effect is not executed. Registry claims cover only prospective reservations; no historical rows are backfilled. The current refund request/status gates remain false; provider/deployment/production acceptance is not established.
+
+## FULL-001 confirmation writer binding guard — IMPLEMENTING (2026-11-24)
+
+The confirmation persistence boundary previously accepted a generic patch map. Although current callers
+construct status/evidence fields, that contract also allowed a future caller to rewrite the stored
+provider reference, transaction/job/payer binding, amount, currency, creation time, or escrow marker.
+The boundary now rejects unreviewed fields, and a SUCCESSFUL result must use the atomic success/escrow
+commit rather than the ordinary compare-and-swap status updater. FULL-001 remains IMPLEMENTING; the
+cross-system/history/writer audit and real Firestore, Android, and provider acceptance are still open.
+
+Validation: Functions build passed; focused reservation/confirmation tests 61/61 and the full Functions
+suite 2,908/2,908 passed. Handler emulator tests were not run locally because Java and Firebase CLI are
+unavailable. No provider call, deployment, money movement, flag/rule/index change, or status promotion.
+
 ## FULL-044 follow-up — legacy job-linked collections and owner alias (PR #250 merged; CI passed)
 
 The canonical job-linked collection scan from PR #249 is merged at `e7a8650f0f64811500a8d4d2622b71ae96d0c086`; its Firestore-emulator regression passed in CI run `50469292238` (301/301 handlers). Follow-up PR #250 is merged at `641a8138378b6e2a4cdca3cc3d0ff90f48679b74`. Its final-head CI run `50474242218` passed, including the updated Firestore-emulator handler suite and backend tests; Android run `50474242220` passed compile/unit and release checks. No human review was recorded before the user-requested merge. The latest Arena branch note says `pr_open`, while fresh GitHub reports PR #250 merged and no open PR for this branch.

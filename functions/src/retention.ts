@@ -153,14 +153,14 @@ export const LEGAL_HOLDS: readonly LegalHold[] = [
   {
     id: "payments",
     collections: [
-      "momo_transactions", "payouts", "momo_payouts", "refunds", "platform_fees",
+      "momo_transactions", "momo_transaction_reference_registry", "payouts", "momo_payouts", "refunds", "platform_fees",
       "reconciliation_reports", "wallet_entries", "wallets", "wallet_withdrawals",
     ],
     // Account-deletion source classifies this collection as financial, but the active 400-day sweep
     // above purges the collection without consulting this declaration.
     sweepConflicts: ["reconciliation_reports"],
     retentionDays: 2555,
-    reason: "Seven-year financial retention is declared metadata only; financial pseudonymisation/expiry is not implemented, and reconciliation_reports conflicts with the 400-day sweep.",
+    reason: "Seven-year financial retention is declared metadata only; financial pseudonymisation/expiry is not implemented, and reconciliation_reports conflicts with the 400-day sweep. The private collection-reference index follows the same hold intent.",
   },
   {
     id: "kyc",
