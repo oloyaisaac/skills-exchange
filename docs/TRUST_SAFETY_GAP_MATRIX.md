@@ -48,7 +48,7 @@ document.
 |---|---|---|---|---|
 | 1 | Commission / platform fee policy | **IMPLEMENTED, UNWIRED** | `functions/src/commission.ts` | 24 |
 | 1a | Shared fee calculator (one rounding rule for four call sites) | **WIRED** (`pricing.ts`, `feeLedger.ts`, `momoCollection.ts`, `workerDeductedQuote.ts` all call it) | `functions/src/platformFee.ts` | 7 |
-| 2 | Administrative role matrix, least privilege | **WIRED** (`requireCapability` gates all 20 administrative callables; 0 on the flat claim, pinned by `check_capability_enforcement.mjs`) | `functions/src/adminRoles.ts` -> `requireCapability` in `index.ts` | 35 |
+| 2 | Administrative role matrix, least privilege | **WIRED** (`requireCapability` gates 44 callable surfaces; 0 on the flat claim, pinned by `check_capability_enforcement.mjs`) | `functions/src/adminRoles.ts` -> `requireCapability` in `index.ts` | 35 |
 | 3 | Enforcement, suspension, appeals | **WIRED** (`buildEnforcement` at `index.ts:5723`) | `functions/src/enforcement.ts` | 26 |
 | 4 | Consent ledger, versioned legal documents | **IMPLEMENTED, UNWIRED** | `functions/src/consentLedger.ts` | 19 |
 | 5 | Versioned job agreement and amendments | **WIRED** | `functions/src/jobAgreement.ts` | 21 |
@@ -59,7 +59,7 @@ reader would have taken the word to mean administrators are held to their roles.
 kept because the mistakes are the useful part — each one was a plausible choice that would have been
 wrong. What is true on 2026-11-24, measured:
 
-- `requireCapability` exists and works, and it is now enforced at **42** call sites, for **21** of the
+- `requireCapability` exists and works, and it is now enforced at **44** callable gates, for **21** of the
   27 declared capabilities (`announcement.publish`, `appeal.decide`, `audit.read`, `audit.reconcile`,
   `bug.triage`, `dispute.decide`, `dispute.read`, `incident.investigate`, `incident.read`, `payment.read`,
   `payment.refund`, `platform.maintenance`, `privacy.request.read`, `recovery.decide`,
@@ -107,6 +107,12 @@ REM-096 closed the verification, safety-desk, dispute and moderation surfaces: `
 all: it wrote `await checkAdminCaller(context);` and discarded the result, so an ANONYMOUS caller
 received platform SMS spend, the provider wallet's health and the delivery funnel. `checkAdminCaller`
 returns a refusal rather than throwing, and only this callable ignored the return value.
+
+FULL-038 adds `getPendingWorkerTrainingReviews` and `reviewWorkerTraining` under `verification.review`.
+The queue returns only the worker UID, request timestamp and normalized status, not training evidence or
+free-text review material. A reviewer can request changes, but cannot certify completion until a trusted
+course-and-attendance source exists; the decision audit is written in the same transaction as the state
+change.
 
 REM-097 closed the last three, the reconciliation callables, and the exercise found a gap in the grant
 matrix itself: there was no capability meaning "may **write** audit evidence". `audit.read` could not be

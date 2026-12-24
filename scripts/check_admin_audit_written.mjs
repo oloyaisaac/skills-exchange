@@ -253,7 +253,8 @@ const READ_ONLY = [
   // can move it to MUST_AUDIT_READ, which is what this list exists to force into the open.
   "getPlatformRevenueReport",
   "getPendingVerificationQueue",
-  // FULL-038: queue metadata only; the endpoint does not disclose training evidence.
+  // FULL-038: bounded queue metadata only (worker UID, request time and normalized status); it returns
+  // no training evidence or free-text review material, so the read is intentionally not audit-recorded.
   "getPendingWorkerTrainingReviews",
   "getSosQueue",
   // Reads one incident's dispatch status for the SOS console; writes nothing.
