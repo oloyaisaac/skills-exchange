@@ -3,7 +3,6 @@ package com.example.data.repository
 import android.net.Uri
 import com.example.data.db.AppDatabase
 import com.example.data.remote.FirebaseService
-import com.example.data.remote.ProofPhotoPaths
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -37,42 +36,35 @@ class ProofPhotoRecorder(
     private val jobPostDao = db.jobPostDao()
     private val proofPhotoDao = db.jobProofPhotoDao()
 
-    /**
-     * Uploads the photos attached while posting a request, and returns the URLs Storage issued.
-     *
-     * Only valid AFTER the job document has been mirrored: `storage.rules` authorizes
-     * the job folder by reading that document, and the previous code uploaded before it existed,
-     * so every attachment was refused and silently dropped. Empty list means "none were filed" —
-     * the caller must not treat that as an error, because a photo is not worth failing a request.
-     *
-     * No status gate here: the job was just created, so `ProofPhotoPolicy` has nothing to say yet,
-     * and the caller has already checked that the mirror landed.
-     */
-    suspend fun fileInitialPhotos(jobId: String, photoUris: List<Uri>): List<String> {
-        if (photoUris.isEmpty()) return emptyList()
-        val urls = mutableListOf<String>()
-        for (photoUri in photoUris) {
-            val url = try {
-                firebaseService.uploadJobPostPhoto(jobId, photoUri, ProofPhotoPaths.INITIAL_PHOTOS)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                null
+    /** One stable-path initial photo upload; the retry queue commits Room state only after success. */
+    suspend fun uploadInitialPhoto(
+        job: com.example.data.db.JobPostEntity,
+        photo: com.example.data.db.JobPhotoUploadEntity
+    ): JobPhotoUploadRetryQueue.UploadResult {
+        val uri = try {
+            Uri.parse(photo.sourceUri).takeIf { it.scheme == "content" }
+        } catch (_: Exception) {
+            null
+        } ?: return JobPhotoUploadRetryQueue.UploadResult.Failed(
+            JobPhotoUploadRetryQueue.FAILURE_SOURCE_UNAVAILABLE
+        )
+        return try {
+            when (val result = firebaseService.uploadJobPostPhotoIdempotently(job.id, uri, photo.objectName)) {
+                is com.example.data.remote.JobProofPhotoUploader.UploadOutcome.Uploaded ->
+                    JobPhotoUploadRetryQueue.UploadResult.Uploaded(
+                        result.photo.downloadUrl,
+                        result.photo.objectPath
+                    )
+                is com.example.data.remote.JobProofPhotoUploader.UploadOutcome.Failed ->
+                    JobPhotoUploadRetryQueue.UploadResult.Failed(result.reason)
             }
-            if (url != null) urls.add(url)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            JobPhotoUploadRetryQueue.UploadResult.Failed(
+                JobPhotoUploadRetryQueue.FAILURE_UPLOAD_NOT_CONFIRMED
+            )
         }
-        if (urls.isEmpty()) return urls
-        proofPhotoDao.attachPhotoUrls(jobId, urls)
-        // Mirror AFTER attaching, so the server's `photos` list matches the local row.
-        //
-        // Without this the two diverge silently: the row has the URLs and the document still has the
-        // empty list it was created with. The next mirror then carries a `photos` CHANGE alongside
-        // whatever it was actually for, and `firestore.rules` Case 3b accepts a proof write only if
-        // `photos` is absent from it -- so filing ground proof on that job would be denied and the
-        // evidence lost, which is the exact failure this class exists to prevent. The write lands in
-        // Case 3c (job still open, only `photos` changed).
-        mirror(jobId)
-        return urls
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import android.net.Uri
+import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -154,7 +155,8 @@ fun JobPhotoPicker(
     selectedUris: List<Uri>,
     onUrisChange: (List<Uri>) -> Unit,
     maxPhotos: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onUriRemoved: (Uri) -> Unit = {}
 ) {
     var showPicker by remember { mutableStateOf(false) }
 
@@ -172,7 +174,11 @@ fun JobPhotoPicker(
                         modifier = Modifier.size(72.dp).clip(RoundedCornerShape(6.dp))
                     )
                     IconButton(
-                        onClick = { onUrisChange(selectedUris - uri) },
+                        onClick = {
+                            val remaining = selectedUris.filterNot { it == uri }
+                            onUrisChange(remaining)
+                            if (uri !in remaining) onUriRemoved(uri)
+                        },
                         // R12-P2-04: 48dp touch target for removing a photo.
                         modifier = Modifier.size(48.dp).align(Alignment.TopEnd)
                     ) {
@@ -208,13 +214,16 @@ fun PhotoPickerDialog(
     onUrisSelected: (List<Uri>) -> Unit,
     maxPhotos: Int
 ) {
+    val context = LocalContext.current
     var selectedList by remember { mutableStateOf(initialUriList) }
+    var photoAccessError by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxOf(2, maxPhotos))
     ) { uris ->
         if (uris.isNotEmpty()) {
-            selectedList = (selectedList + uris).take(maxPhotos)
+            selectedList = (selectedList + uris).distinct().take(maxPhotos)
+            photoAccessError = false
         }
     }
 
@@ -236,14 +245,49 @@ fun PhotoPickerDialog(
                         }
                     }
                 }
+                if (photoAccessError) {
+                    Text(
+                        text = stringResource(R.string.quickreq_photo_access_not_retained),
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp
+                    )
+                }
             }
         },
         confirmButton = {
             TextButton(
                 enabled = selectedList.isNotEmpty(),
                 onClick = {
-                    onUrisSelected(selectedList)
-                    onDismissRequest()
+                    val resolver = context.contentResolver
+                    val unretained = selectedList.filterNot { uri ->
+                        try {
+                            fun hasPersistedReadGrant() = resolver.persistedUriPermissions.any {
+                                it.uri == uri && it.isReadPermission
+                            }
+                            if (!hasPersistedReadGrant()) {
+                                resolver.takePersistableUriPermission(
+                                    uri,
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                )
+                            }
+                            hasPersistedReadGrant()
+                        } catch (_: Exception) {
+                            false
+                        }
+                    }
+                    if (unretained.isNotEmpty()) {
+                        // Do not hand a temporary-only URI to the durable upload queue. Keep only
+                        // references whose read access will survive process death and let the user
+                        // reselect any rejected photo.
+                        val rejected = unretained.toSet()
+                        selectedList = selectedList.filterNot { it in rejected }
+                        onUrisSelected(selectedList)
+                        photoAccessError = true
+                    } else {
+                        photoAccessError = false
+                        onUrisSelected(selectedList)
+                        onDismissRequest()
+                    }
                 }
             ) { Text(stringResource(R.string.quickreq_done)) }
         },
@@ -467,6 +511,7 @@ fun QuickRequestDrawer(
     postError: String? = null,
     isAudioRecording: Boolean = false,
     isAudioTranscribing: Boolean = false,
+    onPhotoUriRemoved: (Uri) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     var step by remember { mutableIntStateOf(1) }
@@ -622,7 +667,12 @@ fun QuickRequestDrawer(
                     onClick = {
                         // Step 1 closes the flow; later steps go back one, which is what a back arrow
                         // that is always in the same place should do.
-                        if (step > 1) step -= 1 else onDismiss()
+                        if (step > 1) {
+                            step -= 1
+                        } else {
+                            photoUris.forEach(onPhotoUriRemoved)
+                            onDismiss()
+                        }
                     }
                 ) {
                     Icon(
@@ -819,7 +869,8 @@ fun QuickRequestDrawer(
                 JobPhotoPicker(
                     selectedUris = photoUris,
                     onUrisChange = { photoUris = it },
-                    maxPhotos = 3
+                    maxPhotos = 3,
+                    onUriRemoved = onPhotoUriRemoved
                 )
 
                 Spacer(Modifier.height(10.dp))

@@ -119,6 +119,21 @@ interface JobPostDao {
     @Query("SELECT * FROM job_posts WHERE id = :jobId LIMIT 1")
     suspend fun getJobById(jobId: String): JobPostEntity?
 
+    /** Newly-created or locally-edited job mirrors for the authenticated participant only. */
+    @Query("""SELECT * FROM job_posts WHERE firestoreMirrored = 0
+        AND (postedByUid = :uid OR assignedProviderUid = :uid)
+        ORDER BY createdTimestamp ASC LIMIT 100""")
+    suspend fun getUnmirroredJobs(uid: String): List<JobPostEntity>
+
+    @Query("SELECT COUNT(*) FROM job_posts WHERE firestoreMirrored = 0")
+    suspend fun countUnmirroredJobs(): Int
+
+    @Query("UPDATE job_posts SET firestoreMirrored = :mirrored WHERE id = :jobId")
+    suspend fun setFirestoreMirrored(jobId: String, mirrored: Boolean): Int
+
+    @Query("UPDATE job_posts SET status = :toStatus WHERE id = :jobId AND status = :fromStatus")
+    suspend fun compareAndSetStatus(jobId: String, fromStatus: String, toStatus: String): Int
+
     // Recovery is evidence, not a value to overwrite. Allow other job fields to refresh while the
     // migrated money columns remain NULL until an authorized reconciliation exists.
     @Query("SELECT fieldName FROM money_amount_recovery WHERE sourceTable = 'job_posts' AND sourceId = :jobId")
@@ -379,14 +394,25 @@ interface PendingActionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAction(action: PendingActionEntity)
 
-    @Query("UPDATE pending_actions SET status = :status, retryCount = :retryCount WHERE id = :id")
-    suspend fun updateActionStatus(id: String, status: String, retryCount: Int = 0)
+    @Query("UPDATE pending_actions SET status = :status, retryCount = :retryCount, failureReason = :failureReason WHERE id = :id")
+    suspend fun updateActionStatus(
+        id: String,
+        status: String,
+        retryCount: Int = 0,
+        failureReason: String? = null
+    )
+
+    @Query("SELECT COUNT(*) FROM pending_actions WHERE actionType IN ('SYNC_JOB_POST', 'SYNC_JOB_STATUS', 'UPLOAD_JOB_PHOTO') AND status IN ('PENDING', 'FAILED')")
+    suspend fun countUnresolvedJobActions(): Int
 
     @Query("DELETE FROM pending_actions WHERE id = :id")
     suspend fun deleteAction(id: String)
 
     @Query("SELECT * FROM pending_actions WHERE id = :id LIMIT 1")
     suspend fun getActionById(id: String): PendingActionEntity?
+
+    @Query("SELECT * FROM pending_actions WHERE actionType = :type AND status IN ('PENDING', 'FAILED') ORDER BY createdAt ASC LIMIT 100")
+    suspend fun getActionsByType(type: String): List<PendingActionEntity>
 
     @Query("SELECT COUNT(*) FROM pending_actions WHERE status = 'PENDING'")
     suspend fun countPendingActions(): Int
@@ -823,6 +849,9 @@ interface NotificationDao {
 interface JobStatusAuditDao {
     @Query("SELECT * FROM job_status_audit WHERE jobId = :jobId ORDER BY changedAt ASC LIMIT 500")
     suspend fun getAuditTrailForJob(jobId: String): List<JobStatusAuditEntity>
+
+    @Query("SELECT * FROM job_status_audit WHERE id = :id LIMIT 1")
+    suspend fun getAuditEntry(id: String): JobStatusAuditEntity?
 
     @Query("SELECT * FROM job_status_audit ORDER BY changedAt DESC LIMIT 500")
     fun getAllAuditEntries(): Flow<List<JobStatusAuditEntity>>

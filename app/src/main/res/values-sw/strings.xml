@@ -60,6 +60,33 @@
     <string name="offline_banner">Hakuna mtandao — unaona data iliyohifadhiwa. Mabadiliko yanasubiri.</string>
     <string name="offline_banner_queued">Mabadiliko %1$d yanasubiri kufika kwa seva. Yanahifadhiwa kwenye kifaa hiki hadi yafike.</string>
     <string name="offline_banner_failed">Mabadiliko %1$d yanahitaji kukaguliwa. Uwasilishaji haujathibitishwa. Kagua hali ya kazi kabla ya kujaribu tena.</string>
+    <string name="offline_banner_review">Kagua</string>
+    <string name="job_sync_title">Usawazishaji unahitaji hatua</string>
+    <string name="job_sync_logout_blocked_title">Kazi iliyohifadhiwa haijasawazishwa</string>
+    <string name="job_sync_intro">Seva haikuthibitisha vipengee hivi.</string>
+    <string name="job_sync_saved_warning">Ombi la kazi na picha ulizochagua bado zimehifadhiwa kwenye kifaa hiki. Usifute data ya programu kabla ya kutatua hali hizi.</string>
+    <string name="job_sync_no_failed">Hakuna vipengee vilivyoshindwa vilivyosalia.</string>
+    <string name="job_sync_job_title">Ombi la kazi halijathibitishwa</string>
+    <string name="job_sync_photo_title">Picha ya kazi uliyochagua haijapakiwa</string>
+    <string name="job_sync_status_title">Mabadiliko ya hali ya kazi hayajathibitishwa</string>
+    <string name="job_sync_other_title">Mabadiliko yaliyohifadhiwa yanahitaji hatua</string>
+    <string name="job_sync_unconfirmed">Seva haikuthibitisha mabadiliko haya. Kipengee cha ndani kilichohifadhiwa hakijaondolewa.</string>
+    <string name="job_sync_local_edit">Kazi ilihaririwa wakati wa usawazishaji. Toleo jipya la ndani limehifadhiwa na litajaribiwa tena.</string>
+    <string name="job_sync_photo_source">Picha uliyochagua haiwezi kusomwa tena. Rejeleo lake limehifadhiwa; hifadhi data na ujaribu tena tu chanzo kikipatikana.</string>
+    <string name="job_sync_photo_type">Kipengee kilichochaguliwa hakikutambuliwa kama picha. Data ya kazi imehifadhiwa, lakini upakiaji huu hauwezi kujaribiwa hapa. Hifadhi data ya programu na uwasiliane na usaidizi.</string>
+    <string name="job_sync_photo_missing">Rekodi ya picha ya ndani haipo, kwa hivyo upakiaji huu hauwezi kujaribiwa tena. Data iliyobaki ya kazi imehifadhiwa; wasiliana na usaidizi ili kusawazisha.</string>
+    <string name="job_sync_photo_authorization">Akaunti iliyoingia haikuweza kuambatisha picha hii kwenye kazi. Rejeleo la picha la ndani limehifadhiwa; ingia kwa akaunti inayoshiriki kazi kabla ya kujaribu tena.</string>
+    <string name="job_sync_photo_conflict">Kitu kilichopo kwenye hifadhi hakikulingana na picha hii. Hakikutumika tena wala kubadilishwa; kipengee hiki hakiwezi kujaribiwa tena ndani ya programu. Hifadhi data na uwasiliane na usaidizi.</string>
+    <string name="job_sync_status_conflict">Kazi ilibadilika mahali pengine. Hali hii haikutumika ndani; angalia kazi ya sasa kabla ya kuitatua.</string>
+    <string name="job_sync_status_unauthorized">Seva haikuruhusu mabadiliko haya ya hali. Kazi imesalia katika hali ya mwisho iliyothibitishwa ndani.</string>
+    <string name="job_sync_missing_local">Rekodi ya ndani inayohitajika haipo. Maelezo yaliyobaki ya urejeshaji yamehifadhiwa.</string>
+    <string name="job_sync_manual_help">Mabadiliko haya hayawezi kujaribiwa tena au kutupiliwa hapa. Hifadhi data ya programu na uwasiliane na usaidizi.</string>
+    <string name="job_sync_retry">Jaribu tena</string>
+    <string name="job_sync_discard_title">Tupilia mbali mabadiliko haya ya hali?</string>
+    <string name="job_sync_discard_body">Hii huondoa nia ya hali iliyoshindwa pekee. Kazi itabaki katika hali yake ya sasa ya ndani. Fanya hivi baada ya kuangalia kazi ya sasa; maombi ya kazi na picha haziwezi kutupiliwa hapa.</string>
+    <string name="job_sync_discard_status">Tupilia mbali mabadiliko ya hali</string>
+    <string name="job_sync_keep_status">Ihifadhi</string>
+    <string name="job_sync_close">Funga</string>
 
     <string name="quote_reach_local_only">Seva imethibitisha pendekezo. Mteja anaweza kusasisha nukuu zinazoshirikiwa. Hii ni kazi pekee; kiwango lazima kiwakilishwe kwa usahihi hadi nafasi mbili za desimali, na kiwango mara saa lazima kiwe jumla ya UGX nzima.</string>
     <string name="quote_total_unrepresentable">Kiwango hiki na saa hizi havitoi jumla chanya ya UGX nzima inayoweza kuwasilishwa. Rekebisha kiwango au saa.</string>
@@ -676,6 +703,7 @@
     <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
          than an English one a reader can at least recognise as English. -->
     <string name="quickreq_no_photos_selected_yet">No photos selected yet.</string>
+    <string name="quickreq_photo_access_not_retained">Hatukuweza kuhifadhi ruhusa ya kufikia baadhi ya picha. Tafadhali zichague tena kabla ya kuendelea.</string>
     <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
          than an English one a reader can at least recognise as English. -->
     <string name="quickreq_post_micro_job_request">POST MICRO-JOB REQUEST</string>

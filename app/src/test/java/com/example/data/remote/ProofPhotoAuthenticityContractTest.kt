@@ -100,27 +100,19 @@ class ProofPhotoAuthenticityContractTest {
     }
 
     @Test
-    fun `posting photos are mirrored after they are attached, not before`() {
-        // The trap this closes is silent and client-side, so no emulator test can reach it.
-        //
-        // `fileInitialPhotos` recorded the URLs Storage returned into the local row and stopped
-        // there, leaving the job document holding the empty list it was created with. Nothing looked
-        // wrong until the same job's ground proof was filed: every mirror sends the whole job map, so
-        // that write carried a `photos` change too — and `firestore.rules` Case 3b accepts a proof
-        // write only when `photos` is NOT among the changed keys. The proof was therefore denied, on a
-        // job that had been posted with photos, and the upload that had already succeeded was dropped.
-        //
-        // The assertion is on ORDER, because either call alone looks correct.
-        val recorder = stripComments(
-            repoFile("app/src/main/java/com/example/data/repository/ProofPhotoRecorder.kt").readText()
+    fun `posting photos are attached locally before a durable job mirror is queued`() {
+        // Initial photos now use a durable upload queue rather than ProofPhotoRecorder.file(), which
+        // is reserved for escrow proof. On upload acknowledgement the queue attaches the URL to the
+        // stored job, marks that job dirty, and only then creates its full-mirror retry action.
+        val queue = stripComments(
+            repoFile("app/src/main/java/com/example/data/repository/JobPhotoUploadRetryQueue.kt").readText()
         )
-        val attachAt = recorder.indexOf("attachPhotoUrls(")
-        assertTrue("fileInitialPhotos no longer attaches the uploaded URLs", attachAt >= 0)
-        val mirrorAt = recorder.indexOf("mirror(jobId)", attachAt)
+        val attachAt = queue.indexOf("upsertJobUnchecked(currentJob.copy(photos = urls, firestoreMirrored = false))")
+        assertTrue("the acknowledged initial-photo URL is not attached to the stored job", attachAt >= 0)
+        val mirrorActionAt = queue.indexOf("ensureJobMirrorAction(currentJob.id)", attachAt)
         assertTrue(
-            "posting photos are attached locally but never mirrored, so the document keeps an empty " +
-                "photos list and the next ground-proof write is denied with a photos change on it",
-            mirrorAt > attachAt
+            "the durable full-job mirror is not queued after the acknowledged photo URL is attached",
+            mirrorActionAt > attachAt
         )
     }
 

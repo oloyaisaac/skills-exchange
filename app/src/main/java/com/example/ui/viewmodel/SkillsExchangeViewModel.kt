@@ -139,6 +139,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     val geminiAudioService = GeminiAudioTranscriptionService()
     val audioRecorderHelper = AudioRecorderHelper(application)
     private val networkObserver = com.example.util.NetworkConnectivityObserver(application)
+    private val networkIsConnected = MutableStateFlow(false)
 
     // State flows for remote features
     val firebaseUser: StateFlow<FirebaseUser?> = firebaseService.currentUserState
@@ -271,11 +272,12 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     val isFilterDrawerOpen = MutableStateFlow(false)
     val isSearchModalOpen = MutableStateFlow(false)
     val isNotificationDrawerOpen = MutableStateFlow(false)
-    // Pending actions queue for offline actions
+    // Pending and failed actions are independently visible; failed work must never look synced.
     val pendingActions = MutableStateFlow<List<com.example.data.db.PendingActionEntity>>(emptyList())
 
     /** R13-P2-01: how much work is still queued, so the banner can say so. */
     val pendingActionCount = MutableStateFlow(0)
+    val logoutBlockedReason = MutableStateFlow<String?>(null)
 
     /**
      * The outcome of the last drain pass; the UI shows the count, tests read the detail.
@@ -285,17 +287,10 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     internal val lastDrainReport =
         MutableStateFlow(com.example.data.repository.SkillsExchangeRepository.PendingDrainReport())
 
-    /**
-     * N11: queued actions that were given up on and will never run by themselves.
-     *
-     * Dead-lettered rows are a data-loss event, not a status detail: the user's action was accepted
-     * offline, retried to exhaustion and then abandoned. Nothing surfaced it before -- the banner
-     * counted only `PENDING`, so it showed "0 queued" while the app still held the failed rows. This
-     * is published separately so the banner can say the work was lost rather than imply all is well.
-     */
+    /** N11: failed actions are retained locally, but their automatic retry budget is exhausted. */
     val failedActionCount = MutableStateFlow(0)
 
-    /** N11: the failed actions themselves, so a screen can list what was lost and let it be cleared. */
+    /** Retained failed actions, shown with their safe failure code and supported recovery actions. */
     val failedActions = MutableStateFlow<List<com.example.data.db.PendingActionEntity>>(emptyList())
 
     /**
@@ -407,6 +402,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             try {
                 repository.getPendingActions().collect { actions ->
                     pendingActions.value = actions
+                    // The list is bounded for rendering, so use the DAO's exact count for the banner.
+                    pendingActionCount.value = repository.getPendingActionsCount()
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -416,8 +413,21 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
         viewModelScope.launch {
             try {
+                repository.getFailedActions().collect { failed ->
+                    failedActions.value = failed
+                    failedActionCount.value = repository.getFailedActionsCount()
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.e(TAG, "Failed-action collector stopped", error)
+            }
+        }
+        viewModelScope.launch {
+            try {
                 networkObserver.observe().collect { isConnected ->
-                    if (isConnected && pendingActions.value.isNotEmpty()) {
+                    networkIsConnected.value = isConnected
+                    if (isConnected && firebaseUser.value != null) {
                         flushPendingActions()
                     }
                 }
@@ -425,6 +435,19 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 throw cancelled
             } catch (error: Exception) {
                 android.util.Log.e(TAG, "Connectivity collector stopped", error)
+            }
+        }
+        viewModelScope.launch {
+            try {
+                firebaseUser.filterNotNull().distinctUntilChanged().collect {
+                    // Login can happen after the initial connectivity event. Reconcile even when the
+                    // pending-action list is empty so an unqueued local job is adopted by its marker.
+                    if (networkIsConnected.value) flushPendingActions()
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.e(TAG, "Authenticated recovery collector stopped", error)
             }
         }
     }
@@ -1258,6 +1281,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    /** Release a removed/discarded picker selection unless a durable upload still needs its URI. */
+    fun releaseUnusedJobPhotoPermission(uri: Uri) {
+        viewModelScope.launch {
+            repository.releaseUnusedJobPhotoPermission(uri)
+        }
+    }
+
     fun postQuickJob(
         title: String,
         category: String,
@@ -1335,20 +1365,11 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             quickRequestError.value = null
             setQuickRequestOpen(false)
             val createdJob = repository.jobs.first().find { it.id == jobId }
-            if (createdJob != null) {
-                selectedJob.value = createdJob
-                // F-24.1: this result used to be dropped. A job the server refuses is created
-                // locally, shown on the board, and never mentioned again.
-                //
-                // No message is set here, on purpose: the sheet was closed on the line above and
-                // `quickRequestError` is rendered only by the sheet, so anything written to it
-                // here is invisible. What the user needs is for the job to actually arrive, and
-                // `syncJobWithRetry` queues an ACTION_SYNC_JOB row for exactly that. The banner
-                // (driven by `pendingActionCount`) is what tells them work is still in flight.
-                if (!repository.syncJobWithRetry(createdJob)) {
-                    flushPendingActions()
-                }
-            }
+            if (createdJob != null) selectedJob.value = createdJob
+            // addJobPost has already committed the job, mirror action and photo references atomically
+            // and made one initial attempt. Drain once more to publish any pending/photo failure count;
+            // it never deletes a failed job or its selected-photo state.
+            if (repository.hasUnresolvedJobWork() && networkIsConnected.value) flushPendingActions()
         }
     }
 
@@ -3350,15 +3371,26 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             }
             // Device-local preflight only, not a server gate. Recovery ownership can be unclear,
             // so any quote/dispute recovery on this device conservatively blocks this operation.
-            val localEvidence = try {
-                repository.hasLocalWalletHistory(userId) || repository.hasAnyLocalQuoteOrDisputeRecovery()
+            // Pending job/photo/status data also blocks deletion: the server purge must not succeed
+            // and then strand the only local copy behind a failed cache-clear guard.
+            val localPreflight = try {
+                repository.hasUnresolvedJobWork() to (
+                    repository.hasLocalWalletHistory(userId) || repository.hasAnyLocalQuoteOrDisputeRecovery()
+                )
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
                 accountDeletionStep.value = DeletionStep.FAILED
-                accountDeletionMessage.value = "Cannot check local financial records. Deletion has not started."
+                accountDeletionMessage.value = "Cannot check local recovery records. Deletion has not started."
                 return@launch
             }
+            if (localPreflight.first) {
+                accountDeletionStep.value = DeletionStep.FAILED
+                accountDeletionMessage.value =
+                    "Job or photo changes are not confirmed yet. Sync or review them before account deletion; local data was kept."
+                return@launch
+            }
+            val localEvidence = localPreflight.second
             if (localEvidence) {
                 accountDeletionStep.value = DeletionStep.FAILED
                 accountDeletionMessage.value = "Local financial records require review before account deletion. Contact support."
@@ -4667,17 +4699,32 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     /**
      * R13-P2-01: the queue now drains instead of being counted.
      *
-     * History: the first version deleted rows without executing them (silent data loss); "STEP 0"
-     * then preserved them and executed nothing, so the queue could only grow. This runs the drain —
-     * supported actions once, unknown ones against their retry cap and then dead-lettered — and
-     * publishes what is left, so the banner can say how much is waiting instead of the app quietly
-     * holding work forever. A [Mutex] single-flight guard keeps reconnect triggers from overlapping.
+     * History: the first version deleted rows without executing them; the current path preserves
+     * failed records and exposes supported retry/resolution actions. This runs each supported drain,
+     * applies bounded retries to unknown types, and publishes pending/failed counts. A [Mutex]
+     * single-flight guard keeps reconnect triggers from overlapping.
      */
+    /** Re-enable a supported failed job action without replacing its durable local source data. */
+    fun retryFailedAction(actionId: String) {
+        viewModelScope.launch {
+            try {
+                if (repository.retryFailedAction(actionId) && networkIsConnected.value) {
+                    flushPendingActions()
+                }
+                val failed = repository.getFailedActions().first()
+                failedActions.value = failed
+                failedActionCount.value = repository.getFailedActionsCount()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.e(TAG, "failed-action retry failed", error)
+            }
+        }
+    }
+
     /**
-     * N11: clear one dead letter after the user has been told about it.
-     *
-     * Only `FAILED` rows can be discarded (the DAO scopes the delete), so acknowledging a loss can
-     * never remove work that might still be executed.
+     * N11: explicitly discard only a failed status intent after the person acknowledges it.
+     * Failed job/photo creation data is never discarded here.
      */
     fun discardFailedAction(actionId: String) {
         viewModelScope.launch {
@@ -4686,7 +4733,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     // One read for both, so the count and the list can never disagree.
                     val remaining = repository.getFailedActions().first()
                     failedActions.value = remaining
-                    failedActionCount.value = remaining.size
+                    failedActionCount.value = repository.getFailedActionsCount()
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -4703,13 +4750,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 val report = repository.drainPendingActionQueue()
                 pendingActionCount.value = report.remaining
                 lastDrainReport.value = report
-                // N11: publish the abandoned count too. Reporting only `remaining` is what let the
-                // app show "0 queued" while silently holding work it had already given up on.
+                // Publish failed work separately: zero pending does not mean every local action was
+                // acknowledged, and a failed record remains available for explicit resolution.
                 val failed = repository.getFailedActions().first()
                 failedActions.value = failed
                 // Prefer the live row count: `failedTotal` was counted inside the drain, and a row
                 // could have been discarded from another screen between then and now.
-                failedActionCount.value = failed.size
+                failedActionCount.value = repository.getFailedActionsCount()
                 if (!report.didNothing) {
                     android.util.Log.d(
                         "SkillsExchangeViewModel",
@@ -5491,8 +5538,28 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    fun dismissLogoutBlockedReason() {
+        logoutBlockedReason.value = null
+    }
+
     fun logoutUser() {
         viewModelScope.launch {
+            val hasUnresolvedJobData = try {
+                repository.hasUnresolvedJobWork()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Fail closed: a failed preflight must not turn into a local data purge.
+                true
+            }
+            if (hasUnresolvedJobData) {
+                logoutBlockedReason.value =
+                    "Job or photo changes are not confirmed yet. Stay signed in while they sync; " +
+                        "if an item has failed, review it before signing out. No saved job data was removed."
+                if (networkIsConnected.value) flushPendingActions()
+                return@launch
+            }
+            logoutBlockedReason.value = null
             // AUTH-002/AUTH-006: Mirror the identity record to Firestore BEFORE the
             // local cache clearing. Profiles with wallet records must be retained to avoid
             // cascading deletion of unreconciled evidence; the session is still signed out.

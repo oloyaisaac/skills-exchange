@@ -138,6 +138,7 @@ for (const file of CALLER_ROOTS) {
         /=\s*$/.test(before) || // val ok = syncX(...)
         /return\s*$/.test(before) || // return syncX(...)
         /\{\s*$/.test(before) || // lambda body `{ x.syncY(it) }` -- its value is the lambda's
+        /->\s*$/.test(before) || // expression lambda body `{ value -> x.syncY(value) }`
         /\(\s*$/.test(before); // wrapping call, value used by an enclosing expression
       if (!consumed) {
         errors.push(

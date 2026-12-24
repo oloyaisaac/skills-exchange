@@ -58,65 +58,128 @@ class JobProofPhotoUploader(
      */
     data class UploadedPhoto(val downloadUrl: String, val objectPath: String)
 
-    suspend fun upload(jobId: String, photoUri: Uri, slot: String): String? =
-        uploadDetailed(jobId, photoUri, slot)?.downloadUrl
-
-    suspend fun uploadDetailed(jobId: String, photoUri: Uri, slot: String): UploadedPhoto? {
-        val uid = auth?.currentUser?.uid
-        if (uid == null || uid.isBlank()) return null
-        if (jobId.isBlank()) return null
-        if (slot !in ProofPhotoPaths.SLOTS) return null
-        val storageInstance = storage ?: return null
-
-        // Participant check against the SERVER's copy of the job, never a client-supplied value.
-        val jobDocument = try {
-            firestore?.collection("jobs")?.document(jobId)?.get()?.await() ?: return null
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            Log.d(TAG, "job document unreadable before upload")
-            return null
-        }
-        if (!jobDocument.exists()) return null
-        val data = jobDocument.data.orEmpty()
-        val owner = (data["postedByUid"] as? String).orEmpty()
-        val assignee = (data["assignedProviderUid"] as? String).orEmpty()
-        if (uid != owner && uid != assignee) return null
-
-        val contentType = resolver?.getType(photoUri) ?: ""
-        if (!contentType.startsWith("image/")) return null
-
-        val bytes = BoundedImageRead.atMost(resolver, photoUri, maxBytes) ?: return null
-
-        val photoId = java.util.UUID.randomUUID().toString()
-        return try {
-            val reference = storageInstance.reference
-                .child(ProofPhotoPaths.prefixFor(jobId, slot) + "/" + photoId)
-            // SEC-003, the same defect as FirebaseService's four uploads: `jobs/{jobId}` requires
-            // `request.resource.contentType.matches('image/.*')`, and `putBytes` without metadata
-            // sends `application/octet-stream`. Ground proof photos would have been refused by the
-            // rule that exists to protect them -- on the doorstep, at the moment a job completes.
-            // The bytes are already checked to be an image above; this declares it.
-            val contentType = resolver?.getType(photoUri) ?: ""
-            reference.putBytes(
-                bytes,
-                StorageMetadata.Builder().setContentType(contentType).build()
-            ).await()
-            // `reference.path` is `jobs/{jobId}/{slot}/{uuid}` -- the same value `belongsToJobSlot` checks
-            // on the server. Reading it from the reference rather than rebuilding it means the two cannot
-            // drift apart.
-            UploadedPhoto(downloadUrl = reference.downloadUrl.await().toString(), objectPath = reference.path)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            // The exception text is deliberately not logged: a Storage failure message can carry the
-            // bucket and path, and this is a private prefix.
-            Log.d(TAG, "upload failed: ${e.javaClass.simpleName}")
-            null
-        }
+    sealed class UploadOutcome {
+        data class Uploaded(val photo: UploadedPhoto) : UploadOutcome()
+        data class Failed(val reason: String) : UploadOutcome()
     }
 
     private companion object {
         const val TAG = "JobProofPhotoUploader"
+        const val SOURCE_UNAVAILABLE = "PHOTO_SOURCE_UNAVAILABLE"
+        const val NOT_IMAGE = "PHOTO_NOT_AN_IMAGE"
+        const val JOB_NOT_READY = "JOB_NOT_MIRRORED"
+        const val NOT_PARTICIPANT = "NOT_JOB_PARTICIPANT"
+        const val PATH_CONFLICT = "PHOTO_OBJECT_CONFLICT"
+        const val UPLOAD_NOT_CONFIRMED = "PHOTO_UPLOAD_NOT_CONFIRMED"
     }
+
+    suspend fun upload(jobId: String, photoUri: Uri, slot: String): String? =
+        uploadDetailed(jobId, photoUri, slot)?.downloadUrl
+
+    suspend fun uploadDetailed(jobId: String, photoUri: Uri, slot: String): UploadedPhoto? =
+        (uploadInternal(jobId, photoUri, slot, stableObjectName = null) as? UploadOutcome.Uploaded)?.photo
+
+    /** Uses a persisted object name and metadata to recover a successful-but-unacknowledged upload. */
+    suspend fun uploadIdempotently(
+        jobId: String,
+        photoUri: Uri,
+        slot: String,
+        stableObjectName: String
+    ): UploadOutcome = uploadInternal(jobId, photoUri, slot, stableObjectName)
+
+    private suspend fun uploadInternal(
+        jobId: String,
+        photoUri: Uri,
+        slot: String,
+        stableObjectName: String?
+    ): UploadOutcome {
+        val uid = auth?.currentUser?.uid
+        if (uid.isNullOrBlank() || jobId.isBlank() || slot !in ProofPhotoPaths.SLOTS) {
+            return UploadOutcome.Failed(UPLOAD_NOT_CONFIRMED)
+        }
+        if (stableObjectName != null && !stableObjectName.matches(Regex("[A-Za-z0-9_-]{1,80}"))) {
+            return UploadOutcome.Failed(PATH_CONFLICT)
+        }
+        val storageInstance = storage ?: return UploadOutcome.Failed(UPLOAD_NOT_CONFIRMED)
+
+        // Participant check against the SERVER's copy of the job, never a client-supplied value.
+        val jobDocument = try {
+            firestore?.collection("jobs")?.document(jobId)?.get()?.await()
+                ?: return UploadOutcome.Failed(UPLOAD_NOT_CONFIRMED)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.d(TAG, "job document unreadable before upload")
+            return UploadOutcome.Failed(UPLOAD_NOT_CONFIRMED)
+        }
+        if (!jobDocument.exists()) return UploadOutcome.Failed(JOB_NOT_READY)
+        val data = jobDocument.data.orEmpty()
+        val owner = (data["postedByUid"] as? String).orEmpty()
+        val assignee = (data["assignedProviderUid"] as? String).orEmpty()
+        if (uid != owner && uid != assignee) return UploadOutcome.Failed(NOT_PARTICIPANT)
+
+        val contentType = resolver?.getType(photoUri) ?: ""
+        if (!contentType.startsWith("image/")) return UploadOutcome.Failed(NOT_IMAGE)
+        val bytes = BoundedImageRead.atMost(resolver, photoUri, maxBytes)
+            ?: return UploadOutcome.Failed(SOURCE_UNAVAILABLE)
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(bytes)
+            .joinToString("") { byte -> "%02x".format(byte) }
+        val objectName = stableObjectName ?: java.util.UUID.randomUUID().toString()
+        val reference = storageInstance.reference
+            .child(ProofPhotoPaths.prefixFor(jobId, slot) + "/" + objectName)
+
+        suspend fun recoverExisting(): UploadOutcome? {
+            if (stableObjectName == null) return null
+            val metadata = try {
+                reference.metadata.await()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return null
+            }
+            val sameUpload = metadata.getCustomMetadata("jobPhotoUploadId") == stableObjectName &&
+                metadata.getCustomMetadata("sha256") == digest && metadata.contentType == contentType
+            if (!sameUpload) return UploadOutcome.Failed(PATH_CONFLICT)
+            return try {
+                UploadOutcome.Uploaded(
+                    UploadedPhoto(reference.downloadUrl.await().toString(), reference.path)
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                UploadOutcome.Failed(UPLOAD_NOT_CONFIRMED)
+            }
+        }
+
+        // A retry can arrive after Storage accepted the immutable create but before Room recorded its
+        // URL. Reuse it only if its private upload id, content hash and MIME type all match.
+        val prior = recoverExisting()
+        if (prior != null) return prior
+
+        return try {
+            val metadata = StorageMetadata.Builder()
+                .setContentType(contentType)
+                .apply {
+                    if (stableObjectName != null) {
+                        setCustomMetadata("jobPhotoUploadId", stableObjectName)
+                        setCustomMetadata("sha256", digest)
+                    }
+                }
+                .build()
+            reference.putBytes(bytes, metadata).await()
+            UploadOutcome.Uploaded(
+                UploadedPhoto(reference.downloadUrl.await().toString(), reference.path)
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            // The exception text is deliberately not logged: it may contain a private object path.
+            Log.d(TAG, "upload failed: ${e.javaClass.simpleName}")
+            // A concurrent attempt may have created the same stable object; recover only after its
+            // immutable metadata matches this persisted photo. Never overwrite Storage objects.
+            recoverExisting() ?: UploadOutcome.Failed(UPLOAD_NOT_CONFIRMED)
+        }
+    }
+
 }

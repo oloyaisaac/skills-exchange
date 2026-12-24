@@ -67,6 +67,8 @@ const MUST_AUDIT = [
   // to the reconciliation queue and tells the operator the grant STANDS rather than pretending it failed.
   "decideAccountRecovery",
   "reviewWorkerApplication",
+  // FULL-038: changing a pending training review to CHANGES_REQUIRED writes a decision audit in-transaction.
+  "reviewWorkerTraining",
   "setWorkerActivationStatus",
   "resolveDispute",
     // REM-121: `appealDispute` decides an appeal, and an overturn WITHDRAWS a resolution -- a decision that
@@ -251,6 +253,9 @@ const READ_ONLY = [
   // can move it to MUST_AUDIT_READ, which is what this list exists to force into the open.
   "getPlatformRevenueReport",
   "getPendingVerificationQueue",
+  // FULL-038: bounded queue metadata only (worker UID, request time and normalized status); it returns
+  // no training evidence or free-text review material, so the read is intentionally not audit-recorded.
+  "getPendingWorkerTrainingReviews",
   "getSosQueue",
   // Reads one incident's dispatch status for the SOS console; writes nothing.
   "getSosDispatchStatus",
@@ -691,7 +696,7 @@ for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\
 // D-2026-11-24-48: 45 -> 46 for `getPlatformRevenueReport` (read-only, classified READ_ONLY above).
 // REM-027: 44 -> 45 for `readJobRefundStatus` (read-only, classified READ_ONLY above with the two other
 // refund reads). Re-pinned deliberately, not because a spelling stopped being recognised.
-const EXPECTED_GATED_TOTAL = 46;
+const EXPECTED_GATED_TOTAL = 48;
 if (gated.size !== EXPECTED_GATED_TOTAL) {
   errors.push(
     `the guard detects ${gated.size} admin-gated callables, but ${EXPECTED_GATED_TOTAL} were expected. ` +

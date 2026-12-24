@@ -3,7 +3,7 @@
  * REM-093: the capability matrix must be enforced at least as widely as this repo claims.
  *
  * `docs/TRUST_SAFETY_GAP_MATRIX.md` row 2 says, in as many words, that `requireCapability` is enforced
- * at N call sites for M of the 21 declared capabilities, and that the rest of the admin surface still
+ * at N callable gates for M of the 21 declared capabilities, and that the rest of the admin surface still
  * authorises on the flat `admin: true` claim. That sentence was true when it was written and nothing
  * kept it true: every one of these numbers is a property of `functions/src/index.ts`, and the next
  * callable added the old way would quietly re-widen the gap while the document kept claiming the
@@ -109,6 +109,10 @@ const PINNED_GATES = {
   // holds which licence.
   getTradeLicenceQueue: ["verification.licence"],
   getPendingVerificationQueue: ["verification.review"],
+  // FULL-038: training review is a verification decision; queue inspection and the limited correction
+  // decision use the same least-privilege capability.
+  getPendingWorkerTrainingReviews: ["verification.review"],
+  reviewWorkerTraining: ["verification.review"],
   reviewGuarantorSubmission: ["verification.review"],
   getGuarantorSubmission: ["verification.review"],
   getDisputesQueue: ["dispute.read"],
@@ -477,7 +481,7 @@ if (invokedDirectly && process.argv.includes("--selftest")) {
   // The denominator is MEASURED, not written into the sentence by hand. It said "of the 21" for four
   // rounds while `ADMIN_CAPABILITIES` grew to 22 -- a hardcoded total is exactly the kind of number that
   // stays true for a while and then quietly misleads, which is why this guard exists.
-  const expectedSentence = `enforced at **${gates.size}** call sites, for **${enforced.size}** of the ${declared.length}`;
+  const expectedSentence = `enforced at **${gates.size}** callable gates, for **${enforced.size}** of the ${declared.length}`;
   if (!matrixFlat.includes(expectedSentence)) {
     errors.push(
       `docs/TRUST_SAFETY_GAP_MATRIX.md row 2 must state "${expectedSentence}" -- the measured coverage ` +

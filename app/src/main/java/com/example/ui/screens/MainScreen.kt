@@ -140,6 +140,9 @@ fun MainScreen(
     val context = LocalContext.current
     val networkObserver = remember { NetworkConnectivityObserver(context) }
     val isOnline by networkObserver.observe().collectAsStateWithLifecycle(initialValue = true)
+    val failedSyncActions by viewModel.failedActions.collectAsStateWithLifecycle()
+    val logoutBlockedReason by viewModel.logoutBlockedReason.collectAsStateWithLifecycle()
+    var isSyncProblemsOpen by remember { mutableStateOf(false) }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -677,8 +680,37 @@ fun MainScreen(
             OfflineStatusBar(
                 isOnline = isOnline,
                 queuedActions = queuedActions,
-                failedActions = failedActions
+                failedActions = failedActions,
+                onReviewProblems = { isSyncProblemsOpen = true }
             )
+            if (isSyncProblemsOpen) {
+                JobSyncProblemsDialog(
+                    actions = failedSyncActions,
+                    onDismiss = { isSyncProblemsOpen = false },
+                    onRetry = viewModel::retryFailedAction,
+                    onDiscardStatus = viewModel::discardFailedAction
+                )
+            }
+            logoutBlockedReason?.let { message ->
+                AlertDialog(
+                    onDismissRequest = viewModel::dismissLogoutBlockedReason,
+                    title = { Text(stringResource(R.string.job_sync_logout_blocked_title)) },
+                    text = { Text(message) },
+                    confirmButton = {
+                        TextButton(onClick = viewModel::dismissLogoutBlockedReason) {
+                            Text(stringResource(R.string.job_sync_close))
+                        }
+                    },
+                    dismissButton = {
+                        if (failedSyncActions.isNotEmpty()) {
+                            TextButton(onClick = {
+                                viewModel.dismissLogoutBlockedReason()
+                                isSyncProblemsOpen = true
+                            }) { Text(stringResource(R.string.offline_banner_review)) }
+                        }
+                    }
+                )
+            }
 
             // Automatic GPS Geolocation Soft Banner / Pre-Prompt
             GpsLocationBanner(
@@ -1058,6 +1090,7 @@ fun MainScreen(
             postError = quickRequestError,
             isAudioRecording = isAudioRecording,
             isAudioTranscribing = isAudioTranscribing,
+            onPhotoUriRemoved = { uri -> viewModel.releaseUnusedJobPhotoPermission(uri) },
             onDismiss = { viewModel.setQuickRequestOpen(false) }
         )
     }
