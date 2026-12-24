@@ -33,6 +33,36 @@ permissions:
   contents: read
 
 jobs:
+  catalog:
+    name: Canonical catalogue validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Validate catalogue, fixtures and generated outputs
+        run: npm run catalog:verify
+      - name: Validate catalogue evolution against the target base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ -z "${BASE_SHA:-}" ] || [[ "$BASE_SHA" =~ ^0{40}$ ]]; then
+            echo "No prior commit is available; the current manifest was validated above."
+            node catalog/check-evolution.mjs
+            exit 0
+          fi
+          if git cat-file -e "${BASE_SHA}:catalog/service-catalog.json" 2>/dev/null; then
+            git show "${BASE_SHA}:catalog/service-catalog.json" > "$RUNNER_TEMP/catalog-before.json"
+            npm run catalog:check-evolution -- "$RUNNER_TEMP/catalog-before.json"
+          else
+            echo "The target base has no canonical manifest yet; validating the initial manifest only."
+            node catalog/check-evolution.mjs
+          fi
+
   functions:
     name: Backend build and tests
     runs-on: ubuntu-latest

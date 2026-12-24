@@ -32,6 +32,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify generated catalogue asset is current
+        run: node catalog/generate.mjs --check
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:

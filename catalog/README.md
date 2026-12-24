@@ -11,7 +11,9 @@ Service evidence, safety, and licensing fields support `UNASSESSED` values. Thos
 The generator emits an Android JSON asset and an unreferenced Functions TypeScript module. These are integration artifacts only; current Android, matching, quote, dispatch, Firestore, and licensing behavior is unchanged.
 
 ```sh
-node catalog/generate.mjs       # regenerate the two derived representations
-node catalog/generate.mjs --check
-node --test catalog/test/service-catalog.test.mjs
+npm run catalog:generate      # regenerate the two derived representations
+npm run catalog:check         # validate production data and reject stale outputs
+npm run catalog:test          # schema, mapping, version-transition and fixture tests
+npm run catalog:verify        # test suite plus generated-output freshness check
+npm run catalog:check-evolution -- /path/to/previous-service-catalog.json
 ```

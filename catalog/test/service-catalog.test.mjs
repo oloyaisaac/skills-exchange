@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile as readFileAsync } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -133,6 +134,35 @@ test("the checked-in manifest is explicitly infrastructure-only and contains no 
 
 test("accepts a synthetic unapproved fixture while leaving evidence, safety, and licence policies unassessed", () => {
   assertFixtureValid(fixtureManifest());
+});
+
+test("production validation and generation reject synthetic fixtures", () => {
+  const fixture = fixtureManifest();
+  const errors = validateCatalogue(fixture);
+  assert.ok(errors.some((error) => /provenance\.sourceKind: synthetic provenance is permitted only in test fixtures/.test(error)));
+  assert.throws(() => renderOutputs(fixture), /synthetic provenance is permitted only in test fixtures/);
+});
+
+test("evolution CLI rejects content changes without a catalogue version bump", () => {
+  const previous = JSON.parse(requireManifestText());
+  const next = structuredClone(previous);
+  next.catalogStatus = "DRAFT";
+  const directory = mkdtempSync(path.join(tmpdir(), "catalog-evolution-"));
+  const previousPath = path.join(directory, "previous.json");
+  const nextPath = path.join(directory, "next.json");
+  writeFileSync(previousPath, JSON.stringify(previous));
+  writeFileSync(nextPath, JSON.stringify(next));
+
+  try {
+    const result = spawnSync(process.execPath, [path.join(ROOT, "catalog/check-evolution.mjs"), previousPath, nextPath], {
+      cwd: ROOT,
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 1, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stderr, /catalogVersion: must increase when catalogue content changes/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("rejects malformed manifests, non-UUID IDs, unknown fields, and embedded prices", () => {
