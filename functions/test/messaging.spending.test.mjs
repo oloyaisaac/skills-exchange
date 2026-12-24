@@ -20,6 +20,44 @@ function fixture(seed={}) {
 const daily=f=>f.db.rows("sms_cost_daily").get("2026-11-24");
 const month=f=>f.db.rows("sms_cost_month").get("2026-11");
 const held=f=>f.db.rows("sms_spend_windows").get("month_2026-11")?.heldUgx??0;
+const closedTransaction=()=>Object.assign(new Error("3 INVALID_ARGUMENT: Transaction is invalid or closed."),{code:3});
+
+test("the Firestore adapter restarts only the exact closed-transaction read before commit",async()=>{
+  const f=fixture(),run=f.db.runTransaction.bind(f.db);let attempts=0;
+  f.db.runTransaction=operation=>{
+    attempts++;
+    return run(tx=>operation({
+      get:ref=>attempts===1?Promise.reject(closedTransaction()):tx.get(ref),
+      set:(...args)=>tx.set(...args),
+    }));
+  };
+  const result=await f.store.atomic(async tx=>{
+    const current=await tx.get("sms_spend_windows/probe");
+    await tx.set("sms_spend_windows/probe",{used:Number(current?.used??0)+1});
+    return Number(current?.used??0);
+  });
+  assert.equal(result,0);assert.equal(attempts,2);
+  assert.equal(f.db.rows("sms_spend_windows").get("probe").used,1);
+});
+
+test("the Firestore adapter does not retry unrelated read errors or closed-transaction commit errors",async()=>{
+  const f=fixture(),run=f.db.runTransaction.bind(f.db);let attempts=0;
+  const unrelated=Object.assign(new Error("Invalid query"),{code:3});
+  f.db.runTransaction=operation=>{
+    attempts++;
+    return run(tx=>operation({get:()=>Promise.reject(unrelated),set:(...args)=>tx.set(...args)}));
+  };
+  await assert.rejects(f.store.atomic(tx=>tx.get("sms_spend_windows/probe")),error=>error===unrelated);
+  assert.equal(attempts,1);
+
+  const commitFailure=closedTransaction();attempts=0;
+  f.db.runTransaction=operation=>{
+    attempts++;
+    return run(async tx=>{await operation(tx);throw commitFailure;});
+  };
+  await assert.rejects(f.store.atomic(tx=>tx.get("sms_spend_windows/probe")),error=>error===commitFailure);
+  assert.equal(attempts,1);
+});
 
 test("transactional send holds capacity and writes uncertainty before provider HTTP",async()=>{
   const f=fixture();
