@@ -1,3 +1,5 @@
+import { COLLECTION_PURPOSE, COLLECTION_PROVIDER, PAYMENT_CURRENCY, type PaymentLifecycleState } from "./paymentContract";
+
 /**
  * PAY-001 Phase 1: trusted backend MoMo Collection foundation (sandbox only).
  *
@@ -27,7 +29,7 @@
 /** Currency used across the platform (Uganda Shilling). */
 
 
-export const MOMO_CURRENCY = "UGX";
+export const MOMO_CURRENCY = PAYMENT_CURRENCY;
 
 /** The ONLY host this component will ever talk to. Fail-closed guard. */
 export const MOMO_SANDBOX_HOST = "sandbox.momodeveloper.mtn.com";
@@ -43,8 +45,12 @@ export const MOMO_SANDBOX_HOST = "sandbox.momodeveloper.mtn.com";
  */
 export const RETIRED_PLACEHOLDER_MOMO_NUMBER = "+256 772 198 420";
 
-/** Collection status vocabulary (matches existing `momo_transactions.status`). */
-export type CollectionStatus = "PENDING" | "SUCCESSFUL" | "FAILED";
+/** Canonical persisted payment states; initiation and reconciliation are separately represented. */
+export type CollectionStatus = PaymentLifecycleState;
+
+export type ProviderInitiationOutcome =
+  | { kind: "ACCEPTED"; statusCode: 202; recordedAt: number }
+  | { kind: "UNKNOWN"; statusCode?: number; reason: "network_error" | "unexpected_http_status"; recordedAt: number };
 
 /**
  * Job statuses from which a client may begin funding a collection. Derived from the
@@ -473,7 +479,7 @@ export function buildRequestToPayPayload(input: {
 }): RequestToPayPayload {
   return {
     amount: String(input.amountUgx),
-    currency: MOMO_CURRENCY,
+    currency: PAYMENT_CURRENCY,
     externalId: input.externalId,
     payer: { partyIdType: "MSISDN", partyId: input.payerMsisdn },
     payerMessage: input.payerMessage || "Skills Exchange payment. Please approve on your handset.",
@@ -493,9 +499,13 @@ export function isProviderAccepted(statusCode: number): boolean {
 /** Map a provider-reported transaction status to the platform vocabulary. */
 export function mapProviderTransactionStatus(providerStatus: string): CollectionStatus {
   const s = (providerStatus || "").trim().toUpperCase();
-  if (s === "SUCCESSFUL" || s === "SUCCESS") return "SUCCESSFUL";
-  if (s === "FAILED" || s === "REJECTED") return "FAILED";
-  return "PENDING";
+  if (s === "SUCCESSFUL") return "SUCCESSFUL";
+  if (s === "FAILED") return "FAILED";
+  if (s === "PENDING") return "PENDING";
+  // The current MTN status adapter recognizes only PENDING/SUCCESSFUL/FAILED. In particular,
+  // unknown labels must not be collapsed to PENDING, and EXPIRED/REVERSED need provider evidence
+  // plus an approved adapter before the contract can persist those outcomes.
+  return "UNKNOWN";
 }
 
 /**
@@ -521,16 +531,38 @@ export function normalizeMsisdn(raw: string | null | undefined): string | null {
 
 export type LoadConfigResult = MomoConfig | { error: string };
 
+async function persistInitiationOutcome(
+  deps: CollectionDeps,
+  transactionId: string,
+  providerReferenceId: string,
+  outcome: ProviderInitiationOutcome,
+): Promise<boolean> {
+  try {
+    return await deps.recordInitiationOutcome(transactionId, providerReferenceId, outcome);
+  } catch {
+    // The durable INITIATED reservation remains and blocks retry; never turn a write failure into
+    // an assertion that the provider request failed or that no money moved.
+    return false;
+  }
+}
+
 /** A durable transaction record persisted to `momo_transactions`. */
 export interface CollectionTransactionRecord {
+  paymentContractVersion: 1;
   transactionId: string;
-  provider: "MTN_MOMO";
+  provider: typeof COLLECTION_PROVIDER;
   providerReferenceId: string;
   jobId: string;
+  /** Authenticated customer/payer UID. */
   clientUid: string;
   amount: number;
-  currency: string;
+  currency: typeof PAYMENT_CURRENCY;
+  purpose: typeof COLLECTION_PURPOSE;
+  idempotencyKey: string;
   status: CollectionStatus;
+  initiationState: "INITIATED" | "ACCEPTED" | "UNKNOWN";
+  reconciliationState: "NOT_REQUIRED" | "OPEN" | "RECONCILED";
+  auditSequence: number;
   createdAt: number;
   providerStatusCode?: number;
   error?: string;
@@ -544,7 +576,7 @@ export interface CollectionDeps {
   now(): number;
   /** Read the trusted job document (Admin SDK, bypasses client-controlled values). */
   getJob(jobId: string): Promise<JobRecord | null>;
-  /** Idempotency lookup: an existing PENDING collection for this job+client. */
+  /** Idempotency lookup: any earlier collection attempt for this job+authenticated customer. */
   findPendingCollection(jobId: string, clientUid: string): Promise<{ transactionId: string } | null>;
   /** Exchange API user credentials for a short-lived bearer token. */
   acquireToken(config: MomoConfig): Promise<{ ok: true; token: string } | { ok: false; error: string }>;
@@ -553,8 +585,14 @@ export interface CollectionDeps {
     config: MomoConfig,
     args: { token: string; referenceId: string; payload: RequestToPayPayload }
   ): Promise<{ statusCode: number } | { networkError: true; timeout: boolean; error: string }>;
-  /** Atomically revalidate job, reserve it, and create the record before provider contact. */
+  /** Atomically revalidate job, reserve it, and create the INITIATED record before provider contact. */
   reserveCollection(input: InitiateInput, transactionId: string, providerReferenceId: string, now: number, expectedJob: JobRecord): Promise<ValidateCollectionResult>;
+  /** Persist HTTP acceptance/ambiguity without ever treating it as provider-confirmed collection. */
+  recordInitiationOutcome(
+    transactionId: string,
+    providerReferenceId: string,
+    outcome: ProviderInitiationOutcome,
+  ): Promise<boolean>;
 }
 
 export interface InitiateInput {
@@ -572,15 +610,19 @@ export interface InitiateInput {
  *
  * Ordering is deliberate: fail-closed config first, then idempotency (before any provider
  * call), then trusted-job validation and token. The reservation revalidates the current job and
- * atomically creates a PENDING record before RequestToPay. A non-202 or network error is unverified,
- * not proof that no payment occurred. Reservations require a separate resolution workflow.
+ * atomically creates an INITIATED record before RequestToPay. HTTP 202 is recorded as initiation
+ * acceptance and then PENDING, never collection success. A non-202 or network error remains UNKNOWN;
+ * the reservation blocks retries until provider verification or an authorized reconciliation.
  */
 export async function initiateCollection(input: InitiateInput, deps: CollectionDeps): Promise<InitiateResult> {
   if (!input.callerUid) {
     return { ok: false, error: { code: "unauthenticated", message: "Authentication required to start a collection." } };
   }
-  if (!input.jobId) {
-    return { ok: false, error: { code: "invalid_argument", message: "jobId is required." } };
+  if (input.callerUid.trim() !== input.callerUid || input.callerUid.includes("/")) {
+    return { ok: false, error: { code: "invalid_argument", message: "Authenticated customer identity is malformed." } };
+  }
+  if (!input.jobId || input.jobId.trim() !== input.jobId || input.jobId.includes("/")) {
+    return { ok: false, error: { code: "invalid_argument", message: "A valid jobId is required." } };
   }
 
   // 1. Fail-closed configuration. Never proceed to a provider call without verified sandbox creds.
@@ -639,23 +681,50 @@ export async function initiateCollection(input: InitiateInput, deps: CollectionD
   });
 
   const rtp = await deps.requestToPay(config, { token: token.token, referenceId: providerReferenceId, payload });
+  let initiation: ProviderInitiationOutcome;
   if ("networkError" in rtp) {
+    initiation = {
+      kind: "UNKNOWN",
+      reason: "network_error",
+      recordedAt: deps.now(),
+    };
+    const recorded = await persistInitiationOutcome(deps, transactionId, providerReferenceId, initiation);
     return { ok: false, error: {
       code: rtp.timeout ? "provider_timeout" : "provider_error",
-      message: "Payment status is unknown. Do not retry until the provider status is checked.",
+      message: recorded
+        ? "Payment status is unknown. Do not retry until the provider status is checked."
+        : "The provider request may have reached the payer, but its outcome could not be durably recorded. Do not retry; reconcile this reference.",
       transactionId,
     } };
   }
   if (!isProviderAccepted(rtp.statusCode)) {
+    initiation = {
+      kind: "UNKNOWN",
+      statusCode: rtp.statusCode,
+      reason: "unexpected_http_status",
+      recordedAt: deps.now(),
+    };
+    const recorded = await persistInitiationOutcome(deps, transactionId, providerReferenceId, initiation);
     return { ok: false, error: {
       code: "provider_error",
-      message: "Payment status is unknown. Do not retry until the provider status is checked.",
+      message: recorded
+        ? "Payment status is unknown. Do not retry until the provider status is checked."
+        : "The provider response could not be durably recorded. Do not retry; reconcile this reference.",
       transactionId,
     } };
   }
 
-  // NOTE: no job escrow update is performed here, by design. Escrow lock waits for the
-  // verified confirmation path (Phase 2) and stays disabled until then.
+  initiation = { kind: "ACCEPTED", statusCode: 202, recordedAt: deps.now() };
+  if (!await persistInitiationOutcome(deps, transactionId, providerReferenceId, initiation)) {
+    return { ok: false, error: {
+      code: "provider_error",
+      message: "The provider accepted the request, but its result could not be durably recorded. Do not retry; reconcile this reference.",
+      transactionId,
+    } };
+  }
+
+  // HTTP 202 records initiation acceptance only. Provider confirmation and escrow application
+  // are separate state transitions and are never derived from this response.
   return { ok: true, transactionId, providerReferenceId, status: "PENDING" };
 }
 

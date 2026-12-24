@@ -4,7 +4,8 @@ import { collectSubjectExport, assertExportResponseFits } from "./subjectExport"
 import { hasNoJobLevelMoneyMovementEvidence } from "./pricingSafety";
 import { reserveMaterialAdvanceSlot } from "./advanceReservation";
 import { holdCashoutForReconciliation } from "./cashoutReconciliation";
-import { reserveCollectionTransaction } from "./collectionReservation";
+import { recordCollectionInitiationOutcome, reserveCollectionTransaction } from "./collectionReservation";
+import { collectionIdempotencyKey } from "./paymentContract";
 import { reservePayoutTransaction } from "./payoutReservation";
 import { reserveRefundAgainstCollection } from "./refundReservation";
 import { whereaboutsDisclosure, type Coordinate, type ViewerContext } from "./locationPrivacy";
@@ -25,6 +26,7 @@ import { commitQuotePricingSnapshot } from "./quoteSnapshotReservation";
 import { validateNewReconciliationCase, validateEvidenceFingerprint } from "./reconciliationCase";
 import { confirmationRevision, updateConfirmationIfUnchanged } from "./confirmationUpdate";
 import { commitSuccessfulConfirmation } from "./confirmationSuccess";
+import { commitFailedConfirmation } from "./confirmationFailure";
 /**
  * R14-P2-04: the v1 handler API, imported from the v1 entry point.
  *
@@ -142,7 +144,6 @@ import type {
   MomoConfig,
   JobRecord,
   CollectionDeps,
-  CollectionTransactionRecord,
   RequestToPayPayload,
 } from "./momoCollection";
 import {
@@ -1764,14 +1765,18 @@ export const createMoMoCollection = functions.runWith(providerCallable()).https.
       return (snap.data() || {}) as JobRecord;
     },
     async findPendingCollection(id: string, clientUid: string) {
-      const snap = await db.collection("momo_transactions")
-        .where("jobId", "==", id)
+      const ledger = db.collection("momo_transactions");
+      const idempotencyKey = collectionIdempotencyKey(id, clientUid);
+      const canonical = await ledger.where("idempotencyKey", "==", idempotencyKey).limit(1).get();
+      if (!canonical.empty) return { transactionId: canonical.docs[0].id };
+      // Compatibility read for pre-contract rows; they have no stable key and remain unresolved.
+      const legacy = await ledger.where("jobId", "==", id)
         .where("clientUid", "==", clientUid)
-        .where("status", "in", ["PENDING", "UNKNOWN", "NEEDS_RECONCILIATION"])
+        .where("status", "in", ["INITIATED", "PENDING", "UNKNOWN", "NEEDS_RECONCILIATION"])
         .limit(1)
         .get();
-      if (snap.empty) return null;
-      return { transactionId: snap.docs[0].id };
+      if (legacy.empty) return null;
+      return { transactionId: legacy.docs[0].id };
     },
     async acquireToken(config: MomoConfig) {
       try {
@@ -1821,6 +1826,8 @@ export const createMoMoCollection = functions.runWith(providerCallable()).https.
     },
     reserveCollection: (input, transactionId, providerReferenceId, now, expectedJob) =>
       reserveCollectionTransaction(db, input, transactionId, providerReferenceId, now, expectedJob),
+    recordInitiationOutcome: (transactionId, providerReferenceId, outcome) =>
+      recordCollectionInitiationOutcome(db, transactionId, providerReferenceId, outcome),
   };
 
   const result = await initiateCollection(
@@ -1884,15 +1891,27 @@ async function loadStoredTransactionByRef(ref: string): Promise<StoredCollection
   if (!cleanRef) return null;
   const mapDoc = (id: string, data: FirebaseFirestore.DocumentData, revision: string | null): StoredCollectionRecord => ({
     transactionId: id,
+    provider: data.provider,
     providerReferenceId: typeof data.providerReferenceId === "string" ? data.providerReferenceId : "",
     jobId: typeof data.jobId === "string" ? data.jobId : "",
     clientUid: typeof data.clientUid === "string" ? data.clientUid : "",
-    // Preserve the stored type: converting strings or booleans could manufacture a valid amount.
+    // Preserve stored types: coercing strings/booleans could manufacture a valid contract.
     amount: data.amount,
     currency: typeof data.currency === "string" ? data.currency : "",
     status: typeof data.status === "string" ? data.status : "",
+    paymentContractVersion: data.paymentContractVersion,
+    purpose: data.purpose,
+    idempotencyKey: data.idempotencyKey,
+    initiationState: data.initiationState,
+    reconciliationState: data.reconciliationState,
+    auditSequence: data.auditSequence,
+    createdAt: data.createdAt,
     escrowLockedAt: data.escrowLockedAt ?? null,
-    successEvidenceVersion: data.successEvidenceVersion ?? null,
+    successEvidenceVersion: data.successEvidenceVersion,
+    failureEvidenceVersion: data.failureEvidenceVersion,
+    providerStatusEvidenceVersion: data.providerStatusEvidenceVersion,
+    expirationEvidenceVersion: data.expirationEvidenceVersion,
+    reversalEvidenceVersion: data.reversalEvidenceVersion,
     revision,
   });
   const docSnap = await db.collection("momo_transactions").doc(cleanRef).get();
@@ -2026,6 +2045,7 @@ function buildConfirmationDeps(stored: StoredCollectionRecord | null): Confirmat
       if (result.applied && result.locked) await notifyEscrowLocked(record);
       return result;
     },
+    commitFailure: (record, patch) => commitFailedConfirmation(db, record, patch),
   };
 }
 

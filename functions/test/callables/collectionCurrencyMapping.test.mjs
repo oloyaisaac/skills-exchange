@@ -74,6 +74,26 @@ test("FULL-061: exact stored currency still commits checked success and escrow o
   assert.equal(http.query, 1);assert.equal(http.token, 1);assert.equal(store.writes.length, writes);
 });
 
+test("FULL-001: assembled status callable commits a verified failure through the dedicated writer", async t => {
+  const { store, http, poll, setBody } = await fixture(t);
+  setBody({ status: "FAILED", amount: "50000.00", currency: "UGX", externalId: "job", financialTransactionId: "failure-ftx" });
+  const failed = await poll();
+  assert.equal(failed.status, "FAILED");
+  assert.equal(failed.escrowLocked, false);
+  const payment = store.rows("momo_transactions").get("payment");
+  assert.equal(payment.failureEvidenceVersion, 1);
+  assert.equal(payment.providerStatusEvidenceVersion, 1);
+  assert.equal(payment.providerExternalId, "job");
+  assert.equal(payment.providerFinancialTransactionId, "failure-ftx");
+  assert.equal(payment.escrowLockedAt, undefined);
+  assert.equal(store.rows("jobs").get("job").escrowStatus, "QUOTE_PENDING");
+  const writes = store.writes.length;
+  const replay = await poll();
+  assert.equal(replay.status, "FAILED");
+  assert.equal(http.query, 1);
+  assert.equal(store.writes.length, writes);
+});
+
 test("FULL-061: uncertain provider evidence stays recoverable and does not certify malformed stored currency", async t => {
   const { store, http, poll, setBody } = await fixture(t, ["UGX"]);
   setBody({ status: "SUCCESSFUL", currency: "UGX", externalId: "job" });

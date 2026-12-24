@@ -32,6 +32,7 @@ import {
   initiateCollection,
   RETIRED_PLACEHOLDER_MOMO_NUMBER
 } from "../lib/momoCollection.js";
+import { createCollectionPayment } from "../lib/paymentContract.js";
 
 /** The placeholder in its normalised MSISDN form, for asserting it is never the payer. */
 const placeholderMsisdnForTest = normalizeMsisdn(RETIRED_PLACEHOLDER_MOMO_NUMBER);
@@ -73,7 +74,7 @@ function eligibleJob(overrides = {}) {
  * test force a particular failure mode.
  */
 function makeDeps(overrides = {}) {
-  const calls = { getJob: 0, requestToPay: 0, persist: [], token: 0, findPending: 0 };
+  const calls = { getJob: 0, requestToPay: 0, persist: [], initiation: [], token: 0, findPending: 0, currentRecord: null };
   const job = "job" in overrides ? overrides.job : eligibleJob();
   let reservation = null;
   const deps = {
@@ -102,6 +103,19 @@ function makeDeps(overrides = {}) {
     async persistTransaction(record) {
       calls.persist.push(record);
     },
+    async recordInitiationOutcome(transactionId, providerReferenceId, outcome) {
+      const record = calls.currentRecord;
+      if (!record || record.transactionId !== transactionId || record.providerReferenceId !== providerReferenceId) return false;
+      const accepted = outcome.kind === "ACCEPTED";
+      Object.assign(record, {
+        status: record.status === "INITIATED" ? (accepted ? "PENDING" : "UNKNOWN") : record.status,
+        initiationState: accepted ? "ACCEPTED" : "UNKNOWN",
+        reconciliationState: accepted ? "NOT_REQUIRED" : "OPEN",
+        auditSequence: record.auditSequence + 1,
+      });
+      calls.initiation.push(outcome);
+      return true;
+    },
     async reserveCollection(input, transactionId, providerReferenceId, now, expectedJob) {
       const validation = validateCollectionInput({ job, callerUid: input.callerUid,
         requestedAmountUgx: input.requestedAmountUgx, clientPhone: input.clientPhone });
@@ -116,9 +130,10 @@ function makeDeps(overrides = {}) {
       if (reservation) return { ok: false, error: { code: "duplicate_request", message: "Already reserved", transactionId: reservation } };
       reservation = transactionId;
       try {
-        await deps.persistTransaction({ transactionId, provider: "MTN_MOMO", providerReferenceId,
-          jobId: input.jobId, clientUid: input.callerUid, amount: validation.amountUgx,
-          currency: "UGX", status: "PENDING", createdAt: now });
+        const record = createCollectionPayment({ transactionId, providerReferenceId,
+          jobId: input.jobId, clientUid: input.callerUid, amount: validation.amountUgx, createdAt: now });
+        await deps.persistTransaction(record);
+        calls.currentRecord = record;
       } catch (error) { reservation = null; throw error; }
       return validation;
     }
@@ -492,6 +507,9 @@ test("HTTP 202 yields PENDING, persists a PENDING record, and never SUCCESSFUL",
   assert.notEqual(result.status, "SUCCESSFUL", "202 must never be reported as success");
   assert.equal(calls.persist.length, 1);
   assert.equal(calls.persist[0].status, "PENDING");
+  assert.equal(calls.persist[0].initiationState, "ACCEPTED");
+  assert.equal(calls.persist[0].reconciliationState, "NOT_REQUIRED");
+  assert.equal(calls.persist[0].auditSequence, 2);
   assert.ok(!("providerStatusCode" in calls.persist[0]));
   assert.ok(!("escrowStatus" in calls.persist[0]));
   assert.equal(typeof deps.updateJobEscrow, "undefined", "no escrow-writing dependency exists");
@@ -501,6 +519,8 @@ test("durable reference is saved before provider contact; failed persistence pre
   const { deps, calls } = makeDeps({});
   const ordered = { ...deps, async requestToPay() {
     assert.equal(calls.persist.length, 1);
+    assert.equal(calls.persist[0].status, "INITIATED", "the durable reservation precedes provider contact");
+    assert.equal(calls.persist[0].initiationState, "INITIATED");
     return { statusCode: 202 };
   } };
   const result = await initiateCollection({ jobId: JOB_ID, callerUid: OWNER_UID, env: SANDBOX_ENV }, ordered);
@@ -574,7 +594,9 @@ test("provider non-202 -> provider_error and an unverified record", async () => 
   assert.equal(result.ok, false);
   assert.equal(result.error.code, "provider_error");
   assert.equal(calls.persist.length, 1);
-  assert.equal(calls.persist[0].status, "PENDING");
+  assert.equal(calls.persist[0].status, "UNKNOWN");
+  assert.equal(calls.persist[0].initiationState, "UNKNOWN");
+  assert.equal(calls.persist[0].reconciliationState, "OPEN");
   assert.equal(result.error.transactionId, calls.persist[0].transactionId);
   assert.match(result.error.message, /unknown/i);
   assert.doesNotMatch(result.error.message, /nothing was collected/i);
@@ -592,7 +614,9 @@ test("provider timeout -> provider_timeout and an unverified record", async () =
   );
   assert.equal(result.ok, false);
   assert.equal(result.error.code, "provider_timeout");
-  assert.equal(calls.persist[0].status, "PENDING");
+  assert.equal(calls.persist[0].status, "UNKNOWN");
+  assert.equal(calls.persist[0].initiationState, "UNKNOWN");
+  assert.equal(calls.persist[0].reconciliationState, "OPEN");
   assert.equal(result.error.transactionId, calls.persist[0].transactionId);
   assert.match(result.error.message, /unknown/i);
   assert.doesNotMatch(result.error.message, /nothing was collected/i);
@@ -647,7 +671,7 @@ test("mapProviderTransactionStatus maps vocabulary", () => {
   assert.equal(mapProviderTransactionStatus("SUCCESSFUL"), "SUCCESSFUL");
   assert.equal(mapProviderTransactionStatus("failed"), "FAILED");
   assert.equal(mapProviderTransactionStatus("pending"), "PENDING");
-  assert.equal(mapProviderTransactionStatus("whatever"), "PENDING");
+  assert.equal(mapProviderTransactionStatus("whatever"), "UNKNOWN");
 });
 
 test("buildRequestToPayPayload uses UGX, MSISDN payer and string amount", () => {
@@ -667,7 +691,9 @@ test("provider network error -> provider_error and an unverified record", async 
   );
   assert.equal(result.ok, false);
   assert.equal(result.error.code, "provider_error");
-  assert.equal(calls.persist[0].status, "PENDING");
+  assert.equal(calls.persist[0].status, "UNKNOWN");
+  assert.equal(calls.persist[0].initiationState, "UNKNOWN");
+  assert.equal(calls.persist[0].reconciliationState, "OPEN");
   assert.equal(result.error.transactionId, calls.persist[0].transactionId);
   assert.match(result.error.message, /unknown/i);
   assert.doesNotMatch(result.error.message, /nothing was collected/i);

@@ -75,7 +75,7 @@ function storedTx(overrides = {}) {
  * was (and was NOT) called — in particular that escrow was never locked.
  */
 function makeDeps({ stored = storedTx(), provider = { kind: "ok", status: "PENDING" }, tokenFails = false } = {}) {
-  const calls = { load: 0, token: 0, query: 0, updates: [], locks: [] };
+  const calls = { load: 0, token: 0, query: 0, updates: [], locks: [], failures: [] };
   let current = stored ? { ...stored } : null;
   const deps = {
     now: () => 1_700_000_000_500,
@@ -103,6 +103,12 @@ function makeDeps({ stored = storedTx(), provider = { kind: "ok", status: "PENDI
       calls.updates.push({ ref: record.transactionId, patch });
       current = { ...current, ...patch, escrowLockedAt: deps.now() };
       return { applied: true, locked: true, reason: "locked" };
+    },
+    async commitFailure(record, patch) {
+      calls.failures.push(record.transactionId);
+      calls.updates.push({ ref: record.transactionId, patch });
+      current = { ...current, ...patch };
+      return { applied: true };
     },
   };
   return { deps, calls, getCurrent: () => current };
@@ -172,6 +178,24 @@ test("3. provider SUCCESSFUL with consistent amount -> SUCCESSFUL + escrow lock"
   assert.equal(d.action, "update_status_and_lock_escrow");
 });
 
+test("FULL-001: unsupported or incomplete versioned payment contracts never reach provider commit actions", () => {
+  for (const stored of [
+    storedTx({ paymentContractVersion: 2 }),
+    storedTx({ paymentContractVersion: 1 }),
+    storedTx({ paymentContractVersion: 1, purpose: "PAYOUT", idempotencyKey: "collection_v1_" + "a".repeat(64) }),
+  ]) {
+    const decision = decideConfirmation({
+      stored,
+      provider: { kind: "ok", status: "SUCCESSFUL", externalId: JOB_ID, amount: AMOUNT, currency: "UGX" },
+    });
+    assert.deepEqual(decision, {
+      newStatus: "NEEDS_RECONCILIATION",
+      action: "none",
+      reason: "invalid_payment_contract",
+    });
+  }
+});
+
 test("success without amount or currency stays unknown, never locks", () => {
   for (const provider of [
     { kind: "ok", status: "SUCCESSFUL" },
@@ -206,10 +230,29 @@ test("success with invalid stored amounts or conflicting external id requires re
   assert.equal(d.reason, "external_id_mismatch");
 });
 
-test("4. provider FAILED -> FAILED, no escrow", () => {
+test("4. provider FAILED -> dedicated atomic failure commit, never escrow", () => {
   const d = decideConfirmation({ stored: storedTx(), provider: { kind: "ok", status: "FAILED" } });
   assert.equal(d.newStatus, "FAILED");
-  assert.equal(d.action, "update_status");
+  assert.equal(d.action, "update_status_and_record_failure");
+});
+
+test("FULL-001: failed provider evidence validates whole-UGX amount, currency, and any supplied job binding", () => {
+  const exact = decideConfirmation({ stored: storedTx(), provider: {
+    kind: "ok", status: "FAILED", amount: "50000.00", currency: "UGX", externalId: JOB_ID,
+  } });
+  assert.equal(exact.newStatus, "FAILED");
+  assert.equal(exact.action, "update_status_and_record_failure");
+  for (const [provider, expectedStatus, reason] of [
+    [{ kind: "ok", status: "FAILED", amount: "50000.000000000001" }, "UNKNOWN", "invalid_provider_amount"],
+    [{ kind: "ok", status: "FAILED", amount: "49999" }, "NEEDS_RECONCILIATION", "amount_mismatch"],
+    [{ kind: "ok", status: "FAILED", currency: "USD" }, "NEEDS_RECONCILIATION", "currency_mismatch"],
+    [{ kind: "ok", status: "FAILED", externalId: "other-job" }, "NEEDS_RECONCILIATION", "external_id_mismatch"],
+  ]) {
+    const decision = decideConfirmation({ stored: storedTx(), provider });
+    assert.equal(decision.newStatus, expectedStatus);
+    assert.equal(decision.reason, reason);
+    assert.equal(decision.action, "update_status");
+  }
 });
 
 test("5. provider timeout -> UNKNOWN; never successful", () => {
@@ -413,7 +456,14 @@ test("13. provider FAILED end-to-end: FAILED record, escrow never funded", async
   assert.equal(out.status, "FAILED");
   assert.equal(out.escrowLocked, false);
   assert.equal(calls.locks.length, 0);
+  assert.deepEqual(calls.failures, [TX_ID]);
   assert.equal(getCurrent().status, "FAILED");
+  assert.equal(getCurrent().failureEvidenceVersion, 1);
+  assert.equal(getCurrent().providerStatusEvidenceVersion, 1);
+  const replay = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
+  assert.equal(replay.status, "FAILED");
+  assert.equal(calls.query, 1, "versioned provider failure is terminal and idempotent");
+  assert.equal(calls.failures.length, 1);
 });
 
 test("10c. manipulated amount end-to-end: NEEDS_RECONCILIATION, no escrow lock", async () => {

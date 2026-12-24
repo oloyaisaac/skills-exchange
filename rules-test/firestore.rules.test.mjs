@@ -44,6 +44,7 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
 const freshAuth = () => ({ auth_time: nowSeconds() });
 const staleAuth = () => ({ auth_time: nowSeconds() - 3600 });
 const adminAuth = () => ({ admin: true, auth_time: nowSeconds() });
+const roleAuth = (...roles) => ({ admin: true, adminRoles: roles, auth_time: nowSeconds() });
 
 const baseJob = (overrides = {}) => ({
   postedByUid: OWNER,
@@ -109,6 +110,10 @@ test.beforeEach(async () => {
     });
     await setDoc(doc(db, "notifications", "n1"), { userId: OWNER, body: "hello" });
     await setDoc(doc(db, "momo_transactions", "t1"), { userId: OWNER, amountUgx: 1000 });
+    await setDoc(doc(db, "momo_transactions", "t2"), { clientUid: OWNER, amount: 1000, currency: "UGX" });
+    await setDoc(doc(db, "momo_transactions", "t2", "events", "event_0000000001"), {
+      sequence: 1, kind: "COLLECTION_RESERVED", transactionId: "t2", clientUid: OWNER,
+    });
     await setDoc(doc(db, "job_secrets", JOB), { pinHash: "hash", salt: "salt", attempts: 0 });
     // R08: the money books.
     await setDoc(doc(db, "wallets", WORKER), { uid: WORKER, balanceUgx: 25000 });
@@ -916,10 +921,43 @@ test("notifications are server-written; owners may only mark them read", async (
   await assertFails(updateDoc(doc(db, "notifications", "n1"), { body: "rewritten" }));
 });
 
-test("the MoMo ledger cannot be written by a client", async () => {
-  const db = as(OWNER, freshAuth());
-  await assertFails(setDoc(doc(db, "momo_transactions", "forged"), { userId: OWNER, amountUgx: 1 }));
-  await assertFails(updateDoc(doc(db, "momo_transactions", "t1"), { amountUgx: 1 }));
+test("FULL-001: canonical payments are payer-readable through clientUid, but audit events are server-only", async () => {
+  await assertFails(getDoc(doc(anon(), "momo_transactions", "t2")));
+  await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "momo_transactions", "t2")));
+  await assertSucceeds(getDoc(doc(as(OWNER, freshAuth()), "momo_transactions", "t2")));
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "momo_transactions", "t2")));
+
+  const event = doc(as(OWNER, freshAuth()), "momo_transactions", "t2", "events", "event_0000000001");
+  await assertFails(getDoc(event));
+  await assertFails(setDoc(event, { sequence: 2 }));
+  await assertFails(updateDoc(event, { kind: "forged" }));
+  await assertFails(deleteDoc(event));
+});
+
+test("the MoMo ledger is server-only, including for settlement administrators", async () => {
+  const actors = [
+    { uid: OWNER, token: freshAuth() },
+    { uid: ADMIN, token: adminAuth() },
+    { uid: "ledger_legacy_empty_roles", token: roleAuth() },
+    ...[
+      "super_admin",
+      "verification_officer",
+      "dispute_investigator",
+      "payment_administrator",
+      "safety_officer",
+      "support_officer",
+      "read_only_auditor",
+    ].map((role) => ({ uid: `ledger_${role}`, token: roleAuth(role) })),
+  ];
+
+  for (const { uid, token } of actors) {
+    const db = as(uid, token);
+    await assertFails(
+      setDoc(doc(db, "momo_transactions", `forged_${uid}`), { userId: OWNER, amountUgx: 1 })
+    );
+    await assertFails(updateDoc(doc(db, "momo_transactions", "t1"), { amountUgx: 1 }));
+    await assertFails(deleteDoc(doc(db, "momo_transactions", "t1")));
+  }
 });
 
 test("a chat message using the payload the app actually sends is accepted", async () => {
@@ -4010,8 +4048,6 @@ test("support_impersonation_reports: no client may read, create, update or delet
 // set). Each pair asserts the permit AND the denial, because a rule that says yes to everything passes
 // half a test.
 // ---------------------------------------------------------------------------------------------------
-
-const roleAuth = (...roles) => ({ admin: true, adminRoles: roles, auth_time: nowSeconds() });
 
 test("SEC-010: a verification officer reads KYC; a support officer does not", async () => {
   const verifier = as("verifier_uid", roleAuth("verification_officer"));

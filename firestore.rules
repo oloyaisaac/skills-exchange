@@ -332,7 +332,7 @@ service cloud.firestore {
       return hasAnyRole(['super_admin', 'dispute_investigator']);
     }
 
-    /** Settling money: mutating the MoMo ledger and issuing refunds. `payment.refund`. */
+    /** Role-scoped authorization for payout records (`momo_payouts`); the transaction ledger is Admin-SDK-only. */
     function canSettlePayments() {
       return hasAnyRole(['super_admin', 'payment_administrator']);
     }
@@ -1025,13 +1025,20 @@ service cloud.firestore {
 
     // SEC-006: Rules for momo_transactions (read-only for users)
     match /momo_transactions/{txId} {
-      // REM-013: the MoMo ledger is server-owned. Only the Admin SDK (webhook, collection and
-      // payout functions) may create or mutate it; users get owner-scoped reads.
+      // FULL-001: the transaction ledger is Admin-SDK-only. No client, including a
+      // payment_administrator or super_admin, may create, mutate or delete ledger rows; settlement
+      // workflows use the Admin SDK and bypass these rules. Users get owner-scoped reads.
       allow read: if isAuthenticated() &&
-        (resource.data.userId == request.auth.uid || canReadPayments());
+        (resource.data.userId == request.auth.uid || resource.data.clientUid == request.auth.uid || canReadPayments());
       allow create: if false;
-      allow update: if canSettlePayments();
+      allow update: if false;
       allow delete: if false;
+
+      // FULL-001: the immutable server audit events are not inherited from the parent match. Deny
+      // client reads and writes explicitly; only Admin-SDK payment state transactions append them.
+      match /events/{eventId} {
+        allow read, write: if false;
+      }
     }
 
     // SEC-006: Rules for momo_payouts (read-only for users)
