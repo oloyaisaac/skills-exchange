@@ -63,7 +63,14 @@ function withReservationCommitBarrier(realDb, participants = 2) {
 
 async function clean() {
   for (const id of jobs) await db.collection("jobs").doc(id).delete();
-  for (const id of payments) await db.collection("momo_transactions").doc(id).delete();
+  for (const id of payments) {
+    const payment = db.collection("momo_transactions").doc(id);
+    // Deleting a parent document does not delete its immutable audit-event subcollection. Reusing a
+    // payment ID in the next test would therefore make its first transactional event look duplicated.
+    const events = await payment.collection("events").get();
+    for (const event of events.docs) await event.ref.delete();
+    await payment.delete();
+  }
   for (const reference of [...payments, "reference-shared-provider"]) {
     await db.collection(COLLECTION_REFERENCE_REGISTRY)
       .doc(collectionReferenceRegistryDocumentId(reference)).delete();

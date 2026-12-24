@@ -318,6 +318,9 @@ const RESET_COLLECTIONS = [
   "users",
   "momo_payouts",
   "momo_transactions",
+  // FULL-003: reservation tests create global document-ID/provider-alias claims; reset them or later
+  // tests using the same deterministic aliases can be refused for a prior test's state.
+  "momo_transaction_reference_registry",
   "payouts",
   "wallet_withdrawals",
   "wallet_entries",
@@ -2890,7 +2893,11 @@ test("concurrent agreement binding and collection reservation cannot both commit
     assert.equal(job.pricingSnapshotVersion, undefined);
   } else {
     assert.equal(agreement.value.binding, true);
-    assert.equal(collection.value.error.code, "amount_mismatch");
+    // If the agreement commits first, reservation can observe either a changed pinned snapshot or
+    // a newly ineligible job state, depending on which transactional read won the race. Both are
+    // correct fail-closed refusals; this test pins the single-writer outcome, not one error spelling.
+    assert.ok(["amount_mismatch", "invalid_job_state"].includes(collection.value.error.code),
+      `reservation must refuse after agreement binding; got ${collection.value.error.code}`);
     assert.equal(job.agreementBindingVersion, 1);
     assert.equal(job.activeCollectionId, undefined);
   }
