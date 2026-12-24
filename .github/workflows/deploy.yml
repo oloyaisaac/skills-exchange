@@ -73,6 +73,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Canonical catalogue and generated outputs are current
+        run: npm run catalog:verify
 
       # The rules must COMPILE before anything is shipped. N9 existed partly because the rules had
       # never been applied, and they could not have been applied because they did not parse; this
