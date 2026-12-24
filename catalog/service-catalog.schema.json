@@ -1,0 +1,396 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Skills Exchange canonical service catalogue",
+  "description": "Versioned catalogue contract. This schema contains no production service definitions.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "catalogVersion",
+    "catalogStatus",
+    "provenance",
+    "services",
+    "legacyMappings"
+  ],
+  "properties": {
+    "schemaVersion": { "$ref": "#/$defs/version" },
+    "catalogVersion": { "$ref": "#/$defs/version" },
+    "catalogStatus": {
+      "type": "string",
+      "enum": ["INFRASTRUCTURE_ONLY", "DRAFT", "APPROVED"]
+    },
+    "provenance": { "$ref": "#/$defs/manifestProvenance" },
+    "services": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/service" }
+    },
+    "legacyMappings": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/legacyMapping" }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "catalogStatus": { "const": "INFRASTRUCTURE_ONLY" } } },
+      "then": {
+        "properties": {
+          "services": { "maxItems": 0 },
+          "legacyMappings": { "maxItems": 0 }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "catalogStatus": { "const": "APPROVED" } } },
+      "then": {
+        "properties": {
+          "services": { "minItems": 1, "items": { "properties": { "approval": { "properties": { "status": { "const": "APPROVED" } } } } } }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "serviceId": {
+      "type": "string",
+      "pattern": "^svc_[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "mappingId": {
+      "type": "string",
+      "pattern": "^map_[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "nonEmpty": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+    },
+    "nullableNonEmpty": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "#/$defs/nonEmpty" }
+      ]
+    },
+    "utcDateTime": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?Z$"
+    },
+    "manifestProvenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceKind", "references"],
+      "properties": {
+        "sourceKind": {
+          "type": "string",
+          "enum": ["INFRASTRUCTURE_BOOTSTRAP", "OWNER_DECISION", "SYNTHETIC_TEST"]
+        },
+        "references": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/nonEmpty" },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    "recordProvenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceKind", "references"],
+      "properties": {
+        "sourceKind": {
+          "type": "string",
+          "enum": ["OWNER_DECISION", "LEGACY_INVENTORY", "SYNTHETIC_TEST"]
+        },
+        "references": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/nonEmpty" },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "approvedBy", "approvedAt", "decisionReference"],
+      "properties": {
+        "status": { "type": "string", "enum": ["UNAPPROVED", "APPROVED"] },
+        "approvedBy": { "$ref": "#/$defs/nullableNonEmpty" },
+        "approvedAt": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/utcDateTime" }
+          ]
+        },
+        "decisionReference": { "$ref": "#/$defs/nullableNonEmpty" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "UNAPPROVED" } } },
+          "then": {
+            "properties": {
+              "approvedBy": { "type": "null" },
+              "approvedAt": { "type": "null" },
+              "decisionReference": { "type": "null" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "status": { "const": "APPROVED" } } },
+          "then": {
+            "properties": {
+              "approvedBy": { "$ref": "#/$defs/nonEmpty" },
+              "approvedAt": { "$ref": "#/$defs/utcDateTime" },
+              "decisionReference": { "$ref": "#/$defs/nonEmpty" }
+            }
+          }
+        }
+      ]
+    },
+    "decision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "decidedBy", "decidedAt", "decisionReference"],
+      "properties": {
+        "status": { "type": "string", "enum": ["UNDECIDED", "APPROVED", "REJECTED"] },
+        "decidedBy": { "$ref": "#/$defs/nullableNonEmpty" },
+        "decidedAt": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/utcDateTime" }
+          ]
+        },
+        "decisionReference": { "$ref": "#/$defs/nullableNonEmpty" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "status": { "const": "UNDECIDED" } } },
+          "then": {
+            "properties": {
+              "decidedBy": { "type": "null" },
+              "decidedAt": { "type": "null" },
+              "decisionReference": { "type": "null" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "status": { "enum": ["APPROVED", "REJECTED"] } } },
+          "then": {
+            "properties": {
+              "decidedBy": { "$ref": "#/$defs/nonEmpty" },
+              "decidedAt": { "$ref": "#/$defs/utcDateTime" },
+              "decisionReference": { "$ref": "#/$defs/nonEmpty" }
+            }
+          }
+        }
+      ]
+    },
+    "evidencePolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "required", "evidenceTypes", "decisionReference"],
+      "properties": {
+        "status": { "type": "string", "enum": ["UNASSESSED", "ASSESSED"] },
+        "required": { "type": ["boolean", "null"] },
+        "evidenceTypes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/nonEmpty" },
+          "uniqueItems": true
+        },
+        "decisionReference": { "$ref": "#/$defs/nullableNonEmpty" }
+      }
+    },
+    "safetyPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "riskLevel", "controls", "decisionReference"],
+      "properties": {
+        "status": { "type": "string", "enum": ["UNASSESSED", "ASSESSED"] },
+        "riskLevel": {
+          "type": ["string", "null"],
+          "enum": ["LOW", "MODERATE", "HIGH", "CRITICAL", null]
+        },
+        "controls": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/nonEmpty" },
+          "uniqueItems": true
+        },
+        "decisionReference": { "$ref": "#/$defs/nullableNonEmpty" }
+      }
+    },
+    "licensingPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "required", "jurisdiction", "authority", "evidenceTypes", "decisionReference"],
+      "properties": {
+        "status": { "type": "string", "enum": ["UNASSESSED", "ASSESSED"] },
+        "required": { "type": ["boolean", "null"] },
+        "jurisdiction": { "$ref": "#/$defs/nullableNonEmpty" },
+        "authority": { "$ref": "#/$defs/nullableNonEmpty" },
+        "evidenceTypes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/nonEmpty" },
+          "uniqueItems": true
+        },
+        "decisionReference": { "$ref": "#/$defs/nullableNonEmpty" }
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["serviceId", "identity", "display", "lifecycle", "policy", "provenance", "approval"],
+      "properties": {
+        "serviceId": { "$ref": "#/$defs/serviceId" },
+        "identity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["scope", "categoryId", "familyId"],
+          "properties": {
+            "scope": { "$ref": "#/$defs/nonEmpty" },
+            "categoryId": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" },
+            "familyId": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" }
+          }
+        },
+        "display": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "description"],
+          "properties": {
+            "name": { "$ref": "#/$defs/nonEmpty" },
+            "description": { "$ref": "#/$defs/nonEmpty" }
+          }
+        },
+        "lifecycle": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "introducedInVersion", "deprecatedInVersion", "retiredInVersion"],
+          "properties": {
+            "status": { "type": "string", "enum": ["ACTIVE", "DEPRECATED", "RETIRED"] },
+            "introducedInVersion": { "$ref": "#/$defs/version" },
+            "deprecatedInVersion": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/version" }] },
+            "retiredInVersion": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/version" }] }
+          }
+        },
+        "policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["evidence", "safety", "licensing"],
+          "properties": {
+            "evidence": { "$ref": "#/$defs/evidencePolicy" },
+            "safety": { "$ref": "#/$defs/safetyPolicy" },
+            "licensing": { "$ref": "#/$defs/licensingPolicy" }
+          }
+        },
+        "provenance": { "$ref": "#/$defs/recordProvenance" },
+        "approval": { "$ref": "#/$defs/approval" }
+      }
+    },
+    "legacySourceId": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["namespace", "legacyId"],
+      "properties": {
+        "namespace": { "type": "string", "pattern": "^[a-z][a-z0-9._-]{0,63}$" },
+        "legacyId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" }
+      }
+    },
+    "legacyMapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mappingId", "sourceIds", "targetServiceIds", "mappingType", "mappingState", "provenance", "decision"],
+      "properties": {
+        "mappingId": { "$ref": "#/$defs/mappingId" },
+        "sourceIds": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/legacySourceId" }
+        },
+        "targetServiceIds": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/serviceId" },
+          "uniqueItems": true
+        },
+        "mappingType": {
+          "type": ["string", "null"],
+          "enum": ["ALIAS", "SPLIT", "MERGE", "NO_MATCH", null]
+        },
+        "mappingState": { "type": "string", "enum": ["UNRESOLVED", "PROPOSED", "APPROVED", "REJECTED"] },
+        "provenance": { "$ref": "#/$defs/recordProvenance" },
+        "decision": { "$ref": "#/$defs/decision" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "mappingState": { "const": "UNRESOLVED" } } },
+          "then": {
+            "properties": {
+              "mappingType": { "type": "null" },
+              "targetServiceIds": { "maxItems": 0 },
+              "decision": { "properties": { "status": { "const": "UNDECIDED" } } }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "mappingState": { "const": "PROPOSED" } } },
+          "then": {
+            "properties": {
+              "mappingType": { "type": "string" },
+              "decision": { "properties": { "status": { "const": "UNDECIDED" } } }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "mappingState": { "const": "APPROVED" } } },
+          "then": {
+            "properties": {
+              "mappingType": { "type": "string" },
+              "decision": { "properties": { "status": { "const": "APPROVED" } } }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "mappingState": { "const": "REJECTED" } } },
+          "then": {
+            "properties": {
+              "mappingType": { "type": "string" },
+              "decision": { "properties": { "status": { "const": "REJECTED" } } }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "mappingType": { "const": "ALIAS" } } },
+          "then": {
+            "properties": {
+              "sourceIds": { "minItems": 1, "maxItems": 1 },
+              "targetServiceIds": { "minItems": 1, "maxItems": 1 }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "mappingType": { "const": "SPLIT" } } },
+          "then": {
+            "properties": {
+              "sourceIds": { "minItems": 1, "maxItems": 1 },
+              "targetServiceIds": { "minItems": 2 }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "mappingType": { "const": "MERGE" } } },
+          "then": {
+            "properties": {
+              "sourceIds": { "minItems": 2 },
+              "targetServiceIds": { "minItems": 1, "maxItems": 1 }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "mappingType": { "const": "NO_MATCH" } } },
+          "then": { "properties": { "targetServiceIds": { "maxItems": 0 } } }
+        }
+      ]
+    }
+  }
+}

@@ -418,6 +418,10 @@ const KNOWN_UNWIRED_MODULES = [
   "commission.ts",
   "consentLedger.ts",
   "reconciliation.ts",
+  // Generated from the canonical manifest, but deliberately not imported into the Functions entry
+  // point until a separate owner-approved integration decision. It is data infrastructure only; this
+  // catalogue task must not activate service eligibility or change runtime behavior.
+  "generated/serviceCatalog.ts",
 ];
 
 /** Resolve a relative import specifier to an absolute .ts path, trying the extensionless forms. */

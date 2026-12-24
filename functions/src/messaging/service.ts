@@ -583,6 +583,23 @@ export async function canContact(
 }
 
 /**
+ * The emulator can close a contended transaction read with gRPC 3 instead of ABORTED, the signal the
+ * Admin SDK retries automatically. Mark only this exact read failure; commits and other errors stay
+ * visible to the caller.
+ */
+class ClosedMessagingTransactionRead extends Error {
+  constructor(readonly original: unknown) {
+    super("messaging transaction read returned a closed transaction");
+  }
+}
+
+function isClosedMessagingTransactionRead(error: unknown): boolean {
+  const failure = error as { code?: unknown; message?: unknown } | null;
+  return failure?.code === 3 && typeof failure.message === "string" &&
+    /(?:^|\s)Transaction is invalid or closed\.?$/.test(failure.message);
+}
+
+/**
  * Adapt the Admin SDK to `MessagingStore`.
  *
  * Kept at the bottom so the module above stays testable with a plain object. `create` uses
@@ -605,14 +622,24 @@ export function firestoreStore(firestore: {
 }): MessagingStore {
   return {
     async atomic(operation) {
-      return firestore.runTransaction(async transaction => {
+      const run = () => firestore.runTransaction(async transaction => {
         const pending = new Map<string, Record<string, unknown>>();
         const snapshots = new Map<string, Record<string, unknown> | null>();
         const txStore: MessagingStore = {
           async get(path) {
             if (pending.has(path)) return pending.get(path)!;
             if (!snapshots.has(path)) {
-              const snapshot = await transaction.get(firestore.doc(path));
+              let snapshot;
+              try {
+                snapshot = await transaction.get(firestore.doc(path));
+              } catch (error) {
+                // Writes stay buffered below until every read and the operation callback finish.
+                // Only restart this exact pre-write read failure; commit errors must propagate.
+                if (isClosedMessagingTransactionRead(error)) {
+                  throw new ClosedMessagingTransactionRead(error);
+                }
+                throw error;
+              }
               snapshots.set(path, snapshot.exists ? snapshot.data() ?? {} : null);
             }
             return snapshots.get(path)!;
@@ -636,6 +663,15 @@ export function firestoreStore(firestore: {
         for (const [path, data] of pending) transaction.set(firestore.doc(path), data);
         return result;
       });
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await run();
+        } catch (error) {
+          if (!(error instanceof ClosedMessagingTransactionRead)) throw error;
+          // Restart the full callback from a fresh transaction, at most twice.
+          if (attempt >= 2) throw error.original;
+        }
+      }
     },
     async get(path) {
       const snapshot = await firestore.doc(path).get();

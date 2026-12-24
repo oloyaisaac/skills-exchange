@@ -57,6 +57,8 @@ export const KNOWN_UNREACHABLE = {
   "reconciliation.ts":
     "money-reconciliation decisions. Reconciliation CASES exist (reconciliationCase.ts, imported); " +
     "this report/decision layer is not wired.",
+  "generated/serviceCatalog.ts":
+    "generated canonical catalogue data only. It is deliberately not imported until a separate owner-approved integration decision; this infrastructure task must not activate service eligibility or alter Functions behavior.",
   "restoreValidation.ts":
     "assesses whether a backup restore is safe. Only meaningful once a restore path exists, which " +
     "is an owner/ops action rather than application code.",
