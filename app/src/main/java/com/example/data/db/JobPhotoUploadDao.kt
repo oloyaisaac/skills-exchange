@@ -47,6 +47,9 @@ interface JobPhotoUploadDao {
     @Update
     suspend fun updateUpload(upload: JobPhotoUploadEntity): Int
 
+    @Query("DELETE FROM job_photo_uploads")
+    suspend fun clearAll()
+
     @Query("DELETE FROM job_photo_uploads WHERE id = :id")
     suspend fun deleteUpload(id: String): Int
 }

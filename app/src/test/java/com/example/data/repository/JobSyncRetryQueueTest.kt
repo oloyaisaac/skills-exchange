@@ -589,6 +589,7 @@ class JobSyncRetryQueueTest {
         val releaseIndex = clearBody.indexOf("releaseAcknowledgedSourcePermissions()")
         val guardIndex = clearBody.indexOf("check(!hasUnresolvedJobWork())")
         assertTrue(releaseIndex >= 0 && guardIndex > releaseIndex)
+        assertTrue(clearBody.contains("db.jobPhotoUploadDao().clearAll()"))
         val unresolvedBody = repositorySource
             .substringAfter("suspend fun hasUnresolvedJobWork(): Boolean {")
             .substringBefore("\n    }\n\n    /** Local evidence")

@@ -53,6 +53,7 @@ const PER_ACCOUNT = {
   guarantors: "clearAll",
   worker_training: "clearAll",
   job_posts: "clearAll",
+  job_photo_uploads: "clearAll",
   job_quotes: "clearAll",
   chat_messages: "clearAll",
   disputes: "clearAll",

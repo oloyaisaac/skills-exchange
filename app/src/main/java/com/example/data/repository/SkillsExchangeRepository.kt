@@ -3702,6 +3702,9 @@ class SkillsExchangeRepository(
         check(!hasUnresolvedJobWork()) {
             "Unconfirmed job data must be synced or explicitly resolved before local account data is cleared."
         }
+        // The guard leaves only acknowledged uploads whose Photo Picker grants were released. Clear
+        // their journal even when an associated job is retained as unreconciled money evidence.
+        db.jobPhotoUploadDao().clearAll()
         // Profile parents of local wallet/recovery rows must survive logout's cache clearing.
         //
         // AUDIT-R22: `sos_incidents` is cleared here by name. It is a per-account record (raiser uid
