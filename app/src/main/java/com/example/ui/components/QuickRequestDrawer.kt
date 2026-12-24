@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.net.Uri
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -541,6 +542,18 @@ fun QuickRequestDrawer(
     // currently in the form, so every field is cleared rather than left looking user-confirmed.
     var unusableRecordingNote by remember { mutableStateOf(false) }
 
+    // System Back must follow the same path as the visible arrow. Closing through the Activity
+    // otherwise bypasses selection-grant cleanup and leaves unsubmitted picker access retained.
+    val handleDrawerBack = {
+        if (step > 1) {
+            step -= 1
+        } else {
+            photoUris.forEach(onPhotoUriRemoved)
+            onDismiss()
+        }
+    }
+    BackHandler(onBack = handleDrawerBack)
+
     LaunchedEffect(transcribedVoiceJob, audioTranscriptionError) {
         // Recompute both flags from scratch on every change. Deriving them from the previous state
         // let a dismissed error keep the "unusable recording" note on screen after the sheet was
@@ -663,18 +676,7 @@ fun QuickRequestDrawer(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = {
-                        // Step 1 closes the flow; later steps go back one, which is what a back arrow
-                        // that is always in the same place should do.
-                        if (step > 1) {
-                            step -= 1
-                        } else {
-                            photoUris.forEach(onPhotoUriRemoved)
-                            onDismiss()
-                        }
-                    }
-                ) {
+                IconButton(onClick = handleDrawerBack) {
                     Icon(
                         imageVector = Icons.Default.ArrowBack,
                         contentDescription = if (step > 1) "Back to step ${step - 1}" else "Close",

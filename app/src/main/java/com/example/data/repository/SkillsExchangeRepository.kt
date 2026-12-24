@@ -103,6 +103,12 @@ class SkillsExchangeRepository(
     suspend fun releaseUnusedJobPhotoPermission(uri: Uri): Boolean =
         jobPhotoRetries.releaseSelectionPermissionIfUnreferenced(uri)
 
+    /** Recover persisted grants whose unsubmitted form was lost when the previous process died. */
+    suspend fun cleanupOrphanedJobPhotoPermissions(): Int =
+        jobPhotoRetries.releaseSelectionPermissionsIfUnreferenced(
+            firebaseService.persistedReadUriGrantUris()
+        )
+
     private val jobStatusRetries: JobStatusRetryQueue by lazy {
         JobStatusRetryQueue(
             db,
