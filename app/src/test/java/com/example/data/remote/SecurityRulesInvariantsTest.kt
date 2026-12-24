@@ -201,14 +201,29 @@ class SecurityRulesInvariantsTest {
     @Test
     fun `privileged fields and the money ledger stay server-owned`() {
         assertTrue(firestore.contains("touchesPrivilegedUserFields()"))
+        val transactions = block(firestore, "match /momo_transactions/{txId}")
         assertTrue(
-            block(firestore, "match /momo_transactions/{txId}").contains("allow create: if false")
+            "clients cannot create ledger rows",
+            transactions.contains("allow create: if false")
         )
-        // GAP-006/SEC-010: settlement money is `payment_administrator` or `super_admin`, not every admin.
         assertTrue(
-            "settlement updates must require the payment-settlement capability",
-            block(firestore, "match /momo_transactions/{txId}").contains("allow update: if canSettlePayments()")
+            "even settlement administrators cannot update the ledger",
+            transactions.contains("allow update: if false")
         )
+        assertTrue(
+            "clients cannot delete ledger rows",
+            transactions.contains("allow delete: if false")
+        )
+        assertFalse(
+            "the ledger must not have a role-scoped client update",
+            transactions.contains("allow update: if canSettlePayments()")
+        )
+
+        // FULL-001 is limited to momo_transactions. Keep the existing payout authorization pinned.
+        val payouts = block(firestore, "match /momo_payouts/{payoutId}")
+        assertTrue(payouts.contains("allow create: if canSettlePayments()"))
+        assertTrue(payouts.contains("allow update: if canSettlePayments()"))
+
         assertTrue(block(firestore, "match /admin_audit/{auditId}").contains("allow write: if false"))
         assertTrue(block(firestore, "match /refunds/{refundId}").contains("allow write: if false"))
     }

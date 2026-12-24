@@ -2,7 +2,8 @@
 // Not an assembled callable, real provider, or real Firestore isolation claim.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { reserveCollectionTransaction } from "../../lib/collectionReservation.js";
+import { reserveCollectionTransaction, recordCollectionInitiationOutcome } from "../../lib/collectionReservation.js";
+import { paymentAuditEventId, collectionIdempotencyKey, isCanonicalCollectionPayment } from "../../lib/paymentContract.js";
 import { initiateCollection } from "../../lib/momoCollection.js";
 import { FakeFirestore } from "../support/fakeFirestore.mjs";
 const job = () => ({ postedByUid: "owner", status: "QUOTE_ACCEPTED", escrowStatus: "QUOTE_PENDING",
@@ -52,6 +53,55 @@ test("FULL-003: unambiguous identifiers and same-row dual reference remain valid
     const aliasReads = db.reads.filter(r => r.filters?.some(f => f.field === "providerReferenceId"));
     assert.ok(aliasReads.length > 0);assert.ok(aliasReads.every(r => r.limit === 1));
   }
+});
+
+test("FULL-001: reservation writes the canonical contract and the first immutable audit event", async () => {
+  const db = storeFor();
+  const out = await reserve(db);
+  assert.equal(out.ok, true);
+  const payment = db.rows("momo_transactions").get("new-payment");
+  assert.equal(isCanonicalCollectionPayment(payment), true);
+  assert.equal(payment.paymentContractVersion, 1);
+  assert.equal(payment.provider, "MTN_MOMO");
+  assert.equal(payment.purpose, "ESCROW_COLLECTION");
+  assert.equal(payment.currency, "UGX");
+  assert.equal(payment.status, "INITIATED");
+  assert.equal(payment.initiationState, "INITIATED");
+  assert.equal(payment.auditSequence, 1);
+  assert.equal(payment.idempotencyKey, collectionIdempotencyKey("job", "owner"));
+  assert.equal(db.rows("momo_transactions/new-payment/events").get(paymentAuditEventId(1)).kind, "COLLECTION_RESERVED");
+});
+
+test("FULL-001: actual initiation outcome writer distinguishes provider acceptance from collection and ambiguity", async () => {
+  const acceptedDb = storeFor();
+  assert.equal((await reserve(acceptedDb)).ok, true);
+  assert.equal(await recordCollectionInitiationOutcome(acceptedDb, "new-payment", "new-reference", {
+    kind: "ACCEPTED", statusCode: 202, recordedAt: 1700000000100,
+  }), true);
+  const accepted = acceptedDb.rows("momo_transactions").get("new-payment");
+  assert.equal(accepted.status, "PENDING");
+  assert.equal(accepted.initiationState, "ACCEPTED");
+  assert.equal(accepted.reconciliationState, "NOT_REQUIRED");
+  assert.equal(accepted.auditSequence, 2);
+  assert.equal(acceptedDb.rows("momo_transactions/new-payment/events").get(paymentAuditEventId(2)).kind, "INITIATION_ACCEPTED");
+
+  const unknownDb = storeFor();
+  assert.equal((await reserve(unknownDb)).ok, true);
+  assert.equal(await recordCollectionInitiationOutcome(unknownDb, "new-payment", "new-reference", {
+    kind: "UNKNOWN", statusCode: 503, reason: "unexpected_http_status", recordedAt: 1700000000200,
+  }), true);
+  const unknown = unknownDb.rows("momo_transactions").get("new-payment");
+  assert.equal(unknown.status, "UNKNOWN");
+  assert.equal(unknown.initiationState, "UNKNOWN");
+  assert.equal(unknown.reconciliationState, "OPEN");
+  assert.equal(unknown.auditSequence, 2);
+  const event = unknownDb.rows("momo_transactions/new-payment/events").get(paymentAuditEventId(2));
+  assert.equal(event.kind, "INITIATION_UNKNOWN");
+  assert.equal(event.providerStatusCode, 503);
+  assert.equal(event.reason, "unexpected_http_status");
+  assert.equal(await recordCollectionInitiationOutcome(unknownDb, "new-payment", "wrong-reference", {
+    kind: "ACCEPTED", statusCode: 202, recordedAt: 1700000000300,
+  }), false, "provider reference mismatch cannot update the reservation");
 });
 
 test("FULL-003: a collision discovered by the real reservation stops initiation before RequestToPay", async () => {

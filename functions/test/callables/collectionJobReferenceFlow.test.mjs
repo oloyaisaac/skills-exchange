@@ -7,6 +7,7 @@ import { FakeFirestore } from "../support/fakeFirestore.mjs";
 import { verifyAndConfirmCollection, parseProviderStatusResponse } from "../../lib/momoConfirmation.js";
 import { confirmationRevision, updateConfirmationIfUnchanged } from "../../lib/confirmationUpdate.js";
 import { commitSuccessfulConfirmation } from "../../lib/confirmationSuccess.js";
+import { commitFailedConfirmation } from "../../lib/confirmationFailure.js";
 import { loadMomoConfig } from "../../lib/momoCollection.js";
 
 const env = { MOMO_ENVIRONMENT: "sandbox", MOMO_BASE_URL: "https://sandbox.momodeveloper.mtn.com",
@@ -43,6 +44,7 @@ function fixture(body = evidence) {
     },
     updateTransaction: (stored, patch) => updateConfirmationIfUnchanged(store, stored, patch),
     commitSuccess: (stored, patch) => commitSuccessfulConfirmation(store, stored, patch),
+    commitFailure: (stored, patch) => commitFailedConfirmation(store, stored, patch),
   };
   return { store, batches, deps };
 }

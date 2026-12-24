@@ -124,6 +124,7 @@ const { initiatePayout } = await import("../lib/momoDisbursement.js");
 const { claimRefund, releaseRefundClaim, refundClaimId, refundFailureId, reserveRefundAgainstCollection } = await import("../lib/refundReservation.js");
 const { confirmationRevision, updateConfirmationIfUnchanged } = await import("../lib/confirmationUpdate.js");
 const { commitSuccessfulConfirmation } = await import("../lib/confirmationSuccess.js");
+const { commitFailedConfirmation } = await import("../lib/confirmationFailure.js");
 
 const ft = functionsTest({ projectId: PROJECT_ID });
 
@@ -440,7 +441,8 @@ test("provider success and escrow lock commit together with one winner", async (
   await reset();
   const { ref, record } = await seedConfirmablePayment();
   const results = await Promise.all(Array.from({ length: 6 }, () =>
-    commitSuccessfulConfirmation(db, record, { status: "SUCCESSFUL", successEvidenceVersion: 1, lastStatusCheckReason: "provider_confirmed" })));
+    commitSuccessfulConfirmation(db, record, { status: "SUCCESSFUL", successEvidenceVersion: 1,
+      jobReferenceEvidenceVersion: 1, lastStatusCheckReason: "provider_confirmed" })));
   assert.equal(results.filter(r => r.applied && r.locked).length, 1);
   assert.equal(results.filter(r => !r.applied).length, 5);
   const payment = await ref.get();
@@ -450,6 +452,52 @@ test("provider success and escrow lock commit together with one winner", async (
   assert.ok(payment.get("escrowLockedAt"));
   assert.equal(job.get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
   assert.equal(job.get("escrowLockedByTransactionId"), ref.id);
+});
+
+test("verified canonical collection failure appends audit evidence without changing escrow", async () => {
+  await reset();
+  await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
+    momoPhoneNumber: "+256700000000", currency: "UGX" });
+  const jobRef = db.collection("jobs").doc("job_1");
+  const expectedJob = (await jobRef.get()).data();
+  const transactionId = "MOMO-canonical-failure";
+  const providerReferenceId = "provider-canonical-failure";
+  const reserved = await reserveCollectionTransaction(db, {
+    jobId: "job_1", callerUid: "owner_1", env: {},
+  }, transactionId, providerReferenceId, 1_700_000_000_000, expectedJob);
+  assert.equal(reserved.ok, true);
+
+  const paymentRef = db.collection("momo_transactions").doc(transactionId);
+  const before = await paymentRef.get();
+  const stored = {
+    transactionId,
+    ...before.data(),
+    revision: confirmationRevision(before.updateTime),
+  };
+  const failurePatch = {
+    status: "FAILED",
+    failureEvidenceVersion: 1,
+    providerStatusEvidenceVersion: 1,
+    providerExternalId: "job_1",
+    providerFinancialTransactionId: "failure-ftx",
+    lastStatusCheckAt: 1_700_000_000_100,
+    lastStatusCheckReason: "provider_failed",
+  };
+  assert.deepEqual(await commitFailedConfirmation(db, stored, failurePatch), { applied: true });
+
+  const payment = await paymentRef.get();
+  assert.equal(payment.get("status"), "FAILED");
+  assert.equal(payment.get("failureEvidenceVersion"), 1);
+  assert.equal(payment.get("providerStatusEvidenceVersion"), 1);
+  assert.equal(payment.get("auditSequence"), 2);
+  const failureEvent = await paymentRef.collection("events").doc("event_0000000002").get();
+  assert.equal(failureEvent.get("kind"), "PROVIDER_FAILURE_VERIFIED");
+  assert.equal(failureEvent.get("toStatus"), "FAILED");
+  assert.equal((await jobRef.get()).get("escrowStatus"), "QUOTE_PENDING");
+  assert.equal((await jobRef.get()).get("escrowLockedByTransactionId"), undefined);
+  assert.equal((await jobRef.get()).get("escrowLockedAt"), undefined);
+  assert.deepEqual(await commitFailedConfirmation(db, stored, failurePatch), { applied: false },
+    "the original snapshot cannot re-apply the terminal outcome");
 });
 
 test("invalid or legacy jobs retain provider success without locking escrow", async () => {
@@ -485,7 +533,9 @@ test("stale success cannot lock a job after the payment record changes", async (
   await reset();
   const { ref, record } = await seedConfirmablePayment();
   await ref.update({ status: "FAILED" });
-  assert.deepEqual(await commitSuccessfulConfirmation(db, record, { status: "SUCCESSFUL" }), { applied: false });
+  assert.deepEqual(await commitSuccessfulConfirmation(db, record, {
+    status: "SUCCESSFUL", successEvidenceVersion: 1, jobReferenceEvidenceVersion: 1,
+  }), { applied: false });
   assert.equal((await ref.get()).get("status"), "FAILED");
   assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "QUOTE_PENDING");
 });
@@ -493,7 +543,9 @@ test("stale success cannot lock a job after the payment record changes", async (
 test("a rejected success write cannot partially lock the job", async () => {
   await reset();
   const { ref, record } = await seedConfirmablePayment();
-  await assert.rejects(commitSuccessfulConfirmation(db, record, { status: "SUCCESSFUL", invalid: undefined }));
+  await assert.rejects(commitSuccessfulConfirmation(db, record, {
+    status: "SUCCESSFUL", successEvidenceVersion: 1, jobReferenceEvidenceVersion: 1, invalid: undefined,
+  }));
   assert.equal((await ref.get()).get("status"), "PENDING");
   assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "QUOTE_PENDING");
 });
@@ -504,7 +556,7 @@ test("concurrent confirmation results apply at most once to the same snapshot", 
   await ref.set({ status: "PENDING", jobId: "job_1", clientUid: "owner_1", amount: 50000 });
   const snap = await ref.get();
   const record = { transactionId: ref.id, ...snap.data(), revision: confirmationRevision(snap.updateTime) };
-  const results = await Promise.all(["SUCCESSFUL", "FAILED", "UNKNOWN", "PENDING"].map(status =>
+  const results = await Promise.all(["NEEDS_RECONCILIATION", "FAILED", "UNKNOWN", "PENDING"].map(status =>
     updateConfirmationIfUnchanged(db, record, { status, lastStatusCheckReason: `result-${status}` })));
   assert.equal(results.filter(Boolean).length, 1);
   const after = await ref.get();
@@ -519,7 +571,7 @@ test("confirmation rejects stale binding changes even when status is unchanged",
   const snap = await ref.get();
   const record = { transactionId: ref.id, ...snap.data(), revision: confirmationRevision(snap.updateTime) };
   await ref.update({ amount: 1 });
-  assert.equal(await updateConfirmationIfUnchanged(db, record, { status: "SUCCESSFUL" }), false);
+  assert.equal(await updateConfirmationIfUnchanged(db, record, { status: "NEEDS_RECONCILIATION" }), false);
   assert.equal((await ref.get()).get("status"), "PENDING");
 });
 
@@ -1387,7 +1439,7 @@ test("reservation rolls back the job marker if creating its record fails", async
     runTransaction: body => db.runTransaction(transaction => body({
       get: ref => transaction.get(ref),
       create(ref, fields) {
-        assert.equal(ref.path, "momo_transactions/new-reservation");
+        if (ref.path !== "momo_transactions/new-reservation") return transaction.create(ref, fields);
         staged.create++;
         return transaction.create(db.collection("momo_transactions").doc("same-id"), fields);
       },
@@ -5738,6 +5790,7 @@ function jobBoundCollectionDeps(ref, query) {
     queryProviderStatus: query,
     updateTransaction: (stored, patch) => updateConfirmationIfUnchanged(db, stored, patch),
     commitSuccess: (stored, patch) => commitSuccessfulConfirmation(db, stored, patch),
+    commitFailure: (stored, patch) => commitFailedConfirmation(db, stored, patch),
   };
 }
 const jobBoundCollectionEnv = {

@@ -40,6 +40,7 @@
  */
 
 import type { MomoConfig } from "./momoCollection";
+import { PAYMENT_LIFECYCLE_STATES, isCanonicalCollectionPayment, type PaymentLifecycleState } from "./paymentContract";
 import { hasVerifiedCollectionSuccess, hasRecordedEscrowApplication } from "./collectionEvidence";
 
 
@@ -48,12 +49,14 @@ import { hasVerifiedCollectionSuccess, hasRecordedEscrowApplication } from "./co
  * so that "we could not verify" and "provider and backend disagree" are first-class
  * states instead of a fabricated PENDING or SUCCESSFUL.
  */
-export type ConfirmationStatus = "PENDING" | "SUCCESSFUL" | "FAILED" | "UNKNOWN" | "NEEDS_RECONCILIATION";
+export type ConfirmationStatus = PaymentLifecycleState;
 
-/** States that are final for this path. A terminal transaction is never changed again here. */
+/** Provider-query terminal states and a reconciliation hold are immutable on this automated path. */
 export const TERMINAL_CONFIRMATION_STATUSES: readonly string[] = [
   "SUCCESSFUL",
   "FAILED",
+  "EXPIRED",
+  "REVERSED",
   "NEEDS_RECONCILIATION",
 ];
 
@@ -61,7 +64,7 @@ export const TERMINAL_CONFIRMATION_STATUSES: readonly string[] = [
 function readStoredConfirmationStatus(value: unknown): ConfirmationStatus | null {
   if (typeof value !== "string") return null;
   const status = value.trim().toUpperCase();
-  return ["PENDING", "UNKNOWN", ...TERMINAL_CONFIRMATION_STATUSES].includes(status)
+  return PAYMENT_LIFECYCLE_STATES.includes(status as PaymentLifecycleState)
     ? status as ConfirmationStatus : null;
 }
 
@@ -75,16 +78,30 @@ export const FUNDED_ESCROW_STATUSES: readonly string[] = [
 /** The subset of a `momo_transactions` document the confirmation path trusts. */
 export interface StoredCollectionRecord {
   transactionId: string;
+  provider?: unknown;
   providerReferenceId: string;
   jobId: string;
   clientUid: string;
   amount: number;
   currency: string;
   status: string;
+  /** Versioned identity, purpose and lifecycle fields; absent only on pre-contract legacy rows. */
+  paymentContractVersion?: unknown;
+  purpose?: unknown;
+  idempotencyKey?: unknown;
+  initiationState?: unknown;
+  reconciliationState?: unknown;
+  auditSequence?: unknown;
+  createdAt?: unknown;
   /** Set (millis or sentinel) once escrow has been locked for this transaction. */
   escrowLockedAt?: number | null;
   /** Server-written version of monetary-evidence checks; absent on old success records. */
-  successEvidenceVersion?: number | null;
+  successEvidenceVersion?: unknown;
+  /** Server-written provider failure evidence; a status spelling alone is not authoritative. */
+  failureEvidenceVersion?: unknown;
+  providerStatusEvidenceVersion?: unknown;
+  expirationEvidenceVersion?: unknown;
+  reversalEvidenceVersion?: unknown;
   /** Internal Firestore snapshot revision used for optimistic concurrency, not client input. */
   revision?: string | null;
 }
@@ -162,7 +179,7 @@ export function parseProviderStatusResponse(statusCode: number, body: unknown): 
 
 export interface ConfirmationDecision {
   newStatus: ConfirmationStatus;
-  action: "none" | "update_status" | "update_status_and_lock_escrow";
+  action: "none" | "update_status" | "update_status_and_record_failure" | "update_status_and_lock_escrow";
   reason: string;
 }
 
@@ -193,6 +210,19 @@ export function decideConfirmation(input: {
     };
   }
 
+  if (input.stored.paymentContractVersion !== undefined && input.stored.paymentContractVersion !== null &&
+      (input.stored.paymentContractVersion !== 1 || !isCanonicalCollectionPayment(input.stored))) {
+    return { newStatus: "NEEDS_RECONCILIATION", action: "none", reason: "invalid_payment_contract" };
+  }
+  if (input.stored.provider != null && input.stored.provider !== "MTN_MOMO") {
+    return { newStatus: "NEEDS_RECONCILIATION", action: "update_status", reason: "invalid_stored_provider" };
+  }
+  if (typeof input.stored.jobId !== "string" || !input.stored.jobId.trim() || input.stored.jobId.includes("/")) {
+    return { newStatus: "NEEDS_RECONCILIATION", action: "update_status", reason: "invalid_stored_job_reference" };
+  }
+  if (typeof input.stored.clientUid !== "string" || !input.stored.clientUid.trim() || input.stored.clientUid.includes("/")) {
+    return { newStatus: "NEEDS_RECONCILIATION", action: "update_status", reason: "invalid_stored_customer_reference" };
+  }
   const p = input.provider;
   if (p.kind === "provider_timeout" || p.kind === "provider_error") {
     // Unreachable provider is unknown; no proof a request was delivered or payment failed.
@@ -212,7 +242,24 @@ export function decideConfirmation(input: {
     return { newStatus: "PENDING", action: "update_status", reason: "provider_pending" };
   }
   if (p.status === "FAILED") {
-    return { newStatus: "FAILED", action: "update_status", reason: "provider_failed" };
+    if (!Number.isSafeInteger(input.stored.amount) || input.stored.amount <= 0 || input.stored.currency !== "UGX") {
+      return { newStatus: "NEEDS_RECONCILIATION", action: "update_status", reason: "invalid_stored_amount_or_currency" };
+    }
+    if (p.amount !== null && p.amount !== undefined &&
+        ((typeof p.amount !== "number" && (typeof p.amount !== "string" || !/^\d+(?:\.0+)?$/.test(p.amount))) ||
+          !Number.isSafeInteger(Number(p.amount)) || Number(p.amount) <= 0)) {
+      return { newStatus: "UNKNOWN", action: "update_status", reason: "invalid_provider_amount" };
+    }
+    if (p.amount !== null && p.amount !== undefined && Number(p.amount) !== input.stored.amount) {
+      return { newStatus: "NEEDS_RECONCILIATION", action: "update_status", reason: "amount_mismatch" };
+    }
+    if (p.currency != null && p.currency !== input.stored.currency) {
+      return { newStatus: "NEEDS_RECONCILIATION", action: "update_status", reason: "currency_mismatch" };
+    }
+    if (p.externalId != null && p.externalId !== input.stored.jobId) {
+      return { newStatus: "NEEDS_RECONCILIATION", action: "update_status", reason: "external_id_mismatch" };
+    }
+    return { newStatus: "FAILED", action: "update_status_and_record_failure", reason: "provider_failed" };
   }
 
   // A success status without both monetary fields cannot establish the amount collected. Keep
@@ -320,12 +367,18 @@ export function extractCallbackReferenceHint(body: unknown): string | null {
 /** Human/UI-facing message for each confirmation state. */
 export function confirmationMessageFor(status: ConfirmationStatus): string {
   switch (status) {
+    case "INITIATED":
+      return "The payment request was reserved but provider acceptance is not recorded yet. Funds are NOT in escrow; do not retry.";
     case "PENDING":
       return "The provider has not confirmed the payment yet. Approve the prompt on the payer's handset; funds are NOT in escrow.";
     case "SUCCESSFUL":
       return "Payment confirmed by the provider. Funds are locked in escrow.";
     case "FAILED":
       return "The provider reported this attempt as failed. Review the payment history before retrying.";
+    case "EXPIRED":
+      return "The provider reported this payment as expired. Verify the record before starting another attempt.";
+    case "REVERSED":
+      return "A provider reversal was recorded. Reconcile the resulting balance before any further money movement.";
     case "UNKNOWN":
       return "The provider status could not be verified. Do NOT treat this payment as received; it needs attention.";
     case "NEEDS_RECONCILIATION":
@@ -362,6 +415,10 @@ export interface ConfirmationDeps {
   /** Atomically persist provider success and, when eligible, lock escrow. */
   commitSuccess(stored: StoredCollectionRecord, patch: Record<string, unknown>): Promise<
     { applied: false } | { applied: true; locked: boolean; reason: string }
+  >;
+  /** Atomically persist independently verified provider failure; it never mutates escrow. */
+  commitFailure(stored: StoredCollectionRecord, patch: Record<string, unknown>): Promise<
+    { applied: false } | { applied: true }
   >;
 }
 
@@ -412,13 +469,31 @@ export async function verifyAndConfirmCollection(
       escrowLocked: false, escrowLockReason: "invalid_stored_status",
       message: "The recorded collection state needs reconciliation. Do not retry payment." };
   }
+  if (stored.paymentContractVersion !== undefined && stored.paymentContractVersion !== null &&
+      (stored.paymentContractVersion !== 1 || !isCanonicalCollectionPayment(stored))) {
+    return { ok: true, transactionRef: stored.transactionId, status: "NEEDS_RECONCILIATION",
+      escrowLocked: false, escrowLockReason: "invalid_payment_contract",
+      message: "The stored payment contract is incomplete or unsupported. Do not retry; reconcile this record." };
+  }
+  const terminalEvidence = stored as StoredCollectionRecord;
   if (TERMINAL_CONFIRMATION_STATUSES.includes(storedStatus)) {
-    // Before initiation was hardened, transport errors were written as FAILED. A historical
-    // FAILED record alone is not proof of non-payment; preserve it and request reconciliation.
-    if (storedStatus === "FAILED") {
+    // A FAILED spelling alone does not prove non-payment. Only the dedicated provider-query writer
+    // sets both evidence markers; historical/unversioned failures remain reconciliation cases.
+    if (storedStatus === "FAILED" &&
+        (terminalEvidence.failureEvidenceVersion !== 1 || terminalEvidence.providerStatusEvidenceVersion !== 1)) {
       return { ok: true, transactionRef: stored.transactionId, status: "NEEDS_RECONCILIATION",
         escrowLocked: false, escrowLockReason: "historical_failure_unverified",
         message: "The recorded failure needs reconciliation. Do not assume nothing was collected or retry payment." };
+    }
+    if (storedStatus === "EXPIRED" && terminalEvidence.expirationEvidenceVersion !== 1) {
+      return { ok: true, transactionRef: stored.transactionId, status: "NEEDS_RECONCILIATION",
+        escrowLocked: false, escrowLockReason: "historical_expiry_unverified",
+        message: "The recorded expiry needs independent verification. Do not retry payment." };
+    }
+    if (storedStatus === "REVERSED" && terminalEvidence.reversalEvidenceVersion !== 1) {
+      return { ok: true, transactionRef: stored.transactionId, status: "NEEDS_RECONCILIATION",
+        escrowLocked: false, escrowLockReason: "historical_reversal_unverified",
+        message: "The recorded reversal needs independent verification. Do not treat funds as available." };
     }
     // Older code could accept success without provider amount/currency. Do not retroactively
     // certify it or rewrite evidence just because the record says SUCCESSFUL or has a lock.
@@ -478,6 +553,9 @@ export async function verifyAndConfirmCollection(
       status: decision.newStatus,
       lastStatusCheckAt: deps.now(),
       lastStatusCheckReason: decision.reason,
+      ...(decision.newStatus === "UNKNOWN" || decision.newStatus === "NEEDS_RECONCILIATION"
+        ? { reconciliationState: "OPEN" }
+        : decision.newStatus === "PENDING" ? { reconciliationState: "NOT_REQUIRED" } : {}),
     };
     // Persist this version only with the successful decision, in the same Firestore transaction
     // as the success and any lock; it identifies checks performed, not proof of settlement.
@@ -486,7 +564,14 @@ export async function verifyAndConfirmCollection(
       // Additive provenance for this stronger writer; version1 monetary evidence on old records
       // is not retroactively a job-reference check. Persist in the same success/escrow transaction.
       patch.jobReferenceEvidenceVersion = 1;
-      if (provider.kind === "ok") patch.providerExternalId = provider.externalId;
+    }
+    if (decision.action === "update_status_and_record_failure") {
+      patch.failureEvidenceVersion = 1;
+      patch.providerStatusEvidenceVersion = 1;
+    }
+    if (provider.kind === "ok" && provider.externalId &&
+        (decision.action === "update_status_and_lock_escrow" || decision.action === "update_status_and_record_failure")) {
+      patch.providerExternalId = provider.externalId;
     }
     if (provider.kind === "ok" && provider.financialTransactionId) {
       patch.providerFinancialTransactionId = provider.financialTransactionId;
@@ -496,7 +581,9 @@ export async function verifyAndConfirmCollection(
     }
     const result = decision.action === "update_status_and_lock_escrow"
       ? await deps.commitSuccess(stored, patch)
-      : { applied: await deps.updateTransaction(stored, patch) };
+      : decision.action === "update_status_and_record_failure"
+        ? await deps.commitFailure(stored, patch)
+        : { applied: await deps.updateTransaction(stored, patch) };
     if (!result.applied) {
       // Never report or lock based on a stale provider decision. A later check can reload.
       return { ok: false, error: { code: "internal_error", message: "Payment changed during verification; check its status again. Do not retry payment." } };

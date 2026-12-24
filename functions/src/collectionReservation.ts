@@ -1,5 +1,15 @@
 import type { Firestore } from "firebase-admin/firestore";
-import { validateCollectionInput, type InitiateInput, type ValidateCollectionResult, type JobRecord } from "./momoCollection";
+import {
+  buildPaymentAuditEvent,
+  collectionIdempotencyKey,
+  createCollectionPayment,
+  isCanonicalCollectionPayment,
+  paymentAuditEventId,
+  type PaymentAuditEventKind,
+  type PaymentLifecycleState,
+  type PaymentReconciliationState,
+} from "./paymentContract";
+import { validateCollectionInput, type InitiateInput, type ProviderInitiationOutcome, type ValidateCollectionResult, type JobRecord } from "./momoCollection";
 
 /**
  * Serializes new attempts on the job document. No automatic expiry or clearing: even a crash or
@@ -18,14 +28,22 @@ export async function reserveCollectionTransaction(
     return { ok: false, error: { code: "invalid_job_state",
       message: "Collection references need reconciliation before a request can be submitted." } };
   }
+  const callerUid = input.callerUid;
+  if (typeof input.jobId !== "string" || !input.jobId.trim() || input.jobId !== input.jobId.trim() || input.jobId.includes("/") ||
+      typeof callerUid !== "string" || !callerUid.trim() || callerUid !== callerUid.trim() || callerUid.includes("/")) {
+    return { ok: false, error: { code: "invalid_argument", message: "A valid job and authenticated customer identity are required." } };
+  }
+  const idempotencyKey = collectionIdempotencyKey(input.jobId, callerUid);
   const jobRef = db.collection("jobs").doc(input.jobId);
   const transactionRef = db.collection("momo_transactions").doc(transactionId);
   const priorCollections = db.collection("momo_transactions").where("jobId", "==", input.jobId).limit(1);
+  const priorIdempotencyKey = db.collection("momo_transactions").where("idempotencyKey", "==", idempotencyKey).limit(1);
   return db.runTransaction(async tx => {
     const jobSnapshot = await tx.get(jobRef);
     const prior = await tx.get(priorCollections);
+    const priorByIdempotency = await tx.get(priorIdempotencyKey);
     const job = jobSnapshot.exists ? jobSnapshot.data() || {} : null;
-    const validation = validateCollectionInput({ job, callerUid: input.callerUid,
+    const validation = validateCollectionInput({ job, callerUid,
       requestedAmountUgx: input.requestedAmountUgx, clientPhone: input.clientPhone });
     if (!validation.ok) return validation;
     // A request must not silently change price, split, payer, ownership or state while waiting for
@@ -54,6 +72,18 @@ export async function reserveCollectionTransaction(
       code: "duplicate_request", message: "A collection for this job needs resolution before another request.",
       transactionId: existing,
     } };
+    if (!priorByIdempotency.empty) {
+      const priorDoc = priorByIdempotency.docs[0];
+      const priorData = priorDoc.data();
+      if (priorData.jobId !== input.jobId || priorData.clientUid !== callerUid ||
+          priorData.purpose !== "ESCROW_COLLECTION") {
+        return { ok: false, error: { code: "invalid_job_state",
+          message: "Payment idempotency binding conflicts with an existing record; reconciliation is required." } };
+      }
+      return { ok: false, error: { code: "duplicate_request",
+        message: "This payment request already has a durable attempt; resolve it before retrying.",
+        transactionId: priorDoc.id } };
+    }
     // A UUID-derived id prevents collisions between normal new writers, but legacy/imported
     // rows may use arbitrary document ids or duplicate provider aliases. Check both namespaces
     // in this same transaction before reserving the job; never create a row status lookup would
@@ -69,11 +99,95 @@ export async function reserveCollectionTransaction(
       return { ok: false, error: { code: "invalid_job_state",
         message: "Collection reference collision needs reconciliation; no new request was submitted." } };
     }
-    tx.create(transactionRef, {
-      transactionId, provider: "MTN_MOMO", providerReferenceId, jobId: input.jobId,
-      clientUid: input.callerUid, amount: validation.amountUgx, currency: "UGX", status: "PENDING", createdAt: now,
+    const payment = createCollectionPayment({
+      transactionId,
+      providerReferenceId,
+      jobId: input.jobId,
+      clientUid: callerUid,
+      amount: validation.amountUgx,
+      createdAt: now,
     });
+    tx.create(transactionRef, payment);
+    tx.create(
+      db.collection(`momo_transactions/${transactionId}/events`).doc(paymentAuditEventId(1)),
+      buildPaymentAuditEvent(payment, {
+        sequence: 1,
+        kind: "COLLECTION_RESERVED",
+        fromStatus: null,
+        toStatus: "INITIATED",
+        initiationState: "INITIATED",
+        reconciliationState: "NOT_REQUIRED",
+        reason: "collection_reserved_before_provider_request",
+        recordedAt: now,
+      }),
+    );
     tx.update(jobRef, { activeCollectionId: transactionId });
     return validation;
+  });
+}
+
+/** Persist provider-request acceptance separately from provider-confirmed collection success. */
+export async function recordCollectionInitiationOutcome(
+  db: Firestore,
+  transactionId: string,
+  providerReferenceId: string,
+  outcome: ProviderInitiationOutcome,
+): Promise<boolean> {
+  const paymentRef = db.collection("momo_transactions").doc(transactionId);
+  return db.runTransaction(async tx => {
+    const snapshot = await tx.get(paymentRef);
+    if (!snapshot.exists) return false;
+    const payment = snapshot.data();
+    if (!isCanonicalCollectionPayment(payment) || payment.transactionId !== transactionId ||
+        payment.providerReferenceId !== providerReferenceId) return false;
+
+    const nextInitiationState = outcome.kind === "ACCEPTED" ? "ACCEPTED" : "UNKNOWN";
+    const terminal = ["SUCCESSFUL", "FAILED", "EXPIRED", "REVERSED", "NEEDS_RECONCILIATION"].includes(payment.status);
+    let nextStatus: PaymentLifecycleState = payment.status;
+    let nextReconciliation: PaymentReconciliationState = payment.reconciliationState;
+    if (!terminal && (payment.status === "INITIATED" || payment.status === "UNKNOWN")) {
+      if (outcome.kind === "ACCEPTED") {
+        nextStatus = "PENDING";
+        nextReconciliation = "NOT_REQUIRED";
+      } else {
+        nextStatus = "UNKNOWN";
+        nextReconciliation = "OPEN";
+      }
+    }
+    const sequence = payment.auditSequence + 1;
+    if (!Number.isSafeInteger(sequence)) return false;
+    const updatedPayment = {
+      ...payment,
+      status: nextStatus,
+      initiationState: nextInitiationState,
+      reconciliationState: nextReconciliation,
+      auditSequence: sequence,
+    };
+    if (!isCanonicalCollectionPayment(updatedPayment)) return false;
+    const kind: PaymentAuditEventKind = outcome.kind === "ACCEPTED" ? "INITIATION_ACCEPTED" : "INITIATION_UNKNOWN";
+    const event = buildPaymentAuditEvent(updatedPayment, {
+      sequence,
+      kind,
+      fromStatus: payment.status,
+      toStatus: nextStatus,
+      initiationState: nextInitiationState,
+      reconciliationState: nextReconciliation,
+      reason: outcome.kind === "ACCEPTED" ? "provider_accepted_request_not_collection" : outcome.reason,
+      recordedAt: outcome.recordedAt,
+      ...(outcome.statusCode === undefined ? {} : { providerStatusCode: outcome.statusCode }),
+    });
+    tx.update(paymentRef, {
+      status: nextStatus,
+      initiationState: nextInitiationState,
+      reconciliationState: nextReconciliation,
+      auditSequence: sequence,
+      ...(outcome.statusCode === undefined ? {} : { providerInitiationStatusCode: outcome.statusCode }),
+      providerInitiationRecordedAt: outcome.recordedAt,
+    });
+    tx.create(
+      db.collection(`momo_transactions/${transactionId}/events`).doc(paymentAuditEventId(sequence)),
+      event,
+    );
+    return true;
   });
 }

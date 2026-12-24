@@ -1,5 +1,12 @@
 import { FieldValue, type Firestore } from "firebase-admin/firestore";
-import { confirmationRevision } from "./confirmationUpdate";
+import {
+  buildPaymentAuditEvent,
+  isCanonicalCollectionPayment,
+  isPaymentLifecycleState,
+  mayApplyProviderStateTransition,
+  paymentAuditEventId,
+} from "./paymentContract";
+import { assertConfirmationSuccessPatch, confirmationRevision } from "./confirmationUpdate";
 import { TERMINAL_CONFIRMATION_STATUSES, type StoredCollectionRecord } from "./momoConfirmation";
 import { validateCollectionInput } from "./momoCollection";
 
@@ -17,12 +24,20 @@ export async function commitSuccessfulConfirmation(
   db: Firestore, stored: StoredCollectionRecord, patch: Record<string, unknown>
 ): Promise<SuccessCommit> {
   if (!stored.revision || patch.status !== "SUCCESSFUL") return { applied: false };
+  assertConfirmationSuccessPatch(patch);
   const ref = db.collection("momo_transactions").doc(stored.transactionId);
   return db.runTransaction(async tx => {
     const snap = await tx.get(ref);
     if (!snap.exists || confirmationRevision(snap.updateTime) !== stored.revision) return { applied: false } as const;
     const payment = snap.data() || {};
-    if (TERMINAL_CONFIRMATION_STATUSES.includes(String(payment.status || "").trim().toUpperCase())) return { applied: false } as const;
+    const status = typeof payment.status === "string" ? payment.status.trim().toUpperCase() : "";
+    if (TERMINAL_CONFIRMATION_STATUSES.includes(status)) return { applied: false } as const;
+    const contractVersionPresent = payment.paymentContractVersion !== undefined && payment.paymentContractVersion !== null;
+    const canonical = isCanonicalCollectionPayment(payment) ? payment : null;
+    if (contractVersionPresent && (!canonical || canonical.transactionId !== stored.transactionId)) return { applied: false } as const;
+    if (canonical && (!isPaymentLifecycleState(status) || !mayApplyProviderStateTransition(status, "SUCCESSFUL"))) {
+      return { applied: false } as const;
+    }
     const jobId = typeof payment.jobId === "string" ? payment.jobId : "";
     const jobRef = jobId && !jobId.includes("/") ? db.collection("jobs").doc(jobId) : null;
     const jobSnap = jobRef ? await tx.get(jobRef) : null;
@@ -42,12 +57,42 @@ export async function commitSuccessfulConfirmation(
       if (!valid.ok) reason = `job_${valid.error.code}`;
     }
     const locked = reason === "locked";
-    const paymentPatch = { ...patch, lastEscrowLockReason: reason };
+    const paymentPatch: Record<string, unknown> = { ...patch, lastEscrowLockReason: reason };
+    if (canonical) {
+      const sequence = canonical.auditSequence + 1;
+      if (!Number.isSafeInteger(sequence)) return { applied: false } as const;
+      const reconciliationState = locked ? "NOT_REQUIRED" as const : "OPEN" as const;
+      const updatedPayment = {
+        ...canonical,
+        ...patch,
+        status: "SUCCESSFUL" as const,
+        reconciliationState,
+        auditSequence: sequence,
+      };
+      if (!isCanonicalCollectionPayment(updatedPayment)) return { applied: false } as const;
+      const event = buildPaymentAuditEvent(updatedPayment, {
+        sequence,
+        kind: "PROVIDER_SUCCESS_VERIFIED",
+        fromStatus: canonical.status,
+        toStatus: "SUCCESSFUL",
+        initiationState: canonical.initiationState,
+        reconciliationState,
+        reason: locked ? "provider_success_and_escrow_lock_committed" : `provider_success_unlocked_${reason}`,
+        recordedAt: typeof patch.lastStatusCheckAt === "number" && Number.isSafeInteger(patch.lastStatusCheckAt) && patch.lastStatusCheckAt > 0
+          ? patch.lastStatusCheckAt : Date.now(),
+      });
+      paymentPatch.reconciliationState = reconciliationState;
+      paymentPatch.auditSequence = sequence;
+      tx.create(
+        db.collection(`momo_transactions/${stored.transactionId}/events`).doc(paymentAuditEventId(sequence)),
+        event,
+      );
+    }
     if (locked && jobRef) {
       const now = FieldValue.serverTimestamp();
       tx.update(jobRef, { escrowStatus: "FUNDS_LOCKED_IN_ESCROW", escrowLockedByTransactionId: stored.transactionId,
         escrowLockedAt: now, updatedAt: now });
-      Object.assign(paymentPatch, { escrowLockedAt: now });
+      paymentPatch.escrowLockedAt = now;
     }
     tx.update(ref, paymentPatch as FirebaseFirestore.UpdateData<FirebaseFirestore.DocumentData>);
     return { applied: true, locked, reason } as const;

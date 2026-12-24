@@ -23,6 +23,13 @@ import { readFileSync } from "node:fs";
 import { ADMIN_ROLES, GRANTS } from "../lib/adminRoles.js";
 
 const RULES = readFileSync(new URL("../../firestore.rules", import.meta.url), "utf8");
+const RULES_CODE = RULES.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, " ");
+
+/** The body of a named collection rule block, or null. */
+function collectionRuleBody(name) {
+  const pattern = new RegExp(`match /${name}/\\{[^}]+\\} \\{([\\s\\S]*?)\\n    \\}`);
+  return RULES_CODE.match(pattern)?.[1] ?? null;
+}
 
 /** The body of a named rules function, or null. */
 function ruleFunction(name) {
@@ -126,13 +133,26 @@ test("the SEC-010 wiring helpers match the capabilities they claim to enforce", 
   }
 });
 
-test("canSettlePayments and canReadPayments are the same set, as the server's table says", () => {
-  // `payment.refund` and `payment.read` are held by the same two roles today, and if that ever changes the
-  // rules must be revisited deliberately rather than drifting: a role that may read the books but not move
-  // money is a reasonable future state, and `payment.refund` is the one that writes them.
+test("settlement helper stays scoped to payouts while the transaction ledger is Admin-SDK-only", () => {
+  // `payment.refund` and `payment.read` are held by the same two roles today. The helper remains the
+  // role-scoped gate for momo_payouts; momo_transactions itself has no client mutation path.
   const read = roleLiteralsIn("canReadPayments");
   const settle = roleLiteralsIn("canSettlePayments");
   assert.deepEqual([...read].sort(), [...settle].sort());
+
+  const transactions = collectionRuleBody("momo_transactions");
+  assert.ok(transactions, "firestore.rules must define momo_transactions");
+  assert.match(transactions, /allow create: if false;/);
+  assert.match(transactions, /allow update: if false;/);
+  assert.match(transactions, /allow delete: if false;/);
+  assert.doesNotMatch(transactions, /allow (?:create|update|delete): if canSettlePayments\(\)/);
+  assert.match(transactions, /resource\.data\.clientUid == request\.auth\.uid/,
+    "canonical collection records bind owner reads through the contract's clientUid field");
+
+  const payouts = collectionRuleBody("momo_payouts");
+  assert.ok(payouts, "firestore.rules must define momo_payouts");
+  assert.match(payouts, /allow create: if canSettlePayments\(\);/);
+  assert.match(payouts, /allow update: if canSettlePayments\(\);/);
 });
 
 test("every role helper is used by at least one rule, and every sensitive collection is role-gated", () => {
