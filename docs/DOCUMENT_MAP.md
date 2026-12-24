@@ -19,6 +19,7 @@ be corrected rather than followed.
 | `CHANGELOG.md` | User-visible change history | 9 | Engineering | Prepend under the current date; one entry per merged change set |
 | `DECISIONS.md` | Architecture decision records | 10 | Engineering lead | Append a new ADR; supersede rather than edit an accepted decision |
 | `README.md` | Orientation for newcomers | 11 | Product owner | Kept short; must link to this map rather than restate requirements |
+| `catalog/README.md` | Canonical catalogue manifest, schema, generator and validation guide; not an owner approval or activation decision | 3 (implementation guide) | Engineering lead | Keep consistent with the manifest, schema, validator and generated outputs; never imply production service approval or runtime integration |
 | `AGENTS.md`, `README_AI.md` | Instructions for automation | 12 | Engineering lead | Changed only when the workflow changes |
 | `docs/MARKDOWN_INVENTORY.md` | Per-file inventory: what each of the 234 tracked Markdown files contains, its category and whether it needs maintenance | 0 (meta) | Engineering lead | Regenerated when files are added or removed; describes contents, never claims current status |
 | `docs/payments/REFUND_FEE_TREATMENT.md` | **Analysis, not policy:** what the code does with the worker deduction on each refund path, what `D-2026-11-24-48` does and does not authorize, and the treatment awaiting owner approval | 3 (analysis for a decision) | Engineering lead | Stays ANALYSIS until `DECISIONS.md` records an owner decision; must never be cited as the implemented rule |
