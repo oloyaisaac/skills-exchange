@@ -13274,10 +13274,12 @@
         "app/src/main/java/com/example/data/remote/ChatHistory.kt",
         "app/src/main/java/com/example/data/remote/ChatIntentStore.kt",
         "app/src/main/java/com/example/data/repository/RoomChatIntentStore.kt",
+        "app/src/main/java/com/example/data/db/Daos.kt",
         "app/src/main/java/com/example/ui/components/ChatThreadPanel.kt",
         "app/src/test/java/com/example/data/remote/ChatHistoryScenarios.kt",
         "app/src/test/java/com/example/data/remote/ChatHistoryTest.kt",
         "app/src/test/java/com/example/data/ChatSenderIdentityF5SecurityTest.kt",
+        "app/src/test/java/com/example/ui/CriticalFlowComposeTest.kt",
         "app/src/main/java/com/example/data/repository/RoomChatDraftStore.kt"
       ],
       "implementation": [
@@ -13287,7 +13289,8 @@
         "Server-only100row history pages+lookahead, full timestamp/document-name cursor, bounded200live tail, shared uid-derived mapper, UTF-8/timestamp merge and explicit cached/error/retry UI.",
         "Viewer/job-scoped collection resets, stable remembered read flow, moderation of actual selected older-page messages and malformed-timestamp errors rather than invented now.",
         "Production atomic Room intent persistence at AWAITING_ACK before transport, exact acknowledged cleanup, no generic queue replay; cache purge invalidates earlier-session flights and authentication closes before local logout erasure.",
-        "Account/job-scoped Room composer drafts restore after dismissal/recreation; loading/saving failures are explicit and failed reads cannot overwrite recovery data. Exact text is durably flushed before transport, and matching draft+intent cleanup is one Room transaction. Draft access and acknowledgement serialize with private-cache purge; no automatic replay or success bubble."
+        "Account/job-scoped Room composer drafts restore after dismissal/recreation; loading/saving failures are explicit and failed reads cannot overwrite recovery data. Exact text is durably flushed before transport, and matching draft+intent cleanup is one Room transaction. Draft access and acknowledgement serialize with private-cache purge; no automatic replay or success bubble.",
+        "A bounded, account/job-scoped read surfaces unconfirmed Room intents in the composer without transport; the user explicitly retries the immutable request ID. Normal Send is blocked when its exact text already has an unconfirmed intent, phone masking is retained, read failures fail closed, and local creation refuses a 201st unconfirmed intent."
       ],
       "acceptance_criteria": [
         "Reliable chat and pagination works through the authoritative connected workflow, including authorized Android callers where applicable.",
@@ -13299,7 +13302,8 @@
         "Six source-contract methods executed with minimal JUnit declarations, NOT a JUnit or Android SDK run.",
         "21shared executable pure Kotlin scenarios pass (prior9+5persistence/session+7history); store port substituted, NOT a Room execution test.",
         "Three Room regressions written in ChatSenderIdentityF5SecurityTest; Android JUnit not run locally.10source-contract methods executed using minimal JUnit declarations, not real JUnit.",
-        "Two additional shared pure coordinator scenarios pass locally: account-bound draft access/purge serialization and acknowledgement/purge ordering (23 total send/history scenarios). Four Room regressions and two Compose restoration/error/retry cases written; Android execution pending CI."
+        "Two additional shared pure coordinator scenarios pass locally: account-bound draft access/purge serialization and acknowledgement/purge ordering (23 total send/history scenarios). Four Room regressions and two Compose restoration/error/retry cases written; Android execution pending CI.",
+        "2026-11-24: explicit same-identity recovery adds two pure coordinator cases (25 send/history scenarios total), a 200-intent Room cap regression and a pending-status-read-failure Compose regression; the new Room/Compose tests are written but not run locally."
       ],
       "integration_tests": [
         "Existing rules-test real-payload case expanded with missing-doc transactional create, exact read-only replay, conflict/concurrent-ID checks and unauthorized controls. Syntax checked, NOT RUN locally.",
@@ -13310,7 +13314,8 @@
         "No unauthenticated send, no account-crossing success or shared intents; retained sender perspective/phone masking and append-only rules.",
         "Two independent coordinator mutations forgetting retry ID/trusting changed account fail scenario runner; source restored by construction (mutated copies only).",
         "Three independent copied-source mutations ignoring durable identity/dropping prior history/removing time order fail actual scenario runner; real Room and Firebase authority/lifecycle acceptance still required.",
-        "Signed-out/account-switch/private-cache generation checks prevent prior-session acknowledgement; no rule or monetary gate widened."
+        "Signed-out/account-switch/private-cache generation checks prevent prior-session acknowledgement; no rule or monetary gate widened.",
+        "Recovery-list reads validate account/job/message identity and reject duplicate IDs; a stale card or malformed candidate cannot allocate a replacement identity or start transport. Same-text Send is blocked until the user uses the explicit retry action."
       ],
       "test_results": [
         "Production coordinator compiles under Kotlin2.2.10;9/9pure scenarios pass. Six source-contract checks pass with minimal JUnit declarations, no JUnit execution claim.",
@@ -13319,18 +13324,19 @@
         "Iteration28 TypeScript build2715/2715backendpass0fail/skip;21pure Kotlin scenarios and10source-contract checks pass. Three Room regressions and expanded real Firestore query/rules assertions written, NOT RUN locally.",
         "Iteration28 final253/253documentation guard invocations pass after removing retired uncalled ViewModel wrapper; secret/XML/rules-syntax checks pass.21pure Kotlin scenarios,10source contracts,3mutations rejected. Cumulative diff has5preexisting whitespace findings; actual Android/Room/Firestore execution pending.",
     "PR238 CI found rules paging reference-bound rejection (214pass/1fail/13skip) and obsolete reservation rollback fixture (281pass/1fail). Production and rules cursor now use plain document ID; real Android SDK construction regression added. Collision control retained; rollback test stages both writes and injects real create precondition failure. Local build2715pass0fail/skip and installed Web SDK cursor construction pass; updated Android/emulator CI pending. IMPLEMENTING, NOT READY.",
-        "2026-11-24 draft recovery atf9316eb: PR CI49874048705 and Android49874048577 SUCCESS, push CI49874036056 and Android49874036486 SUCCESS. Android compile/APK/unit/lint/JaCoCo/R8 pass, including8new tests (4Room,2pure wrappers,2Compose); real285handlers/215rules/Auth/SOS and backend2760 pass. Local23pure scenarios,2lock-removal mutations rejected,255documentation commands pass. Prior disabled-field selector failure corrected with zero-edit-actions AND disabled-Send assertions, not weakened. No physical-device/provider/deployment claim; IMPLEMENTING, NOT READY."
+        "2026-11-24 draft recovery atf9316eb: PR CI49874048705 and Android49874048577 SUCCESS, push CI49874036056 and Android49874036486 SUCCESS. Android compile/APK/unit/lint/JaCoCo/R8 pass, including8new tests (4Room,2pure wrappers,2Compose); real285handlers/215rules/Auth/SOS and backend2760 pass. Local23pure scenarios,2lock-removal mutations rejected,255documentation commands pass. Prior disabled-field selector failure corrected with zero-edit-actions AND disabled-Send assertions, not weakened. No physical-device/provider/deployment claim; IMPLEMENTING, NOT READY.",
+        "2026-11-24 local explicit-recovery follow-up: Kotlin2.2.10 run-chat-tests.sh compiled the real pure coordinator/history sources and passed25/25 scenarios;10 ChatPerspectiveContractTest source checks passed with minimal JUnit declarations (not JUnit). UI-copy, test-registration, Room query-bound, story coverage/status, repository hygiene, Kotlin file-shape, chat-create contract, string XML parsing and partial Kotlin-stub checks passed (84 logic +41 callable-contract assertions). The new 201st-intent Room-cap and pending-status-read-failure Compose regressions are written but unrun; Android JUnit/Gradle, Room, Compose runtime, Firestore emulator/rules and device acceptance were not run. FULL-029 remains IMPLEMENTING/NOT READY."
       ],
       "limitations": [
         "No external production verification; existing historical completion claims are not completion evidence for this story.",
         "Local JRE installed from PyPI enables pure Kotlin checks only; Android SDK/dependencies and emulator binaries unavailable through allowed download hosts. Real Android/Firestore/Compose/device checks remain required.",
-        "Disk-backed exact-text intent retry is not a background outbox or visible draft-recovery manager. Logout/cache purge removes private recovery rows; no post-purge deduplication guarantee.",
+        "The drawer now surfaces the oldest unconfirmed message for the open account/job and retries only on explicit action; this is not a general multi-conversation recovery manager or a background outbox. The local chat-intent table is capped at 200 unconfirmed rows and refuses new sends at the cap until intents are reconciled. Logout/cache purge removes private recovery rows; no post-purge deduplication guarantee.",
         "Crash after successful intent cleanup but before UI consumes acknowledgement has no durable UI receipt. Real Room/Android/Firestore/Compose/device/offline/query/index behavior remains unverified.",
         "Legacy nonnumeric/malformed timestamps now surface errors and require review; concurrent archival changes during paging are not a snapshot-consistent export.",
         "Unsent keystrokes require a completed local save; saving/error UI must not be mistaken for durable delivery. This restores the current composer, not a complete browser/manager for all historical uncertain intents. Physical-device/reconnect acceptance remains required."
       ],
       "depends_on": [],
-      "verification_note": "IMPLEMENTING: acknowledged send, disk-backed explicit-retry identity, cursor history and read/error UI connected.21pure Kotlin scenarios and10source contracts pass; real Room/Android/Firestore/Compose acceptance, visible draft recovery and UI receipt durability remain open. NOT READY.",
+      "verification_note": "IMPLEMENTING: acknowledged send, disk-backed explicit same-identity recovery UI, cursor history and read/error UI connected. Kotlin2.2.10 pure runner 25/25 and10 source-contract checks pass with minimal JUnit declarations; guards and partial stubs pass. Room/Android/Gradle/Compose execution, Firebase/Firestore rules and device acceptance, plus durable post-ack UI receipt behavior remain unverified. NOT READY.",
       "blocker": null
     },
     {

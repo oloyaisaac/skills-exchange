@@ -1160,6 +1160,14 @@
     <string name="quote_retry_same_terms">Retry same terms</string>
     <string name="chat_draft_failed">Draft recovery or saving failed. Keep this chat open and retry before leaving.</string>
     <string name="chat_draft_saving">Loading or saving your private draft…</string>
+    <string name="chat_pending_recovery_title">Unconfirmed chat message</string>
+    <string name="chat_pending_recovery_count">Unconfirmed messages (%1$d waiting)</string>
+    <string name="chat_pending_recovery_explanation">We could not confirm whether this message reached the server. Nothing is resent automatically. Retry uses the same message reference.</string>
+    <string name="chat_pending_recovery_loading">Checking saved messages without a server acknowledgement…</string>
+    <string name="chat_pending_recovery_failed">Unable to check saved chat sends. Keep this chat open and retry before sending another message.</string>
+    <string name="chat_pending_recovery_retry_read">Retry status check</string>
+    <string name="chat_retry_same_message">Retry same message</string>
+    <string name="chat_retrying_same_message">Checking same message…</string>
     <string name="sms_operations_title">UgaText SMS Operations</string>
     <string name="sms_operations_subtitle">Configuration, wallet and delivery evidence</string>
     <string name="sms_operations_evidence">Queued or accepted does not mean delivered. Sandbox results are not real-device proof. Sender approval, webhook setup and MTN/Airtel delivery require live verification.</string>

@@ -15,6 +15,8 @@ class ChatSendCoordinatorTest {
     @Test fun cancellingWaiterDoesNotCancelWriter() = runBlocking { ChatSendScenarios.cancellingWaiterDoesNotCancelWriter() }
     @Test fun recreationReusesPersistedIntent() = runBlocking { ChatSendScenarios.recreationReusesPersistedIntent() }
     @Test fun persistenceFailureNeverStartsTransport() = runBlocking { ChatSendScenarios.persistenceFailureNeverStartsTransport() }
+    @Test fun invalidCandidateNeverPersistsOrTransports() = runBlocking { ChatSendScenarios.invalidCandidateNeverPersistsOrTransports() }
+    @Test fun recoveryReadsAreBoundToTheAuthenticatedConversation() = runBlocking { ChatSendScenarios.recoveryReadsAreBoundToTheAuthenticatedConversation() }
     @Test fun forgedRestoredIntentNeverStartsTransport() = runBlocking { ChatSendScenarios.forgedRestoredIntentNeverStartsTransport() }
     @Test fun cleanupFailureRemainsRecoverable() = runBlocking { ChatSendScenarios.cleanupFailureRemainsRecoverable() }
 
