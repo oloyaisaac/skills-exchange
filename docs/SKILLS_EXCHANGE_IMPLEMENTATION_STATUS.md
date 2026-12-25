@@ -518,6 +518,6 @@ cleanup of transient resolution fields remains allowed.
 
 The Functions build and full Node unit/callable suite pass (2,949/2,949), including 43 focused
 adapter/resolution/retention tests and 14 dispute-client boundary-flow cases. Firestore handler/emulator
-tests are written but unexecuted because the Firebase CLI is unavailable and emulator ports 8080/9099 are
-closed. INT-008 remains `IN_PROGRESS` pending emulator evidence. No historical backfill, payout change,
-deployment, or financial action occurred.
+tests were not run locally because the Firebase CLI and emulator were unavailable; PR #280 CI executed the
+handler suite against the Firestore emulator and all required checks passed. INT-008 is `DONE` in `prd.json`.
+No historical backfill, payout change, deployment, or financial action occurred.

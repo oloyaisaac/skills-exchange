@@ -1,4 +1,4 @@
-## 2026-11-24 — INT-008 additive dispute fields and legacy status guards (in progress)
+## 2026-11-24 — INT-008 additive dispute fields and legacy status guards (verified; PR #280 merged)
 
 Took the recommended additive/no-money-change INT-008 slice. `fileDispute` now writes `jobRef`/`raisedBy`/
 `respondentUid` alongside `jobId`/`reportedBy`/`reportedUserId`; `fromLiveDisputeDoc` reads either generation,
@@ -11,11 +11,7 @@ out `ESCALATED` before the adapter can protect it. No historical backfill or pay
 Added pure adapter regressions for dual-written aliases/conflicting job bindings, retention fake-store cases
 for legacy active statuses, and emulator assertions for additive writes, legacy-shaped resolution, and
 preservation of live binding keys. Functions build and the full Functions Node unit/callable suite pass
-2,949/2,949; the 43 focused adapter/resolution/retention tests and 14 dispute-client boundary-flow cases are included. The handler file passes syntax
-validation only. The Firestore handler/emulator tests were not executed (Firebase CLI unavailable; ports
-8080/9099 closed). `INT-008` stays `IN_PROGRESS`: the emulator evidence is pending. Owner decision D-2026-11-24-85 confirms
-the aliases and scopes “no collection or field is deleted” to migration/backfill preservation; the targeted
-appeal-overturn cleanup of transient resolution fields remains allowed.
+2,949/2,949; the 43 focused adapter/resolution/retention tests and 14 dispute-client boundary-flow cases are included. The handler file was syntax-checked locally; PR #280 CI then executed the Firestore handler/emulator suite successfully, including additive filing and legacy-shaped resolution assertions. All required PR checks passed, including repeated backend tests, Documentation checks, Android compile/unit and release build, Firestore rules emulator, and supply chain. `INT-008` is DONE. Owner decision D-2026-11-24-85 confirms the aliases and scopes “no collection or field is deleted” to migration/backfill preservation; the targeted appeal-overturn cleanup of transient resolution fields remains allowed.
 
 ## 2026-11-24 — FULL-001 claims new collection references and verifies refund funding
 
