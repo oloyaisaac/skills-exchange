@@ -1,3 +1,38 @@
+## 2026-11-24 continuation — unfinished-story inventory, REM-144 receipt tests, deploy logs still unavailable
+
+Checkout remains `/home/user/skills-exchange`, branch `arena/15535ed2-skills-exchange`, HEAD
+`121646f14443ec3619e71914942aee8ecb869caa`. The 75 pre-existing unstaged deletions under
+`functions/coverage/tmp/` remain untouched. No commit, push, merge, deploy, production write, provider
+call, money movement or live service/worker activation.
+
+Reviewed the current PRD/story counts and relevant task/decision/requirement records. `prd.json` has
+403 unique stories:235 DONE,168 non-DONE (78 NOT_STARTED,29 VERIFICATION_PENDING,20 IN_PROGRESS,
+15 TESTING,14 IMPLEMENTING,8 UNVERIFIED,4 BLOCKED). Added the full 168-row triage inventory at
+`docs/triage/unfinished_story_inventory_2026-12-25.json`, preserving exact PRD IDs/titles/statuses,
+priorities, dependencies, acceptance/tests and blockers, plus A–D rationale, low-confidence effort,
+start-now scope and unpriced operating-cost drivers. The request says169; no canonical 169th story was
+found, and no ID/title was invented. TASKS.md/requirement_file.md comparison did not establish one
+additional current story with the full authoritative fields. Inventory is explicitly NOT complete for
+169 until the source/owner reconciles the one-story discrepancy. Counts: A33/B41/C67/D27; full-story
+startability is A18/B2/C0/D0 (B startable stories: INT-001 and INT-005, repository/local-test scope
+only; this is not emulator or production acceptance).
+
+REM-144 remains IN_PROGRESS. Added explicit Kotlin receipt tests for valid/malformed/missing/
+inconsistent/legacy ID-only receipts and an exact optional admin-reference contract assertion; these
+are WRITTEN, NOT RUN: `./gradlew :app:testDebugUnitTest` stopped before test execution because JAVA_HOME is unset and no `java` command exists on PATH. Strengthened fake-Firestore
+admin search to assert normalized equality lookup + limit(1), rejection before dispute reads, and EN/SW
+reference label assertions. Extended the Firestore-handler test source to assert reference persistence,
+respondent notice and preservation of legacy/current ID/party/job fields; syntax checked only, no
+emulator run. Local Functions build/lint and full Node suite pass (2,954/2,954); focused suites pass
+63/63; localization guard/XML parsing and JS syntax checks pass. Fake concurrent allocation is not real
+Firestore contention evidence.
+
+Read-only production run metadata: runs51819267762 and51817753674 both failed at Deploy after
+preflight/target preparation succeeded; `gh run view --log-failed` returned EOF and no artifacts were
+available. Workflow has sequential rules/indexes/storage then functions deploys; without the failure
+payload or authoritative live-state evidence, possible partial application and current production
+state remain unknown. The push fallback maps to `skills-exchange-f9189`; no retry/query/action taken.
+
 ## 2026-11-24 continuation — FULL-001 fee-link reader (user-selected scope)
 
 The user selected the fee-link-only follow-up. `recordPlatformFee` no longer reads the first

@@ -2975,6 +2975,7 @@ test("a party can file a dispute and the respondent is told", async () => {
     { auth: { uid: "resident_1" } }
   );
   assert.ok(result.disputeId, "a dispute id is returned");
+  assert.match(result.reference, /^DSP-\d{6}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{3,}$/);
   assert.equal(result.status, "AWAITING_RESPONSE");
   assert.equal(result.jobId, "job_d1");
   assert.equal(result.reportedBy, "resident_1");
@@ -2982,6 +2983,7 @@ test("a party can file a dispute and the respondent is told", async () => {
   assert.ok(result.responseDeadline > Date.now(), "the deadline is in the future and set by the server");
 
   const stored = (await db.collection("disputes").doc(result.disputeId).get()).data();
+  assert.equal(stored.reference, result.reference, "the public receipt is stored on the same dispute id");
   assert.equal(stored.reportedBy, "resident_1", "the filer is the authenticated uid, not a claim");
   assert.equal(stored.reportedUserId, "worker_1", "the respondent is derived from the JOB, not the request");
   assert.equal(stored.jobId, "job_d1");
@@ -2999,6 +3001,8 @@ test("a party can file a dispute and the respondent is told", async () => {
   const notices = await db.collection("notifications").where("userId", "==", "worker_1").get();
   assert.equal(notices.size, 1, "the respondent is told, or they cannot answer before the deadline");
   assert.equal(notices.docs[0].get("type"), "DISPUTE_FILED");
+  assert.equal(notices.docs[0].get("reference"), result.reference);
+  assert.match(notices.docs[0].get("body"), new RegExp(result.reference));
 });
 
 test("the respondent may also file, and the roles invert from the job", async () => {
