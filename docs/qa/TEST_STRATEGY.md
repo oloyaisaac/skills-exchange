@@ -1,6 +1,6 @@
 # Test strategy and release gates
 
-**Owner:** QA lead · **Updated:** 2026-11-24 (MSG-011..017) · **Status:** gates exist and run in CI; gaps are listed in §7
+**Owner:** QA lead · **Updated:** 2026-11-24 (REM-144 verification record) · **Status:** gates exist and run in CI; gaps are listed in §7
 
 This is the test plan the reviewer asked for: what is executed, where, with which command, what it
 proves, and what would have to be true before a release could be called verified. Every number here
@@ -10,6 +10,9 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 ## 1. What runs, and where
 
 Configured test counts are discovery pins, not a claim that every external path has been accepted.
+On 2026-11-24 the REM-144 callable regression increased the local full Functions suite to 2,954
+(2,340 pure-core + 614 callables); CI pins were updated and the suite-count guard was rerun. The
+coverage percentages below remain the 2026-11-24 measurements and were not recomputed in this update.
 The reference-registry reservation code claims deterministic keys for both the collection document ID
 and provider alias inside the reservation transaction. This is prospective: bounded reads still catch
 some unclaimed legacy rows, but no history backfill or historical uniqueness proof exists. Fake
@@ -21,9 +24,9 @@ production money movement is not authorized by this test evidence.
 
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
-| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:coverage` / part of `npm test` | **2340** | local + CI; the `npm test` suite pins 2953 (2340 pure-core + 613 callables) | yes |
+| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:coverage` / part of `npm test` | **2340** | local + CI; the `npm test` suite pins 2954 (2340 pure-core + 614 callables) | yes |
 | Backend coverage floor | same `test/*.test.mjs` pure-core suite | `npm run test:coverage` | **2340** | CI, same job; thresholds 90/80/90 | yes |
-| Backend callables (worker training review, guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **613** | local + CI; count pinned to 613 | yes |
+| Backend callables (worker training review, guarantor reuse, review queue, safety metrics, retention sweep) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **614** | local + CI; count pinned to 614 | yes |
 | Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **303** | CI (`Backend handler tests`), count pinned to 303; includes a cross-job provider-reference claim contention regression; local emulator unavailable (no Java); prior288-handler PR suite passed at74d6ae0; duplicate push had a documented incapacity-contention failure before unchanged rerun passed | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **232** (219 executable + 13 gated Storage; FULL-001 adds payer-read and ledger restrictions; FULL-003 adds private registry denial coverage; emulator not run locally because Java/Firebase CLI are unavailable) | **YES — CI run 48855966614 at `4fdcb70`** ran the whole suite green, and un-gating it (run 48860487842) produced `pass 174 / fail 13 / skipped 0`, which proves all 174 Firestore assertions execute. The 175th is the must-succeed regression test for the jobs-update evaluation error (run 48865503301). The 181st-182nd are GAP-009: a job the content moderator marked REFUSED, and one merely hidden, are both refused a quote while the SAME request against an ordinary open job is accepted in the same test — without that control, a rule that denied every quote would pass. The 176th-180th are SEC-003's denial-assertion self-test, which needs no emulator: it proves a "denied" assertion can distinguish a rule denial from `storage/unknown`, the error the gated Storage tests would otherwise report as a PASS. | **YES** |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
@@ -61,9 +64,9 @@ three commands. Its `--selftest` proves the guard can fail.
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (2953 = 2340 pure-core + 613 callable), the same suite
+1. `functions`: install, `tsc` build, `npm test` (2954 = 2340 pure-core + 614 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
-   (2340 pure-core tests only), and `npm run test:callables` (613, pinned) as its own gate.
+   (2340 pure-core tests only), and `npm run test:callables` (614, pinned) as its own gate.
 2. `functions-handlers`: the 303 handler tests on the Firestore emulator; the step asserts
    `# pass 303` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
 3. `rules`: configured target is 232 emulator tests (219 executed when this gate runs, 13 gated; FULL-001 adds payer-read and audit-event denial coverage and FULL-003 adds private registry denials; unrun locally because Java/Firebase CLI are unavailable) asserted `# tests 232`, `# pass 219` and
@@ -105,9 +108,9 @@ with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-11-24 (No
 | | Measurement | Tests | Line | Branch | Function | Enforced? |
 |---|---|---|---|---|---|---|
 | **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2340 | **95.15 %** | 90.59 % | 95.03 % | **yes, 90/80/90** |
-| **B** | **Callable suite** — `test/callables/*.test.mjs` | 613 | `index.js` alone: 58.36 % | 67.86 % | 64.86 % | count-pinned, not coverage-gated |
+| **B** | **Callable suite** — `test/callables/*.test.mjs` | 614 | `index.js` alone: 58.36 % | 67.86 % | 64.86 % | count-pinned, not coverage-gated |
 | **C** | **Emulator integration** — handler + SOS tests | 303 + 7 | **not collected** | — | — | count-pinned |
-| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 2953 | **82.35 %** | 86.19 % | 89.07 % | **no floor; reported only** |
+| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 2954 | **82.35 %** | 86.19 % | 89.07 % | **no floor; reported only** |
 
 **A is the gate**, and it describes the pure cores, not the backend. At measurement it covers 133 of
 141 compiled modules. Those numbers count instrumented JavaScript modules, not test files; the
@@ -191,7 +194,7 @@ follow-up, and it should be raised only against a measured number.
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
    ({PERCENT} %) and sits at 58.36 % lines, which is why the whole-codebase figure is 82.35 % against a
-   95.15 % pure-core gate. The 303 handler tests and 613 callable tests exercise the safety and money
+   95.15 % pure-core gate. The 303 handler tests and 614 callable tests exercise the safety and money
    callables; of the 133 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
    test. (Figures remeasured in continuation iteration14 after PR #234 by running all three coverage scopes with
    --experimental-test-coverage; prior PR #234 figures agreed with its CI annotation; the iteration7 code is locally verified only. The

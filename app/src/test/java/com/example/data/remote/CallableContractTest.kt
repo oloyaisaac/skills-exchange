@@ -93,6 +93,12 @@ class CallableContractTest {
             mapOf("purposeRef" to "ticket_1", "status" to "OPEN"),
             CallableContracts.payload("getDisputesQueue", "purposeRef" to "ticket_1", "status" to "OPEN")
         )
+        // The reference is an exact-lookup selector: the contract transports it unchanged, while the
+        // callable validates/normalizes the format and performs the equality query server-side.
+        assertEquals(
+            mapOf("purposeRef" to "ticket_1", "reference" to "dsp-260101-234"),
+            CallableContracts.payload("getDisputesQueue", "purposeRef" to "ticket_1", "reference" to "dsp-260101-234")
+        )
         // A null optional is dropped, not sent as a null -- but a REQUIRED field stays required.
         assertEquals(
             mapOf("purposeRef" to "ticket_1"),

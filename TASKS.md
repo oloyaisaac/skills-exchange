@@ -2334,7 +2334,7 @@ NOT CLAIMED. The Storage rules themselves remain unexecutable in this repo - the
 | REM-141 | MEDIUM | R09 | There is no way to save a worker or rehire one, so repeat work starts from search | — | NOT_STARTED |
 | REM-142 | MEDIUM | R09 | There are no referral codes, so word of mouth is untracked and unrewarded | — | NOT_STARTED |
 | REM-143 | MEDIUM | R09 | A worker cannot see their own performance, so the score exists only as a surprise | — | NOT_STARTED |
-| REM-144 | HIGH | R09 | A dispute has no human-readable reference, so 'quote your reference' is impossible | — | IN_PROGRESS — Server-minted daily DSP references now persist/return/notify atomically; Android receipt + confirmation and exact admin search are wired, with shared exhaustive case-reference rules. Functions build/lint pass; full Node suite 2,953/2,953 and focused 93/93 pass. Android compile/JVM, emulator, device, deployed and production checks remain unverified; do not mark complete. |
+| REM-144 | HIGH | R09 | A dispute has no human-readable reference, so 'quote your reference' is impossible | — | IN_PROGRESS — Server-minted daily DSP references persist/return/notify atomically; server queue performs exact normalized reference lookup and preserves all historical dispute IDs/aliases. On 2026-11-24, Functions build/lint and full Node suite pass (2,954/2,954); focused dispute/reference suites pass (63/63). Android receipt tests now explicitly cover valid, malformed, missing, inconsistent and legacy id-only receipts; callable contract test asserts the optional reference is transported unchanged. These Kotlin tests are WRITTEN, NOT RUN; `./gradlew :app:testDebugUnitTest` stopped before test execution because JAVA_HOME is unset and `java` is absent from PATH. English/Swahili resource assertions, localization guard, locale XML parse and edited JS syntax checks pass. Emulator test additions assert stored/returned/respondent-notice references and aliases, but are syntax-checked only, NOT executed; fake-Firestore concurrency is not real Firestore concurrency. No Android build/JVM, real emulator, device, deployed or production evidence. Keep IN_PROGRESS. |
 | REM-145 | HIGH | R09 | Operator entries in the drawer are gated by a host boolean, not by a capability check | — | IN_PROGRESS — 11 operator destinations now derive visibility from their callable capability; stale cached grants are invalidated and refreshed on open. Source/parity guards pass; Android Kotlin tests and compilation remain unverified because no JDK is available. |
 | REM-146 | HIGH | R09 | The bug-report backend had no screen, so a complete triage queue never received a report | REM-116 | DONE — BugReportSheet.kt created and hosted by MainScreen.kt via viewModel.submitBugReport -> FirebaseService.submitBugReport, so the previously unreachable submitBugReport callable now has a caller (check_contracts_are_called reports 57 distinct callables invoked). The sheet treats a null reference as failure and shows no success state without one. Copy moved to 34 resources in both values/ and values-sw/; check_ui_copy passes at the 607 baseline with no regression (641 was the mid-work figure before localisation) and check_string_localisation passes at 196/196. Kotlin is STATIC-ONLY verified: no JDK or SDK here, so this is not a compiled or on-device pass. |
 | REM-147 | MEDIUM | R09 | The drawer was one flat list and 'suggest an improvement' had no route at all | REM-146 | DONE — 7 new tests in functions/test/bugReporting.test.mjs, suite 1715 -> 1722 with 1722/1722 passing, executed in this environment. The reuse test was proved to bite: removing redact() from the suggestion branch produced 'not ok 19' and 21/22 pass, and restoring it returned 22/22. check_contracts_are_called had already refused the registered-but-uncalled submitSuggestion, the same defect class REM-146 fixes on the bug side, and now reports 63 contracts / 57 invoked. check_firestore_indexes refused the new query until improvement_suggestions(reporterUid, createdAt) was declared; it now reports 17 needed / 17 declared. Drawer grouping and the sheet are STATIC-ONLY verified -- no JDK or emulator here. |
@@ -3144,3 +3144,31 @@ files intentionally changed; the3preexisting tracked deletions are unchanged. Cu
 MainScreen.kt:67, docs/DOCUMENT_MAP.md:38, functions/src/pricing.ts:336 and
 verification/reports/VERIFICATION_04.md:1161 are recorded, not hidden or attributed to this slice.
 No new Android/Room/Firestore execution or production acceptance claim. NOT READY.
+
+## 2026-11-24 — requested unfinished-story inventory and reconciliation
+
+Machine-readable per-story inventory: `docs/triage/unfinished_story_inventory_2026-12-25.json`.
+The current canonical `prd.json` has **403 unique story objects: 235 DONE and 168 non-DONE**;
+status breakdown is 78 NOT_STARTED, 29 VERIFICATION_PENDING, 20 IN_PROGRESS, 15 TESTING,
+14 IMPLEMENTING, 8 UNVERIFIED and 4 BLOCKED. The requested count of 169 remains **unresolved**:
+no 169th canonical PRD story ID/title was found, so the inventory contains 168 records and does not
+invent one. `requirement_file.md` has no story identifiers missing from the PRD; TASKS contains
+historical MSG/ADMIN identifiers without a current canonical PRD record carrying the full status,
+priority, acceptance and dependency fields, so they do not establish one extra unfinished story.
+Ask the owner to identify the request/source of the additional count before calling the inventory
+complete for 169.
+
+Triage definitions and counts: A=33 (safe repository work), B=41 (tooling/evidence), C=67
+(external decisions/evidence), D=27 (full scope prohibited by the no-deploy/no-money/no-activation
+constraints). Eighteen A stories and two B stories (`INT-001`, `INT-005`) are classified as
+full-story startable at the repository/local-test level; this does not claim emulator acceptance or
+authorize deployment, dispatch activation or any live action. Effort is low-confidence engineer-time;
+cost entries are unpriced operating drivers.
+The per-story JSON copies exact PRD IDs/titles/status/priorities/dependencies/acceptance/test fields,
+records work-start scope and explicit blockers, and keeps written tests distinct from executed,
+fake, emulator, device and production evidence. No story status or DONE claim was changed by this
+inventory.
+
+The REM-144 update in this same work period is separately recorded in its PRD entry and table row.
+The 75 pre-existing `functions/coverage/tmp/` deletions remain untouched. No commit, push, merge,
+deploy, production mutation, live provider action, worker/service activation or money movement.

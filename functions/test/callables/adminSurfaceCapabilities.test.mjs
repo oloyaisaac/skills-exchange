@@ -131,7 +131,7 @@ test("a verification officer can work the KYC queue and decide", async () => {
 });
 
 test("a support officer cannot read the dispute queue, and a dispute investigator can", async () => {
-  const { load } = withBackend();
+  const { fake, load } = withBackend();
   const { lib } = await load();
 
   const refused = await refusal(lib.getDisputesQueue.run({ purposeRef: "ticket_1" }, SUPPORT));
@@ -139,17 +139,25 @@ test("a support officer cannot read the dispute queue, and a dispute investigato
   assert.match(refused.message, /dispute\.read/);
 
   const allowed = await lib.getDisputesQueue.run(
-    { purposeRef: "ticket_1", reference: "dsp-260101-234" },
+    { purposeRef: "ticket_1", reference: " dsp-260101-234 " },
     DISPUTES
   );
   assert.equal(typeof allowed, "object");
   assert.equal(allowed.disputes.length, 1, "the server can search the reference without loading a broad page");
   assert.equal(allowed.disputes[0].reference, "DSP-260101-234");
   assert.equal(allowed.disputes[0].id, "dispute_1");
+  const referenceReads = fake.reads.filter(read => read.collection === "disputes");
+  assert.equal(referenceReads.length, 1, "reference lookup must not scan a queue and filter on the client");
+  assert.deepEqual(referenceReads[0].filters, [{ field: "reference", op: "==", value: "DSP-260101-234" }]);
+  assert.equal(referenceReads[0].limit, 1, "the exact public reference selects at most one case");
+
+  const readsBeforeMalformedReference = referenceReads.length;
   const malformed = await refusal(
     lib.getDisputesQueue.run({ purposeRef: "ticket_1", reference: "DSP-260101-I00" }, DISPUTES)
   );
   assert.equal(malformed.code, "invalid-argument", "ambiguous characters are not silently corrected");
+  assert.equal(fake.reads.filter(read => read.collection === "disputes").length, readsBeforeMalformedReference,
+    "invalid reference text must be rejected before any dispute document query");
 });
 
 test("the safety desk splits read from act: incident.read sees the queue, incident.investigate closes a report", async () => {

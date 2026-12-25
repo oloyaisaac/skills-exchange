@@ -228,3 +228,21 @@ test("FULL-040 source contract: bound receipt and uncertain response precede loc
   assert.ok(filing.includes("reportedUserId = outcome.reportedUserId"));
   assert.ok(filing.includes("catch (cancelled:"));
 });
+
+test("REM-144 public dispute-reference labels exist in English and Swahili resources", () => {
+  const english = read("app/src/main/res/values/strings.xml");
+  const swahili = read("app/src/main/res/values-sw/strings.xml");
+  const value = (xml, key) => {
+    const match = xml.match(new RegExp(`<string name=\"${key}\">([^<]*)<\\/string>`));
+    return match?.[1]?.replaceAll("&amp;", "&") ?? null;
+  };
+
+  assert.equal(value(english, "escrow_dispute_reference_value"), "Reference: %1$s");
+  assert.equal(value(swahili, "escrow_dispute_reference_value"), "Namba ya rejea: %1$s");
+  assert.equal(value(english, "admindispute_reference_label"), "Reference");
+  assert.equal(value(swahili, "admindispute_reference_label"), "Namba ya rejea");
+  assert.equal(value(english, "admindispute_reference_search"), "Search by dispute reference");
+  assert.equal(value(swahili, "admindispute_reference_search"), "Tafuta kwa namba ya rejea ya mgogoro");
+  assert.equal(value(english, "admindispute_reference_value"), "Reference: %1$s");
+  assert.equal(value(swahili, "admindispute_reference_value"), "Namba ya rejea: %1$s");
+});
