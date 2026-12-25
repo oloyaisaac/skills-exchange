@@ -394,7 +394,7 @@ private fun AdminArbQueueRow(dispute: Map<String, Any>, onClick: () -> Unit) {
                     text = if (publicReference.isNotBlank()) {
                         stringResource(R.string.admindispute_reference_value, publicReference)
                     } else {
-                        "Dispute $disputeId"
+                        stringResource(R.string.admindispute_dispute_disputeid, disputeId)
                     },
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
@@ -485,7 +485,12 @@ private fun AdminArbDetailCard(
             ) {
                 Text(stringResource(R.string.admindispute_back_to_queue), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             }
-            Text(text = "Dispute", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900)
+            Text(
+                text = stringResource(R.string.admindispute_title_dispute),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = Slate900
+            )
             AdminArbDetailRow(stringResource(R.string.admindispute_reference_label), publicReference)
             AdminArbDetailRow("Job", jobId)
             AdminArbDetailRow("Reported by", reportedBy)

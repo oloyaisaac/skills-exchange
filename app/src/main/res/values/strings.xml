@@ -788,11 +788,12 @@
     <string name="admindispute_reference_label">Reference</string>
     <string name="admindispute_reference_search">Search by dispute reference</string>
     <string name="admindispute_reference_value">Reference: %1$s</string>
+    <string name="admindispute_title_dispute">Dispute</string>
     <string name="admindispute_search">Search</string>
     <string name="admindispute_no_dispute_read">Your role needs dispute.read to open the dispute queue.</string>
     <string name="admindispute_no_dispute_decide">Your role can read but not decide: deciding needs dispute.decide.</string>
     <string name="admindispute_decision_recorded">Decision recorded.</string>
-    <string name="admindispute_dispute_disputeid">Dispute $disputeId</string>
+    <string name="admindispute_dispute_disputeid">Dispute %1$s</string>
     <string name="admindispute_evidence_evidence">Evidence: $evidence</string>
     <string name="admindispute_filed_createdlabel">Filed: $createdLabel</string>
     <string name="admindispute_refund_amount_ugx">Refund amount (UGX)</string>

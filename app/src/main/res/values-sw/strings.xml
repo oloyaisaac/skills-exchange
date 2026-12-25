@@ -1181,6 +1181,7 @@
     <string name="admindispute_reference_label">Namba ya rejea</string>
     <string name="admindispute_reference_search">Tafuta kwa namba ya rejea ya mgogoro</string>
     <string name="admindispute_reference_value">Namba ya rejea: %1$s</string>
+    <string name="admindispute_title_dispute">Mgogoro</string>
     <string name="admindispute_search">Tafuta</string>
     <string name="admindispute_no_dispute_read">Jukumu lako linahitaji dispute.read kufungua foleni.</string>
     <string name="admindispute_no_dispute_decide">Jukumu lako linaweza kusoma lakini si kuamua: kunahitaji dispute.decide.</string>
@@ -1188,7 +1189,7 @@
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="admindispute_decision_recorded">Decision recorded.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="admindispute_dispute_disputeid">Dispute $disputeId</string>
+    <string name="admindispute_dispute_disputeid">Mgogoro %1$s</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="admindispute_evidence_evidence">Evidence: $evidence</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
