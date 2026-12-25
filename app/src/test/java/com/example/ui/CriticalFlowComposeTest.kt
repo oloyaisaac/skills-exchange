@@ -326,7 +326,7 @@ class CriticalFlowComposeTest {
         compose.runOnIdle { visible.value = true }
         compose.waitForIdle()
         compose.onNode(hasSetTextAction()).assertIsEnabled()
-        compose.onNodeWithText("edited draft").assertExists()
+        compose.onNode(hasSetTextAction() and hasText("edited draft")).assertExists()
         compose.onNodeWithText("Unconfirmed chat message").assertExists()
         assertEquals(1, sends) // reopening restores evidence but never replays it
         compose.onNodeWithText("Retry same message").performClick()
