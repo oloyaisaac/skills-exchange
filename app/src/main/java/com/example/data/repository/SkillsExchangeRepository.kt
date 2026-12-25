@@ -1273,6 +1273,12 @@ class SkillsExchangeRepository(
         chatSender.withPrivateState(uid) { RoomChatDraftStore(db).load(uid, jobId) }
     suspend fun saveChatDraft(jobId: String, uid: String, text: String) =
         chatSender.withPrivateState(uid) { RoomChatDraftStore(db).save(uid, jobId, text) }
+    suspend fun loadPendingChatMessages(jobId: String, uid: String): List<com.example.data.remote.ChatSendRequest> =
+        chatSender.pendingFor(jobId, uid)
+
+    /** FULL-029: retry only a durable, owner-scoped uncertain intent; never allocate a new ID here. */
+    suspend fun retryPendingChatMessage(request: com.example.data.remote.ChatSendRequest): Boolean =
+        chatSender.retryPending(request)
 
     /** FULL-029: do not cache a successful-looking bubble before server acknowledgement. */
     suspend fun sendChatMessage(jobId: String, text: String): Boolean =

@@ -7,6 +7,7 @@ import com.example.data.remote.ChatHistoryCursor
 import com.example.data.remote.ChatHistoryItem
 import com.example.data.remote.ChatHistoryPage
 import com.example.data.remote.ChatHistoryRead
+import com.example.data.remote.ChatSendRequest
 import com.example.data.remote.mergeChatHistory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -22,6 +23,8 @@ fun ChatThreadPanel(
     onSendMessage: suspend (String) -> Boolean,
     onLoadDraft: suspend () -> String,
     onSaveDraft: suspend (String) -> Unit,
+    onLoadPendingMessages: suspend () -> List<ChatSendRequest>,
+    onRetryPendingMessage: suspend (ChatSendRequest) -> Boolean,
     onDismiss: () -> Unit,
     onReportMessage: (ChatMessageEntity, String) -> Unit,
     messageReportIsFiling: Boolean,
@@ -44,6 +47,8 @@ fun ChatThreadPanel(
             onSendMessage = onSendMessage,
             onLoadDraft = onLoadDraft,
             onSaveDraft = onSaveDraft,
+            onLoadPendingMessages = onLoadPendingMessages,
+            onRetryPendingMessage = onRetryPendingMessage,
             onDismiss = onDismiss,
             onReportMessage = { id, reason ->
                 // Resolve from ALL displayed pages, not just the newest live tail.

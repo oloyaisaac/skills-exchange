@@ -72,7 +72,11 @@ fun ChatDrawer(
     onLoadOlder: () -> Unit = {},
     onRetryHistory: () -> Unit = {},
     onLoadDraft: suspend () -> String = { "" },
-    onSaveDraft: suspend (String) -> Unit = {}
+    onSaveDraft: suspend (String) -> Unit = {},
+    /** Read-only local recovery view; loading never triggers an automatic send. */
+    onLoadPendingMessages: suspend () -> List<com.example.data.remote.ChatSendRequest> = { emptyList() },
+    /** Must retry the listed immutable request, not create a new message ID. */
+    onRetryPendingMessage: suspend (com.example.data.remote.ChatSendRequest) -> Boolean = { false }
 ) {
     // Which message is being reported, if any. Held here rather than in the screen because it is
     // scoped to THIS conversation: closing the drawer must not leave a report sheet open over the
@@ -84,11 +88,16 @@ fun ChatDrawer(
     var selectedReason by remember(job.id) { mutableStateOf(ReportCategories.HARASSMENT) }
     var inputText by remember(job.id) { mutableStateOf("") }
     var isSending by remember(job.id) { mutableStateOf(false) }
+    var retryingMessageId by remember(job.id) { mutableStateOf<String?>(null) }
     var deliveryUnconfirmed by remember(job.id) { mutableStateOf(false) }
     var draftReady by remember(job.id) { mutableStateOf(false) }
     var draftFailed by remember(job.id) { mutableStateOf(false) }
     var draftSaving by remember(job.id) { mutableStateOf(false) }
     var draftReadAttempt by remember(job.id) { mutableStateOf(0) }
+    var pendingMessages by remember(job.id) { mutableStateOf(emptyList<com.example.data.remote.ChatSendRequest>()) }
+    var pendingReadReady by remember(job.id) { mutableStateOf(false) }
+    var pendingReadFailed by remember(job.id) { mutableStateOf(false) }
+    var pendingReadAttempt by remember(job.id) { mutableStateOf(0) }
     LaunchedEffect(job.id, draftReadAttempt) {
         try {
             inputText = onLoadDraft()
@@ -97,8 +106,23 @@ fun ChatDrawer(
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled
         } catch (_: Exception) { draftFailed = true }
     }
-    LaunchedEffect(inputText, draftReady, isSending) {
-        if (draftReady && !isSending) {
+    suspend fun refreshPendingMessages() {
+        try {
+            pendingMessages = onLoadPendingMessages()
+            pendingReadReady = true
+            pendingReadFailed = false
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled
+        } catch (_: Exception) {
+            pendingReadReady = false
+            pendingReadFailed = true
+        }
+    }
+    LaunchedEffect(job.id, pendingReadAttempt) {
+        pendingReadReady = false
+        refreshPendingMessages()
+    }
+    LaunchedEffect(inputText, draftReady, isSending, retryingMessageId) {
+        if (draftReady && !isSending && retryingMessageId == null) {
             draftSaving = true
             try {
                 onSaveDraft(inputText)
@@ -110,7 +134,8 @@ fun ChatDrawer(
     }
     val sendScope = rememberCoroutineScope()
     fun sendDraft() {
-        if (isSending || !draftReady || inputText.isBlank()) return
+        if (isSending || retryingMessageId != null || !draftReady || !pendingReadReady || inputText.isBlank() ||
+            pendingMessages.any { it.text == inputText }) return
         val submitted = inputText
         isSending = true
         deliveryUnconfirmed = false
@@ -124,15 +149,42 @@ fun ChatDrawer(
                 } catch (_: Exception) { draftFailed = true; return@launch }
                 if (onSendMessage(submitted)) {
                     if (inputText == submitted) inputText = ""
+                    refreshPendingMessages()
+                    deliveryUnconfirmed = pendingMessages.isNotEmpty()
                 } else {
                     deliveryUnconfirmed = true
+                    refreshPendingMessages()
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                deliveryUnconfirmed = true
+                refreshPendingMessages()
+            } finally {
+                isSending = false
+            }
+        }
+    }
+    fun retryPendingMessage(request: com.example.data.remote.ChatSendRequest) {
+        if (!pendingReadReady || isSending || retryingMessageId != null) return
+        retryingMessageId = request.messageId
+        sendScope.launch {
+            try {
+                if (onRetryPendingMessage(request)) {
+                    pendingMessages = pendingMessages.filterNot { it == request }
+                    if (inputText == request.text) inputText = ""
+                    refreshPendingMessages()
+                    deliveryUnconfirmed = pendingMessages.isNotEmpty()
+                } else {
+                    deliveryUnconfirmed = true
+                    refreshPendingMessages()
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
                 deliveryUnconfirmed = true
             } finally {
-                isSending = false
+                retryingMessageId = null
             }
         }
     }
@@ -211,6 +263,57 @@ fun ChatDrawer(
                         } catch (_: Exception) { draftFailed = true }
                     }
                 } }) { Text(stringResource(R.string.chat_retry_refresh)) }
+            }
+            if (!pendingReadReady || pendingReadFailed) {
+                Text(stringResource(if (pendingReadFailed) R.string.chat_pending_recovery_failed else R.string.chat_pending_recovery_loading))
+                if (pendingReadFailed) TextButton(onClick = { pendingReadAttempt++ }) {
+                    Text(stringResource(R.string.chat_pending_recovery_retry_read))
+                }
+            }
+            pendingMessages.firstOrNull()?.let { uncertain ->
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFFFFFBEB),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFCD34D)),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.chat_pending_recovery_title),
+                            fontWeight = FontWeight.Bold,
+                            color = Slate900
+                        )
+                        Text(
+                            text = stringResource(R.string.chat_pending_recovery_count, pendingMessages.size),
+                            fontSize = 11.sp,
+                            color = Slate700
+                        )
+                        Text(
+                            text = stringResource(R.string.chat_pending_recovery_explanation),
+                            fontSize = 11.sp,
+                            color = Slate700
+                        )
+                        Text(
+                            text = maskPhoneNumbersInChat(uncertain.text),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            fontSize = 12.sp,
+                            color = Slate800
+                        )
+                        Button(
+                            onClick = { retryPendingMessage(uncertain) },
+                            enabled = pendingReadReady && !isSending && retryingMessageId == null
+                        ) {
+                            Text(stringResource(
+                                if (retryingMessageId == uncertain.messageId) R.string.chat_retrying_same_message
+                                else R.string.chat_retry_same_message
+                            ))
+                        }
+                    }
+                }
             }
             // Safety & Anti-Disintermediation Guardrail Banner
             Surface(
@@ -397,7 +500,8 @@ fun ChatDrawer(
                             inputText = action
                             sendDraft()
                         },
-                        enabled = draftReady && !isSending && inputText.isBlank(),
+                        enabled = draftReady && pendingReadReady && !isSending && retryingMessageId == null && inputText.isBlank() &&
+                            pendingMessages.none { it.text == action },
                         shape = RoundedCornerShape(16.dp),
                         color = Slate100,
                         border = androidx.compose.foundation.BorderStroke(1.dp, Slate300)
@@ -432,7 +536,7 @@ fun ChatDrawer(
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    enabled = draftReady && !isSending,
+                    enabled = draftReady && pendingReadReady && !isSending && retryingMessageId == null,
                     placeholder = { Text(stringResource(R.string.chatdrawer_type_message_or_response), fontSize = 13.sp, color = Slate500) },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(6.dp),
@@ -445,7 +549,8 @@ fun ChatDrawer(
 
                 IconButton(
                     onClick = { sendDraft() },
-                    enabled = !isSending && inputText.isNotBlank() && draftReady,
+                    enabled = !isSending && retryingMessageId == null && pendingReadReady && inputText.isNotBlank() && draftReady &&
+                        pendingMessages.none { it.text == inputText },
                     modifier = Modifier
                         .size(52.dp)
                         .background(SignalBlue, RoundedCornerShape(8.dp))

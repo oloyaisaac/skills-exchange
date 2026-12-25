@@ -1358,6 +1358,18 @@ fun MainScreen(
                 },
                 onLoadDraft = { viewModel.loadChatDraft(chatJob.id, checkNotNull(viewerUid)) },
                 onSaveDraft = { text -> viewModel.saveChatDraft(chatJob.id, checkNotNull(viewerUid), text) },
+                onLoadPendingMessages = {
+                    val uid = checkNotNull(viewerUid)
+                    check(viewModel.currentAuthenticatedUid() == uid)
+                    viewModel.loadPendingChatMessages(chatJob.id, uid).also {
+                        check(viewModel.currentAuthenticatedUid() == uid)
+                    }
+                },
+                onRetryPendingMessage = { request ->
+                    if (viewerUid == null || request.senderId != viewerUid || request.jobId != chatJob.id ||
+                        viewModel.currentAuthenticatedUid() != viewerUid) false
+                    else viewModel.retryPendingChatMessage(request)
+                },
                 onSendMessage = { msg ->
                     if (viewerUid == null || viewModel.currentAuthenticatedUid() != viewerUid) false
                     else viewModel.sendChatMessage(chatJob.id, msg)

@@ -1637,6 +1637,14 @@
     <string name="quote_retry_same_terms">Jaribu tena masharti yale yale</string>
     <string name="chat_draft_failed">Kurejesha au kuhifadhi rasimu kumeshindwa. Weka mazungumzo wazi na ujaribu tena kabla ya kuondoka.</string>
     <string name="chat_draft_saving">Inapakia au kuhifadhi rasimu yako binafsi…</string>
+    <string name="chat_pending_recovery_title">Ujumbe wa mazungumzo ambao haujathibitishwa</string>
+    <string name="chat_pending_recovery_count">Ujumbe ambao haujathibitishwa (%1$d unasubiri)</string>
+    <string name="chat_pending_recovery_explanation">Hatukuweza kuthibitisha kama ujumbe huu ulifika kwenye seva. Hakuna unaotumwa tena kiotomatiki. Kujaribu tena hutumia rejea ileile ya ujumbe.</string>
+    <string name="chat_pending_recovery_loading">Inakagua ujumbe uliohifadhiwa bila uthibitisho wa seva…</string>
+    <string name="chat_pending_recovery_failed">Imeshindikana kukagua ujumbe uliohifadhiwa. Weka mazungumzo wazi na ujaribu tena kabla ya kutuma ujumbe mwingine.</string>
+    <string name="chat_pending_recovery_retry_read">Jaribu kukagua hali tena</string>
+    <string name="chat_retry_same_message">Jaribu ujumbe huohuo tena</string>
+    <string name="chat_retrying_same_message">Inakagua ujumbe huohuo…</string>
     <string name="sms_operations_title">Uendeshaji wa SMS za UgaText</string>
     <string name="sms_operations_subtitle">Mipangilio, salio na ushahidi wa uwasilishaji</string>
     <string name="sms_operations_evidence">Kuwekwa foleni au kukubaliwa si kuwasilishwa. Matokeo ya majaribio si ushahidi wa simu halisi. Idhini ya mtumaji, webhook na uwasilishaji wa MTN/Airtel lazima vithibitishwe moja kwa moja.</string>

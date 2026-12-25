@@ -2025,9 +2025,14 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         disputeSubmissionState.value = DisputeSubmissionState.Error(message)
     }
 
-    /** FULL-029: the composer awaits an acknowledgement instead of fire-and-forget success. */
+    /** FULL-029: composer draft and unconfirmed-send recovery are owner-scoped local reads. */
     suspend fun loadChatDraft(jobId: String, uid: String) = repository.loadChatDraft(jobId, uid)
     suspend fun saveChatDraft(jobId: String, uid: String, text: String) = repository.saveChatDraft(jobId, uid, text)
+    suspend fun loadPendingChatMessages(jobId: String, uid: String) = repository.loadPendingChatMessages(jobId, uid)
+
+    /** FULL-029: explicit retry of a previously persisted identity; missing/stale rows do not become new sends. */
+    suspend fun retryPendingChatMessage(request: com.example.data.remote.ChatSendRequest): Boolean =
+        repository.retryPendingChatMessage(request)
 
     suspend fun sendChatMessage(jobId: String, messageText: String): Boolean =
         repository.sendChatMessage(jobId = jobId, text = messageText)

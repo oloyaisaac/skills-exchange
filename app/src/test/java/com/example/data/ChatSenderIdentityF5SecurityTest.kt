@@ -261,6 +261,11 @@ class ChatSenderIdentityF5SecurityTest {
         val first = com.example.data.remote.ChatSendRequest("id-one", "job_1", "uid_A", "hello", 1000)
         val store = com.example.data.repository.RoomChatIntentStore(db)
         assertEquals(first, store.getOrCreate(first))
+        assertEquals(first, store.getPending("uid_A", "job_1", "hello"))
+        assertEquals(listOf(first), store.listPending("uid_A", "job_1"))
+        assertTrue(store.listPending("uid_B", "job_1").isEmpty())
+        assertTrue(store.listPending("uid_A", "job_2").isEmpty())
+        assertNull(store.getPending("uid_B", "job_1", "hello"))
         val recreated = com.example.data.repository.RoomChatIntentStore(db)
         assertEquals(first, recreated.getOrCreate(first.copy(messageId = "id-two", timestamp = 2000)))
         assertTrue(db.pendingActionDao().getPendingActionsList().isEmpty())
@@ -268,6 +273,28 @@ class ChatSenderIdentityF5SecurityTest {
         val otherActor = first.copy(senderId = "uid_B", messageId = "other-actor")
         assertEquals(otherActor, recreated.getOrCreate(otherActor))
         assertEquals(first, recreated.getOrCreate(first))
+        assertEquals(listOf(first), recreated.listPending("uid_A", "job_1"))
+        recreated.acknowledge(first)
+        assertTrue(recreated.listPending("uid_A", "job_1").isEmpty())
+        assertEquals(listOf(otherActor), recreated.listPending("uid_B", "job_1"))
+    }
+
+    @Test
+    fun `durable chat intent recovery bound also rejects a 201st unconfirmed send`() = runBlocking {
+        val store = com.example.data.repository.RoomChatIntentStore(db)
+        repeat(200) { index ->
+            val request = com.example.data.remote.ChatSendRequest(
+                "id-$index", "job_1", "uid_A", "pending message $index", 1000L + index
+            )
+            assertEquals(request, store.getOrCreate(request))
+        }
+        assertEquals(200, store.listPending("uid_A", "job_1").size)
+        val overflow = com.example.data.remote.ChatSendRequest("id-overflow", "job_1", "uid_A", "one more", 5000)
+        var refused = false
+        try { store.getOrCreate(overflow) } catch (_: IllegalStateException) { refused = true }
+        assertTrue(refused)
+        assertEquals(200, store.listPending("uid_A", "job_1").size)
+        assertNull(store.getPending("uid_A", "job_1", "one more"))
     }
 
     @Test

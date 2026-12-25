@@ -149,6 +149,10 @@ object ChatSendScenarios {
         fun clear() = records.clear()
         override suspend fun getOrCreate(candidate: ChatSendRequest): ChatSendRequest =
             records.getOrPut(Triple(candidate.senderId, candidate.jobId, candidate.text)) { candidate }
+        override suspend fun getPending(senderId: String, jobId: String, text: String): ChatSendRequest? =
+            records[Triple(senderId, jobId, text)]
+        override suspend fun listPending(senderId: String, jobId: String): List<ChatSendRequest> =
+            records.values.filter { it.senderId == senderId && it.jobId == jobId }.sortedBy { it.timestamp }
         override suspend fun acknowledge(request: ChatSendRequest) {
             if (failCleanup) error("disk write failed")
             val key = Triple(request.senderId, request.jobId, request.text)
@@ -163,12 +167,23 @@ object ChatSendScenarios {
         val attempts = mutableListOf<ChatSendRequest>()
         val first = ChatSendCoordinator({ "owner" }, { attempts += it; false }, newId = { "first" }, store = store)
         check(!first.send("job", "hello"))
-        val recreated = ChatSendCoordinator({ "owner" }, { attempts += it; true }, newId = { "second" }, store = store)
+        var replacementIdsAllocated = 0
+        val recreated = ChatSendCoordinator({ "owner" }, { attempts += it; true },
+            newId = { "second-${++replacementIdsAllocated}" }, store = store)
+
+        val recovered = recreated.pendingFor("job", "owner")
+        check(recovered == listOf(attempts.single()))
+        check(attempts.size == 1 && replacementIdsAllocated == 0) // reads never replay or allocate
+        check(!recreated.retryPending(recovered.single().copy(messageId = "stale-id")))
+        check(attempts.size == 1 && replacementIdsAllocated == 0) // stale cards do not become new sends
+
+        check(recreated.retryPending(recovered.single()))
+        check(attempts[0] == attempts[1] && attempts[1].messageId == "first")
+        check(replacementIdsAllocated == 0) // retry uses only the exact row already on disk
+        check(recreated.pendingFor("job", "owner").isEmpty())
         check(recreated.send("job", "hello"))
-        check(attempts[0] == attempts[1])
-        check(attempts[1].messageId == "first")
-        check(recreated.send("job", "hello"))
-        check(attempts[2].messageId == "second")
+        check(attempts[2].messageId == "second-1") // composing the same text after acknowledgement is new
+        check(replacementIdsAllocated == 1)
     }
 
     suspend fun persistenceFailureNeverStartsTransport() {
@@ -180,6 +195,35 @@ object ChatSendScenarios {
         val sender = ChatSendCoordinator({ "owner" }, { writes++; true }, store = store)
         check(!sender.send("job", "hello"))
         check(writes == 0)
+    }
+
+    suspend fun invalidCandidateNeverPersistsOrTransports() {
+        var persisted = 0
+        var transported = 0
+        val store = object : ChatIntentStore {
+            override suspend fun getOrCreate(candidate: ChatSendRequest): ChatSendRequest {
+                persisted++
+                return candidate
+            }
+            override suspend fun acknowledge(request: ChatSendRequest) = error("must not acknowledge")
+        }
+        val invalidId = ChatSendCoordinator({ "owner" }, { transported++; true }, newId = { "nested/id" }, store = store)
+        check(!invalidId.send("job", "hello"))
+        val invalidTime = ChatSendCoordinator({ "owner" }, { transported++; true }, now = { 0L }, store = store)
+        check(!invalidTime.send("job", "hello"))
+        check(persisted == 0 && transported == 0)
+    }
+
+    suspend fun recoveryReadsAreBoundToTheAuthenticatedConversation() {
+        val store = SharedIntentStore()
+        val attempts = mutableListOf<ChatSendRequest>()
+        val sender = ChatSendCoordinator({ "owner" }, { attempts += it; false }, store = store)
+        check(!sender.send("job", "hello"))
+        check(sender.pendingFor("job", "owner") == attempts)
+        check(sender.pendingFor("other-job", "owner").isEmpty())
+        var rejected = false
+        try { sender.pendingFor("job", "stranger") } catch (_: IllegalStateException) { rejected = true }
+        check(rejected && attempts.size == 1)
     }
 
     suspend fun forgedRestoredIntentNeverStartsTransport() {

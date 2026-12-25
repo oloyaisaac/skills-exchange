@@ -23,6 +23,7 @@ import com.example.ui.components.QuoteComparisonSheet
 import com.example.ui.components.QuoteSubmissionSheet
 import com.example.ui.components.TrustSafetySheet
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -276,16 +277,30 @@ class CriticalFlowComposeTest {
         compose.onNodeWithText("Repair kitchen sink").assertExists()
     }
     @Test
-    fun `chat restores durable draft on reopen and flushes exact text before uncertain transport`() {
+    fun `chat restores durable draft on reopen and exposes explicit same identity recovery`() {
         val visible = mutableStateOf(true)
         var saved = "recovered draft"
         var saveFails = false
         var sends = 0
+        var retries = 0
+        var pending = emptyList<com.example.data.remote.ChatSendRequest>()
         compose.setContent {
             if (visible.value) com.example.ui.components.ChatDrawer(
                 job = job(), messages = emptyList(), onDismiss = { visible.value = false },
                 onLoadDraft = { saved }, onSaveDraft = { if (saveFails) error("disk unavailable"); saved = it },
-                onSendMessage = { text -> assertEquals(saved, text); sends++; false }
+                onLoadPendingMessages = { pending },
+                onRetryPendingMessage = { request ->
+                    assertEquals(pending.single(), request)
+                    retries++
+                    pending = emptyList()
+                    true
+                },
+                onSendMessage = { text ->
+                    assertEquals(saved, text)
+                    sends++
+                    pending = listOf(com.example.data.remote.ChatSendRequest("stable-id", job().id, "uid_A", text, 1000))
+                    false
+                }
             )
         }
         compose.runOnIdle { saveFails = true }
@@ -303,13 +318,50 @@ class CriticalFlowComposeTest {
         assertEquals(1, sends)
         assertEquals("edited draft", saved)
         compose.onNodeWithText("Sending could not be confirmed. Your draft is kept. Retry to check the same message.").assertExists()
+        compose.onNodeWithText("Unconfirmed chat message").assertExists()
+        compose.onNodeWithText("Retry same message").assertExists()
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled() // use the explicit retry, not a duplicate send
         compose.runOnIdle { visible.value = false }
         compose.waitForIdle()
         compose.runOnIdle { visible.value = true }
         compose.waitForIdle()
         compose.onNode(hasSetTextAction()).assertIsEnabled()
-        compose.onNodeWithText("edited draft").assertExists()
-        assertEquals(1, sends) // reopening is recovery, never automatic replay
+        compose.onNode(hasSetTextAction() and hasText("edited draft")).assertExists()
+        compose.onNodeWithText("Unconfirmed chat message").assertExists()
+        assertEquals(1, sends) // reopening restores evidence but never replays it
+        compose.onNodeWithText("Retry same message").performClick()
+        compose.waitForIdle()
+        assertEquals(1, retries) // only the explicit action retries the stored intent
+        assertTrue(pending.isEmpty())
+        assertEquals("", saved) // acknowledgement clears only the matching draft
+    }
+
+    @Test
+    fun `pending send recovery read failure blocks transport until an explicit status retry`() {
+        var reads = 0
+        var sends = 0
+        compose.setContent {
+            com.example.ui.components.ChatDrawer(
+                job = job(), messages = emptyList(), onDismiss = {},
+                onSendMessage = { sends++; false },
+                onLoadDraft = { "saved draft" }, onSaveDraft = {},
+                onLoadPendingMessages = {
+                    reads++
+                    if (reads == 1) error("disk unavailable")
+                    emptyList()
+                }
+            )
+        }
+        compose.onNodeWithText("Unable to check saved chat sends. Keep this chat open and retry before sending another message.").assertExists()
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
+        assertEquals(0, sends)
+        compose.onNodeWithText("Retry status check").performClick()
+        compose.waitForIdle()
+        compose.onNode(hasSetTextAction()).assertIsEnabled()
+        compose.onNodeWithContentDescription("Send").assertIsEnabled()
+        assertEquals(2, reads)
+        assertEquals(0, sends)
     }
 
     @Test

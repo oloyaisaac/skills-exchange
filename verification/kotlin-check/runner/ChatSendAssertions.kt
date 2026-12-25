@@ -10,6 +10,8 @@ fun main() = runBlocking {
         "private cache purge invalidates an older flight" to { ChatSendScenarios.privateCachePurgeInvalidatesOlderFlights() },
         "repository recreation reuses durable intent" to { ChatSendScenarios.recreationReusesPersistedIntent() },
         "persistence failure prevents transport" to { ChatSendScenarios.persistenceFailureNeverStartsTransport() },
+        "invalid candidate never persists or transports" to { ChatSendScenarios.invalidCandidateNeverPersistsOrTransports() },
+        "recovery reads are account/conversation bound" to { ChatSendScenarios.recoveryReadsAreBoundToTheAuthenticatedConversation() },
         "forged persisted intent" to { ChatSendScenarios.forgedRestoredIntentNeverStartsTransport() },
         "acknowledgement cleanup recovery" to { ChatSendScenarios.cleanupFailureRemainsRecoverable() },
         "numeric timestamp contract" to { ChatHistoryScenarios.numericTimestampContract() },

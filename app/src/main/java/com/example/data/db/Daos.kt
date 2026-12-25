@@ -414,6 +414,10 @@ interface PendingActionDao {
     @Query("SELECT * FROM pending_actions WHERE actionType = :type AND status IN ('PENDING', 'FAILED') ORDER BY createdAt ASC LIMIT 100")
     suspend fun getActionsByType(type: String): List<PendingActionEntity>
 
+    /** FULL-029: bounded explicit recovery reads; AWAITING_ACK chat rows never enter the generic drain. */
+    @Query("SELECT * FROM pending_actions WHERE actionType = :type AND status = :status ORDER BY createdAt ASC, id ASC LIMIT :limit")
+    suspend fun getActionsByTypeAndStatus(type: String, status: String, limit: Int): List<PendingActionEntity>
+
     @Query("SELECT COUNT(*) FROM pending_actions WHERE status = 'PENDING'")
     suspend fun countPendingActions(): Int
 

@@ -33,6 +33,9 @@ class ChatSendCoordinator(
     private val store: ChatIntentStore = VolatileChatIntentStore
 ) {
     private data class Key(val uid: String, val jobId: String, val text: String)
+    private companion object {
+        const val MAX_PENDING_INTENTS = 200
+    }
     private class Pending(val request: ChatSendRequest, val generation: Long) {
         var flight: CompletableDeferred<Boolean>? = null
     }
@@ -48,7 +51,7 @@ class ChatSendCoordinator(
         clearStore()
     }
 
-    /** Serialize draft recovery with logout/cache purge; queued work from an earlier session fails closed. */
+    /** Serialize draft/recovery reads with logout/cache purge; no read starts a send. */
     suspend fun <T> withPrivateState(expectedUid: String, action: suspend () -> T): T {
         val expectedGeneration = generation
         return mutex.withLock {
@@ -57,27 +60,66 @@ class ChatSendCoordinator(
         }
     }
 
+    /** Read this conversation's unconfirmed intents for a signed-in owner; never retries automatically. */
+    suspend fun pendingFor(jobId: String, expectedUid: String): List<ChatSendRequest> {
+        val uid = currentUid()?.takeIf { it.isNotBlank() } ?: error("Chat account is unavailable")
+        check(expectedUid.isNotBlank() && expectedUid == uid) { "Chat account changed" }
+        check(jobId.isNotBlank() && '/' !in jobId) { "Invalid chat conversation" }
+        return withPrivateState(uid) {
+            val rows = store.listPending(uid, jobId)
+            check(rows.size <= MAX_PENDING_INTENTS) { "Chat recovery list exceeded its bound" }
+            val ids = mutableSetOf<String>()
+            rows.forEach { request ->
+                check(validRequest(request, uid, jobId) && ids.add(request.messageId)) {
+                    "Chat recovery list is invalid"
+                }
+            }
+            rows.sortedWith(compareBy<ChatSendRequest> { it.timestamp }.thenBy { it.messageId })
+        }
+    }
+
     suspend fun send(jobId: String, text: String): Boolean = try {
-        withTimeoutOrNull(timeoutMs) { sendIntent(jobId, text) } == true
+        withTimeoutOrNull(timeoutMs) { sendIntent(jobId, text, expected = null) } == true
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
         false
     }
 
-    private suspend fun sendIntent(jobId: String, text: String): Boolean {
+    /** Retry exactly one listed durable intent. A stale/missing row cannot allocate a replacement ID. */
+    suspend fun retryPending(request: ChatSendRequest): Boolean = try {
+        withTimeoutOrNull(timeoutMs) { sendIntent(request.jobId, request.text, expected = request) } == true
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun validRequest(request: ChatSendRequest, uid: String, jobId: String): Boolean =
+        request.senderId == uid && request.jobId == jobId && request.jobId.isNotBlank() && '/' !in request.jobId &&
+            request.messageId.isNotBlank() && '/' !in request.messageId && request.text.isNotBlank() &&
+            request.timestamp > 0 && request.timestamp <= 9_007_199_254_740_991L
+
+    private suspend fun sendIntent(jobId: String, text: String, expected: ChatSendRequest?): Boolean {
         val uid = currentUid()?.takeIf { it.isNotBlank() } ?: return false
         if (jobId.isBlank() || '/' in jobId || text.isBlank()) return false
+        if (expected != null && !validRequest(expected, uid, jobId)) return false
         val key = Key(uid, jobId, text)
-        val (intent, flight, ownsFlight) = mutex.withLock {
+        val prepared = mutex.withLock {
             val entry = pending[key] ?: run {
-                val restored = store.getOrCreate(ChatSendRequest(newId(), jobId, uid, text, now()))
-                check(restored.senderId == uid && restored.jobId == jobId && restored.text == text &&
-                    restored.messageId.isNotBlank() && '/' !in restored.messageId && restored.timestamp > 0) {
-                    "Chat recovery intent does not match this request"
+                val restored = if (expected == null) {
+                    val candidate = ChatSendRequest(newId(), jobId, uid, text, now())
+                    if (!validRequest(candidate, uid, jobId)) return@withLock null
+                    store.getOrCreate(candidate)
+                } else {
+                    // Recovery must find the existing row, not even allocate a throwaway replacement ID.
+                    store.getPending(uid, jobId, text) ?: return@withLock null
                 }
+                if (!validRequest(restored, uid, jobId) || restored.text != text ||
+                    (expected != null && restored != expected)) return@withLock null
                 Pending(restored, generation).also { pending[key] = it }
             }
+            if (expected != null && entry.request != expected) return@withLock null
             val existing = entry.flight
             if (existing != null) Triple(entry, existing, false)
             else {
@@ -85,7 +127,8 @@ class ChatSendCoordinator(
                 entry.flight = created
                 Triple(entry, created, true)
             }
-        }
+        } ?: return false
+        val (intent, flight, ownsFlight) = prepared
         if (!ownsFlight) return flight.await() && currentUid() == uid
         var confirmed = false
         try {
