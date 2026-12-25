@@ -4620,3 +4620,21 @@ The legacy `applyRefundEffect` funded-amount scan/job-price fallback is removed,
 refund effect, Android integration, authorized provider/operator acceptance, and legal retention
 enforcement remain unverified. Refund/payout/provider gates and production money movement are unchanged
 and remain disabled.
+
+## D-2026-11-24-85 — INT-008 additive aliases and migration-only field preservation
+
+**Context.** INT-008's additive migration acceptance criteria name “new fields” and say no collection or
+field is deleted, while the existing appeal-overturn path removes transient resolution fields so an
+overturned ruling cannot authorize settlement.
+
+**Decision.** For INT-008, the workflow aliases are `jobRef`, `raisedBy`, and `respondentUid`, written
+alongside the live `jobId`, `reportedBy`, and `reportedUserId` fields. Reads accept either shape, with
+legacy fallback, and the live fields remain present during migration. “No collection or field is deleted”
+means no existing collection or legacy/schema field is removed as part of migration or backfill. It does not
+prohibit the targeted appeal-overturn cleanup of `resolutionType`, `resolutionAmount`, `resolvedAt`, and
+`resolvedBy`; that lifecycle cleanup remains in place to prevent an overturned ruling from authorizing
+settlement.
+
+**Limits.** The owner confirmed this interpretation on 2026-11-24. INT-008 remains `IN_PROGRESS` until
+Firestore handler/emulator assertions execute. No historical backfill, payout or other financial behavior
+change, deployment, or broader workflow authorization is included in this decision.

@@ -63,6 +63,19 @@ test("a held first page does not starve later incidents, and released holds are 
   assert.ok(fake.reads.filter(r => r.collection === "sosIncidents").every(r => r.limit === 200));
 });
 
+test("legacy live dispute spellings continue to hold matching evidence during retention", async () => {
+  for (const status of ["OPEN", "UNDER_REVIEW", "EVIDENCE", "ESCALATED"]) {
+    const fake = new FakeFirestore({
+      sosIncidents: { incident: incident({ jobId: "job-held" }) },
+      disputes: { live: { jobId: "job-held", status } },
+    });
+    const { lib } = await loadRetentionBackend(fake);
+    await lib.applyRetentionPolicy.run({});
+    assert.equal(fake.rows("sosIncidents").get("incident").notes, "private", `${status} must retain evidence`);
+    assert.equal(reportFor(fake, "sos_incidents").retained, 1, `${status} must be reported as held`);
+  }
+});
+
 test("already minimised records retain original provenance and do not starve the tail", async () => {
   const blank = { latitude: "", longitude: "", address: "", landmark: "", notes: "", redactedBy: "retention_policy", redactedAt: old + 1 };
   const fake = new FakeFirestore({ sosIncidents: many(201, i => incident(i < 200 ? blank : {})) });

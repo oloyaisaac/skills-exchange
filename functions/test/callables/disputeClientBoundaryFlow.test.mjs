@@ -20,7 +20,22 @@ test("FULL-040: filing receipt binds the job and both server-derived parties", a
   assert.equal(result.status, "AWAITING_RESPONSE");
   const record = store.rows("disputes").get(result.disputeId);
   assert.equal(record.responseDeadline, result.responseDeadline);
+  assert.equal(record.jobId, record.jobRef, "workflow job binding is additive to the live query key");
+  assert.equal(record.reportedBy, record.raisedBy, "workflow filer is additive to the live rule key");
+  assert.equal(record.reportedUserId, record.respondentUid, "workflow respondent is additive to the live party key");
   assert.ok(Number.isSafeInteger(result.responseDeadline) && result.responseDeadline > Date.now());
+});
+
+test("INT-008: the filing duplicate guard recognizes legacy ESCALATED disputes", async () => {
+  const { store, file } = await fixture();
+  await store.collection("disputes").doc("legacy-appeal").set({
+    jobId: "job",
+    reportedBy: "owner",
+    reportedUserId: "worker",
+    status: "ESCALATED",
+  });
+  await assert.rejects(file(), error => error.code === "already-exists");
+  assert.equal(store.rows("disputes").size, 1, "the legacy dispute remains unchanged");
 });
 
 test("FULL-040: selector and authority injection are rejected before any business read", async () => {

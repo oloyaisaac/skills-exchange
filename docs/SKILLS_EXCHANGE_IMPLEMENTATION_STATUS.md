@@ -502,3 +502,22 @@ Two new documents plus PRD/traceability rows only:
 
 **No functional source file was modified.** Verified by `git diff --stat` in the remaining-work
 document's final section.
+
+---
+
+# FOLLOW-UP — INT-008 on the current working tree (2026-11-24)
+
+The audit above is a historical snapshot, not a description of the current working tree. The limited
+INT-008 integration now writes `jobRef`/`raisedBy`/`respondentUid` alongside the live fields, reads either
+shape with legacy fallback, maps `ESCALATED` to `APPEALED`, and includes legacy active statuses in
+filing-duplicate and retention-hold guards. This supersedes the earlier dispute-integration baseline only
+for those adapter and callable paths; it does **not** establish that the full workflow/appeals feature is
+complete. Owner decision D-2026-11-24-85 confirms the alias list and scopes the no-deletion criterion to
+migration/backfill preservation of existing collections and legacy/schema fields; targeted appeal-overturn
+cleanup of transient resolution fields remains allowed.
+
+The Functions build and full Node unit/callable suite pass (2,949/2,949), including 43 focused
+adapter/resolution/retention tests and 14 dispute-client boundary-flow cases. Firestore handler/emulator
+tests are written but unexecuted because the Firebase CLI is unavailable and emulator ports 8080/9099 are
+closed. INT-008 remains `IN_PROGRESS` pending emulator evidence. No historical backfill, payout change,
+deployment, or financial action occurred.

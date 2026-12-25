@@ -371,10 +371,18 @@ export type SettlementDecision =
 export function liveStatusToWorkflowStatus(status: unknown): DisputeStatus {
   switch (String(status ?? "").trim().toUpperCase()) {
     case "OPEN":
+    case "SUBMITTED":
       return "SUBMITTED";
+    case "AWAITING_RESPONSE":
+      return "AWAITING_RESPONSE";
     case "UNDER_REVIEW":
+    case "UNDER_INVESTIGATION":
+    case "EVIDENCE":
       return "UNDER_INVESTIGATION";
+    case "DECIDED":
+      return "DECIDED";
     case "ESCALATED":
+    case "APPEALED":
       return "APPEALED";
     case "RESOLVED":
       return "RESOLVED";
@@ -396,9 +404,18 @@ export function liveStatusToWorkflowStatus(status: unknown): DisputeStatus {
 
 /** One live `disputes/{id}` document, as this module needs to see it. */
 export interface LiveDisputeDoc {
+  /** Legacy live binding retained for existing queries, callables and rules. */
   jobId?: unknown;
+  /** Additive workflow binding; new filing writes it alongside `jobId`. */
+  jobRef?: unknown;
+  /** Legacy live filer identity retained for existing callables and audit paths. */
   reportedBy?: unknown;
+  /** Additive workflow filer identity written alongside `reportedBy`. */
+  raisedBy?: unknown;
+  /** Legacy live respondent identity retained for existing callables and notifications. */
   reportedUserId?: unknown;
+  /** Additive workflow respondent identity written alongside `reportedUserId`. */
+  respondentUid?: unknown;
   status?: unknown;
   resolutionType?: unknown;
   resolutionAmount?: unknown;
@@ -406,18 +423,25 @@ export interface LiveDisputeDoc {
 }
 
 /**
- * Bind a live dispute document to a `DisputeRecord` -- or return null when it is not about this job.
- *
- * A document whose `jobId` is missing cannot be attributed to a job, so it is skipped here and the
- * caller's zero-dispute path applies. That is deliberate: this function is only an adapter.
+ * Bind a live dispute document to a `DisputeRecord` -- or return null when neither its legacy nor
+ * additive job binding names this job. During the additive migration, legacy-only and dual-written
+ * records are both valid; contradictory bindings are treated as live rather than as permission to
+ * settle.
  */
 export function fromLiveDisputeDoc(id: string, doc: LiveDisputeDoc, jobId: string): DisputeRecord | null {
-  // Attribute by the DOCUMENT's own job id, never by the query's. The Firestore query filters on
-  // `jobId` so a mismatch should not occur -- but a record labelled with a job because we were asked
-  // about that job is a fact we invented, and it would make a dispute about job B block job A if the
-  // query were ever loosened, or if the field were migrated. Return null and let the caller ignore it.
-  if (String(doc.jobId ?? "") !== jobId) return null;
-  const status = liveStatusToWorkflowStatus(doc.status);
+  // Attribute by a binding on the DOCUMENT, never by the query's argument alone. The Firestore query
+  // still filters on the legacy `jobId` field so existing rows remain discoverable. If both aliases
+  // disagree but either points at this job, keep the dispute live: a contradictory migration row must
+  // not become permission to release money.
+  const legacyJobId = typeof doc.jobId === "string" ? doc.jobId.trim() : "";
+  const workflowJobRef = typeof doc.jobRef === "string" ? doc.jobRef.trim() : "";
+  const bindingConflict = legacyJobId !== "" && workflowJobRef !== "" && legacyJobId !== workflowJobRef;
+  if (bindingConflict) {
+    if (legacyJobId !== jobId && workflowJobRef !== jobId) return null;
+  } else if ((legacyJobId || workflowJobRef) !== jobId) {
+    return null;
+  }
+  const status = bindingConflict ? "SUBMITTED" : liveStatusToWorkflowStatus(doc.status);
   const resolutionType = String(doc.resolutionType ?? "").toUpperCase();
   let decision: DisputeRecord["decision"] | undefined;
   if (status === "RESOLVED") {
@@ -444,8 +468,8 @@ export function fromLiveDisputeDoc(id: string, doc: LiveDisputeDoc, jobId: strin
   return {
     disputeRef: id,
     jobRef: jobId,
-    raisedBy: String(doc.reportedBy ?? ""),
-    respondentUid: String(doc.reportedUserId ?? ""),
+    raisedBy: String(doc.raisedBy ?? doc.reportedBy ?? ""),
+    respondentUid: String(doc.respondentUid ?? doc.reportedUserId ?? ""),
     category: "non_completion",
     description: "",
     submittedAt: 0,
