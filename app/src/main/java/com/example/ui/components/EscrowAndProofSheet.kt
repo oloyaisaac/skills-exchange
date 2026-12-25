@@ -138,7 +138,9 @@ fun EscrowAndProofSheet(
     onSubmitDispute: ((reason: com.example.data.db.DisputeReason, description: String) -> Unit)? = null,
     isSubmittingDispute: Boolean = false,
     disputeSubmissionSuccess: Boolean = false,
+    disputeReference: String? = null,
     disputeSubmissionError: String? = null,
+    onResetDisputeSubmission: () -> Unit = {},
     onSubmitRating: ((rating: Int, review: String) -> Unit)? = null,
     isSubmittingRating: Boolean = false,
     ratingSubmissionSuccess: Boolean = false,
@@ -1671,13 +1673,9 @@ CurrencyRegion.formatMinor(currentGrandTotal, activeRegion)
                 disputeError = disputeSubmissionError
             }
         }
-        // Auto-dismiss once the backend confirms a successful filing.
+        // Keep the server-minted reference visible until the person dismisses the confirmation.
         LaunchedEffect(disputeSubmissionSuccess) {
-            if (disputeSubmissionSuccess) {
-                showDisputeDialog = false
-                disputeReasonText = ""
-                disputeError = ""
-            }
+            if (disputeSubmissionSuccess) disputeError = ""
         }
         AlertDialog(
             onDismissRequest = {
@@ -1685,6 +1683,7 @@ CurrencyRegion.formatMinor(currentGrandTotal, activeRegion)
                     showDisputeDialog = false
                     disputeReasonText = ""
                     disputeError = ""
+                    onResetDisputeSubmission()
                 }
             },
             title = {
@@ -1769,57 +1768,81 @@ CurrencyRegion.formatMinor(currentGrandTotal, activeRegion)
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(imageVector = Icons.Default.CheckCircle, contentDescription = "Success", tint = Color(0xFF4CAF50), modifier = Modifier.size(18.dp))
-                                Text(text = stringResource(R.string.escrow_dispute_submitted_successfully_funds_are_now), fontSize = 10.sp, color = Color(0xFF2E7D32))
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(text = stringResource(R.string.escrow_dispute_submitted_successfully_funds_are_now), fontSize = 10.sp, color = Color(0xFF2E7D32))
+                                    disputeReference?.takeIf { it.isNotBlank() }?.let { reference ->
+                                        Text(
+                                            text = stringResource(R.string.escrow_dispute_reference_value, reference),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF1B5E20)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        // DISP-002: Validate input
-                        if (disputeReasonText.isBlank()) {
-                            disputeError = "Please provide a description"
-                            return@Button
-                        }
-                        if (disputeReasonText.length < 10) {
-                            disputeError = "Description must be at least 10 characters"
-                            return@Button
-                        }
-
-                        // DISP-002: Submit via callback
-                        onSubmitDispute?.invoke(selectedDisputeReason, disputeReasonText)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.Red),
-                    shape = RoundedCornerShape(6.dp),
-                    enabled = !isSubmittingDispute
-                ) {
-                    if (isSubmittingDispute) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                    }
-                    Text(
-                        text = if (isSubmittingDispute) "Submitting..." else "Submit Evidence & Freeze Escrow",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
+                if (disputeSubmissionSuccess) {
+                    TextButton(onClick = {
                         showDisputeDialog = false
                         disputeReasonText = ""
                         disputeError = ""
-                    },
-                    enabled = !isSubmittingDispute
-                ) {
-                    Text(text = stringResource(R.string.escrow_cancel), color = Slate600)
+                        onResetDisputeSubmission()
+                    }) {
+                        Text(stringResource(R.string.common_close))
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            // DISP-002: Validate input
+                            if (disputeReasonText.isBlank()) {
+                                disputeError = "Please provide a description"
+                                return@Button
+                            }
+                            if (disputeReasonText.length < 10) {
+                                disputeError = "Description must be at least 10 characters"
+                                return@Button
+                            }
+
+                            // DISP-002: Submit via callback
+                            onSubmitDispute?.invoke(selectedDisputeReason, disputeReasonText)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.Red),
+                        shape = RoundedCornerShape(6.dp),
+                        enabled = !isSubmittingDispute
+                    ) {
+                        if (isSubmittingDispute) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        Text(
+                            text = if (isSubmittingDispute) "Submitting..." else "Submit Evidence & Freeze Escrow",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                if (!disputeSubmissionSuccess) {
+                    TextButton(
+                        onClick = {
+                            showDisputeDialog = false
+                            disputeReasonText = ""
+                            disputeError = ""
+                            onResetDisputeSubmission()
+                        },
+                        enabled = !isSubmittingDispute
+                    ) {
+                        Text(text = stringResource(R.string.escrow_cancel), color = Slate600)
+                    }
                 }
             }
         )

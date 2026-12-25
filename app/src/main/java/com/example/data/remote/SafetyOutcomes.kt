@@ -163,7 +163,8 @@ sealed interface DisputeFiledResult {
         val responseDeadline: Long,
         val jobId: String,
         val reportedBy: String,
-        val reportedUserId: String
+        val reportedUserId: String,
+        val reference: String
     ) : DisputeFiledResult
 
     /** Filing was refused or could not be confirmed; this does NOT prove that nothing was filed. */

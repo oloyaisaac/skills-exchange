@@ -343,14 +343,6 @@ fun MainScreen(
         it is com.example.data.remote.AdminAccess.Granted &&
             it.has(com.example.data.remote.AdminCapability.VERIFICATION_REVIEW)
     }
-    // GAP-010: `verification.licence` is a SEPARATE grant from `verification.review` in the role
-    // matrix -- an officer who may approve identity documents has not thereby been given the
-    // authority to certify a gas fitter. The drawer and the desk both read this, so an operator who
-    // holds one and not the other is told which one is missing instead of watching the callable refuse.
-    val canReviewLicences = adminAccess.let {
-        it is com.example.data.remote.AdminAccess.Granted &&
-            it.has(com.example.data.remote.AdminCapability.VERIFICATION_LICENCE)
-    }
     val canSuspendUser = adminAccess.let {
         it is com.example.data.remote.AdminAccess.Granted &&
             it.has(com.example.data.remote.AdminCapability.USER_SUSPEND)
@@ -1214,7 +1206,9 @@ fun MainScreen(
             },
             isSubmittingDispute = disputeState is SkillsExchangeViewModel.DisputeSubmissionState.Submitting,
             disputeSubmissionSuccess = disputeState is SkillsExchangeViewModel.DisputeSubmissionState.Success,
+            disputeReference = (disputeState as? SkillsExchangeViewModel.DisputeSubmissionState.Success)?.reference,
             disputeSubmissionError = (disputeState as? SkillsExchangeViewModel.DisputeSubmissionState.Error)?.message,
+            onResetDisputeSubmission = { viewModel.resetDisputeSubmissionState() },
             onSubmitRating = { stars, review ->
                 // H6: never submit a synthetic sentinel as the rated worker. The release-gated
                 // "Rate Worker" button only appears when assignedProviderId != null (EscrowAndProofSheet),
@@ -1445,9 +1439,8 @@ fun MainScreen(
         )
     }
 
-    // GAP-006: answer the authorisation question when the drawer opens, not only when an operator presses
-    // "unlock" inside a sheet. Without this the drawer has no capability answer for a normal session and
-    // cannot render an honest subtitle. Re-used while a resolved answer stands; retried after a failure.
+    // REM-145: revalidate on every drawer opening. The cached grant is cleared before the drawer becomes
+    // visible, and the ViewModel refreshes the ID token before asking the server for the capability set.
     LaunchedEffect(isNavigationDrawerOpen) {
         if (isNavigationDrawerOpen) viewModel.refreshAdminAccessOnDrawerOpen()
     }
@@ -1489,8 +1482,7 @@ fun MainScreen(
             isIdentitySheetOpen = true
             viewModel.refreshGuarantorVerificationStatus()
         },
-        // AUDIT-A-CONSOLE: operator queue entry (locked by default; backend claim authorizes).
-        isAdminUnlocked = isAdminUnlocked,
+        // REM-145: operator destinations render only when `adminAccess` contains their server capability.
         adminAccess = adminAccess,
         adminPendingCount = adminQueue.size,
         onOpenAdminQueue = { isAdminQueueOpen = true },
@@ -1499,7 +1491,6 @@ fun MainScreen(
             isLicenceQueueOpen = true
             viewModel.loadLicenceQueue()
         },
-        canReviewLicences = canReviewLicences,
         licenceQueueCount = licenceQueue.rows.size,
         // REM-040: SOS desk entry, action count included so a page is visible from the drawer.
         onOpenAdminSosDesk = { isAdminSosDeskOpen = true },
@@ -1662,7 +1653,7 @@ fun MainScreen(
         canAcknowledgeIncidents = canAcknowledgeIncidents,
         canInvestigateIncidents = canInvestigateIncidents,
         error = adminSosError,
-        onUnlockOperator = { viewModel.verifyAdminAccess() },
+        onUnlockOperator = { viewModel.refreshAdminAccess() },
         onRefresh = { viewModel.loadAdminSosQueue() },
         onAcknowledge = { incidentId, onResult ->
             viewModel.acknowledgeSosIncident(incidentId, onResult)
@@ -1680,7 +1671,7 @@ fun MainScreen(
         isLoading = isAdminDisputeLoading,
         arbitrationResult = arbitrationResult,
         selectedDispute = selectedArbitrationDispute,
-        onRefresh = { purpose -> viewModel.loadDisputesQueue(purpose) },
+        onRefresh = { purpose, reference -> viewModel.loadDisputesQueue(purpose, reference = reference) },
         // GAP-006: `dispute.read` to open the file, `dispute.decide` to resolve it. The sheet had no gate
         // at all before this, so a support officer was offered a decision form the server refuses.
         canReadDisputes = canReadDisputes,

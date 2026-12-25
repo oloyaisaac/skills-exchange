@@ -1,3 +1,5 @@
+import { makeCaseReferenceFor } from "./caseReference.js";
+
 /**
  * T43: bug reporting with diagnostics (Phase 12).
  *
@@ -202,16 +204,7 @@ export interface BugReport {
  * findable without the app.
  */
 export function makeReference(category: BugCategory, now: number, sequence: number): string {
-  const alphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
-  const date = new Date(now);
-  const stamp = `${String(date.getUTCFullYear()).slice(2)}${String(date.getUTCMonth() + 1).padStart(2, "0")}${String(date.getUTCDate()).padStart(2, "0")}`;
-  let n = sequence;
-  let suffix = "";
-  do {
-    suffix = alphabet[n % alphabet.length] + suffix;
-    n = Math.floor(n / alphabet.length);
-  } while (n > 0);
-  return `${category.slice(0, 3)}-${stamp}-${suffix.padStart(3, "2")}`;
+  return makeCaseReferenceFor("BUG_REPORT", now, sequence, category);
 }
 
 /**
@@ -372,9 +365,8 @@ export function buildSuggestion(
   }
   if (problems.length > 0) return { ok: false, problems };
 
-  // `makeReference` narrows on BugCategory only to slice three characters off it. "IDE" is the prefix a
-  // person reads as "improvement", and it cannot collide with a bug whose category starts "IDE" because no
-  // BUG_CATEGORIES entry does.
+  // "IDE" is the registered improvement prefix; it cannot collide with a bug category prefix because no
+  // BUG_CATEGORIES entry starts with those three letters.
   return {
     ok: true,
     suggestion: {
@@ -382,7 +374,7 @@ export function buildSuggestion(
       description: redact(description),
       area,
       status: "SUBMITTED",
-      reference: makeReference("IDE" as BugCategory, now, sequence),
+      reference: makeCaseReferenceFor("IMPROVEMENT_SUGGESTION", now, sequence),
       createdAt: now,
       diagnostics: sanitiseDiagnostics(input.diagnostics),
     },

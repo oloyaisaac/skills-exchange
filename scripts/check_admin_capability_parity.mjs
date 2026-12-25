@@ -24,14 +24,21 @@ import { join } from "node:path";
 const ROOT = new URL("..", import.meta.url).pathname;
 const backend = readFileSync(join(ROOT, "functions/src/index.ts"), "utf8");
 const screen = readFileSync(join(ROOT, "app/src/main/java/com/example/ui/screens/MainScreen.kt"), "utf8");
+const drawerAccess = readFileSync(join(ROOT, "app/src/main/java/com/example/data/remote/AdminOperatorDrawerAccess.kt"), "utf8");
+const drawer = readFileSync(join(ROOT, "app/src/main/java/com/example/ui/components/NavigationDrawer.kt"), "utf8");
+const viewModel = readFileSync(join(ROOT, "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt"), "utf8");
+const firebaseService = readFileSync(join(ROOT, "app/src/main/java/com/example/data/remote/FirebaseService.kt"), "utf8");
 
 /** Every capability `fn` enforces, read from its body with brace matching. */
 function capabilitiesOf(fn) {
   const head = new RegExp(`export const ${fn} = functions`);
   const match = head.exec(backend);
   if (!match) return null;
-  const open = backend.indexOf("{", match.index + match[0].length);
-  // `onCall(async (data, context) => {` -- find the arrow body, then brace-match it.
+  // Find the `onCall(async (...) => {` body rather than the first brace: some functions pass an
+  // options object to runWith/providerCallable before the handler body begins.
+  const arrowBody = backend.indexOf("=> {", match.index + match[0].length);
+  if (arrowBody < 0) return [];
+  const open = arrowBody + 3;
   let depth = 0;
   let end = -1;
   for (let i = open; i < backend.length; i += 1) {
@@ -111,14 +118,37 @@ const PAIRS = [
   ["canAcknowledgeIncidents", "acknowledgeSos"],
   ["canReadDisputes", "getDisputesQueue"],
   ["canDecideDisputes", "resolveDispute"],
-  // GAP-010: the licence desk. `verification.licence` is a distinct grant from `verification.review`,
-  // and a mismatch here would offer the desk to an officer the server refuses -- the exact defect
-  // this check was written for, twice.
-  ["canReviewLicences", "getTradeLicenceQueue"],
-  ["canReviewLicences", "reviewTradeLicence"],
 ];
 
+/** Operator drawer destinations and the read-capability their opening callable requires. */
+const DRAWER_PAIRS = [
+  ["SMS_OPERATIONS", "getSmsMessagingOverview"],
+  ["SOS_DESK", "getSosQueue"],
+  ["INCAPACITY_DESK", "getIncapacityQueue"],
+  ["IMPERSONATION_DESK", "getImpersonationQueue"],
+  ["VERIFICATION_QUEUE", "getPendingVerificationQueue"],
+  ["LICENCE_QUEUE", "getTradeLicenceQueue"],
+  ["DISPUTE_ARBITRATION", "getDisputesQueue"],
+  ["SAFETY_REPORTS", "getReportsQueue"],
+  ["ANNOUNCEMENT_COMPOSER", "listAnnouncementHistory"],
+  ["DATA_ACCESS_QUEUE", "getDataAccessQueue"],
+  ["SAFETY_APPEAL_QUEUE", "getSafetyAppealQueue"],
+];
+// Actions launched inside a drawer destination are checked separately from its opening/read callable.
+// Preserve the licence-review action check that previously resolved through MainScreen's flag.
+const DRAWER_ACTION_PAIRS = [["LICENCE_QUEUE", "reviewTradeLicence"]];
+
 const problems = [];
+function section(source, startText, endText, label) {
+  const start = source.indexOf(startText);
+  const end = start < 0 ? -1 : source.indexOf(endText, start + startText.length);
+  if (start < 0 || end < 0) {
+    problems.push(`${label}: could not isolate the source section`);
+    return "";
+  }
+  return source.slice(start, end);
+}
+
 for (const [flag, fn] of PAIRS) {
   const serverCaps = capabilitiesOf(fn);
   if (!serverCaps || serverCaps.length === 0) {
@@ -138,6 +168,94 @@ for (const [flag, fn] of PAIRS) {
   }
 }
 
+for (const [entry, fn] of DRAWER_PAIRS) {
+  const declaration = new RegExp(`${entry}\\(AdminCapability\\.([A-Z_]+)\\)`).exec(drawerAccess);
+  if (!declaration) {
+    problems.push(`${entry}: no AdminCapability mapping exists for the drawer destination`);
+    continue;
+  }
+  const clientCap = KOTLIN_TO_WIRE[declaration[1]];
+  if (!clientCap) {
+    problems.push(`${entry}: unknown Kotlin capability ${declaration[1]}`);
+    continue;
+  }
+  if (!drawer.includes(`if (AdminOperatorDrawerEntry.${entry} in operatorEntries)`)) {
+    problems.push(`${entry}: the drawer does not guard its row with the mapped capability`);
+  }
+  const serverCaps = capabilitiesOf(fn);
+  if (!serverCaps || serverCaps.length === 0) {
+    problems.push(`${fn}: no requireCapability found for ${entry}`);
+  } else if (!serverCaps.includes(clientCap)) {
+    problems.push(
+      `${entry} gates on '${clientCap}' but ${fn} enforces ${serverCaps.map((c) => `'${c}'`).join(" + ")}`
+    );
+  }
+}
+for (const [entry, fn] of DRAWER_ACTION_PAIRS) {
+  const declaration = new RegExp(`${entry}\\(AdminCapability\\.([A-Z_]+)\\)`).exec(drawerAccess);
+  if (!declaration) {
+    problems.push(`${entry}: no AdminCapability mapping exists for drawer action ${fn}`);
+    continue;
+  }
+  const clientCap = KOTLIN_TO_WIRE[declaration[1]];
+  const serverCaps = capabilitiesOf(fn);
+  if (!clientCap) {
+    problems.push(`${entry}: unknown Kotlin capability ${declaration[1]} for ${fn}`);
+  } else if (!serverCaps || serverCaps.length === 0) {
+    problems.push(`${fn}: no requireCapability found for ${entry}`);
+  } else if (!serverCaps.includes(clientCap)) {
+    problems.push(
+      `${entry} action gates on '${clientCap}' but ${fn} enforces ${serverCaps.map((c) => `'${c}'`).join(" + ")}`
+    );
+  }
+}
+if (drawer.includes("isAdminUnlocked")) {
+  problems.push("NavigationDrawer still contains the host-supplied isAdminUnlocked override");
+}
+
+// A capability snapshot is only a presentation answer. Invalidate it before opening, refresh the ID token
+// (custom claims may have changed), and ignore any late result from an older request.
+const openDrawer = section(
+  viewModel,
+  "fun setNavigationDrawerOpen(open: Boolean)",
+  "\n    fun setThemeMode",
+  "setNavigationDrawerOpen",
+);
+const invalidation = openDrawer.indexOf("adminAccess.value = com.example.data.remote.AdminAccess.Loading");
+const publishOpen = openDrawer.indexOf("isNavigationDrawerOpen.value = open");
+if (invalidation < 0 || publishOpen < 0 || invalidation >= publishOpen || !openDrawer.includes("adminAccessRequestGeneration++")) {
+  problems.push("setNavigationDrawerOpen must invalidate stale capabilities and in-flight results before opening");
+}
+const refreshOnOpen = section(
+  viewModel,
+  "fun refreshAdminAccessOnDrawerOpen()",
+  "\n    /** Whether a signed-in account exists",
+  "refreshAdminAccessOnDrawerOpen",
+);
+if (!refreshOnOpen.includes("verifyAdminAccess(forceRefreshToken = true)")) {
+  problems.push("drawer open must re-check capabilities after forcing a fresh ID token");
+}
+const accessCheck = section(
+  viewModel,
+  "fun verifyAdminAccess(forceRefreshToken: Boolean = false)",
+  "\n    /**\n     * Re-check operator access",
+  "verifyAdminAccess",
+);
+if (!accessCheck.includes("if (requestGeneration != adminAccessRequestGeneration) return@launch")) {
+  problems.push("a late capabilities response may overwrite a newer fail-closed answer");
+}
+const serviceCheck = section(
+  firebaseService,
+  "suspend fun checkAdminAccess(forceRefreshToken: Boolean = false)",
+  "\n    /** The callable error code",
+  "FirebaseService.checkAdminAccess",
+);
+const tokenRefresh = serviceCheck.indexOf("currentUser.getIdToken(true).await()");
+const accessCallable = serviceCheck.indexOf("getHttpsCallable(\"getAdminAccess\")");
+if (tokenRefresh < 0 || accessCallable < 0 || tokenRefresh >= accessCallable) {
+  problems.push("getAdminAccess must not read potentially stale custom claims before the forced token refresh");
+}
+
 if (problems.length > 0) {
   console.error("check_admin_capability_parity: FAILED");
   for (const problem of problems) console.error(`  - ${problem}`);
@@ -150,5 +268,5 @@ if (problems.length > 0) {
 }
 
 console.log(
-  `check_admin_capability_parity: OK (${PAIRS.length} action(s): the console's flag and the server's requirement name the same capability)`
+  `check_admin_capability_parity: OK (${PAIRS.length + DRAWER_ACTION_PAIRS.length} action gates and ${DRAWER_PAIRS.length} operator drawer entries match their server capabilities; no host boolean override)`
 );

@@ -75,7 +75,7 @@ fun AdminDisputeArbitrationSheet(
     isLoading: Boolean,
     arbitrationResult: com.example.ui.viewmodel.SkillsExchangeViewModel.ArbitrationResult?,
     selectedDispute: Map<String, Any>?,
-    onRefresh: (purposeRef: String) -> Unit,
+    onRefresh: (purposeRef: String, reference: String?) -> Unit,
     // GAP-006: reading the dispute file needs `dispute.read`, deciding one needs `dispute.decide`.
     //
     // This sheet had NO gate at all -- not even the admin boolean. Every operator who could open the
@@ -107,6 +107,7 @@ fun AdminDisputeArbitrationSheet(
     // The server refuses this queue without a stated reason and records the refusal in the sensitive-read
     // ledger. The field is therefore part of loading the queue, not an optional annotation.
     var purposeRef by remember(isOpen) { mutableStateOf("") }
+    var referenceSearch by remember(isOpen) { mutableStateOf("") }
 
     // Say WHY the queue is unavailable, rather than showing an empty list. An operator whose role lacks
     // `dispute.read` would otherwise see "0 dispute(s) pending" and conclude there is no dispute to
@@ -133,6 +134,7 @@ fun AdminDisputeArbitrationSheet(
             inlineError = null
             isSubmitting = false
             purposeRef = ""
+            referenceSearch = ""
         }
     }
 
@@ -169,13 +171,22 @@ fun AdminDisputeArbitrationSheet(
                 enabled = !isSubmitting && !isLoading,
                 onValueChange = { purposeRef = it }
             )
+            OutlinedTextField(
+                value = referenceSearch,
+                onValueChange = { referenceSearch = it.take(40) },
+                enabled = !isSubmitting && !isLoading,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text(stringResource(R.string.admindispute_reference_search)) }
+            )
             AdminArbHeaderRow(
                 queueSize = disputes.size,
                 isLoading = isLoading,
                 refreshEnabled = !isSubmitting && purposeRef.isNotBlank(),
+                isSearchingReference = referenceSearch.isNotBlank(),
                 onRefresh = {
                     inlineError = null
-                    onRefresh(purposeRef.trim())
+                    onRefresh(purposeRef.trim(), referenceSearch.trim().takeIf { it.isNotEmpty() })
                 }
             )
             (inlineError ?: errorMessage)?.let { Text(it, fontSize = 11.5.sp, color = RedDanger) }
@@ -320,6 +331,7 @@ private fun AdminArbHeaderRow(
     queueSize: Int,
     isLoading: Boolean,
     refreshEnabled: Boolean,
+    isSearchingReference: Boolean,
     onRefresh: () -> Unit
 ) {
     Row(
@@ -339,7 +351,11 @@ private fun AdminArbHeaderRow(
             shape = RoundedCornerShape(8.dp),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            Text(stringResource(R.string.common_refresh), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Text(
+                stringResource(if (isSearchingReference) R.string.admindispute_search else R.string.common_refresh),
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }
@@ -355,6 +371,7 @@ private fun Map<String, Any>.adminArbString(vararg keys: String): String {
 @Composable
 private fun AdminArbQueueRow(dispute: Map<String, Any>, onClick: () -> Unit) {
     val disputeId = dispute.adminArbString("id").ifBlank { "Unknown" }
+    val publicReference = dispute.adminArbString("reference")
     val reason = dispute.adminArbString("disputeReason", "reason").ifBlank { "N/A" }
     val status = dispute.adminArbString("status").ifBlank { "UNKNOWN" }.uppercase()
 
@@ -374,7 +391,11 @@ private fun AdminArbQueueRow(dispute: Map<String, Any>, onClick: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = stringResource(R.string.admindispute_dispute_disputeid),
+                    text = if (publicReference.isNotBlank()) {
+                        stringResource(R.string.admindispute_reference_value, publicReference)
+                    } else {
+                        "Dispute $disputeId"
+                    },
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     color = Slate900,
@@ -429,6 +450,7 @@ private fun AdminArbDetailCard(
     ) -> Unit
 ) {
     val disputeId = dispute.adminArbString("id").ifBlank { "-" }
+    val publicReference = dispute.adminArbString("reference").ifBlank { disputeId }
     val jobId = dispute.adminArbString("jobId").ifBlank { "-" }
     val reportedBy = dispute.adminArbString("reportedBy").ifBlank { "-" }
     val reportedUserId = dispute.adminArbString("reportedUserId").ifBlank { "-" }
@@ -463,7 +485,8 @@ private fun AdminArbDetailCard(
             ) {
                 Text(stringResource(R.string.admindispute_back_to_queue), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
             }
-            Text(text = stringResource(R.string.admindispute_dispute_disputeid), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900)
+            Text(text = "Dispute", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Slate900)
+            AdminArbDetailRow(stringResource(R.string.admindispute_reference_label), publicReference)
             AdminArbDetailRow("Job", jobId)
             AdminArbDetailRow("Reported by", reportedBy)
             AdminArbDetailRow("Reported worker", reportedUserId)

@@ -493,6 +493,7 @@
     <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
          than an English one a reader can at least recognise as English. -->
     <string name="escrow_dispute_submitted_successfully_funds_are_now">Dispute submitted successfully. Funds are now frozen pending review.</string>
+    <string name="escrow_dispute_reference_value">Namba ya rejea: %1$s</string>
     <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
          than an English one a reader can at least recognise as English. -->
     <string name="escrow_doorstep_arrival_pin_verification">Doorstep Arrival PIN Verification</string>
@@ -1177,6 +1178,10 @@
     <string name="admindispute_purpose_label">Sababu</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="admindispute_back_to_queue">Back to queue</string>
+    <string name="admindispute_reference_label">Namba ya rejea</string>
+    <string name="admindispute_reference_search">Tafuta kwa namba ya rejea ya mgogoro</string>
+    <string name="admindispute_reference_value">Namba ya rejea: %1$s</string>
+    <string name="admindispute_search">Tafuta</string>
     <string name="admindispute_no_dispute_read">Jukumu lako linahitaji dispute.read kufungua foleni.</string>
     <string name="admindispute_no_dispute_decide">Jukumu lako linaweza kusoma lakini si kuamua: kunahitaji dispute.decide.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->

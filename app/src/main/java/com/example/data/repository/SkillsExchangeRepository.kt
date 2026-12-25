@@ -1416,8 +1416,8 @@ class SkillsExchangeRepository(
      * The UI must not unlock on a local boolean, and it must not render a control the server would refuse;
      * both come from this one answer.
      */
-    suspend fun checkAdminAccess(): com.example.data.remote.AdminAccess {
-        return firebaseService.checkAdminAccess()
+    suspend fun checkAdminAccess(forceRefreshToken: Boolean = false): com.example.data.remote.AdminAccess {
+        return firebaseService.checkAdminAccess(forceRefreshToken)
     }
 
     suspend fun getAdminVerificationQueue(): List<Map<String, Any>> {
@@ -1468,9 +1468,10 @@ class SkillsExchangeRepository(
      */
     suspend fun getDisputesQueue(
         purposeRef: String,
-        status: String? = null
+        status: String? = null,
+        reference: String? = null
     ): List<Map<String, Any>> {
-        return firebaseService.getDisputesQueue(purposeRef, status)
+        return firebaseService.getDisputesQueue(purposeRef, status, reference)
     }
 
     /**

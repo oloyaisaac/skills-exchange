@@ -838,6 +838,12 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     fun setNavigationDrawerOpen(open: Boolean) {
+        if (open && !isNavigationDrawerOpen.value) {
+            // Close the one-frame gap before LaunchedEffect revalidates on open: a cached capability
+            // snapshot must never be painted as current operator access. Invalidate any older request too.
+            adminAccessRequestGeneration++
+            adminAccess.value = com.example.data.remote.AdminAccess.Loading
+        }
         isNavigationDrawerOpen.value = open
     }
 
@@ -4202,15 +4208,19 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * purpose: the console must not render from an unknown state.
      */
     val adminAccess = MutableStateFlow<com.example.data.remote.AdminAccess>(com.example.data.remote.AdminAccess.Loading)
+    /** Latest request wins, so an older token refresh cannot restore a stale grant after a newer failure/logout. */
+    private var adminAccessRequestGeneration = 0L
 
     /** True only after the server confirms the account is an operator. Kept for existing call sites. */
     val isAdminVerified: kotlinx.coroutines.flow.StateFlow<Boolean> = adminAccess
         .map { it is com.example.data.remote.AdminAccess.Granted && !it.malformed }
         .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, false)
 
-    fun verifyAdminAccess() {
+    fun verifyAdminAccess(forceRefreshToken: Boolean = false) {
+        val requestGeneration = ++adminAccessRequestGeneration
         viewModelScope.launch {
-            val access = repository.checkAdminAccess()
+            val access = repository.checkAdminAccess(forceRefreshToken)
+            if (requestGeneration != adminAccessRequestGeneration) return@launch
             adminAccess.value = access
             if (access is com.example.data.remote.AdminAccess.Granted && !access.malformed) {
                 loadAdminVerificationQueue()
@@ -4219,42 +4229,36 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     /**
-     * Re-check after a suspected stale token.
+     * Re-check operator access after invalidating the prior answer.
      *
-     * A role change made by another administrator does not reach this device until its ID token refreshes,
-     * so an operator can hold a token that says `super_admin` for up to an hour after being demoted. The
-     * server refuses the capability the moment the token is refreshed, and this asks it again on demand
-     * (a foreground, a failed call) rather than waiting for expiry. `adminAccess` goes back to `Loading`
-     * first so the console does not keep rendering the previous answer while the check is in flight.
+     * Custom claims live in the ID token. A role change made by another administrator can leave a stale
+     * grant in this process, so every explicit refresh first returns the UI to Loading and asks Firebase
+     * for a fresh ID token before calling getAdminAccess. A token-refresh failure becomes Unavailable;
+     * the old capability set is never used as a fallback.
      */
     fun refreshAdminAccess() {
         adminAccess.value = com.example.data.remote.AdminAccess.Loading
-        verifyAdminAccess()
+        verifyAdminAccess(forceRefreshToken = true)
     }
 
     /**
-     * Check operator access when the drawer opens, if a check has not already answered.
+     * Refresh operator access on every drawer opening, not only the first answer in this session.
      *
-     * The check used to run ONLY when an operator pressed "unlock" inside a sheet, so `adminAccess` was
-     * `Loading` for the whole of a normal session and the drawer had nothing to render a subtitle from.
-     * Refreshing on drawer open is cheap (one callable), answers before the operator can act on the
-     * subtitle, and re-runs after a session change -- which is what makes a role change by another
-     * administrator visible without waiting for the ID token to expire.
+     * The drawer is the entry point to operator data, so it must not render a cached grant while a fresh
+     * token/capability check is pending. `setNavigationDrawerOpen(true)` also invalidates the old answer
+     * before Compose displays the drawer. A missing session resolves to NotAdmin; refresh or callable
+     * failures resolve to Unavailable and both show no operator destinations.
      *
-     * Deliberately NOT a silent background poll: a callable per foreground, per minute, for every
-     * ordinary user would be load for a console most accounts never open.
+     * This is an on-demand check only while the drawer opens, not a background poll for ordinary users.
      */
     fun refreshAdminAccessOnDrawerOpen() {
-        if (!hasSignedInUser()) return
-        val current = adminAccess.value
-        // A resolved answer is re-used; `Unavailable` and `Loading` are retried, because the first is a
-        // failure that may now succeed and the second is an answer we never got.
-        if (current is com.example.data.remote.AdminAccess.Granted ||
-            current is com.example.data.remote.AdminAccess.NotAdmin
-        ) {
+        if (!hasSignedInUser()) {
+            adminAccessRequestGeneration++
+            adminAccess.value = com.example.data.remote.AdminAccess.NotAdmin
             return
         }
-        verifyAdminAccess()
+        adminAccess.value = com.example.data.remote.AdminAccess.Loading
+        verifyAdminAccess(forceRefreshToken = true)
     }
 
     /** Whether a signed-in account exists, without throwing if it does not. */
@@ -4317,7 +4321,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      */
     private var lastDisputePurpose: String = ""
 
-    fun loadDisputesQueue(purposeRef: String, status: String? = null) {
+    fun loadDisputesQueue(purposeRef: String, status: String? = null, reference: String? = null) {
         if (isAdminDisputeLoading.value) return
         val purpose = purposeRef.trim()
         if (purpose.isEmpty()) {
@@ -4330,7 +4334,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         adminDisputeError.value = null
         viewModelScope.launch {
             try {
-                val queue = repository.getDisputesQueue(purpose, status)
+                val queue = repository.getDisputesQueue(purpose, status, reference?.trim()?.takeIf { it.isNotEmpty() })
                 adminDisputeQueue.value = queue
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -4680,7 +4684,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     sealed class DisputeSubmissionState {
         object Idle : DisputeSubmissionState()
         object Submitting : DisputeSubmissionState()
-        object Success : DisputeSubmissionState()
+        data class Success(val reference: String) : DisputeSubmissionState()
         data class Error(val message: String) : DisputeSubmissionState()
     }
 
@@ -4832,7 +4836,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     return@launch
                 }
                 disputeSubmissionState.value = when (outcome) {
-                    is com.example.data.remote.DisputeFiledResult.Filed -> DisputeSubmissionState.Success
+                    is com.example.data.remote.DisputeFiledResult.Filed -> DisputeSubmissionState.Success(outcome.reference)
                     is com.example.data.remote.DisputeFiledResult.Failed -> DisputeSubmissionState.Error(outcome.message)
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -5624,6 +5628,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // decision in progress. None of it belongs to the next account on the device.
             // GAP-006: the whole model is cleared, not just the boolean. The capability set and the role
             // names belong to the previous operator and must not survive into the next account's session.
+            // Invalidate any access request still completing for the account that just signed out.
+            adminAccessRequestGeneration++
             adminAccess.value = com.example.data.remote.AdminAccess.Loading
             adminVerificationQueue.value = emptyList()
             _adminSosQueue.value = emptyList()
