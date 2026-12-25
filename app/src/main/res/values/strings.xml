@@ -503,6 +503,7 @@
     <string name="escrow_description_details">Description / Details</string>
     <string name="escrow_direct_pass_through_store_cost">Direct pass-through store cost</string>
     <string name="escrow_dispute_submitted_successfully_funds_are_now">Dispute submitted successfully. Funds are now frozen pending review.</string>
+    <string name="escrow_dispute_reference_value">Reference: %1$s</string>
     <string name="escrow_doorstep_arrival_pin_verification">Doorstep Arrival PIN Verification</string>
     <string name="escrow_doorstep_pin_verified_by_the_server">Doorstep PIN verified by the server. This alone does not prove physical presence.</string>
     <string name="escrow_emergency_material_expense_authorization">Emergency Material Expense Authorization</string>
@@ -784,10 +785,15 @@
     <string name="admindispute_purpose_hint">e.g. ticket reference</string>
     <string name="admindispute_purpose_label">Reason</string>
     <string name="admindispute_back_to_queue">Back to queue</string>
+    <string name="admindispute_reference_label">Reference</string>
+    <string name="admindispute_reference_search">Search by dispute reference</string>
+    <string name="admindispute_reference_value">Reference: %1$s</string>
+    <string name="admindispute_title_dispute">Dispute</string>
+    <string name="admindispute_search">Search</string>
     <string name="admindispute_no_dispute_read">Your role needs dispute.read to open the dispute queue.</string>
     <string name="admindispute_no_dispute_decide">Your role can read but not decide: deciding needs dispute.decide.</string>
     <string name="admindispute_decision_recorded">Decision recorded.</string>
-    <string name="admindispute_dispute_disputeid">Dispute $disputeId</string>
+    <string name="admindispute_dispute_disputeid">Dispute %1$s</string>
     <string name="admindispute_evidence_evidence">Evidence: $evidence</string>
     <string name="admindispute_filed_createdlabel">Filed: $createdLabel</string>
     <string name="admindispute_refund_amount_ugx">Refund amount (UGX)</string>

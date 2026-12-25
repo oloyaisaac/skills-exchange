@@ -74,6 +74,7 @@ test("INT-008 reads additive workflow aliases while legacy-only documents remain
       raisedBy: "resident-2",
       reportedUserId: "worker-2",
       respondentUid: "worker-2",
+      reference: "DSP-260301-223",
       status: "AWAITING_RESPONSE",
     },
     "job2"
@@ -81,6 +82,7 @@ test("INT-008 reads additive workflow aliases while legacy-only documents remain
   assert.equal(dualWritten.jobRef, "job2");
   assert.equal(dualWritten.raisedBy, "resident-2");
   assert.equal(dualWritten.respondentUid, "worker-2");
+  assert.equal(dualWritten.reference, "DSP-260301-223");
   assert.equal(dualWritten.status, "AWAITING_RESPONSE");
 
   const contradictory = fromLiveDisputeDoc(

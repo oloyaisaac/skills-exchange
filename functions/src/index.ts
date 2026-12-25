@@ -338,6 +338,12 @@ import {
   SETTLEMENT_BLOCKED_REASONS,
 } from "./disputeWorkflow.js";
 import {
+  CASE_REFERENCE_RULES,
+  caseReferenceDay,
+  makeCaseReferenceFor,
+  normalizeCaseReference,
+} from "./caseReference.js";
+import {
   fileIncident,
   SAFETY_POLICY_REF,
   type IncidentSeverity,
@@ -7973,6 +7979,9 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
   // verbatim would produce a document the settlement gate could not read.
   const lockId = crypto.createHash("sha256").update(JSON.stringify([jobId, callerUid])).digest("hex");
   const filingLock = db.collection("dispute_filing_locks").doc(lockId);
+  const referenceDayKey = caseReferenceDay(record.submittedAt);
+  const referenceCounter = db.collection("case_reference_sequences").doc(`DSP-${referenceDayKey}`);
+  let publicReference = "";
   await db.runTransaction(async tx => {
     const currentJob = await tx.get(db.collection("jobs").doc(jobId));
     const lock = await tx.get(filingLock);
@@ -7996,15 +8005,29 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
         throw new functions.https.HttpsError("already-exists", "You already have an open dispute on this job. Add evidence to it instead.");
       }
     }
+    const sequenceSnapshot = await tx.get(referenceCounter);
+    const priorSequence = sequenceSnapshot.exists ? sequenceSnapshot.get("lastSequence") : 0;
+    if (!Number.isSafeInteger(priorSequence) || (priorSequence as number) < 0 ||
+        (priorSequence as number) >= Number.MAX_SAFE_INTEGER) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "Dispute reference sequence needs reconciliation before another filing."
+      );
+    }
+    const nextSequence = (priorSequence as number) + 1;
+    publicReference = makeCaseReferenceFor("DISPUTE", record.submittedAt, nextSequence);
+
     tx.create(disputeRef, {
       // Keep the live keys used by rules, filing locks, notifications and older clients. The workflow
       // aliases are additive: settlement can read either generation without rewriting historical rows.
+      // `reference` is a separate public handle; it never replaces the Firestore id or the migration aliases.
       jobId,
       jobRef: jobId,
       reportedBy: callerUid,
       raisedBy: callerUid,
       reportedUserId: respondentUid,
       respondentUid,
+      reference: publicReference,
       status: "AWAITING_RESPONSE",
       category: record.category,
       description: record.description,
@@ -8014,6 +8037,10 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
+    tx.set(referenceCounter, {
+      lastSequence: nextSequence,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    }, { merge: true });
     tx.set(filingLock, { jobId, reportedBy: callerUid, lastDisputeId: disputeRef.id });
   });
 
@@ -8025,9 +8052,10 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
       userId: respondentUid,
       type: "DISPUTE_FILED",
       title: "A dispute was filed about a job",
-      body: "Open the job to respond before the deadline.",
+      body: `Reference ${publicReference}. Open the job to respond before the deadline.`,
       jobId,
       disputeId: disputeRef.id,
+      reference: publicReference,
       read: false,
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
@@ -8038,6 +8066,7 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
   return {
     jobId, reportedBy: callerUid, reportedUserId: respondentUid,
     disputeId: disputeRef.id,
+    reference: publicReference,
     status: "AWAITING_RESPONSE",
     responseDeadline: record.responseDeadline,
   };
@@ -8442,14 +8471,25 @@ export const getDisputesQueue = functions.runWith(callable()).https.onCall(async
       "A purpose reference is required to open the disputes queue. It is written to the audit trail."
     );
   }
-  const { status } = data;
-  let query = db.collection("disputes").orderBy("createdAt", "desc");
-
-  if (status) {
-    query = query.where("status", "==", status);
+  const status = typeof data?.status === "string" ? data.status.trim() : "";
+  const referenceInput = data?.reference;
+  if (referenceInput !== undefined && referenceInput !== null && typeof referenceInput !== "string") {
+    throw new functions.https.HttpsError("invalid-argument", "Dispute reference must be text.");
   }
-
-  const snapshot = await query.limit(50).get();
+  const referenceText = typeof referenceInput === "string" ? referenceInput.trim() : "";
+  let snapshot: FirebaseFirestore.QuerySnapshot;
+  if (referenceText) {
+    const reference = normalizeCaseReference(referenceText, CASE_REFERENCE_RULES.DISPUTE.prefix);
+    if (!reference) {
+      throw new functions.https.HttpsError("invalid-argument", "Enter the dispute reference exactly as shown.");
+    }
+    // Exact server-side lookup; never fetch a broad page and filter sensitive records on the client.
+    snapshot = await db.collection("disputes").where("reference", "==", reference).limit(1).get();
+  } else {
+    let query = db.collection("disputes").orderBy("createdAt", "desc");
+    if (status) query = query.where("status", "==", status);
+    snapshot = await query.limit(50).get();
+  }
   const disputes = snapshot.docs.map(doc => ({
     id: doc.id,
     ...doc.data()

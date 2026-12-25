@@ -26,6 +26,40 @@ test("FULL-040: filing receipt binds the job and both server-derived parties", a
   assert.ok(Number.isSafeInteger(result.responseDeadline) && result.responseDeadline > Date.now());
 });
 
+test("REM-144: a dispute reference is atomically stored, returned and included in the respondent notice", async () => {
+  const { store, file } = await fixture();
+  const result = await file();
+  assert.match(result.reference, /^DSP-\d{6}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{3,}$/);
+  const record = store.rows("disputes").get(result.disputeId);
+  assert.equal(record.reference, result.reference);
+  assert.equal(record.jobRef, record.jobId, "the reference addition must not replace live/migration aliases");
+  assert.equal(record.raisedBy, record.reportedBy);
+  assert.equal(record.respondentUid, record.reportedUserId);
+  const sequenceRows = [...store.rows("case_reference_sequences").values()];
+  assert.equal(sequenceRows.length, 1);
+  assert.equal(sequenceRows[0].lastSequence, 1);
+  const notification = [...store.rows("notifications").values()][0];
+  assert.equal(notification.reference, result.reference);
+  assert.match(notification.body, new RegExp(result.reference));
+});
+
+test("REM-144: concurrent filings allocate different references from the shared transactional sequence", async () => {
+  const store = new FakeFirestore({ jobs: {
+    job_1: { postedByUid: "owner_1", assignedProviderUid: "worker_1", status: "ACCEPTED_FUNDED" },
+    job_2: { postedByUid: "owner_2", assignedProviderUid: "worker_2", status: "ACCEPTED_FUNDED" },
+  } });
+  const { lib } = await loadBackendWithFakeFirestore(store);
+  const firstRequest = { ...request, jobId: "job_1" };
+  const secondRequest = { ...request, jobId: "job_2" };
+  const [first, second] = await Promise.all([
+    lib.fileDispute.run(firstRequest, { auth: { uid: "owner_1", token: {} } }),
+    lib.fileDispute.run(secondRequest, { auth: { uid: "owner_2", token: {} } }),
+  ]);
+  assert.notEqual(first.reference, second.reference);
+  assert.equal(new Set([first.reference, second.reference]).size, 2);
+  assert.equal([...store.rows("case_reference_sequences").values()][0].lastSequence, 2);
+});
+
 test("INT-008: the filing duplicate guard recognizes legacy ESCALATED disputes", async () => {
   const { store, file } = await fixture();
   await store.collection("disputes").doc("legacy-appeal").set({
@@ -129,6 +163,29 @@ test("FULL-040: malformed stored job parties cannot be coerced into a respondent
 
 const root = new URL("../../../", import.meta.url);
 const read = path => readFileSync(new URL(path, root), "utf8");
+test("REM-144 guard: registered customer case kinds all use the shared reference format", () => {
+  const references = read("functions/src/caseReference.ts");
+  const bugReports = read("functions/src/bugReporting.ts");
+  const workflow = read("functions/src/disputeWorkflow.ts");
+  const backend = read("functions/src/index.ts");
+  const appReceipt = read("app/src/main/java/com/example/data/remote/DisputeFilingReceipt.kt");
+  const appAdminSheet = read("app/src/main/java/com/example/ui/components/AdminDisputeArbitrationSheet.kt");
+
+  assert.match(references, /CASE_REFERENCE_KINDS = \["BUG_REPORT", "IMPROVEMENT_SUGGESTION", "DISPUTE"\] as const/);
+  assert.match(references, /Record<CaseReferenceKind, CaseReferenceRule>/);
+  assert.match(references, /BUG_REPORT: \{ kind: "CATEGORY_PREFIX" \}/);
+  assert.match(references, /IMPROVEMENT_SUGGESTION: \{ kind: "FIXED_PREFIX", prefix: "IDE" \}/);
+  assert.match(references, /DISPUTE: \{ kind: "FIXED_PREFIX", prefix: "DSP" \}/);
+  assert.doesNotMatch(references, /BUG_REPORT:\s*null/);
+  assert.match(bugReports, /makeCaseReferenceFor\("BUG_REPORT", now, sequence, category\)/);
+  assert.match(bugReports, /makeCaseReferenceFor\("IMPROVEMENT_SUGGESTION", now, sequence\)/);
+  assert.match(workflow, /reference\?: string/);
+  assert.match(backend, /makeCaseReferenceFor\("DISPUTE", record\.submittedAt, nextSequence\)/);
+  assert.match(backend, /reference: publicReference/);
+  assert.match(backend, /where\("reference", "==", reference\)/);
+  assert.match(appReceipt, /referencePattern = Regex\("\^DSP-/);
+  assert.match(appAdminSheet, /admindispute_reference_search/);
+});
 test("FULL-040 source contract: disputes are server-only for every direct client mutation", () => {
   const rules = read("firestore.rules");
   const block = rules.slice(rules.indexOf("match /disputes/{disputeId}"), rules.indexOf("// PHASE 4 / §11: the digital job agreement"));

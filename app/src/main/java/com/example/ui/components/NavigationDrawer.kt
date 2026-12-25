@@ -34,7 +34,8 @@ import com.example.R
 import com.example.data.db.UserProfileEntity
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
-import com.example.data.remote.has
+import com.example.data.remote.AdminOperatorDrawerEntry
+import com.example.data.remote.visibleOperatorDrawerEntries
 
 /**
  * Extract initials from a full name string.
@@ -84,18 +85,8 @@ fun AppNavigationDrawer(
     kycStatusLabel: String = "Not verified",
     onOpenIdentity: () -> Unit = {},
     /**
-     * AUDIT-A-CONSOLE: opens the operator verification queue. Locked by default —
-     * the host decides the unlock; the backend `admin` claim stays the authorizer.
-     */
-    isAdminUnlocked: Boolean = false,
-    /**
-     * GAP-006: what the server said this account may do, so the drawer can show the honest subtitle.
-     *
-     * The drawer previously had one bit. An operator whose role excluded `incident.read` saw the SOS desk
-     * entry exactly like a safety officer's and entered an empty desk; one whose role excluded
-     * `verification.review` saw "0 pending" instead of "your role cannot review". Both read as the
-     * product being broken rather than the role being scoped. Defaults to `Loading` so the drawer never
-     * asserts a capability before the server has answered.
+     * GAP-006 / REM-145: server-confirmed capabilities drive operator-entry visibility. A missing or
+     * unresolved capability is not a grant; each callable still enforces the same capability server-side.
      */
     adminAccess: com.example.data.remote.AdminAccess = com.example.data.remote.AdminAccess.Loading,
     adminPendingCount: Int = 0,
@@ -136,9 +127,7 @@ fun AppNavigationDrawer(
      * to somebody the server would refuse.
      */
     onOpenLicenceQueue: () -> Unit = {},
-    /** Whether this account holds `verification.licence`, so the entry can say why it is unavailable. */
-    canReviewLicences: Boolean = false,
-    /** Pending licence submissions, for the subtitle. 0 until an operator opens the desk once. */
+    /** Pending licence submissions, for the subtitle. 0 until an authorized operator opens the desk once. */
     licenceQueueCount: Int = 0,
     adminActiveSosCount: Int = 0,
     /** Open incapacity reports, for the desk's subtitle. Defaulted so no caller must change to compile. */
@@ -211,6 +200,7 @@ fun AppNavigationDrawer(
     onOpenReportHistory: () -> Unit = {}
 ) {
     if (!isOpen) return
+    val operatorEntries = adminAccess.visibleOperatorDrawerEntries()
 
     Box(
         modifier = Modifier
@@ -742,158 +732,135 @@ fun AppNavigationDrawer(
                         // operator console and a product menu, and it is the arrangement a person can
                         // scan without wondering which of these is theirs.
                         //
-                        // They remain VISIBLE rather than hidden, because hiding them behind a secret
-                        // would be security theatre -- `requireCapability` on the callable is the real
-                        // gate, and the locked subtitle already says so.
-                        Text(
-                            text = stringResource(R.string.drawer_section_operator),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Slate500,
-                            letterSpacing = 0.8.sp,
-                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
-                        )
+                        // Only the destinations supported by the server-confirmed capability set appear.
+                        // This controls navigation visibility, not authorization; each callable rechecks.
+                        if (operatorEntries.isNotEmpty()) {
+                            Text(
+                                text = stringResource(R.string.drawer_section_operator),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Slate500,
+                                letterSpacing = 0.8.sp,
+                                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+                            )
+                        }
 
-                        DrawerMenuItem(
-                            icon = Icons.Outlined.Notifications,
-                            title = stringResource(R.string.sms_operations_title),
-                            subtitle = if (adminAccess.has(com.example.data.remote.AdminCapability.AUDIT_READ))
-                                stringResource(R.string.sms_operations_subtitle)
-                            else stringResource(R.string.sms_operations_locked),
-                            onClick = { onDismiss(); onOpenSmsOperations() }
-                        )
+                        if (AdminOperatorDrawerEntry.SMS_OPERATIONS in operatorEntries) {
+                            DrawerMenuItem(
+                                icon = Icons.Outlined.Notifications,
+                                title = stringResource(R.string.sms_operations_title),
+                                subtitle = stringResource(R.string.sms_operations_subtitle),
+                                onClick = { onDismiss(); onOpenSmsOperations() }
+                            )
+                        }
 
-                        // REM-040: the SOS desk. Distinct from the verification queue on purpose:
-                        // reviewing a worker application can wait, an active emergency cannot.
-                        DrawerMenuItem(
-                            icon = Icons.Outlined.WarningAmber,
-                            title = stringResource(R.string.drawer_sos_title),
-                            subtitle = when {
-                                !isAdminUnlocked -> stringResource(R.string.drawer_admin_sub_locked)
-                                // GAP-006: the queue is gated on `incident.read`. An operator without it
-                                // enters an EMPTY emergency desk, which reads as "nothing is happening".
-                                // Saying the role is what withholds the list is the only safe subtitle.
-                                !adminAccess.has(com.example.data.remote.AdminCapability.INCIDENT_READ) ->
-                                    stringResource(R.string.drawer_sub_needs_incident_read)
-                                adminActiveSosCount > 0 ->
+                        // REM-040: the SOS queue's callable requires `incident.read`.
+                        if (AdminOperatorDrawerEntry.SOS_DESK in operatorEntries) {
+                            DrawerMenuItem(
+                                icon = Icons.Outlined.WarningAmber,
+                                title = stringResource(R.string.drawer_sos_title),
+                                subtitle = if (adminActiveSosCount > 0)
                                     stringResource(R.string.drawer_sos_sub_count, adminActiveSosCount)
-                                else -> stringResource(R.string.drawer_sos_sub_empty)
-                            },
-                            badgeText = if (adminActiveSosCount > 0)
-                                stringResource(R.string.drawer_sos_badge_count, adminActiveSosCount)
-                            else stringResource(R.string.drawer_sos_badge_none),
-                            badgeColor = if (adminActiveSosCount > 0) RedDanger else Slate500,
-                            onClick = {
-                                onDismiss()
-                                onOpenAdminSosDesk()
-                            }
-                        )
+                                else stringResource(R.string.drawer_sos_sub_empty),
+                                badgeText = if (adminActiveSosCount > 0)
+                                    stringResource(R.string.drawer_sos_badge_count, adminActiveSosCount)
+                                else stringResource(R.string.drawer_sos_badge_none),
+                                badgeColor = if (adminActiveSosCount > 0) RedDanger else Slate500,
+                                onClick = {
+                                    onDismiss()
+                                    onOpenAdminSosDesk()
+                                }
+                            )
+                        }
 
-                        // Scenario 3: the incapacity desk, beside the SOS desk and below it.
-                        //
-                        // BELOW, DELIBERATELY. If both queues are full, the SOS is the one where a person is
-                        // in danger right now; the incapacity report is a job that has stopped. That ordering
-                        // is the only ranking signal this drawer gives, and it should point the right way.
-                        DrawerMenuItem(
-                            icon = Icons.Outlined.HealthAndSafety,
-                            title = stringResource(R.string.drawer_incapacity_title),
-                            subtitle = if (!isAdminUnlocked) {
-                                stringResource(R.string.drawer_admin_sub_locked)
-                            } else if (!adminAccess.has(com.example.data.remote.AdminCapability.INCIDENT_READ)) {
-                                stringResource(R.string.drawer_sub_needs_incident_read)
-                            } else if (incapacityOpenCount > 0) {
-                                stringResource(R.string.drawer_incapacity_sub_count, incapacityOpenCount)
-                            } else {
-                                stringResource(R.string.drawer_incapacity_sub_empty)
-                            },
-                            onClick = {
-                                onDismiss()
-                                onOpenIncapacityDesk()
-                            }
-                        )
+                        // Scenario 3: the incapacity queue uses the same `incident.read` capability.
+                        // It stays below SOS because it is not an immediate emergency response.
+                        if (AdminOperatorDrawerEntry.INCAPACITY_DESK in operatorEntries) {
+                            DrawerMenuItem(
+                                icon = Icons.Outlined.HealthAndSafety,
+                                title = stringResource(R.string.drawer_incapacity_title),
+                                subtitle = if (incapacityOpenCount > 0) {
+                                    stringResource(R.string.drawer_incapacity_sub_count, incapacityOpenCount)
+                                } else {
+                                    stringResource(R.string.drawer_incapacity_sub_empty)
+                                },
+                                onClick = {
+                                    onDismiss()
+                                    onOpenIncapacityDesk()
+                                }
+                            )
+                        }
 
-                        // Scenario 8, operator side: reports of impostors, with money lost first.
-                        DrawerMenuItem(
-                            icon = Icons.Outlined.Gavel,
-                            title = stringResource(R.string.impersonation_desk_title),
-                            subtitle = if (!isAdminUnlocked) {
-                                stringResource(R.string.drawer_admin_sub_locked)
-                            } else {
-                                stringResource(R.string.impersonation_desk_subtitle)
-                            },
-                            onClick = {
-                                onDismiss()
-                                onOpenImpersonationDesk()
-                            }
-                        )
+                        // Scenario 8 operator queue. Its callable requires `incident.read`.
+                        if (AdminOperatorDrawerEntry.IMPERSONATION_DESK in operatorEntries) {
+                            DrawerMenuItem(
+                                icon = Icons.Outlined.Gavel,
+                                title = stringResource(R.string.impersonation_desk_title),
+                                subtitle = stringResource(R.string.impersonation_desk_subtitle),
+                                onClick = {
+                                    onDismiss()
+                                    onOpenImpersonationDesk()
+                                }
+                            )
+                        }
 
-                        // AUDIT-A-CONSOLE: operator-only queue entry. Locked subtitle by
-                        // default; the sheet itself enforces the same lock on actions.
-                        DrawerMenuItem(
-                            icon = Icons.Outlined.AdminPanelSettings,
-                            title = stringResource(R.string.drawer_admin_title),
-                            subtitle = when {
-                                !isAdminUnlocked -> stringResource(R.string.drawer_admin_sub_locked)
-                                !adminAccess.has(com.example.data.remote.AdminCapability.VERIFICATION_REVIEW) ->
-                                    stringResource(R.string.drawer_sub_needs_verification_review)
-                                adminPendingCount > 0 ->
+                        // The verification queue callable requires `verification.review`.
+                        if (AdminOperatorDrawerEntry.VERIFICATION_QUEUE in operatorEntries) {
+                            DrawerMenuItem(
+                                icon = Icons.Outlined.AdminPanelSettings,
+                                title = stringResource(R.string.drawer_admin_title),
+                                subtitle = if (adminPendingCount > 0)
                                     stringResource(R.string.drawer_admin_sub_count, adminPendingCount)
-                                else -> stringResource(R.string.drawer_admin_sub_empty)
-                            },
-                            badgeText = stringResource(
-                                if (isAdminUnlocked) R.string.drawer_admin_badge_open
-                                else R.string.drawer_admin_badge_locked
-                            ),
-                            badgeColor = if (isAdminUnlocked) IndustrialEmerald else Slate500,
-                            onClick = {
-                                onDismiss()
-                                onOpenAdminQueue()
-                            }
-                        )
+                                else stringResource(R.string.drawer_admin_sub_empty),
+                                badgeText = stringResource(R.string.drawer_admin_badge_open),
+                                badgeColor = IndustrialEmerald,
+                                onClick = {
+                                    onDismiss()
+                                    onOpenAdminQueue()
+                                }
+                            )
+                        }
 
-                        // GAP-010: the licence desk. Same lock discipline as the admin queue above:
-                        // the drawer says whether the SERVER would honour the capability, and the
-                        // sheet re-checks nothing -- the callable is the authorizer.
-                        DrawerMenuItem(
-                            icon = Icons.Outlined.VerifiedUser,
-                            title = stringResource(R.string.drawer_licence_queue_title),
-                            subtitle = when {
-                                !isAdminUnlocked -> stringResource(R.string.drawer_licence_queue_sub_locked)
-                                !canReviewLicences ->
-                                    stringResource(R.string.drawer_licence_queue_no_capability)
-                                licenceQueueCount > 0 ->
+                        // The licence queue callable requires `verification.licence`.
+                        if (AdminOperatorDrawerEntry.LICENCE_QUEUE in operatorEntries) {
+                            DrawerMenuItem(
+                                icon = Icons.Outlined.VerifiedUser,
+                                title = stringResource(R.string.drawer_licence_queue_title),
+                                subtitle = if (licenceQueueCount > 0)
                                     stringResource(R.string.drawer_licence_queue_sub_count, licenceQueueCount)
-                                else -> stringResource(R.string.drawer_licence_queue_sub_empty)
-                            },
-                            onClick = {
-                                onDismiss()
-                                onOpenLicenceQueue()
-                            }
-                        )
+                                else stringResource(R.string.drawer_licence_queue_sub_empty),
+                                onClick = {
+                                    onDismiss()
+                                    onOpenLicenceQueue()
+                                }
+                            )
+                        }
 
-                        // AUDIT-A-ARBITRATE: dispute arbitration console entry. UI
-                        // visibility only — the `resolveDispute` callable authorizes.
-                        DrawerMenuItem(
-                            icon = Icons.Outlined.Gavel,
-                            title = stringResource(R.string.drawer_dispute_title),
-                            subtitle = stringResource(R.string.drawer_dispute_sub),
-                            onClick = {
-                                onDismiss()
-                                onOpenAdminArbitration()
-                            }
-                        )
+                        // The dispute queue callable requires `dispute.read`; decisions remain separately gated.
+                        if (AdminOperatorDrawerEntry.DISPUTE_ARBITRATION in operatorEntries) {
+                            DrawerMenuItem(
+                                icon = Icons.Outlined.Gavel,
+                                title = stringResource(R.string.drawer_dispute_title),
+                                subtitle = stringResource(R.string.drawer_dispute_sub),
+                                onClick = {
+                                    onDismiss()
+                                    onOpenAdminArbitration()
+                                }
+                            )
+                        }
 
-                        // R10-P2-02: the safety desk. Reports used to live only on the
-                        // reporter's phone; this is the operator's view of them.
-                        DrawerMenuItem(
-                            icon = Icons.Outlined.Report,
-                            title = stringResource(R.string.drawer_desk_title),
-                            subtitle = stringResource(R.string.drawer_desk_sub),
-                            onClick = {
-                                onDismiss()
-                                onOpenSafetyDesk()
-                            }
-                        )
+                        // R10-P2-02: the safety queue callable requires `incident.read`.
+                        if (AdminOperatorDrawerEntry.SAFETY_REPORTS in operatorEntries) {
+                            DrawerMenuItem(
+                                icon = Icons.Outlined.Report,
+                                title = stringResource(R.string.drawer_desk_title),
+                                subtitle = stringResource(R.string.drawer_desk_sub),
+                                onClick = {
+                                    onDismiss()
+                                    onOpenSafetyDesk()
+                                }
+                            )
+                        }
 
                         // Item C: the maintenance switch.
                         DrawerMenuItem(
@@ -909,9 +876,7 @@ fun AppNavigationDrawer(
                         // Requirement 49: announcements, in both directions.
                         //
                         // Two entries rather than one because the audiences are opposite: every account may
-                        // read what it has been told, and only a publisher may address the market. The
-                        // composer is visible here for the same reason the operator queues are -- the
-                        // capability behind it refuses anyone else, so showing it discloses nothing.
+                        // read what it has been told, while only `announcement.publish` may open the composer.
                         DrawerMenuItem(
                             icon = Icons.Outlined.Notifications,
                             title = stringResource(R.string.drawer_announcements_title),
@@ -923,45 +888,43 @@ fun AppNavigationDrawer(
                                 onOpenAnnouncements()
                             }
                         )
-                        DrawerMenuItem(
-                            icon = Icons.Outlined.Campaign,
-                            title = stringResource(R.string.drawer_announcement_compose_title),
-                            subtitle = stringResource(R.string.drawer_announcement_compose_sub),
-                            onClick = {
-                                onDismiss()
-                                onOpenAnnouncementComposer()
-                            }
-                        )
+                        if (AdminOperatorDrawerEntry.ANNOUNCEMENT_COMPOSER in operatorEntries) {
+                            DrawerMenuItem(
+                                icon = Icons.Outlined.Campaign,
+                                title = stringResource(R.string.drawer_announcement_compose_title),
+                                subtitle = stringResource(R.string.drawer_announcement_compose_sub),
+                                onClick = {
+                                    onDismiss()
+                                    onOpenAnnouncementComposer()
+                                }
+                            )
+                        }
 
-                        // Requirement 50: answering requests for a copy of one's own data.
-                        //
-                        // The queue is the operator half of a statutory right. Visibility only, exactly as
-                        // the two above: `getDataAccessQueue` requires `privacy.request.read`, so an ordinary
-                        // account that opened this would be refused by the server rather than shown data.
-                        DrawerMenuItem(
-                            icon = Icons.Outlined.Person,
-                            title = stringResource(R.string.drawer_access_queue_title),
-                            subtitle = stringResource(R.string.drawer_access_queue_sub),
-                            onClick = {
-                                onDismiss()
-                                onOpenDataAccessQueue()
-                            }
-                        )
+                        // Requirement 50: the operator queue's callable requires `privacy.request.read`.
+                        if (AdminOperatorDrawerEntry.DATA_ACCESS_QUEUE in operatorEntries) {
+                            DrawerMenuItem(
+                                icon = Icons.Outlined.Person,
+                                title = stringResource(R.string.drawer_access_queue_title),
+                                subtitle = stringResource(R.string.drawer_access_queue_sub),
+                                onClick = {
+                                    onDismiss()
+                                    onOpenDataAccessQueue()
+                                }
+                            )
+                        }
 
-                        // Requirement 48: deciding appeals against safety restrictions.
-                        //
-                        // UI visibility only, like the desk above it: `getSafetyAppealQueue` and
-                        // `decideSafetyAppeal` both require `incident.investigate`, so an ordinary account
-                        // that opened this would be refused by the server rather than shown anything.
-                        DrawerMenuItem(
-                            icon = Icons.Outlined.Gavel,
-                            title = stringResource(R.string.drawer_appeal_queue_title),
-                            subtitle = stringResource(R.string.drawer_appeal_queue_sub),
-                            onClick = {
-                                onDismiss()
-                                onOpenAppealQueue()
-                            }
-                        )
+                        // Requirement 48: the appeal queue callables require `incident.investigate`.
+                        if (AdminOperatorDrawerEntry.SAFETY_APPEAL_QUEUE in operatorEntries) {
+                            DrawerMenuItem(
+                                icon = Icons.Outlined.Gavel,
+                                title = stringResource(R.string.drawer_appeal_queue_title),
+                                subtitle = stringResource(R.string.drawer_appeal_queue_sub),
+                                onClick = {
+                                    onDismiss()
+                                    onOpenAppealQueue()
+                                }
+                            )
+                        }
 
                         // Requirement 50: the general-purpose "back up my data" entry is REMOVED.
                         //

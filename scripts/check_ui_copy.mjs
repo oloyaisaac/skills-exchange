@@ -56,8 +56,12 @@ const DECORATIVE_GLYPHS = ['"•"', '"➔"', '"→"', '"·"'];
  * 542 → 651 when the conditional form was counted. Eight spellings assumed a literal sits immediately
  * after `=`, so every button written `text = if (busy) "Submitting…" else "Submit"` was invisible —
  * 111 literals, the single most common inline-copy shape in the app. See `countConditionalCopy`.
+ *
+ * Lowered 607 → 187 on 2026-11-24 after a fresh count of the current tree. The previous ceiling had
+ * 420 strings of headroom, so it did not enforce the documented no-growth rule. The new ceiling is the
+ * measured count; localise existing copy before lowering it again.
  */
-const HARDCODED_COPY_BASELINE = 607;
+const HARDCODED_COPY_BASELINE = 187;
 
 function readStringNames(file) {
   const text = fs.readFileSync(file, "utf8");

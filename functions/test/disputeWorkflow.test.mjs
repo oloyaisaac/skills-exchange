@@ -14,6 +14,15 @@ import {
   settlementPermitted,
   withdraw,
 } from "../lib/disputeWorkflow.js";
+import {
+  CASE_REFERENCE_ALPHABET,
+  CASE_REFERENCE_KINDS,
+  CASE_REFERENCE_RULES,
+  caseReferenceDay,
+  makeCaseReference,
+  makeCaseReferenceFor,
+  normalizeCaseReference,
+} from "../lib/caseReference.js";
 
 const T0 = Date.parse("2026-03-01T09:00:00Z");
 const DAY = 86_400_000;
@@ -43,6 +52,27 @@ const ev = (over = {}) => ({
 });
 
 const withEvidence = () => addEvidence(open(), ev(), "client-1");
+
+test("REM-144: every registered case kind has a reference rule with the shared dictation-safe UTC format", () => {
+  assert.deepEqual(Object.keys(CASE_REFERENCE_RULES), [...CASE_REFERENCE_KINDS]);
+  assert.equal(caseReferenceDay(T0), "260301");
+  const references = CASE_REFERENCE_KINDS.map(kind =>
+    CASE_REFERENCE_RULES[kind].kind === "CATEGORY_PREFIX"
+      ? makeCaseReferenceFor(kind, T0, 0, "CRASH")
+      : makeCaseReferenceFor(kind, T0, 0)
+  );
+  assert.deepEqual(references, ["CRA-260301-222", "IDE-260301-222", "DSP-260301-222"]);
+  const first = makeCaseReferenceFor("DISPUTE", T0, 0);
+  const second = makeCaseReferenceFor("DISPUTE", T0, 1);
+  assert.equal(first, "DSP-260301-222");
+  assert.equal(second, "DSP-260301-223");
+  assert.equal(normalizeCaseReference(first.toLowerCase(), "DSP"), first);
+  assert.equal(normalizeCaseReference("DSP-260301-I00", "DSP"), null);
+  assert.equal(normalizeCaseReference("DSP-260301-200", "DSP"), null);
+  assert.doesNotMatch(CASE_REFERENCE_ALPHABET, /[01ILO]/);
+  assert.throws(() => makeCaseReference("DSP", T0, -1), /non-negative safe integer/);
+  assert.throws(() => makeCaseReferenceFor("BUG_REPORT", T0, 0), /requires a category/);
+});
 
 const assigned = () => assignAdministrator(withEvidence(), { administratorUid: "admin-1", actorUid: "admin-1" });
 

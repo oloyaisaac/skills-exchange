@@ -54,7 +54,10 @@ export interface EvidenceItem {
 }
 
 export interface DisputeRecord {
+  /** Internal Firestore/workflow identifier retained for existing callers and historical rows. */
   disputeRef: string;
+  /** Public, server-minted support reference. Optional only when reading pre-reference historical rows. */
+  reference?: string;
   jobRef: string;
   transactionRef?: string;
   raisedBy: string;
@@ -416,6 +419,8 @@ export interface LiveDisputeDoc {
   reportedUserId?: unknown;
   /** Additive workflow respondent identity written alongside `reportedUserId`. */
   respondentUid?: unknown;
+  /** Public reference added on new filings; absent only on historical records. */
+  reference?: unknown;
   status?: unknown;
   resolutionType?: unknown;
   resolutionAmount?: unknown;
@@ -467,6 +472,7 @@ export function fromLiveDisputeDoc(id: string, doc: LiveDisputeDoc, jobId: strin
   }
   return {
     disputeRef: id,
+    reference: typeof doc.reference === "string" && doc.reference.trim() ? doc.reference.trim() : undefined,
     jobRef: jobId,
     raisedBy: String(doc.raisedBy ?? doc.reportedBy ?? ""),
     respondentUid: String(doc.respondentUid ?? doc.reportedUserId ?? ""),

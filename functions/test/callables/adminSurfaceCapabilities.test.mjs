@@ -43,7 +43,7 @@ function seeded() {
         guarantors: [],
       },
     },
-    disputes: { dispute_1: { status: "OPEN", reportedBy: "client_1", reportedUserId: WORKER } },
+    disputes: { dispute_1: { status: "OPEN", reportedBy: "client_1", reportedUserId: WORKER, reference: "DSP-260101-234" } },
     reports: {
       report_1: { status: "OPEN", category: "SAFETY", priority: "HIGH", createdAt: Date.now() - 3_600_000, slaDueAt: Date.now() + 3_600_000 },
     },
@@ -138,8 +138,18 @@ test("a support officer cannot read the dispute queue, and a dispute investigato
   assert.equal(refused.code, "permission-denied");
   assert.match(refused.message, /dispute\.read/);
 
-  const allowed = await lib.getDisputesQueue.run({ purposeRef: "ticket_1" }, DISPUTES);
+  const allowed = await lib.getDisputesQueue.run(
+    { purposeRef: "ticket_1", reference: "dsp-260101-234" },
+    DISPUTES
+  );
   assert.equal(typeof allowed, "object");
+  assert.equal(allowed.disputes.length, 1, "the server can search the reference without loading a broad page");
+  assert.equal(allowed.disputes[0].reference, "DSP-260101-234");
+  assert.equal(allowed.disputes[0].id, "dispute_1");
+  const malformed = await refusal(
+    lib.getDisputesQueue.run({ purposeRef: "ticket_1", reference: "DSP-260101-I00" }, DISPUTES)
+  );
+  assert.equal(malformed.code, "invalid-argument", "ambiguous characters are not silently corrected");
 });
 
 test("the safety desk splits read from act: incident.read sees the queue, incident.investigate closes a report", async () => {

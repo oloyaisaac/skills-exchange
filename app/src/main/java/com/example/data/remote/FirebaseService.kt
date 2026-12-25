@@ -4212,8 +4212,14 @@ class FirebaseService(private val context: Context? = null) {
      * Returns the rich model rather than a boolean because the console needs to know WHICH controls to
      * render. A `support_officer` and a `super_admin` both used to receive `true` and were shown all 26.
      */
-    suspend fun checkAdminAccess(): AdminAccess {
+    suspend fun checkAdminAccess(forceRefreshToken: Boolean = false): AdminAccess {
         return try {
+            if (forceRefreshToken) {
+                // Custom claims live in the ID token. Asking getAdminAccess with an old token can return a
+                // role the server has already removed, so refresh first and never fall back to that token.
+                val currentUser = auth?.currentUser ?: return AdminAccess.NotAdmin
+                currentUser.getIdToken(true).await()
+            }
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
             val result = functions
                 .getHttpsCallable("getAdminAccess")
@@ -4422,7 +4428,8 @@ class FirebaseService(private val context: Context? = null) {
      */
     suspend fun getDisputesQueue(
         purposeRef: String,
-        status: String? = null
+        status: String? = null,
+        reference: String? = null
     ): List<Map<String, Any>> {
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
@@ -4432,7 +4439,8 @@ class FirebaseService(private val context: Context? = null) {
                     CallableContracts.payload(
                         "getDisputesQueue",
                         "purposeRef" to purposeRef,
-                        "status" to status
+                        "status" to status,
+                        "reference" to reference
                     )
                 )
                 .await()

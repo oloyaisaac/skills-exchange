@@ -9,7 +9,8 @@ import org.junit.Test
 class DisputeFilingReceiptTest {
     private fun receipt() = mapOf<String, Any>(
         "disputeId" to "server_case", "jobId" to "job", "reportedBy" to "owner",
-        "reportedUserId" to "worker", "status" to "AWAITING_RESPONSE", "responseDeadline" to 2_000_000_000_000L
+        "reportedUserId" to "worker", "status" to "AWAITING_RESPONSE", "responseDeadline" to 2_000_000_000_000L,
+        "reference" to "DSP-260101-234"
     )
 
     @Test fun `only a bound server receipt returns a filed result`() {
@@ -17,6 +18,7 @@ class DisputeFilingReceiptTest {
         assertNotNull(result)
         assertEquals("server_case", result?.disputeId)
         assertEquals("worker", result?.reportedUserId)
+        assertEquals("DSP-260101-234", result?.reference)
         assertEquals(2_000_000_000_000L, result?.responseDeadline)
         assertNull(DisputeFilingReceipt.fromPayload(receipt(), "other_job", "owner"))
         assertNull(DisputeFilingReceipt.fromPayload(receipt(), "job", "other_owner"))
@@ -28,7 +30,9 @@ class DisputeFilingReceiptTest {
             "reportedUserId" to "owner", "status" to "RESOLVED", "reportedUserId" to " ",
             "responseDeadline" to "2000000000000", "responseDeadline" to 1.5,
             "responseDeadline" to Double.NaN, "responseDeadline" to Double.POSITIVE_INFINITY,
-            "responseDeadline" to 0L, "responseDeadline" to 9_007_199_254_740_992L
+            "responseDeadline" to 0L, "responseDeadline" to 9_007_199_254_740_992L,
+            "reference" to "DSP-260101-IO0", "reference" to "../bad",
+            "reference" to "DSP-260101-234 "
         )) assertNull(DisputeFilingReceipt.fromPayload(receipt() + (key to bad), "job", "owner"))
         for (key in receipt().keys) assertNull(DisputeFilingReceipt.fromPayload(receipt() - key, "job", "owner"))
         assertNull(DisputeFilingReceipt.fromPayload(null, "job", "owner"))

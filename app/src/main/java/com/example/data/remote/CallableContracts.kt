@@ -708,7 +708,10 @@ object CallableContracts {
         CallableContract(
             name = "getDisputesQueue",
             required = mapOf("purposeRef" to CallableValueType.STRING),
-            optional = mapOf("status" to CallableValueType.STRING)
+            optional = mapOf(
+                "status" to CallableValueType.STRING,
+                "reference" to CallableValueType.STRING
+            )
         ),
         // PAY-004: the 50% parts advance is a REAL payout (`createMoMoMaterialAdvance` issues it
         // through the PAY-003 trust boundary), and until this entry existed the client could not call
