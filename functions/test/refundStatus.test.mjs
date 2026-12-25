@@ -118,15 +118,12 @@ test("escrow: under-counting prior refunds over-states what is still payable", (
 });
 
 // ---------------------------------------------------------------------------------------------
-// TASK 11: what the customer paid, from whichever field priced the job.
+// Legacy customer-price field resolution for non-settlement readers.
 //
-// A job priced under D-2026-11-24-48 carries `customerTotalUgx` and NEITHER `grandTotal` nor
-// `escrowAmount`. Three readers each wrote their own chain and each omitted it, so a policy-priced
-// job looked unpaid to all three:
-//   `cancelJob`        -> collectedUgx 0, so refundOwedUgx 0 for a resident who paid 150,000
-//   the refund path    -> funded 100,000 on a 150,000 job, so a 100,000 partial refund recorded
-//                         `fullyRefunded: true` with 50,000 still owed
-//   `escrowAlerting`   -> amount undefined, so a funded job graded UNREADABLE and atRiskUgx was 0
+// A job priced under D-2026-11-24-48 carries `customerTotalUgx` and may not carry `grandTotal` or
+// `escrowAmount`. This helper preserves field precedence for legacy price/display readers. It does NOT
+// prove that the customer paid: cancellation/refund funding must use an exact applied collection and
+// its versioned provider evidence instead.
 // ---------------------------------------------------------------------------------------------
 
 test("customerPaidUgx reads a policy-priced job from customerTotalUgx", () => {
@@ -150,31 +147,20 @@ test("customerPaidUgx refuses a value it cannot read rather than coercing it to 
   assert.equal(customerPaidUgx({}), undefined);
 });
 
-// FIFTH READER, AND THE ORDER THAT WAS ALREADY THERE.
-//
-// `customerPaidUgx`'s first version flattened the legacy chains into one order and skipped a zero.
-// Both choices were wrong, and the second one's failure is pinned here: a legacy never-funded row
-// carries `escrowAmount: 0` next to its quoted `grandTotal`, and `cancelJob` has always read
-// `escrowAmount` FIRST precisely so that such a row owes nothing. Putting `grandTotal` in front of it
-// made the cancellation handler test fail: a job nobody had paid for was reported as owing 400,000.
-//
-// So: ZERO IS AN ANSWER, and each caller keeps its own precedence (`customerTotalUgx` is the only
-// field this function insists on putting first).
-test("a zero escrowAmount means nothing was collected, not 'look at grandTotal'", () => {
-  // The never-funded fixture from `functions/test/handlers/cancelJob.emulator.mjs`.
+// Legacy customer-price precedence still preserves an explicit zero. Settlement paths no longer use
+// this helper as evidence that any amount was actually collected.
+test("customer price readers preserve a zero escrowAmount ahead of legacy quote fields", () => {
   const unfunded = { escrowAmount: 0, grandTotal: 400_000 };
-  // cancelJob's own order (the default here) sees the zero and stops.
   assert.equal(customerPaidUgx(unfunded), 0);
-  // A later `customerTotalUgx` still wins: a snapshot-priced job genuinely owes its committed total.
   assert.equal(customerPaidUgx({ ...unfunded, customerTotalUgx: 420_000 }), 420_000);
 });
 
 test("each caller keeps its own legacy precedence, with customerTotalUgx always first", () => {
   const both = { escrowAmount: 100_000, grandTotal: 165_000 };
 
-  // cancelJob's default: escrowAmount first, so a legacy zero means "never funded".
+  // The legacy default order: escrowAmount first, preserving an explicit zero over a quote field.
   assert.equal(customerPaidUgx(both), 100_000);
-  // The refund path's chain: grandTotal first, then laborTotal, then budget (its original order).
+  // The old refund-price reader order: grandTotal first, then laborTotal, then budget.
   assert.equal(customerPaidUgx(both, ["grandTotal", "laborTotal", "budget"]), 165_000);
   // The invoice readers' chain: grandTotal then budget, as `jobInvoicing` reads them.
   assert.equal(customerPaidUgx(both, ["grandTotal", "budget"]), 165_000);
@@ -211,17 +197,14 @@ test("a partial refund on a policy-priced job is no longer recorded as fully ref
   assert.equal(oldAfter.remainingEscrowUgx, 0);
 });
 
-test("the never-funded cancellation fixture still owes nothing, through the real decision", () => {
-  // The end-to-end shape of the regression `customerPaidUgx`'s first version caused: the handler test
-  // `a job that was never funded cancels cleanly with nothing owed` seeds exactly this row and
-  // asserts `refundOwedUgx === 0`. Flattening the chain to `grandTotal` first made it 400,000.
-  //
-  // Pinned here at the decision level because the emulator test that caught it could not be run
-  // locally: without this, the only thing standing between the regression and a green build was
-  // Firestore.
-  const job = { status: "REQUESTED", escrowStatus: "QUOTE_PENDING", escrowAmount: 0, grandTotal: 400_000, laborTotal: 400_000 };
-  const collected = Math.round(Number(customerPaidUgx(job) ?? 0));
-  assert.equal(collected, 0, "a job nobody paid for has collected nothing");
+test("cancellation uses zero only for a verified unfunded quote and requires collection evidence when funded", async () => {
+  const { cancellationCollectedUgx } = await import("../lib/refundStatus.js");
+  const unfunded = {
+    status: "REQUESTED", escrowStatus: "QUOTE_PENDING", escrowAmount: 0, grandTotal: 400_000,
+    laborTotal: 400_000,
+  };
+  const collected = cancellationCollectedUgx(unfunded);
+  assert.equal(collected, 0, "a quote-pending job with no collection markers is unfunded");
 
   const outcome = cancelJobDecision(
     {
@@ -242,11 +225,16 @@ test("the never-funded cancellation fixture still owes nothing, through the real
     },
   );
   const refundOwedUgx = collected > 0 ? Math.min(collected, outcome.refundUgx) : 0;
-  assert.equal(refundOwedUgx, 0, "a failed cancel must never report a refund the resident never paid");
+  assert.equal(refundOwedUgx, 0, "a quote is not a paid amount");
 
-  // The funded counterpart still owes the full collection.
-  const funded = { status: "IN_PROGRESS", escrowStatus: "FUNDS_LOCKED_IN_ESCROW", escrowAmount: 400_000, grandTotal: 400_000, laborTotal: 400_000 };
-  assert.equal(customerPaidUgx(funded), 400_000);
+  const funded = {
+    status: "IN_PROGRESS", escrowStatus: "FUNDS_LOCKED_IN_ESCROW", escrowAmount: 400_000,
+    activeCollectionId: "payment", escrowLockedByTransactionId: "payment",
+  };
+  assert.equal(cancellationCollectedUgx(funded), undefined,
+    "a job price or escrow label without the payment row is not collection evidence");
+  assert.equal(cancellationCollectedUgx(funded, 375_000), 375_000,
+    "a cancellation amount comes from the verified collection, not the job's quoted fields");
 });
 
 test("refund initiation preserves terminal escrow and recognises a prior payout reference", async () => {
@@ -325,24 +313,48 @@ test("provider refund success with malformed amount or mismatched currency requi
   assert.equal(decideRefundStatus(refund(), { operation: "REFUND_STATUS", operationReference: "REFUND-1", kind: "ok", status: "SUCCESS" }).kind, "FLAG");
 });
 
-test("cancellation distinguishes a snapshot quote from collected money and refuses uncertain states", async () => {
+test("cancellation uses the exact applied collection amount, never a quote or job-price fallback", async () => {
   const { cancellationCollectedUgx } = await import("../lib/refundStatus.js");
   const quoted = { escrowStatus: "QUOTE_PENDING", customerTotalUgx: 150000, escrowAmount: 0 };
   assert.equal(cancellationCollectedUgx(quoted), 0);
   assert.equal(cancellationCollectedUgx({ ...quoted, activeCollectionId: "MOMO-pending" }), undefined);
   assert.equal(cancellationCollectedUgx({ ...quoted, escrowLockedByTransactionId: "MOMO-success" }), undefined);
   assert.equal(cancellationCollectedUgx({ ...quoted, escrowLockedAt: 1234 }), undefined);
+  for (const malformedMarker of [
+    { activeCollectionId: "" }, { escrowLockedByTransactionId: "" },
+    { escrowLockedAt: 0 }, { releasePayoutRef: "" },
+  ]) {
+    assert.equal(cancellationCollectedUgx({ ...quoted, ...malformedMarker }), undefined,
+      "present but malformed payment markers require review");
+  }
   assert.equal(cancellationCollectedUgx({ ...quoted, escrowStatus: "DEPOSIT_PROMPTED" }), undefined);
   assert.equal(cancellationCollectedUgx({ ...quoted, escrowStatus: "RELEASED_TO_WORKER" }), undefined);
-  assert.equal(cancellationCollectedUgx({ ...quoted, escrowStatus: "FUNDS_LOCKED_IN_ESCROW" }), 150000);
-  assert.equal(cancellationCollectedUgx({ escrowStatus: "FUNDS_LOCKED_IN_ESCROW" }), undefined);
+
+  const funded = {
+    ...quoted,
+    escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+    activeCollectionId: "payment",
+    escrowLockedByTransactionId: "payment",
+  };
+  assert.equal(cancellationCollectedUgx(funded), undefined,
+    "a quote and job escrow label do not replace verified collection evidence");
+  assert.equal(cancellationCollectedUgx({ ...funded, activeCollectionId: "other" }, 150000), undefined,
+    "the active and applied collection pointers must match");
+  assert.equal(cancellationCollectedUgx({ ...funded, escrowLockedByTransactionId: undefined }, 150000), undefined,
+    "the applied collection pointer is required");
+  assert.equal(cancellationCollectedUgx(funded, 150000), 150000);
+  assert.equal(cancellationCollectedUgx(funded, 0), undefined,
+    "a funded cancellation cannot infer a zero amount from malformed evidence");
+  assert.equal(cancellationCollectedUgx(funded, "150000"), undefined,
+    "amounts are never coerced from strings");
+
   for (const refundEvidence of [
     { refundedUgx: 10000 }, { refundedUgx: "bad" }, { remainingEscrowUgx: 140000 },
     { remainingEscrowUgx: null }, { lastRefundRef: "REFUND-1" }, { refundEscrowReconciliationRequired: true },
   ]) {
-    assert.equal(cancellationCollectedUgx({ ...quoted, escrowStatus: "FUNDS_LOCKED_IN_ESCROW", ...refundEvidence }), undefined);
+    assert.equal(cancellationCollectedUgx({ ...funded, ...refundEvidence }, 150000), undefined);
   }
-  assert.equal(cancellationCollectedUgx({ ...quoted, escrowStatus: "FUNDS_LOCKED_IN_ESCROW", refundedUgx: 0 }), 150000);
+  assert.equal(cancellationCollectedUgx({ ...funded, refundedUgx: 0 }, 150000), 150000);
 });
 
 

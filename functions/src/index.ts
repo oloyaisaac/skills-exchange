@@ -2886,10 +2886,28 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
       status === "CANCELLED" ? "This job is already cancelled." : "A completed job cannot be cancelled; open a dispute."
     );
   }
+  if (job.moneyMovementFrozen === true || job.timersSuspended === true) {
+    throw new functions.https.HttpsError("failed-precondition",
+      "This job is paused for review and cannot be cancelled while the pause is active.");
+  }
 
-  // A quote is not proof of payment. An in-flight or contradictory collection needs review,
-  // rather than a made-up zero or a refund of an amount never collected.
-  const collectedUgx = cancellationCollectedUgx(job);
+  // A quote or job escrow label is not proof of collection. Resolve only the exact applied transaction,
+  // with the same versioned success/escrow and job/payer checks used by refund funding. No provider call
+  // or money movement occurs here; unverifiable legacy evidence is left for assisted reconciliation.
+  let verifiedCollectionAmountUgx: number | undefined;
+  const collectionId = job.escrowLockedByTransactionId;
+  if (typeof collectionId === "string" && collectionId && collectionId.trim() === collectionId &&
+      !collectionId.includes("/")) {
+    try {
+      const collectionSnap = await db.collection("momo_transactions").doc(collectionId).get();
+      const funding = resolveRefundFunding(jobId, job, collectionId,
+        collectionSnap.exists ? collectionSnap.data() : null);
+      if (funding.kind === "VERIFIED") verifiedCollectionAmountUgx = funding.fundedUgx;
+    } catch {
+      // A failed evidence read must not turn the job's quote into a collected-money amount.
+    }
+  }
+  const collectedUgx = cancellationCollectedUgx(job, verifiedCollectionAmountUgx);
   if (collectedUgx === undefined) {
     throw new functions.https.HttpsError("failed-precondition", "The collection or payout state needs review before cancellation.");
   }
@@ -2993,6 +3011,19 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
     }
     if (currentStatus === "COMPLETED" || currentStatus === "CANCELLED") {
       throw new functions.https.HttpsError("failed-precondition", "This job is no longer cancellable.");
+    }
+    let currentVerifiedCollectionAmountUgx: number | undefined;
+    const currentCollectionId = current.escrowLockedByTransactionId;
+    if (typeof currentCollectionId === "string" && currentCollectionId &&
+        currentCollectionId.trim() === currentCollectionId && !currentCollectionId.includes("/")) {
+      const currentCollectionSnap = await tx.get(db.collection("momo_transactions").doc(currentCollectionId));
+      const currentFunding = resolveRefundFunding(jobId, current, currentCollectionId,
+        currentCollectionSnap.exists ? currentCollectionSnap.data() : null);
+      if (currentFunding.kind === "VERIFIED") currentVerifiedCollectionAmountUgx = currentFunding.fundedUgx;
+    }
+    if (cancellationCollectedUgx(current, currentVerifiedCollectionAmountUgx) !== collectedUgx) {
+      throw new functions.https.HttpsError("failed-precondition",
+        "The collection changed during cancellation. Review the payment and retry.");
     }
     tx.update(jobRef, {
       status: "CANCELLED",

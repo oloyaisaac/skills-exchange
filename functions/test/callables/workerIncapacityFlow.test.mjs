@@ -543,20 +543,38 @@ test("an active incapacity pause prevents cancellation by either party without c
   }
 });
 
-test("cancellation rechecks a pause committed after preliminary checks and allows an unfrozen control", async () => {
-  for (const freeze of [true, false]) {
-    const { fake, load } = withBackend(seeded({ jobs: { job_1: job({ escrowLockedAt: 1234 }) } }));
+test("cancellation rechecks pause and collection evidence committed after preliminary reads", async () => {
+  for (const scenario of [
+    { freeze: true, changeCollection: false },
+    { freeze: false, changeCollection: true },
+    { freeze: false, changeCollection: false },
+  ]) {
+    const payment = { transactionId: "payment_1", jobId: "job_1", clientUid: "resident_1",
+      status: "SUCCESSFUL", successEvidenceVersion: 1, amount: 50_000, currency: "UGX", escrowLockedAt: 1234 };
+    const funded = job({ escrowLockedAt: 1234, activeCollectionId: "payment_1",
+      escrowLockedByTransactionId: "payment_1" });
+    const { fake, load } = withBackend(seeded({ jobs: { job_1: funded }, momo_transactions: { payment_1: payment } }));
     const { lib } = await load();
     const original = fake.runTransaction.bind(fake);
     fake.runTransaction = async fn => {
-      await fake.collection("jobs").doc("job_1").update({ moneyMovementFrozen: freeze });
+      await fake.collection("jobs").doc("job_1").update({ moneyMovementFrozen: scenario.freeze });
+      if (scenario.changeCollection) {
+        await fake.collection("momo_transactions").doc("payment_1").update({ amount: 49_000 });
+      }
       return original(fn);
     };
-    if (freeze) {
+    if (scenario.freeze) {
       assert.equal((await refusal(lib.cancelJob.run({ jobId: "job_1" }, RESIDENT))).code, "failed-precondition");
       const record = await fake.collection("jobs").doc("job_1").get();
       assert.equal(record.get("status"), "IN_PROGRESS");
       assert.equal(record.get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
+      assert.equal(record.get("refundOwedUgx"), undefined);
+    } else if (scenario.changeCollection) {
+      const result = await refusal(lib.cancelJob.run({ jobId: "job_1" }, RESIDENT));
+      assert.equal(result.code, "failed-precondition");
+      assert.match(result.message, /collection changed/i);
+      const record = await fake.collection("jobs").doc("job_1").get();
+      assert.equal(record.get("status"), "IN_PROGRESS");
       assert.equal(record.get("refundOwedUgx"), undefined);
     } else {
       assert.equal((await lib.cancelJob.run({ jobId: "job_1" }, RESIDENT)).success, true);
