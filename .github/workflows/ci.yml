@@ -118,7 +118,7 @@ jobs:
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
             # Re-measured with the FULL-001/003 additions, retaining pre-existing messaging tests.
-            grep -qx "# pass 2949" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 2953" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -209,7 +209,7 @@ jobs:
           set -o pipefail
           npm run test:callables 2>&1 | tee /tmp/callables.log | grep -E "^# (pass|fail) "
           grep -qx "# fail 0" /tmp/callables.log
-          grep -qx "# pass 610" "/tmp/callables.log"
+          grep -qx "# pass 613" "/tmp/callables.log"
 
   supply-chain:
     name: Supply chain (SBOM, licences, hygiene)
