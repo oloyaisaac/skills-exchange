@@ -18,8 +18,13 @@ function fakeDb({ queryFailures = 0, otherFailure, commitFailure, historyRows = 
           return { size: historyRows.length, docs: historyRows.map(row => ({ get: field => row[field] })) };
         }
         if (otherFailure && ref.path === "jobs/job") throw otherFailure;
-        if (ref.path === "jobs/job") return { exists: true, get: field => ({ postedByUid: "owner", activeCollectionId: "payment", escrowLockedByTransactionId: "payment" })[field] };
-        if (ref.path === "momo_transactions/payment") return { data: () => ({ jobId: "job", clientUid: "owner", status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234, amount: 50000, currency: "UGX", providerReferenceId: "ref" }) };
+        if (ref.path === "jobs/job") {
+          const job = { postedByUid: "owner", activeCollectionId: "payment", escrowLockedByTransactionId: "payment", escrowLockedAt: 1234 };
+          return { exists: true, get: field => job[field], data: () => job };
+        }
+        if (ref.path === "momo_transactions/payment") return { data: () => ({ transactionId: "payment", jobId: "job", clientUid: "owner",
+          provider: "MTN_MOMO", providerExternalId: "job", jobReferenceEvidenceVersion: 1,
+          status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234, amount: 50000, currency: "UGX", providerReferenceId: "ref" }) };
         return { exists: false, get: () => undefined };
       },
       set() { calls.writes++; },

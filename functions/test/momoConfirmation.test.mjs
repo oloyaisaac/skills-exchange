@@ -59,6 +59,7 @@ const SANDBOX_ENV = {
 function storedTx(overrides = {}) {
   return {
     transactionId: TX_ID,
+    provider: "MTN_MOMO",
     providerReferenceId: PROVIDER_REF,
     jobId: JOB_ID,
     clientUid: OWNER_UID,
@@ -397,7 +398,8 @@ test("historic successful records without current evidence stay unchanged and re
 });
 
 test("8. duplicate webhook is idempotent — second run does not query the provider or update", async () => {
-  const { deps, calls } = makeDeps({ stored: storedTx({ status: "SUCCESSFUL", escrowLockedAt: 1, successEvidenceVersion: 1 }) });
+  const { deps, calls } = makeDeps({ stored: storedTx({ status: "SUCCESSFUL", escrowLockedAt: 1, successEvidenceVersion: 1,
+    jobReferenceEvidenceVersion: 1, providerExternalId: JOB_ID }) });
   const out = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
   assert.equal(out.ok, true);
   assert.equal(out.escrowLockReason, "already_terminal");
@@ -667,7 +669,8 @@ test("FULL-057: conflicting references are not normalized or automatically recov
   }
   const { deps, calls } = makeDeps({ stored: storedTx({ status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234 }) });
   const historical = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
-  assert.equal(historical.status, "SUCCESSFUL", "do not silently rewrite existing version1 monetary-evidence semantics");
+  assert.equal(historical.status, "NEEDS_RECONCILIATION",
+    "version1 monetary evidence without the exact job-reference provenance is not refundable funding evidence");
   assert.equal(calls.query, 0);
   assert.equal(calls.updates.length, 0);
 });
@@ -705,7 +708,8 @@ test("FULL-058: historical terminal evidence is neither re-queried nor re-certif
   const { deps, calls } = makeDeps({ stored: storedTx({ status: "SUCCESSFUL", successEvidenceVersion: 1,
     escrowLockedAt: 1234, providerReferenceId: null }) });
   const out = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
-  assert.equal(out.status, "SUCCESSFUL");
+  assert.equal(out.status, "NEEDS_RECONCILIATION");
+  assert.equal(out.escrowLocked, false);
   assert.equal(calls.query, 0);
   assert.equal(calls.token, 0);
   assert.equal(calls.updates.length, 0);
@@ -749,7 +753,10 @@ test("FULL-060: recognized string status compatibility and historical terminal e
     assert.equal(out.status, "PENDING"); assert.equal(calls.query, 1);
   }
   for (const [status, expected] of [["SUCCESSFUL", "SUCCESSFUL"], ["FAILED", "NEEDS_RECONCILIATION"], ["NEEDS_RECONCILIATION", "NEEDS_RECONCILIATION"]]) {
-    const { deps, calls } = makeDeps({ stored: storedTx({ status, successEvidenceVersion: 1, escrowLockedAt: 1234 }) });
+    const currentJobReferenceEvidence = status === "SUCCESSFUL"
+      ? { jobReferenceEvidenceVersion: 1, providerExternalId: JOB_ID } : {};
+    const { deps, calls } = makeDeps({ stored: storedTx({ status, successEvidenceVersion: 1,
+      escrowLockedAt: 1234, ...currentJobReferenceEvidence }) });
     const out = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
     assert.equal(out.status, expected);assert.equal(calls.query, 0);assert.deepEqual(calls.updates, []);
   }

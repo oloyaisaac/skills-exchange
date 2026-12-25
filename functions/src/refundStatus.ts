@@ -8,13 +8,16 @@
 // The decision table is pure. `applyRefundToEscrow` computes the escrow that remains after a
 // provider-confirmed refund, which is what the release, the advance and the ledger must work from.
 
-import { hasRecordedEscrowApplication, type CollectionEvidenceView } from "./collectionEvidence";
+import { hasEscrowApplicationTimestamp, hasRecordedEscrowApplication, type CollectionEvidenceView } from "./collectionEvidence";
 
 export type RefundFundingFailure =
   | "invalid_job_binding"
   | "collection_binding_missing"
   | "collection_missing"
   | "collection_binding_mismatch"
+  | "collection_provider_invalid"
+  | "collection_job_reference_unverified"
+  | "job_escrow_application_missing"
   | "collection_success_unverified"
   | "collection_currency_invalid"
   | "collection_amount_invalid";
@@ -28,9 +31,10 @@ export type RefundFundingResolution =
  *
  * A job price is not evidence of money received, and an unordered `status == SUCCESS` scan can select
  * a different legacy attempt (or miss current `SUCCESSFUL` rows). Refund arithmetic may use only the
- * exact collection document both job markers name, bound to this job and payer, with versioned provider
- * success, a recorded escrow application, and an exact positive UGX amount. This does not migrate or
- * certify historical collection rows; absent or contradictory evidence requires operator reconciliation.
+ * exact collection document both job markers name, bound to this job and payer, with MTN provider
+ * identity, a persisted exact external job id, independent versioned success, job and payment escrow
+ * application timestamps, and an exact positive UGX amount. This does not migrate or certify historical
+ * collection rows; absent or contradictory evidence requires operator reconciliation.
  */
 export function resolveRefundFunding(
   jobId: unknown,
@@ -48,6 +52,9 @@ export function resolveRefundFunding(
       jobData.escrowLockedByTransactionId !== collectionId) {
     return { kind: "RECONCILIATION_REQUIRED", reason: "collection_binding_missing" };
   }
+  if (!hasEscrowApplicationTimestamp(jobData.escrowLockedAt)) {
+    return { kind: "RECONCILIATION_REQUIRED", reason: "job_escrow_application_missing" };
+  }
   if (payment === null || typeof payment !== "object" || Array.isArray(payment)) {
     return { kind: "RECONCILIATION_REQUIRED", reason: "collection_missing" };
   }
@@ -56,6 +63,12 @@ export function resolveRefundFunding(
   if (!validId(ownerUid) || paymentData.jobId !== jobId || paymentData.clientUid !== ownerUid ||
       (paymentData.transactionId !== undefined && paymentData.transactionId !== collectionId)) {
     return { kind: "RECONCILIATION_REQUIRED", reason: "collection_binding_mismatch" };
+  }
+  if (paymentData.provider !== "MTN_MOMO") {
+    return { kind: "RECONCILIATION_REQUIRED", reason: "collection_provider_invalid" };
+  }
+  if (paymentData.jobReferenceEvidenceVersion !== 1 || paymentData.providerExternalId !== jobId) {
+    return { kind: "RECONCILIATION_REQUIRED", reason: "collection_job_reference_unverified" };
   }
   if (!hasRecordedEscrowApplication(paymentData as CollectionEvidenceView)) {
     return { kind: "RECONCILIATION_REQUIRED", reason: "collection_success_unverified" };
@@ -288,26 +301,38 @@ export function advanceStillFunded(remainingEscrowUgx: unknown, advanceRequested
 export function cancellationCollectedUgx(
   job: {
     escrowStatus?: unknown; activeCollectionId?: unknown; escrowLockedByTransactionId?: unknown;
-    escrowLockedAt?: unknown; releasePayoutRef?: unknown;
+    escrowLockedAt?: unknown; releasePayoutRef?: unknown; releaseProviderReferenceId?: unknown;
+    releasedAt?: unknown; releasedBy?: unknown;
+    materialAdvanceStatus?: unknown; materialAdvanceAmount?: unknown;
     refundedUgx?: unknown; remainingEscrowUgx?: unknown; lastRefundRef?: unknown;
     refundEscrowReconciliationRequired?: unknown;
+    refundOwedUgx?: unknown; providerOwedUgx?: unknown; splitSettlementRequired?: unknown;
+    cancellationCase?: unknown; cancellationPolicyVersion?: unknown; cancelledAt?: unknown;
+    cancelledByUid?: unknown; cancelledByRole?: unknown;
   },
   verifiedCollectionAmountUgx?: unknown,
 ): number | undefined {
+  const present = (value: unknown): boolean => value !== undefined && value !== null;
   // A gross collection is not the refundable balance after a prior refund. Until cancellation
-  // settlement is integrated with the refund ledger, route such records to review.
+  // settlement is integrated with the refund ledger, route any financial or cancellation history to review.
   if ((job.refundedUgx !== undefined && job.refundedUgx !== 0) ||
-      job.remainingEscrowUgx !== undefined || job.lastRefundRef || job.refundEscrowReconciliationRequired) {
+      job.remainingEscrowUgx !== undefined || present(job.lastRefundRef) ||
+      present(job.refundEscrowReconciliationRequired) || present(job.refundOwedUgx) ||
+      present(job.providerOwedUgx) || present(job.splitSettlementRequired) ||
+      present(job.cancellationCase) || present(job.cancellationPolicyVersion) || present(job.cancelledAt) ||
+      present(job.cancelledByUid) || present(job.cancelledByRole) || present(job.releasePayoutRef) ||
+      present(job.releaseProviderReferenceId) || present(job.releasedAt) || present(job.releasedBy) ||
+      (job.materialAdvanceStatus !== undefined && job.materialAdvanceStatus !== "NONE") ||
+      (job.materialAdvanceAmount !== undefined && job.materialAdvanceAmount !== 0)) {
     return undefined;
   }
   const state = String(job.escrowStatus ?? "").trim().toUpperCase();
   if (state === "QUOTE_PENDING") {
-    if (job.activeCollectionId != null || job.escrowLockedByTransactionId != null ||
-        job.escrowLockedAt != null || job.releasePayoutRef != null) return undefined;
+    if (job.activeCollectionId != null || job.escrowLockedByTransactionId != null || job.escrowLockedAt != null) return undefined;
     return 0;
   }
   if (state !== "FUNDS_LOCKED_IN_ESCROW" && state !== "WORK_IN_PROGRESS") return undefined;
-  if (job.releasePayoutRef) return undefined;
+  if (!hasEscrowApplicationTimestamp(job.escrowLockedAt)) return undefined;
 
   // The job price/escrow labels describe an agreement, not collected money. Cancellation may report
   // an amount only from the exact applied collection validated by resolveRefundFunding; requiring the

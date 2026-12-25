@@ -2,6 +2,7 @@ import { FieldValue, type Firestore } from "firebase-admin/firestore";
 import {
   buildPaymentAuditEvent,
   isCanonicalCollectionPayment,
+  isSafeIdentifier,
   isPaymentLifecycleState,
   mayApplyProviderStateTransition,
   paymentAuditEventId,
@@ -39,12 +40,15 @@ export async function commitSuccessfulConfirmation(
       return { applied: false } as const;
     }
     const jobId = typeof payment.jobId === "string" ? payment.jobId : "";
-    const jobRef = jobId && !jobId.includes("/") ? db.collection("jobs").doc(jobId) : null;
-    const jobSnap = jobRef ? await tx.get(jobRef) : null;
-    const job = jobSnap?.exists ? jobSnap.data() || {} : null;
+    // The provider response's externalId must be persisted exactly as the immutable stored job id.
+    // A version marker without that value is not auditable job-bound evidence.
+    if (!isSafeIdentifier(jobId) || patch.providerExternalId !== jobId) return { applied: false } as const;
+    const jobRef = db.collection("jobs").doc(jobId);
+    const jobSnap = await tx.get(jobRef);
+    const job = jobSnap.exists ? jobSnap.data() || {} : null;
 
-    let reason = "locked";
-    if (!job || !jobRef) reason = "job_missing";
+    let reason = payment.provider === "MTN_MOMO" ? "locked" : "invalid_provider_binding";
+    if (!job) reason = "job_missing";
     else if (job.activeCollectionId !== stored.transactionId) reason = "reservation_mismatch";
     else if (job.escrowStatus !== "QUOTE_PENDING") reason = "invalid_escrow_state";
     else if (payment.currency !== "UGX" || (job.currency != null && job.currency !== "UGX")) reason = "currency_mismatch";

@@ -304,6 +304,15 @@ async function seedJob(overrides = {}) {
   });
 }
 
+/** Exact versioned MTN collection and escrow evidence shared by cancellation/refund fixtures. */
+function verifiedCollectionPayment(transactionId, jobId, clientUid, amount, providerReferenceId = `provider-${transactionId}`) {
+  return {
+    transactionId, jobId, clientUid, provider: "MTN_MOMO", providerReferenceId,
+    providerExternalId: jobId, jobReferenceEvidenceVersion: 1,
+    status: "SUCCESSFUL", successEvidenceVersion: 1, amount, currency: "UGX", escrowLockedAt: 1234,
+  };
+}
+
 // Deleting with a plain `DocumentReference.delete()` batch instead of `db.recursiveDelete()`.
 //
 // `recursiveDelete` runs a *kindless all-descendants* query (recursive-delete.ts,
@@ -434,7 +443,7 @@ async function seedConfirmablePayment(id = "atomic-success", jobOverrides = {}, 
   await seedJob({ status: "REQUESTED", escrowStatus: "QUOTE_PENDING", grandTotal: 50000,
     momoPhoneNumber: "+256700000000", activeCollectionId: id, currency: "UGX", ...jobOverrides });
   const ref = db.collection("momo_transactions").doc(id);
-  await ref.set({ status: "PENDING", jobId: "job_1", clientUid: "owner_1", amount: 50000,
+  await ref.set({ status: "PENDING", jobId: "job_1", clientUid: "owner_1", provider: "MTN_MOMO", amount: 50000,
     currency: "UGX", providerReferenceId: "provider-1", ...paymentOverrides });
   const snap = await ref.get();
   return { ref, record: { transactionId: id, ...snap.data(), revision: confirmationRevision(snap.updateTime) } };
@@ -445,7 +454,7 @@ test("provider success and escrow lock commit together with one winner", async (
   const { ref, record } = await seedConfirmablePayment();
   const results = await Promise.all(Array.from({ length: 6 }, () =>
     commitSuccessfulConfirmation(db, record, { status: "SUCCESSFUL", successEvidenceVersion: 1,
-      jobReferenceEvidenceVersion: 1, lastStatusCheckReason: "provider_confirmed" })));
+      jobReferenceEvidenceVersion: 1, providerExternalId: "job_1", lastStatusCheckReason: "provider_confirmed" })));
   assert.equal(results.filter(r => r.applied && r.locked).length, 1);
   assert.equal(results.filter(r => !r.applied).length, 5);
   const payment = await ref.get();
@@ -522,7 +531,7 @@ test("invalid or legacy jobs retain provider success without locking escrow", as
     await reset();
     const { ref, record } = await seedConfirmablePayment("atomic-success", overrides);
     const result = await commitSuccessfulConfirmation(db, record, {
-      status: "SUCCESSFUL", successEvidenceVersion: 1, jobReferenceEvidenceVersion: 1,
+      status: "SUCCESSFUL", successEvidenceVersion: 1, jobReferenceEvidenceVersion: 1, providerExternalId: "job_1",
     });
     assert.equal(result.applied, true);
     assert.equal(result.locked, false);
@@ -539,7 +548,7 @@ test("stale success cannot lock a job after the payment record changes", async (
   const { ref, record } = await seedConfirmablePayment();
   await ref.update({ status: "FAILED" });
   assert.deepEqual(await commitSuccessfulConfirmation(db, record, {
-    status: "SUCCESSFUL", successEvidenceVersion: 1, jobReferenceEvidenceVersion: 1,
+    status: "SUCCESSFUL", successEvidenceVersion: 1, jobReferenceEvidenceVersion: 1, providerExternalId: "job_1",
   }), { applied: false });
   assert.equal((await ref.get()).get("status"), "FAILED");
   assert.equal((await db.collection("jobs").doc("job_1").get()).get("escrowStatus"), "QUOTE_PENDING");
@@ -757,10 +766,8 @@ test("concurrent cancellation and incapacity filing cannot both succeed", async 
   await reset();
   await seedJob({ status: "IN_PROGRESS", assignedProviderUid: "worker_1", escrowLockedAt: 1234,
     activeCollectionId: "payment-cancel", escrowLockedByTransactionId: "payment-cancel" });
-  await db.collection("momo_transactions").doc("payment-cancel").set({
-    transactionId: "payment-cancel", jobId: "job_1", clientUid: "owner_1", amount: 50_000,
-    currency: "UGX", status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234,
-  });
+  await db.collection("momo_transactions").doc("payment-cancel").set(
+    verifiedCollectionPayment("payment-cancel", "job_1", "owner_1", 50_000));
   const owner = { auth: { uid: "owner_1" } };
   const results = await Promise.allSettled([
     ft.wrap(cancelJob)({ jobId: "job_1" }, owner),
@@ -958,6 +965,7 @@ async function seedPayoutJob() {
     assignedProviderId: "worker_1",
     momoPhoneNumber: "+256700000000",
     currency: "UGX",
+    escrowLockedAt: 1234,
   });
 }
 
@@ -1156,9 +1164,10 @@ test("concurrent refund claims on one job: exactly one wins", async () => {
 
 test("unlike concurrent refund amounts serialize and never over-reserve a collection", async () => {
   await reset();
-  await db.collection("jobs").doc("refund-job").set({ postedByUid: "owner", activeCollectionId: "payment", escrowLockedByTransactionId: "payment" });
-  await db.collection("momo_transactions").doc("payment").set({ jobId: "refund-job", clientUid: "owner", status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234,
-    amount: 100000, currency: "UGX", providerReferenceId: "collection-ref" });
+  await db.collection("jobs").doc("refund-job").set({ postedByUid: "owner", activeCollectionId: "payment",
+    escrowLockedByTransactionId: "payment", escrowLockedAt: 1234 });
+  await db.collection("momo_transactions").doc("payment").set(
+    verifiedCollectionPayment("payment", "refund-job", "owner", 100000, "collection-ref"));
   const attempt = amount => reserveRefundAgainstCollection(db, "refund-job", "payment",
     { amount, reason: "reviewed", actor: "admin" }, () => 1234);
   const results = await Promise.all([attempt(60000), attempt(50000)]);
@@ -1173,9 +1182,10 @@ test("unlike concurrent refund amounts serialize and never over-reserve a collec
 
 test("a terminal partial refund permits only the remaining balance, and malformed history fails closed", async () => {
   await reset();
-  await db.collection("jobs").doc("refund-job").set({ postedByUid: "owner", activeCollectionId: "payment", escrowLockedByTransactionId: "payment" });
-  await db.collection("momo_transactions").doc("payment").set({ jobId: "refund-job", clientUid: "owner", status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234,
-    amount: 100000, currency: "UGX", providerReferenceId: "collection-ref" });
+  await db.collection("jobs").doc("refund-job").set({ postedByUid: "owner", activeCollectionId: "payment",
+    escrowLockedByTransactionId: "payment", escrowLockedAt: 1234 });
+  await db.collection("momo_transactions").doc("payment").set(
+    verifiedCollectionPayment("payment", "refund-job", "owner", 100000, "collection-ref"));
   const attempt = amount => reserveRefundAgainstCollection(db, "refund-job", "payment",
     { amount, reason: "reviewed", actor: "admin" }, () => 1234);
   const first = await attempt(60000);
@@ -1191,9 +1201,10 @@ test("a terminal partial refund permits only the remaining balance, and malforme
   // Individual amounts can be valid while their aggregate exceeds JS's exact integer range.
   // The reservation must refuse before writing its lock or a new refund record.
   await reset();
-  await db.collection("jobs").doc("refund-job").set({ postedByUid: "owner", activeCollectionId: "payment", escrowLockedByTransactionId: "payment" });
-  await db.collection("momo_transactions").doc("payment").set({ jobId: "refund-job", clientUid: "owner", status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234,
-    amount: 100000, currency: "UGX", providerReferenceId: "collection-ref" });
+  await db.collection("jobs").doc("refund-job").set({ postedByUid: "owner", activeCollectionId: "payment",
+    escrowLockedByTransactionId: "payment", escrowLockedAt: 1234 });
+  await db.collection("momo_transactions").doc("payment").set(
+    verifiedCollectionPayment("payment", "refund-job", "owner", 100000, "collection-ref"));
   await db.collection("refunds").doc("large-history").set({ jobId: "refund-job", status: "SUCCESS", amount: Number.MAX_SAFE_INTEGER });
   await db.collection("refunds").doc("overflow-history").set({ jobId: "refund-job", status: "SUCCESS", amount: 1 });
   const overflow = await attempt(1);
@@ -1206,9 +1217,10 @@ test("a terminal partial refund permits only the remaining balance, and malforme
 test("historical failed refunds require reconciliation before a new reservation", async () => {
   for (const statusReason of [null, "provider_outcome_unverified", "token_request_failed_before_refund"]) {
     await reset();
-    await db.collection("jobs").doc("refund-job").set({ postedByUid: "owner", activeCollectionId: "payment", escrowLockedByTransactionId: "payment" });
-    await db.collection("momo_transactions").doc("payment").set({ jobId: "refund-job", clientUid: "owner", status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234,
-      amount: 100000, currency: "UGX", providerReferenceId: "collection-ref" });
+    await db.collection("jobs").doc("refund-job").set({ postedByUid: "owner", activeCollectionId: "payment",
+      escrowLockedByTransactionId: "payment", escrowLockedAt: 1234 });
+    await db.collection("momo_transactions").doc("payment").set(
+      verifiedCollectionPayment("payment", "refund-job", "owner", 100000, "collection-ref"));
     const prior = { jobId: "refund-job", status: "FAILED", statusReason, amount: 60000 };
     const ref = db.collection("refunds").doc("historical-failure");
     await ref.set(prior);
@@ -1225,9 +1237,10 @@ test("historical failed refunds require reconciliation before a new reservation"
 test("concurrent refund and canonical release reservations cannot both win", async () => {
   await reset();
   await seedPayoutJob();
-  await db.collection("jobs").doc("job_1").update({ activeCollectionId: "refund-payment", escrowLockedByTransactionId: "refund-payment" });
-  await db.collection("momo_transactions").doc("refund-payment").set({ jobId: "job_1", clientUid: "owner_1", status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234,
-    amount: 50000, currency: "UGX", providerReferenceId: "collection-ref" });
+  await db.collection("jobs").doc("job_1").update({ activeCollectionId: "refund-payment",
+    escrowLockedByTransactionId: "refund-payment", escrowLockedAt: 1234 });
+  await db.collection("momo_transactions").doc("refund-payment").set(
+    verifiedCollectionPayment("refund-payment", "job_1", "owner_1", 50000, "collection-ref"));
   const job = (await db.collection("jobs").doc("job_1").get()).data();
   const payout = { payoutId: "PAYOUT-job_1", jobId: "job_1", payoutKind: "RELEASE",
     workerId: "worker_1", workerMomoNumber: "+256700000000", amount: 45000, currency: "UGX",
@@ -1245,9 +1258,10 @@ test("concurrent refund and canonical release reservations cannot both win", asy
 test("concurrent refund and material advance slot cannot both win", async () => {
   await reset();
   await seedPayoutJob();
-  await db.collection("jobs").doc("job_1").update({ activeCollectionId: "refund-payment", escrowLockedByTransactionId: "refund-payment" });
-  await db.collection("momo_transactions").doc("refund-payment").set({ jobId: "job_1", clientUid: "owner_1", status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234,
-    amount: 50000, currency: "UGX", providerReferenceId: "collection-ref" });
+  await db.collection("jobs").doc("job_1").update({ activeCollectionId: "refund-payment",
+    escrowLockedByTransactionId: "refund-payment", escrowLockedAt: 1234 });
+  await db.collection("momo_transactions").doc("refund-payment").set(
+    verifiedCollectionPayment("refund-payment", "job_1", "owner_1", 50000, "collection-ref"));
   const input = { jobId: "job_1", callerUid: "owner_1", provider: "MTN_MOMO", maskedWorkerNumber: "***0000",
     expected: { kind: "ALLOW", amountUgx: 2500, materialsSubtotal: 5000, workerUid: "worker_1" } };
   const [refund, advance] = await Promise.all([
@@ -1262,9 +1276,10 @@ test("concurrent refund and material advance slot cannot both win", async () => 
 test("refund and payout reservations hold conflicting history without changing it", async () => {
   await reset();
   await seedPayoutJob();
-  await db.collection("jobs").doc("job_1").update({ activeCollectionId: "refund-payment", escrowLockedByTransactionId: "refund-payment" });
-  await db.collection("momo_transactions").doc("refund-payment").set({ jobId: "job_1", clientUid: "owner_1", status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234,
-    amount: 50000, currency: "UGX", providerReferenceId: "collection-ref" });
+  await db.collection("jobs").doc("job_1").update({ activeCollectionId: "refund-payment",
+    escrowLockedByTransactionId: "refund-payment", escrowLockedAt: 1234 });
+  await db.collection("momo_transactions").doc("refund-payment").set(
+    verifiedCollectionPayment("refund-payment", "job_1", "owner_1", 50000, "collection-ref"));
   const refund = () => reserveRefundAgainstCollection(db, "job_1", "refund-payment", { amount: 10000, reason: "reviewed", actor: "admin" }, () => 1234);
   for (const [collection, id] of [["payouts", "PAYOUT-job_1"], ["momo_payouts", "PAYOUT-job_1"],
     ["materialAdvances", "job_1"], ["payouts", "ADVANCE-job_1"]]) {
@@ -1292,9 +1307,10 @@ test("a post-release refund claim never modifies the worker payout", async () =>
   await reset();
   await seedPayoutJob();
   await db.collection("jobs").doc("job_1").update({ escrowStatus: "RELEASED_TO_WORKER", releasePayoutRef: "PAYOUT-job_1" });
-  await db.collection("jobs").doc("job_1").update({ activeCollectionId: "refund-payment", escrowLockedByTransactionId: "refund-payment" });
-  await db.collection("momo_transactions").doc("refund-payment").set({ jobId: "job_1", clientUid: "owner_1", status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234,
-    amount: 50000, currency: "UGX", providerReferenceId: "collection-ref" });
+  await db.collection("jobs").doc("job_1").update({ activeCollectionId: "refund-payment",
+    escrowLockedByTransactionId: "refund-payment", escrowLockedAt: 1234 });
+  await db.collection("momo_transactions").doc("refund-payment").set(
+    verifiedCollectionPayment("refund-payment", "job_1", "owner_1", 50000, "collection-ref"));
   const payoutRef = db.collection("payouts").doc("PAYOUT-job_1");
   const payout = { status: "PAYOUT_PENDING", amount: 45000, providerReferenceId: "worker-ref" };
   await payoutRef.set(payout);

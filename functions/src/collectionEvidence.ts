@@ -6,19 +6,29 @@ import type { Firestore } from "firebase-admin/firestore";
  * markers describe checks performed by the current server writer; they never certify old rows.
  */
 export interface CollectionEvidenceView {
+  provider?: unknown;
   status?: unknown;
+  transactionId?: unknown;
+  providerReferenceId?: unknown;
+  providerExternalId?: unknown;
   successEvidenceVersion?: unknown;
+  jobReferenceEvidenceVersion?: unknown;
   escrowLockedAt?: unknown;
 }
 
+function isEvidenceReference(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.trim() === value && !value.includes("/");
+}
+
+/** Provider success is independently versioned from escrow application and exact job-reference proof. */
 export function hasVerifiedCollectionSuccess(row: CollectionEvidenceView): boolean {
-  return row.status === "SUCCESSFUL" && row.successEvidenceVersion === 1;
+  return row.provider === "MTN_MOMO" && row.status === "SUCCESSFUL" &&
+    row.successEvidenceVersion === 1 && row.jobReferenceEvidenceVersion === 1 &&
+    isEvidenceReference(row.providerReferenceId) && isEvidenceReference(row.providerExternalId);
 }
 
 /** Persisted Firestore Timestamp or positive epoch milliseconds; not truthiness of any object. */
-export function hasRecordedEscrowApplication(row: CollectionEvidenceView): boolean {
-  if (!hasVerifiedCollectionSuccess(row)) return false;
-  const value = row.escrowLockedAt;
+export function hasEscrowApplicationTimestamp(value: unknown): boolean {
   if (typeof value === "number") return Number.isFinite(value) && value > 0;
   if (value === null || typeof value !== "object" || !("toMillis" in value) || typeof value.toMillis !== "function") return false;
   try {
@@ -29,14 +39,19 @@ export function hasRecordedEscrowApplication(row: CollectionEvidenceView): boole
   }
 }
 
+export function hasRecordedEscrowApplication(row: CollectionEvidenceView): boolean {
+  return hasVerifiedCollectionSuccess(row) && hasEscrowApplicationTimestamp(row.escrowLockedAt);
+}
+
 /**
  * Resolve the optional collection link for a platform fee from the exact server-owned escrow binding.
  *
  * Never scan by job/status or choose a first match: a `SUCCESS` row is not canonical collection
  * evidence, and an unordered first match may refer to a different attempt. Only the document named by
- * `escrowLockedByTransactionId` can be considered, and its job, payer, versioned provider success, and
- * recorded escrow application must all agree. Missing, malformed, mismatched, or unreadable evidence
- * remains an absent optional link; this helper does not affect fee arithmetic or any money movement.
+ * `escrowLockedByTransactionId` can be considered, and both job collection pointers, the payer, MTN
+ * provider identity, provider-returned external job id, versioned success, and recorded escrow application
+ * must agree. Missing, malformed, mismatched, or unreadable evidence remains an absent optional link; this
+ * helper does not affect fee arithmetic or any money movement.
  */
 export async function resolveFeeCollectionTransactionId(
   db: Pick<Firestore, "collection">,
@@ -50,7 +65,7 @@ export async function resolveFeeCollectionTransactionId(
   const transactionId = jobData.escrowLockedByTransactionId;
   const ownerUid = jobData.postedByUid;
   if (typeof transactionId !== "string" || !transactionId || transactionId.trim() !== transactionId ||
-      transactionId.includes("/") ||
+      transactionId.includes("/") || jobData.activeCollectionId !== transactionId ||
       typeof ownerUid !== "string" || !ownerUid || ownerUid.trim() !== ownerUid || ownerUid.includes("/")) {
     return null;
   }
@@ -60,7 +75,8 @@ export async function resolveFeeCollectionTransactionId(
     if (!paymentSnap.exists) return null;
     const payment = paymentSnap.data();
     if (!payment || payment.jobId !== jobId || payment.clientUid !== ownerUid ||
-        !hasRecordedEscrowApplication(payment)) {
+        (payment.transactionId !== undefined && payment.transactionId !== transactionId) ||
+        payment.providerExternalId !== jobId || !hasRecordedEscrowApplication(payment)) {
       return null;
     }
     // The job lock stores the `momo_transactions` document id, not the provider-facing alias.

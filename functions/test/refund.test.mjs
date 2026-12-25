@@ -6,6 +6,10 @@ import { requestRefundFromProvider } from "../lib/refundProviderRequest.js";
 import { executeRefundProviderStage } from "../lib/refundProviderOutcome.js";
 
 const settled = {
+  jobId: "job-1",
+  provider: "MTN_MOMO",
+  providerExternalId: "job-1",
+  jobReferenceEvidenceVersion: 1,
   amount: 50000,
   currency: "UGX",
   status: "SUCCESSFUL",
@@ -56,6 +60,10 @@ test("the provider payload carries a stable external id", () => {
 // ---------------------------------------------------------------------------------------------
 
 const settled50 = {
+  jobId: "job-1",
+  provider: "MTN_MOMO",
+  providerExternalId: "job-1",
+  jobReferenceEvidenceVersion: 1,
   amount: 50000,
   currency: "UGX",
   status: "SUCCESSFUL",
@@ -166,7 +174,9 @@ test("a history total beyond safe integer precision requires reconciliation", ()
 });
 
 test("refunds require positive safe whole-shilling settlement and request amounts", () => {
-  const tx = { status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234, amount: 100_000, providerReferenceId: "ref", currency: "UGX" };
+  const tx = { jobId: "job-1", provider: "MTN_MOMO", providerExternalId: "job-1", jobReferenceEvidenceVersion: 1,
+    status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234, amount: 100_000,
+    providerReferenceId: "ref", currency: "UGX" };
   for (const amount of [0, -1, 0.5, 1.5, Number.MAX_SAFE_INTEGER + 1, Infinity, NaN]) {
     assert.equal(decideRefund(tx, amount).kind, "REJECT");
   }

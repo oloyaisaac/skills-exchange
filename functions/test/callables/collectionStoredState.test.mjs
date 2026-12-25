@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFirestore.mjs";
-const row = extra => ({ providerReferenceId: "provider-ref", jobId: "job", clientUid: "owner", amount: 50000,
+const row = extra => ({ provider: "MTN_MOMO", providerReferenceId: "provider-ref", jobId: "job", clientUid: "owner", amount: 50000,
   currency: "UGX", status: "PENDING", ...extra });
 async function fixture(t, payment) {
   const store = new FakeFirestore({ momo_transactions: { payment } });
@@ -37,7 +37,9 @@ test("FULL-060: malformed or unknown stored states stay read-only and owner-only
 
 test("FULL-060: canonical terminal strings still retain their existing evidence semantics", async t => {
   for (const [status, expected, locked] of [["SUCCESSFUL", "SUCCESSFUL", true], ["FAILED", "NEEDS_RECONCILIATION", false], ["NEEDS_RECONCILIATION", "NEEDS_RECONCILIATION", false]]) {
-    const original = row({ status, successEvidenceVersion: 1, escrowLockedAt: 1234 });
+    const currentJobReferenceEvidence = status === "SUCCESSFUL"
+      ? { jobReferenceEvidenceVersion: 1, providerExternalId: "job" } : {};
+    const original = row({ status, successEvidenceVersion: 1, escrowLockedAt: 1234, ...currentJobReferenceEvidence });
     const { store, poll } = await fixture(t, original);const out = await poll();
     assert.equal(out.status, expected);assert.equal(out.escrowLocked, locked);
     assert.deepEqual(store.rows("momo_transactions").get("payment"), original);assert.deepEqual(store.writes, []);

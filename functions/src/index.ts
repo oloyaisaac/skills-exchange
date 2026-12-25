@@ -1896,6 +1896,8 @@ async function loadStoredTransactionByRef(ref: string): Promise<StoredCollection
     createdAt: data.createdAt,
     escrowLockedAt: data.escrowLockedAt ?? null,
     successEvidenceVersion: data.successEvidenceVersion,
+    jobReferenceEvidenceVersion: data.jobReferenceEvidenceVersion,
+    providerExternalId: data.providerExternalId,
     failureEvidenceVersion: data.failureEvidenceVersion,
     providerStatusEvidenceVersion: data.providerStatusEvidenceVersion,
     expirationEvidenceVersion: data.expirationEvidenceVersion,
@@ -2864,6 +2866,11 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
     throw new functions.https.HttpsError("not-found", "Job not found.");
   }
   const job = jobDoc.data() as Record<string, unknown>;
+  const snapshotRevision = (snapshot: FirebaseFirestore.DocumentSnapshot): string | null => {
+    const updateTime = snapshot.updateTime;
+    return updateTime ? `${updateTime.seconds}:${updateTime.nanoseconds}` : null;
+  };
+  const initialJobRevision = snapshotRevision(jobDoc);
 
   // Who is cancelling is derived from the document, never from the request. The client sends a job id
   // and a sentence; it does not get to choose whether it is the client, the provider or the system.
@@ -2980,6 +2987,10 @@ export const cancelJob = functions.runWith(callable()).https.onCall(async (data,
 
   await db.runTransaction(async (tx) => {
     const fresh = await tx.get(jobRef);
+    if (!fresh.exists || snapshotRevision(fresh) !== initialJobRevision) {
+      throw new functions.https.HttpsError("failed-precondition",
+        "The job changed during cancellation. Review it and retry.");
+    }
     // Cancellation must not record the full balance as owed after a refund or payout reservation
     // has already committed. Read in the same order as the money reservation transactions. If this
     // cancellation wins first, the job update forces a payout decision to be revalidated.

@@ -549,7 +549,8 @@ test("cancellation rechecks pause and collection evidence committed after prelim
     { freeze: false, changeCollection: true },
     { freeze: false, changeCollection: false },
   ]) {
-    const payment = { transactionId: "payment_1", jobId: "job_1", clientUid: "resident_1",
+    const payment = { transactionId: "payment_1", jobId: "job_1", clientUid: "resident_1", provider: "MTN_MOMO",
+      providerReferenceId: "collection-ref", providerExternalId: "job_1", jobReferenceEvidenceVersion: 1,
       status: "SUCCESSFUL", successEvidenceVersion: 1, amount: 50_000, currency: "UGX", escrowLockedAt: 1234 };
     const funded = job({ escrowLockedAt: 1234, activeCollectionId: "payment_1",
       escrowLockedByTransactionId: "payment_1" });
@@ -557,7 +558,7 @@ test("cancellation rechecks pause and collection evidence committed after prelim
     const { lib } = await load();
     const original = fake.runTransaction.bind(fake);
     fake.runTransaction = async fn => {
-      await fake.collection("jobs").doc("job_1").update({ moneyMovementFrozen: scenario.freeze });
+      if (scenario.freeze) await fake.collection("jobs").doc("job_1").update({ moneyMovementFrozen: true });
       if (scenario.changeCollection) {
         await fake.collection("momo_transactions").doc("payment_1").update({ amount: 49_000 });
       }
