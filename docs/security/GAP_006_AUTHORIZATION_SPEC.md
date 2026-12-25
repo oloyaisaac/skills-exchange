@@ -440,4 +440,3 @@ written by the Admin SDK.
 **Volume control:** `capability_refusal_counts` is `allow read: if canReadAudit(); allow write: if false`.
 The rate limit's own state must be as unwritable as the chain it protects -- a client that could reset its
 counter could suppress the record of its own refusals.
-

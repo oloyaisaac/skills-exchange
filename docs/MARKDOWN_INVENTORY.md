@@ -299,4 +299,3 @@ The map assigns every one of these 234 files a **role, an authority rank and an 
 `scripts/check_document_map.mjs` fails when a tracked `.md` matches neither an exact row nor a declared
 glob. This inventory answers *what is in each file*; the map answers *who owns it and which document wins
 a disagreement*. They are deliberately different documents and neither duplicates the other.
-
