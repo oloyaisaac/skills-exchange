@@ -755,7 +755,12 @@ test("a paused job cannot be cancelled by either party through the callable", as
 
 test("concurrent cancellation and incapacity filing cannot both succeed", async () => {
   await reset();
-  await seedJob({ status: "IN_PROGRESS", assignedProviderUid: "worker_1", escrowLockedAt: 1234 });
+  await seedJob({ status: "IN_PROGRESS", assignedProviderUid: "worker_1", escrowLockedAt: 1234,
+    activeCollectionId: "payment-cancel", escrowLockedByTransactionId: "payment-cancel" });
+  await db.collection("momo_transactions").doc("payment-cancel").set({
+    transactionId: "payment-cancel", jobId: "job_1", clientUid: "owner_1", amount: 50_000,
+    currency: "UGX", status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234,
+  });
   const owner = { auth: { uid: "owner_1" } };
   const results = await Promise.allSettled([
     ft.wrap(cancelJob)({ jobId: "job_1" }, owner),

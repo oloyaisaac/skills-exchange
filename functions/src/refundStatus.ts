@@ -232,38 +232,22 @@ export function applyRefundToEscrow(input: {
 }
 
 /**
- * What the CUSTOMER paid into escrow for this job, from whichever field priced it.
+ * Resolve the committed customer-price field for legacy pricing/display readers.
  *
- * WHY THIS EXISTS. Four readers each wrote their own chain, and each omitted `customerTotalUgx` --
- * the ONLY field a job priced under D-2026-11-24-48 carries. Measured before this function existed:
+ * IMPORTANT: this is not payment evidence. A job price, escrow label, or value returned here does not
+ * prove provider success or escrow application. Cancellation/refund funding must use an exact applied
+ * collection with versioned provider evidence; settlement code must not use this helper as a fallback.
  *
- *   `cancelJob`      read `escrowAmount ?? grandTotal`              -> 0, so `refundOwedUgx` was 0
- *                    for a resident who had paid 150,000.
- *   the refund path  read `grandTotal ?? laborTotal ?? budget`     -> 100,000 on a 150,000 job, so a
- *                    100,000 partial refund recorded `fullyRefunded: true` with 50,000 still owed.
- *   `escrowAlerting` read `grandTotal ?? escrowAmount`              -> undefined, so a funded job graded
- *                    UNREADABLE and the sweep reported `atRiskUgx: 0`.
- *   the two invoice readers read `grandTotal` alone                 -> an invoice of 0.
+ * WHY THIS EXISTS. Legacy invoice and monitoring readers used different field chains, and some omitted
+ * `customerTotalUgx`, which is the committed customer total for jobs priced under D-2026-11-24-48.
+ * This helper centralizes that pricing-field precedence for those non-settlement readers. The cancellation
+ * and refund funding paths are separately bound to exact collection evidence.
  *
- * One function, so the next reader does not write a fifth chain -- the rule `D-2026-11-24-50` set for
- * mappings from a stored row to a money figure.
+ * ZERO IS AN ANSWER for price resolution: a whole number 0 is returned rather than treated as missing.
+ * Only `undefined`, a non-number, a non-integer or a negative is skipped. This distinction must never
+ * be used to infer that zero money was collected; callers making settlement decisions need payment proof.
  *
- * ORDER, AND WHY IT IS NOT ONE FIXED ORDER. The legacy chains disagreed with each other, and each
- * was written for a reason: `cancelJob` reads `escrowAmount` FIRST because that is the field that
- * says how much is actually held, and a legacy never-funded row carries `escrowAmount: 0` next to a
- * quoted `grandTotal`. Flattening the three chains into one order silently made such a row refund
- * its full quote -- which is how this function's first version broke the cancellation handler test.
- * So each caller keeps its OWN legacy order; this function only puts `customerTotalUgx` in front of
- * it, because a job priced under the policy has that field and no other.
- *
- * ZERO IS AN ANSWER. A whole number of 0 means "nothing was collected" and is returned as 0, not
- * treated as missing. Only `undefined`, a non-number, a non-integer or a negative is skipped.
- *
- * `undefined` is returned only when no candidate is readable at all -- never 0, because 0 reads as
- * "nothing owed", which is the fail-open direction this whole area exists to avoid.
- *
- * The order parameter is a closed list of the chains that actually exist in the codebase, spelled
- * out at each call site so a reader can see its precedence without opening this file.
+ * The order parameter remains closed and caller-specific to preserve legacy pricing/display semantics.
  */
 export type CustomerPaidField = "customerTotalUgx" | "grandTotal" | "escrowAmount" | "budget" | "laborTotal";
 
@@ -276,9 +260,8 @@ export function customerPaidUgx(
     laborTotal?: unknown;
   },
   /**
-   * The legacy precedence for this caller, after `customerTotalUgx` which is always first.
-   * Defaults to the `cancelJob` order -- `escrowAmount` before `grandTotal` -- because that is the
-   * one that understands a legacy `escrowAmount: 0` as "never funded".
+   * The legacy pricing-field precedence for this reader, after `customerTotalUgx` which is always first.
+   * Defaults to `escrowAmount` before `grandTotal` to preserve historical display behavior.
    */
   legacyOrder: readonly CustomerPaidField[] = ["escrowAmount", "grandTotal", "budget", "laborTotal"],
 ): number | undefined {
@@ -302,13 +285,15 @@ export function advanceStillFunded(remainingEscrowUgx: unknown, advanceRequested
  * Cancellation needs collection evidence, not just an agreed price. A quoted amount does not mean
  * money moved. `undefined` means an in-flight or inconsistent collection needs operator review.
  */
-export function cancellationCollectedUgx(job: {
-  escrowStatus?: unknown; activeCollectionId?: unknown; escrowLockedByTransactionId?: unknown;
-  escrowLockedAt?: unknown; releasePayoutRef?: unknown; customerTotalUgx?: unknown;
-  grandTotal?: unknown; escrowAmount?: unknown; budget?: unknown; laborTotal?: unknown;
-  refundedUgx?: unknown; remainingEscrowUgx?: unknown; lastRefundRef?: unknown;
-  refundEscrowReconciliationRequired?: unknown;
-}): number | undefined {
+export function cancellationCollectedUgx(
+  job: {
+    escrowStatus?: unknown; activeCollectionId?: unknown; escrowLockedByTransactionId?: unknown;
+    escrowLockedAt?: unknown; releasePayoutRef?: unknown;
+    refundedUgx?: unknown; remainingEscrowUgx?: unknown; lastRefundRef?: unknown;
+    refundEscrowReconciliationRequired?: unknown;
+  },
+  verifiedCollectionAmountUgx?: unknown,
+): number | undefined {
   // A gross collection is not the refundable balance after a prior refund. Until cancellation
   // settlement is integrated with the refund ledger, route such records to review.
   if ((job.refundedUgx !== undefined && job.refundedUgx !== 0) ||
@@ -317,10 +302,22 @@ export function cancellationCollectedUgx(job: {
   }
   const state = String(job.escrowStatus ?? "").trim().toUpperCase();
   if (state === "QUOTE_PENDING") {
-    if (job.activeCollectionId || job.escrowLockedByTransactionId || job.escrowLockedAt || job.releasePayoutRef) return undefined;
+    if (job.activeCollectionId != null || job.escrowLockedByTransactionId != null ||
+        job.escrowLockedAt != null || job.releasePayoutRef != null) return undefined;
     return 0;
   }
   if (state !== "FUNDS_LOCKED_IN_ESCROW" && state !== "WORK_IN_PROGRESS") return undefined;
   if (job.releasePayoutRef) return undefined;
-  return customerPaidUgx(job);
+
+  // The job price/escrow labels describe an agreement, not collected money. Cancellation may report
+  // an amount only from the exact applied collection validated by resolveRefundFunding; requiring the
+  // two job pointers here keeps this pure helper fail-closed if a caller bypasses that resolver.
+  const activeCollectionId = job.activeCollectionId;
+  const appliedCollectionId = job.escrowLockedByTransactionId;
+  if (typeof activeCollectionId !== "string" || !activeCollectionId || activeCollectionId.trim() !== activeCollectionId ||
+      typeof appliedCollectionId !== "string" || appliedCollectionId !== activeCollectionId ||
+      activeCollectionId.includes("/")) return undefined;
+  if (typeof verifiedCollectionAmountUgx !== "number" ||
+      !Number.isSafeInteger(verifiedCollectionAmountUgx) || verifiedCollectionAmountUgx <= 0) return undefined;
+  return verifiedCollectionAmountUgx;
 }

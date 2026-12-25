@@ -48,22 +48,44 @@ const cancel = (callerUid, data) =>
     auth: callerUid ? { uid: callerUid, token: {} } : undefined,
   });
 
+const AUTO_COLLECTION_ID = "__auto_collection_for_test__";
+
 async function reset(db, jobs) {
   for (const name of ["jobs", "sms_admin_alerts", "payouts", "momo_payouts", "materialAdvances", "refund_reservation_locks", "refunds", "momo_transactions"]) {
     const snap = await db.collection(name).get();
     await Promise.all(snap.docs.map((doc) => doc.ref.delete()));
   }
-  for (const [id, data] of Object.entries(jobs)) {
+  for (const [id, input] of Object.entries(jobs)) {
+    const { __testCollectionAmountUgx, ...data } = input;
+    if (data.activeCollectionId === AUTO_COLLECTION_ID &&
+        data.escrowLockedByTransactionId === AUTO_COLLECTION_ID) {
+      const transactionId = `collection-${id}`;
+      const escrowLockedAt = data.escrowLockedAt;
+      data.activeCollectionId = transactionId;
+      data.escrowLockedByTransactionId = transactionId;
+      await db.collection("momo_transactions").doc(transactionId).set({
+        transactionId,
+        jobId: id,
+        clientUid: data.postedByUid,
+        status: "SUCCESSFUL",
+        successEvidenceVersion: 1,
+        amount: __testCollectionAmountUgx ?? data.escrowAmount,
+        currency: "UGX",
+        escrowLockedAt,
+      });
+    }
     await db.collection("jobs").doc(id).set(data);
   }
 }
 
-/** A funded job: the resident paid, the worker is assigned, money is locked. */
+/** A funded fixture with exact, versioned collection and escrow-application evidence. */
 const fundedJob = (overrides = {}) => ({
   postedByUid: OWNER,
   assignedProviderUid: WORKER,
   status: "IN_PROGRESS",
   escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
+  activeCollectionId: AUTO_COLLECTION_ID,
+  escrowLockedByTransactionId: AUTO_COLLECTION_ID,
   escrowAmount: 400_000,
   grandTotal: 400_000,
   laborTotal: 400_000,
@@ -89,20 +111,31 @@ test("the owner can cancel, and the job is marked CANCELLED on the server", asyn
   assert.equal(job.cancellationReason, "no longer needed");
 });
 
-test("cancelling a funded job records what is OWED, and does not claim it was paid", async () => {
-  // The distinction matters: `REFUNDED` is an outcome no payment provider has confirmed here.
-  // Writing it would tell an operator and the resident that the money moved when it did not.
+test("cancelling a funded job uses verified collection amount and does not claim it was refunded", async () => {
+  // The committed quote is deliberately different from the exact collection. Job price is not proof
+  // of what the provider collected, and a missing payment row must refuse cancellation assessment.
   const db = admin.firestore();
-  await reset(db, { job2: fundedJob() });
+  await reset(db, { job2: fundedJob({ customerTotalUgx: 500_000, __testCollectionAmountUgx: 250_000 }) });
+  const collectionRef = db.collection("momo_transactions").doc("collection-job2");
+  const collection = (await collectionRef.get()).data();
+  const jobBefore = (await db.collection("jobs").doc("job2").get()).data();
+  await collectionRef.delete();
+  await assert.rejects(() => cancel(OWNER, { jobId: "job2" }),
+    error => error.code === "failed-precondition" && /review/i.test(error.message));
+  assert.deepEqual((await db.collection("jobs").doc("job2").get()).data(), jobBefore,
+    "missing collection evidence must not cancel the job or write an owed amount");
+  await collectionRef.set(collection);
 
+  // `REFUNDED` is an outcome no payment provider has confirmed here. The job only records what is owed.
   const result = await cancel(OWNER, { jobId: "job2" });
 
-  assert.equal(result.refundOwedUgx, 400_000);
+  assert.equal(result.refundOwedUgx, 250_000,
+    "the exact verified collection amount wins over the different customer quote");
   assert.match(result.message, /does not confirm a refund/i, "the message must not imply the money moved");
   assert.doesNotMatch(result.message, /has been refunded|refunded to you/);
 
   const job = (await db.collection("jobs").doc("job2").get()).data();
-  assert.equal(job.refundOwedUgx, 400_000);
+  assert.equal(job.refundOwedUgx, 250_000);
   assert.notEqual(job.escrowStatus, "REFUNDED", "a refund that was not attempted is not REFUNDED");
   assert.equal(job.escrowStatus, "REFUND_PENDING", "money meant to be leaving, not yet left");
   assert.equal(job.refundAuthority, "ADMIN", "only an admin callable may actually refund");
@@ -213,6 +246,8 @@ test("a job that was never funded cancels cleanly with nothing owed", async () =
     customerTotalUgx: 420_000, // A committed quote is not a settled collection.
   });
   delete unfunded.assignedProviderUid;
+  delete unfunded.activeCollectionId;
+  delete unfunded.escrowLockedByTransactionId;
   delete unfunded.escrowLockedAt; // The funded-job fixture's lock timestamp is contradictory here.
   await reset(db, { job10: unfunded });
 
@@ -279,13 +314,13 @@ test("refund may be reserved after cancellation but a pre-existing reservation b
   const db = admin.firestore();
   const payment = { jobId: "job1", clientUid: OWNER, status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234, amount: 400000, currency: "UGX", providerReferenceId: "collection-ref" };
   const reserve = () => reserveRefundAgainstCollection(db, "job1", "payment", { amount: 10000, reason: "reviewed", actor: "admin" }, () => 1234);
-  await reset(db, { job1: fundedJob() });
+  await reset(db, { job1: fundedJob({ activeCollectionId: "payment", escrowLockedByTransactionId: "payment" }) });
   await db.collection("jobs").doc("job1").update({ activeCollectionId: "payment", escrowLockedByTransactionId: "payment" });
   await db.collection("momo_transactions").doc("payment").set(payment);
   assert.equal((await reserve()).ok, true);
   await assert.rejects(() => cancel(OWNER, { jobId: "job1" }), error => error.code === "failed-precondition");
   assert.equal((await db.collection("jobs").doc("job1").get()).get("status"), "IN_PROGRESS");
-  await reset(db, { job1: fundedJob() });
+  await reset(db, { job1: fundedJob({ activeCollectionId: "payment", escrowLockedByTransactionId: "payment" }) });
   await db.collection("jobs").doc("job1").update({ activeCollectionId: "payment", escrowLockedByTransactionId: "payment" });
   await db.collection("momo_transactions").doc("payment").set(payment);
   await cancel(OWNER, { jobId: "job1" });
