@@ -8050,8 +8050,8 @@
       "phase": "22",
       "title": "Migrate dispute fields additively without stranding live rows",
       "priority": "P1",
-      "status": "NOT_STARTED",
-      "verification_note": "",
+      "status": "IN_PROGRESS",
+      "verification_note": "READ: fileDispute now writes jobRef/raisedBy/respondentUid alongside live jobId/reportedBy/reportedUserId; fromLiveDisputeDoc reads aliases with legacy fallback and treats conflicting job bindings as live. The status adapter maps workflow and legacy states (including ESCALATED to APPEALED, AWAITING_RESPONSE to itself, and EVIDENCE to UNDER_INVESTIGATION); unknown states remain live. Filing-duplicate and retention-hold queries include legacy active spellings, including ESCALATED. Existing handler coverage resolves a document with only legacy jobId/reportedBy/reportedUserId/status. OBSERVED: Functions build and the full Functions Node unit/callable suite passes 2949/2949 (including 43 focused adapter/resolution/retention tests and 14 dispute-client boundary-flow cases); the edited handler file passes node --check. UNVERIFIED: Firestore handler/emulator assertions were not executed because Firebase CLI is absent and emulator ports 8080/9099 are closed. Owner decision D-2026-11-24-85 confirms the alias names and that additive migration preserves existing collections/legacy fields without prohibiting the targeted appeal-overturn cleanup of transient resolution fields.",
       "completed_at": null,
       "verified_by": null,
       "depends_on": "[]",
@@ -8059,11 +8059,11 @@
       "problem": "Identified by the PR #183 integration audit (docs/PR183_INTEGRATION_AUDIT.md): a pure-core module exists but no production code invokes it, or an existing implementation is unmediated.",
       "goal": "Connect the verified policy logic to the real job, money or identity path so the behaviour is reachable by a user and enforced by the server.",
       "scope": "{\"include\": [\"functions/src/index.ts\"], \"exclude\": [\"firestore.rules (until the emulator can execute it)\"]}",
-      "acceptance_criteria": "[\"New fields are written alongside reportedBy and reportedUserId\", \"ESCALATED is mapped explicitly and the mapping documented\", \"A legacy-shaped dispute still resolves\", \"No collection or field is deleted\"]",
+      "acceptance_criteria": "[\"fileDispute writes jobRef/raisedBy/respondentUid alongside jobId/reportedBy/reportedUserId\", \"ESCALATED is mapped explicitly and the mapping documented\", \"A legacy-shaped dispute still resolves\", \"No existing collection or legacy/schema field is deleted as part of migration or backfill; targeted appeal-overturn cleanup of transient resolution fields remains allowed\"]",
       "verification": "[\"npm --prefix functions run build\", \"node --test functions/test/*.test.mjs\", \"emulator suite where the story touches rules or persistence\"]",
       "risks": "[\"Wiring a module into the payment or dispute path without a migration can strand existing rows\"]",
       "rollback": "Revert the story's callable wiring; the pure modules are additive and can stay.",
-      "notes": "NOT_STARTED is deliberate. A pure-core module with passing tests is not a feature; this story tracks the integration that would make it one."
+      "notes": "Initial NOT_STARTED snapshot was stale. D-2026-11-24-85 confirms the PR183 audit's workflow aliases as jobRef/raisedBy/respondentUid; fileDispute writes them alongside jobId/reportedBy/reportedUserId, and fromLiveDisputeDoc reads them with legacy fallback. Known legacy/workflow statuses are mapped explicitly; filing-duplicate and retention-hold queries include legacy live spellings such as ESCALATED. D-2026-11-24-63 remains in force: server-first filing receipt, no automatic replay of ambiguous queued filings, retain historical rows, and do not replace financial settlement logic. No historical backfill or payout logic changed. The handler assertions are written but the Firestore emulator was unavailable. The no-deletion criterion is scoped to migration/backfill: existing collections and legacy/schema fields are preserved, while targeted appeal-overturn deletion of resolutionType/resolutionAmount/resolvedAt/resolvedBy remains allowed so a withdrawn ruling cannot authorize settlement. Remain IN_PROGRESS until Firestore handler/emulator assertions execute."
     },
     {
       "id": "INT-009",

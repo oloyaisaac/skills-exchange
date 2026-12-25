@@ -1858,16 +1858,26 @@ test("a lower-case resolution type suspends the worker and reports the decision"
   assert.equal(dispute.get("resolutionType"), "WORKER_SUSPENDED");
 });
 
-test("a dispute that suspends nobody records no suspension", async () => {
+test("INT-008 legacy-shaped dispute resolves without removing its live fields", async () => {
   await reset();
-  await db.collection("disputes").doc("case_n").set({
+  const legacyFields = {
     jobId: "job_1",
     status: "OPEN",
     reportedBy: "owner_1",
     reportedUserId: "worker_1",
-  });
+  };
+  const ref = db.collection("disputes").doc("case_n");
+  await ref.set(legacyFields);
 
   await callable.dispute({ disputeId: "case_n", resolution: "REJECTED" }, ADMIN);
+
+  const stored = await ref.get();
+  assert.equal(stored.get("status"), "REJECTED", "the legacy case must resolve through the live callable");
+  assert.equal(stored.get("workflowStatus"), "RESOLVED", "the workflow status is additive");
+  for (const [field, value] of Object.entries(legacyFields)) {
+    if (field === "status") continue;
+    assert.equal(stored.get(field), value, `${field} must survive resolution`);
+  }
 
   const rows = (await db.collection("admin_audit").get()).docs.map((doc) => doc.data());
   assert.equal(
@@ -2976,6 +2986,15 @@ test("a party can file a dispute and the respondent is told", async () => {
   assert.equal(stored.reportedUserId, "worker_1", "the respondent is derived from the JOB, not the request");
   assert.equal(stored.jobId, "job_d1");
   assert.equal(stored.status, "AWAITING_RESPONSE");
+  // INT-008: lifecycle fields are additive; the live reader's legacy party/job keys stay present.
+  assert.equal(stored.category, "non_completion");
+  assert.equal(stored.description, "The worker did not finish the gate and left.");
+  assert.equal(stored.jobRef, stored.jobId, "the workflow job reference is additive to the live job id");
+  assert.equal(stored.raisedBy, stored.reportedBy, "the workflow filer is additive to the live filer key");
+  assert.equal(stored.respondentUid, stored.reportedUserId, "the workflow respondent is additive to the live party key");
+  assert.ok(stored.submittedAt > 0);
+  assert.ok(stored.responseDeadline > stored.submittedAt);
+  assert.deepEqual(stored.evidence, []);
 
   const notices = await db.collection("notifications").where("userId", "==", "worker_1").get();
   assert.equal(notices.size, 1, "the respondent is told, or they cannot answer before the deadline");
@@ -3071,12 +3090,23 @@ test("filing recognizes investigated and appealed disputes and allows a resolved
   assert.notEqual(first.disputeId, second.disputeId);
   assert.equal((await ref.get()).get("status"), "RESOLVED");
 
-  // A legacy SUBMITTED document has no callable filing lock; the history query must still see it.
-  await reset();
-  await seedDisputableJob();
-  await db.collection("disputes").doc("legacy-submitted").set({ jobId: "job_d1", reportedBy: "resident_1", status: "SUBMITTED" });
-  await assert.rejects(callable.fileDispute(body, RESIDENT), error => error.code === "already-exists");
-  assert.equal((await db.collection("disputes").get()).size, 1);
+  // Legacy rows have no callable filing lock; the query must still recognize every live spelling,
+  // especially ESCALATED, which the canonical workflow calls APPEALED.
+  for (const status of [
+    "OPEN", "SUBMITTED", "AWAITING_RESPONSE", "UNDER_REVIEW", "UNDER_INVESTIGATION",
+    "EVIDENCE", "DECIDED", "APPEALED", "ESCALATED",
+  ]) {
+    await reset();
+    await seedDisputableJob();
+    await db.collection("disputes").doc(`legacy-${status.toLowerCase()}`).set({
+      jobId: "job_d1", reportedBy: "resident_1", status,
+    });
+    await assert.rejects(
+      callable.fileDispute(body, RESIDENT),
+      error => { assert.equal(error.code, "already-exists", status); return true; }
+    );
+    assert.equal((await db.collection("disputes").get()).size, 1, `${status} row remains intact`);
+  }
 });
 
 test("an unauthenticated caller cannot file a dispute", async () => {

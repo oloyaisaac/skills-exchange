@@ -4164,15 +4164,15 @@ export const getRefundStatus = functions.runWith(callable()).https.onCall(async 
 /**
  * Dispute states in which a job's records are still evidence.
  *
- * Derived from the canonical list rather than restated: `disputeWorkflow.DISPUTE_STATUSES` has seven
- * values and only `RESOLVED` and `WITHDRAWN` are terminal. Writing the five live ones out by hand is
- * how `UNDER_REVIEW` (which does not exist -- the value is `UNDER_INVESTIGATION`) got into this file
- * on the first attempt; a new state added to the policy core would otherwise default to "not live"
- * and its evidence would be purged while the dispute was open.
+ * Start with every non-terminal workflow status, then include legacy live spellings still written by
+ * the callable and older rows. A status adapter cannot help this query if Firestore filters the row
+ * out first: omitting `ESCALATED` or `UNDER_REVIEW` here would skip an active appeal/investigation.
  */
-const LIVE_DISPUTE_STATUSES = DISPUTE_STATUSES.filter(
-  (status) => status !== "RESOLVED" && status !== "WITHDRAWN"
-);
+const LEGACY_LIVE_DISPUTE_STATUSES = ["OPEN", "UNDER_REVIEW", "EVIDENCE", "ESCALATED"] as const;
+const LIVE_DISPUTE_STATUSES = [
+  ...DISPUTE_STATUSES.filter((status) => status !== "RESOLVED" && status !== "WITHDRAWN"),
+  ...LEGACY_LIVE_DISPUTE_STATUSES,
+];
 
 /** How many documents one category may act on in a single run. */
 const RETENTION_BATCH_SIZE = 200;
@@ -7857,11 +7857,11 @@ export const acceptJobAgreement = functions.runWith(callable()).https.onCall(asy
 /**
  * REM-027 (dispute filing): let a party to a job RAISE a dispute, through the tested policy core.
  *
- * `disputeWorkflow.ts` has been in this tree for a long time with 31 passing tests and **no caller**.
- * A dispute could be resolved by an administrator (`resolveDispute`, below) but never opened, so the
- * only way one existed was a client writing straight into `disputes`. The rules for that write check
- * exactly one thing -- `reportedBy == request.auth.uid` -- which means every rule in the tested core
- * was bypassable by a modified APK:
+ * Before this integration, `disputeWorkflow.ts` had 31 passing tests and **no production caller**.
+ * A dispute could be resolved by an administrator (`resolveDispute`, below) but not opened through a
+ * server path, so documents could only be created by a client writing straight into `disputes`. The old
+ * rule for that write checked exactly one thing -- `reportedBy == request.auth.uid` -- which meant every
+ * rule in the tested core was bypassable by a modified APK:
  *
  *   - a category outside `DISPUTE_CATEGORIES`;
  *   - a one-character description (the core requires 20, because a dispute that says "bad" cannot
@@ -7931,7 +7931,7 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
     .collection("disputes")
     .where("jobId", "==", jobId)
     .where("reportedBy", "==", callerUid)
-    .where("status", "in", ["OPEN", "SUBMITTED", "AWAITING_RESPONSE", "UNDER_REVIEW", "UNDER_INVESTIGATION", "EVIDENCE", "DECIDED", "APPEALED"])
+    .where("status", "in", LIVE_DISPUTE_STATUSES)
     .limit(1)
     .get();
   if (!live.empty) {
@@ -7997,9 +7997,14 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
       }
     }
     tx.create(disputeRef, {
+      // Keep the live keys used by rules, filing locks, notifications and older clients. The workflow
+      // aliases are additive: settlement can read either generation without rewriting historical rows.
       jobId,
+      jobRef: jobId,
       reportedBy: callerUid,
+      raisedBy: callerUid,
       reportedUserId: respondentUid,
+      respondentUid,
       status: "AWAITING_RESPONSE",
       category: record.category,
       description: record.description,

@@ -1,3 +1,22 @@
+## 2026-11-24 — INT-008 additive dispute fields and legacy status guards (in progress)
+
+Took the recommended additive/no-money-change INT-008 slice. `fileDispute` now writes `jobRef`/`raisedBy`/
+`respondentUid` alongside `jobId`/`reportedBy`/`reportedUserId`; `fromLiveDisputeDoc` reads either generation,
+while contradictory job bindings stay live. The adapter explicitly maps `ESCALATED` to `APPEALED`,
+`AWAITING_RESPONSE` to itself, and other known workflow/legacy values; unknown states remain live. The
+filing-duplicate and retention-hold queries now include legacy active spellings, so Firestore does not filter
+out `ESCALATED` before the adapter can protect it. No historical backfill or payout logic changed. D-2026-
+11-24-63's server-first receipt and legacy live keys remain in force.
+
+Added pure adapter regressions for dual-written aliases/conflicting job bindings, retention fake-store cases
+for legacy active statuses, and emulator assertions for additive writes, legacy-shaped resolution, and
+preservation of live binding keys. Functions build and the full Functions Node unit/callable suite pass
+2,949/2,949; the 43 focused adapter/resolution/retention tests and 14 dispute-client boundary-flow cases are included. The handler file passes syntax
+validation only. The Firestore handler/emulator tests were not executed (Firebase CLI unavailable; ports
+8080/9099 closed). `INT-008` stays `IN_PROGRESS`: the emulator evidence is pending. Owner decision D-2026-11-24-85 confirms
+the aliases and scopes “no collection or field is deleted” to migration/backfill preservation; the targeted
+appeal-overturn cleanup of transient resolution fields remains allowed.
+
 ## 2026-11-24 — FULL-001 claims new collection references and verifies refund funding
 
 New collection reservations claim SHA-256-keyed registry documents for the payment document ID and

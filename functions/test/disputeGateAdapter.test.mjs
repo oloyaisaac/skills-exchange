@@ -26,10 +26,16 @@ import {
   settlementPermitted,
 } from "../lib/disputeWorkflow.js";
 
-test("the status map is total and fails closed", () => {
+test("INT-008 explicitly maps ESCALATED to APPEALED and fails closed for unknown states", () => {
   assert.equal(liveStatusToWorkflowStatus("OPEN"), "SUBMITTED");
+  assert.equal(liveStatusToWorkflowStatus("SUBMITTED"), "SUBMITTED");
+  assert.equal(liveStatusToWorkflowStatus("AWAITING_RESPONSE"), "AWAITING_RESPONSE");
   assert.equal(liveStatusToWorkflowStatus("UNDER_REVIEW"), "UNDER_INVESTIGATION");
+  assert.equal(liveStatusToWorkflowStatus("UNDER_INVESTIGATION"), "UNDER_INVESTIGATION");
+  assert.equal(liveStatusToWorkflowStatus("EVIDENCE"), "UNDER_INVESTIGATION");
+  assert.equal(liveStatusToWorkflowStatus("DECIDED"), "DECIDED");
   assert.equal(liveStatusToWorkflowStatus("ESCALATED"), "APPEALED");
+  assert.equal(liveStatusToWorkflowStatus("APPEALED"), "APPEALED");
   assert.equal(liveStatusToWorkflowStatus("RESOLVED"), "RESOLVED");
   assert.equal(liveStatusToWorkflowStatus("REJECTED"), "RESOLVED");
   assert.equal(liveStatusToWorkflowStatus("WITHDRAWN"), "WITHDRAWN");
@@ -56,6 +62,43 @@ test("a live document binds to the module's record shape", () => {
   assert.equal(record.respondentUid, "worker-1");
   assert.equal(record.status, "SUBMITTED");
   assert.equal(record.decision, undefined, "an open dispute must carry no decision");
+});
+
+test("INT-008 reads additive workflow aliases while legacy-only documents remain supported", () => {
+  const dualWritten = fromLiveDisputeDoc(
+    "d2",
+    {
+      jobId: "job2",
+      jobRef: "job2",
+      reportedBy: "resident-2",
+      raisedBy: "resident-2",
+      reportedUserId: "worker-2",
+      respondentUid: "worker-2",
+      status: "AWAITING_RESPONSE",
+    },
+    "job2"
+  );
+  assert.equal(dualWritten.jobRef, "job2");
+  assert.equal(dualWritten.raisedBy, "resident-2");
+  assert.equal(dualWritten.respondentUid, "worker-2");
+  assert.equal(dualWritten.status, "AWAITING_RESPONSE");
+
+  const contradictory = fromLiveDisputeDoc(
+    "d3",
+    {
+      jobId: "job3",
+      jobRef: "another-job",
+      reportedBy: "resident-3",
+      raisedBy: "resident-3",
+      reportedUserId: "worker-3",
+      respondentUid: "worker-3",
+      status: "RESOLVED",
+      resolutionType: "RELEASE_TO_PROVIDER",
+    },
+    "job3"
+  );
+  assert.equal(contradictory.status, "SUBMITTED", "conflicting job bindings must remain live");
+  assert.equal(contradictory.decision, undefined, "a conflict cannot carry settlement permission");
 });
 
 test("a resolved refund carries a decision settlementPermitted will permit", () => {

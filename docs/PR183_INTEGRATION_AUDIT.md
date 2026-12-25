@@ -538,3 +538,16 @@ no action from me; it is already merged, and this plan is how its contents stop 
 *Every claim above cites a file and line, or a command and its output. The two claims I could not
 verify positively — the 219 integration tests and the 803 Android tests — are marked as running only
 in CI, because they do not run here.*
+
+## Follow-up — INT-008 on the current working tree (2026-11-24)
+
+The audit above is a historical snapshot; the current branch now dual-writes `jobRef`/`raisedBy`/
+`respondentUid` beside `jobId`/`reportedBy`/`reportedUserId`, reads either shape with fail-closed handling
+for contradictory job bindings, and maps `ESCALATED` to `APPEALED`. Filing-duplicate and retention-hold
+queries include the legacy active statuses. The Functions build and full Node unit/callable suite
+(2,949/2,949) pass, including 43 focused adapter/resolution/retention tests and 14 dispute-client boundary
+cases. Firestore handler/emulator assertions are present but were not run locally (no Firebase CLI or
+emulator ports). `prd.json` records INT-008 as IN_PROGRESS. Owner decision D-2026-11-24-85 confirms the
+alias names and scopes “no field is deleted” to migration/backfill preservation of existing collections
+and legacy/schema fields; targeted appeal-overturn cleanup of transient resolution fields remains allowed.
+No historic row backfill, payout behavior, deployment, or financial action was performed in this follow-up.
