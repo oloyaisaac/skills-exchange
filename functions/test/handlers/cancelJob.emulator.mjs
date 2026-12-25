@@ -67,6 +67,10 @@ async function reset(db, jobs) {
         transactionId,
         jobId: id,
         clientUid: data.postedByUid,
+        provider: "MTN_MOMO",
+        providerReferenceId: `provider-${transactionId}`,
+        providerExternalId: id,
+        jobReferenceEvidenceVersion: 1,
         status: "SUCCESSFUL",
         successEvidenceVersion: 1,
         amount: __testCollectionAmountUgx ?? data.escrowAmount,
@@ -312,7 +316,9 @@ test("concurrent cancellation and payout reservation have exactly one winner", a
 
 test("refund may be reserved after cancellation but a pre-existing reservation blocks cancellation", async () => {
   const db = admin.firestore();
-  const payment = { jobId: "job1", clientUid: OWNER, status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234, amount: 400000, currency: "UGX", providerReferenceId: "collection-ref" };
+  const payment = { jobId: "job1", clientUid: OWNER, provider: "MTN_MOMO", providerReferenceId: "collection-ref",
+    providerExternalId: "job1", jobReferenceEvidenceVersion: 1, status: "SUCCESSFUL", successEvidenceVersion: 1,
+    escrowLockedAt: 1234, amount: 400000, currency: "UGX" };
   const reserve = () => reserveRefundAgainstCollection(db, "job1", "payment", { amount: 10000, reason: "reviewed", actor: "admin" }, () => 1234);
   await reset(db, { job1: fundedJob({ activeCollectionId: "payment", escrowLockedByTransactionId: "payment" }) });
   await db.collection("jobs").doc("job1").update({ activeCollectionId: "payment", escrowLockedByTransactionId: "payment" });

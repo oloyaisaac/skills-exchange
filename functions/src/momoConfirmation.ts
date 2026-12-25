@@ -97,6 +97,10 @@ export interface StoredCollectionRecord {
   escrowLockedAt?: number | null;
   /** Server-written version of monetary-evidence checks; absent on old success records. */
   successEvidenceVersion?: unknown;
+  /** Server-written version of the provider externalId == stored jobId check. */
+  jobReferenceEvidenceVersion?: unknown;
+  /** Exact externalId returned by the authenticated provider status query. */
+  providerExternalId?: unknown;
   /** Server-written provider failure evidence; a status spelling alone is not authoritative. */
   failureEvidenceVersion?: unknown;
   providerStatusEvidenceVersion?: unknown;

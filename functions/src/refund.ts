@@ -7,6 +7,7 @@ import { hasVerifiedCollectionSuccess, hasRecordedEscrowApplication, type Collec
 // malformed, failed, or otherwise unresolved history until an operator reconciles it.
 
 export interface SettledTransactionView extends CollectionEvidenceView {
+  jobId?: unknown;
   amount?: unknown;
   currency?: unknown;
   status?: unknown;
@@ -51,6 +52,10 @@ export function decideRefund(
   }
   if (!hasVerifiedCollectionSuccess(transaction) || !hasRecordedEscrowApplication(transaction)) {
     return { kind: "REJECT", message: "Collection success or escrow application is unverified; reconcile before refunding." };
+  }
+  if (typeof transaction.jobId !== "string" || !transaction.jobId || transaction.jobId.trim() !== transaction.jobId ||
+      transaction.jobId.includes("/") || transaction.providerExternalId !== transaction.jobId) {
+    return { kind: "REJECT", message: "Collection provider job reference does not match the stored job; reconcile before refunding." };
   }
   if (transaction.currency !== "UGX") {
     return { kind: "REJECT", message: "Collection currency requires reconciliation." };

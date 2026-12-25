@@ -229,7 +229,7 @@ test("cancellation uses zero only for a verified unfunded quote and requires col
 
   const funded = {
     status: "IN_PROGRESS", escrowStatus: "FUNDS_LOCKED_IN_ESCROW", escrowAmount: 400_000,
-    activeCollectionId: "payment", escrowLockedByTransactionId: "payment",
+    activeCollectionId: "payment", escrowLockedByTransactionId: "payment", escrowLockedAt: 1234,
   };
   assert.equal(cancellationCollectedUgx(funded), undefined,
     "a job price or escrow label without the payment row is not collection evidence");
@@ -335,6 +335,7 @@ test("cancellation uses the exact applied collection amount, never a quote or jo
     escrowStatus: "FUNDS_LOCKED_IN_ESCROW",
     activeCollectionId: "payment",
     escrowLockedByTransactionId: "payment",
+    escrowLockedAt: 1234,
   };
   assert.equal(cancellationCollectedUgx(funded), undefined,
     "a quote and job escrow label do not replace verified collection evidence");
@@ -403,9 +404,10 @@ test("FULL-013: collection status and wrong refund identity never certify a refu
 });
 
 test("FULL-001: refund escrow uses only the exact applied collection and parks unverifiable history", () => {
-  const job = { postedByUid: "owner", activeCollectionId: "payment", escrowLockedByTransactionId: "payment" };
-  const payment = { transactionId: "payment", jobId: "job", clientUid: "owner", amount: 150000, currency: "UGX",
-    status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234 };
+  const job = { postedByUid: "owner", activeCollectionId: "payment", escrowLockedByTransactionId: "payment", escrowLockedAt: 1234 };
+  const payment = { transactionId: "payment", jobId: "job", clientUid: "owner", provider: "MTN_MOMO",
+    providerExternalId: "job", jobReferenceEvidenceVersion: 1, amount: 150000, currency: "UGX",
+    providerReferenceId: "provider-ref", status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234 };
   assert.deepEqual(resolveRefundFunding("job", job, "payment", payment), {
     kind: "VERIFIED", collectionId: "payment", fundedUgx: 150000,
   });
@@ -419,6 +421,8 @@ test("FULL-001: refund escrow uses only the exact applied collection and parks u
     ["wrong job", "job", job, "payment", { ...payment, jobId: "other-job" }, "collection_binding_mismatch"],
     ["wrong payer", "job", job, "payment", { ...payment, clientUid: "other-owner" }, "collection_binding_mismatch"],
     ["wrong embedded transaction id", "job", job, "payment", { ...payment, transactionId: "other-payment" }, "collection_binding_mismatch"],
+    ["missing job-reference version", "job", job, "payment", { ...payment, jobReferenceEvidenceVersion: undefined }, "collection_job_reference_unverified"],
+    ["wrong provider external job id", "job", job, "payment", { ...payment, providerExternalId: "other-job" }, "collection_job_reference_unverified"],
     ["legacy collection status alias", "job", job, "payment", { ...payment, status: "SUCCESS" }, "collection_success_unverified"],
     ["unapplied success", "job", job, "payment", { ...payment, escrowLockedAt: null }, "collection_success_unverified"],
     ["wrong currency", "job", job, "payment", { ...payment, currency: "USD" }, "collection_currency_invalid"],

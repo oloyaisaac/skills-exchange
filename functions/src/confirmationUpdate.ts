@@ -2,6 +2,7 @@ import type { Firestore, Timestamp } from "firebase-admin/firestore";
 import {
   buildPaymentAuditEvent,
   isCanonicalCollectionPayment,
+  isSafeIdentifier,
   isPaymentLifecycleState,
   isPaymentReconciliationState,
   mayApplyProviderStateTransition,
@@ -65,8 +66,9 @@ export function assertConfirmationStatusPatch(patch: unknown): asserts patch is 
 /** Provider success evidence is allowlisted; transaction bindings and escrow markers are not inputs. */
 export function assertConfirmationSuccessPatch(patch: unknown): asserts patch is Record<string, unknown> {
   assertAllowedPatch(patch, SUCCESS_UPDATE_FIELDS);
-  if (patch.status !== "SUCCESSFUL" || patch.successEvidenceVersion !== 1 || patch.jobReferenceEvidenceVersion !== 1) {
-    throw new TypeError("Successful collection patch must carry versioned provider and job-reference evidence.");
+  if (patch.status !== "SUCCESSFUL" || patch.successEvidenceVersion !== 1 || patch.jobReferenceEvidenceVersion !== 1 ||
+      !isSafeIdentifier(patch.providerExternalId)) {
+    throw new TypeError("Successful collection patch must carry versioned provider and exact job-reference evidence.");
   }
 }
 

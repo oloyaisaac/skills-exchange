@@ -2,11 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { FakeFirestore } from "../support/fakeFirestore.mjs";
 import { reserveRefundAgainstCollection } from "../../lib/refundReservation.js";
-const validPayment = { jobId: "job", clientUid: "owner", amount: 50000, currency: "UGX",
-  providerReferenceId: "provider-ref", status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234 };
+const validPayment = { jobId: "job", clientUid: "owner", provider: "MTN_MOMO", providerExternalId: "job",
+  jobReferenceEvidenceVersion: 1, amount: 50000, currency: "UGX", providerReferenceId: "provider-ref",
+  status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234 };
 async function reserve({ payment = {}, job = {} } = {}) {
   const store = new FakeFirestore({
-    jobs: { job: { postedByUid: "owner", activeCollectionId: "payment", escrowLockedByTransactionId: "payment", ...job } },
+    jobs: { job: { postedByUid: "owner", activeCollectionId: "payment", escrowLockedByTransactionId: "payment",
+      escrowLockedAt: 1234, ...job } },
     momo_transactions: { payment: { ...validPayment, ...payment } },
   });
   const result = await reserveRefundAgainstCollection(store, "job", "payment",

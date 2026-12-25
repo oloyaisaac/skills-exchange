@@ -6,7 +6,8 @@ import { FakeFirestore } from "./support/fakeFirestore.mjs";
 import { readFileSync } from "node:fs";
 
 const indexSource = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
-const verified = { status: "SUCCESSFUL", successEvidenceVersion: 1, amount: 50000,
+const verified = { provider: "MTN_MOMO", jobId: "job_1", providerExternalId: "job_1",
+  jobReferenceEvidenceVersion: 1, status: "SUCCESSFUL", successEvidenceVersion: 1, amount: 50000,
   currency: "UGX", providerReferenceId: "ref", escrowLockedAt: 1234 };
 
 test("FULL-001: verified provider success and applied escrow remain independent facts", () => {
@@ -53,7 +54,8 @@ test("FULL-001: fee link follows the exact job-bound collection, not an unordere
     momo_transactions: {
       legacy_first: { jobId: "job_1", clientUid: "owner", status: "SUCCESS", transactionRef: "old-ref" },
       payment_current: {
-        transactionId: "payment_current", jobId: "job_1", clientUid: "owner", status: "SUCCESSFUL",
+        transactionId: "payment_current", jobId: "job_1", clientUid: "owner", provider: "MTN_MOMO",
+        providerExternalId: "job_1", jobReferenceEvidenceVersion: 1, status: "SUCCESSFUL",
         successEvidenceVersion: 1, escrowLockedAt: 1234, providerReferenceId: "provider-ref",
       },
       legacy_second: { jobId: "job_1", clientUid: "owner", status: "SUCCESS", transactionRef: "other-old-ref" },
@@ -61,7 +63,7 @@ test("FULL-001: fee link follows the exact job-bound collection, not an unordere
   });
 
   const linked = await resolveFeeCollectionTransactionId(db, "job_1", {
-    postedByUid: "owner", escrowLockedByTransactionId: "payment_current",
+    postedByUid: "owner", activeCollectionId: "payment_current", escrowLockedByTransactionId: "payment_current",
   });
 
   assert.equal(linked, "payment_current", "the fee ledger stores the exact collection document id");
@@ -100,7 +102,9 @@ test("FULL-001: missing or malformed job binding never falls back to a legacy st
 
 test("FULL-001: fee link rejects missing, mismatched, legacy, and unverified collection evidence", async () => {
   const canonical = {
-    jobId: "job_1", clientUid: "owner", status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234,
+    transactionId: "payment", jobId: "job_1", clientUid: "owner", provider: "MTN_MOMO",
+    providerReferenceId: "provider-ref", providerExternalId: "job_1", jobReferenceEvidenceVersion: 1,
+    status: "SUCCESSFUL", successEvidenceVersion: 1, escrowLockedAt: 1234,
   };
   const cases = [
     { name: "missing document", row: null },
@@ -117,7 +121,7 @@ test("FULL-001: fee link rejects missing, mismatched, legacy, and unverified col
   for (const { name, row } of cases) {
     const db = new FakeFirestore({ momo_transactions: row ? { payment: row } : {} });
     const linked = await resolveFeeCollectionTransactionId(db, "job_1", {
-      postedByUid: "owner", escrowLockedByTransactionId: "payment",
+      postedByUid: "owner", activeCollectionId: "payment", escrowLockedByTransactionId: "payment",
     });
     assert.equal(linked, null, name);
     assert.deepEqual(db.reads, [{ doc: "momo_transactions/payment" }], `${name}: exact document only`);
@@ -144,7 +148,7 @@ test("FULL-001: a fee-link read failure preserves the optional null link", async
   };
 
   const linked = await resolveFeeCollectionTransactionId(db, "job_1", {
-    postedByUid: "owner", escrowLockedByTransactionId: "payment",
+    postedByUid: "owner", activeCollectionId: "payment", escrowLockedByTransactionId: "payment",
   });
 
   assert.equal(linked, null);

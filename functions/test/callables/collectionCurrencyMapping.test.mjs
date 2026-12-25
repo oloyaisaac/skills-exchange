@@ -30,7 +30,7 @@ async function fixture(t, currency = "UGX") {
   const store = new FakeFirestore({
     jobs: { job: { status: "REQUESTED", escrowStatus: "QUOTE_PENDING", postedByUid: "owner", assignedProviderId: "worker",
       grandTotal: 50000, budget: 50000, activeCollectionId: "payment", currency: "UGX" } },
-    momo_transactions: { payment: { providerReferenceId: "provider-reference", jobId: "job", clientUid: "owner",
+    momo_transactions: { payment: { provider: "MTN_MOMO", providerReferenceId: "provider-reference", jobId: "job", clientUid: "owner",
       amount: 50000, currency, status: "PENDING" } },
   });
   // Model only this fixture's server timestamp transform at the substituted write boundary.

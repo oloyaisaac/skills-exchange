@@ -2,7 +2,7 @@
 // same ID, NOT the refundable balance. Production uses reserveRefundAgainstCollection instead.
 import type { Firestore } from "firebase-admin/firestore";
 import { decideRefund, summariseRefundHistory } from "./refund";
-import { hasReleaseEvidence } from "./refundStatus";
+import { hasReleaseEvidence, resolveRefundFunding } from "./refundStatus";
 
 /**
  * AUDIT-R39c: the durable refund claim.
@@ -178,15 +178,9 @@ export async function reserveRefundAgainstCollection(
           return { ok: false as const, message: "A payout reservation needs reconciliation before refunding." };
         }
         const payment = paymentSnap.data();
-        if (!payment || payment.jobId !== jobId) {
-          return { ok: false as const, message: "No settled payment exists for this job." };
-        }
-        // An escrow-effect timestamp on a collection is not sufficient if it belongs to a
-        // different job reservation. Bind the payment, payer and current job under this lock.
-        if (jobSnap.get("activeCollectionId") !== paymentId ||
-            jobSnap.get("escrowLockedByTransactionId") !== paymentId ||
-            !payment.clientUid || payment.clientUid !== jobSnap.get("postedByUid")) {
-          return { ok: false as const, message: "Collection settlement binding needs reconciliation before refunding." };
+        const funding = resolveRefundFunding(jobId, jobSnap.data(), paymentId, payment);
+        if (funding.kind !== "VERIFIED") {
+          return { ok: false as const, message: "Collection settlement or provider evidence needs reconciliation before refunding." };
         }
         if (rows.size >= 500) return { ok: false as const, message: "Refund history requires manual reconciliation." };
         const historyRows = rows.docs.map(doc => ({ amount: doc.get("amount"), status: doc.get("status") }));
