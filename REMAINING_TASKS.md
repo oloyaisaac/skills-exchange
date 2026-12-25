@@ -921,4 +921,3 @@ and Kotlin sanitisers is checked by executing both over the same inputs; they ag
 
 `limit` is read server-side with a default of 50 and a clamp of 100, and the client deliberately does not
 choose. Recorded so the next reader does not mistake the allow-list entry for an oversight.
-

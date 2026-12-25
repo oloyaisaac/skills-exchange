@@ -278,4 +278,3 @@ export function coveringCells(centre: LatLng, radiusKm: number): string[] {
   // is a strict subset of the ring, so discovery uses `coveringCellChunks` instead.
   return coveringCellChunks(centre, radiusKm)[0] ?? [];
 }
-

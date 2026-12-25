@@ -681,4 +681,3 @@ test("a send within every cap still goes out", async () => {
   assert.equal(outcome.ok, true);
   assert.equal(called(), true);
 });
-

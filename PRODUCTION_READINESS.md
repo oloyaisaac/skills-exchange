@@ -45,7 +45,7 @@
 > The verdict **NOT PRODUCTION-READY** is **unchanged and correct**. Removing the build and CI
 > blockers did not remove the money, assignment and deployment defects; the current, evidenced list is
 > `REMAINING_TASKS.md` → "NOT DONE — required before production".
-
+>
 > ### Supplemental Kampala pilot overlay (2026-11-24)
 >
 > **NO-GO / NOT READY ON AVAILABLE EVIDENCE** for the proposed 2027-03-22 Kampala pilot; **0/10

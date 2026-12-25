@@ -1,7 +1,7 @@
 # UI/UX Screenshot Audit - Skills Exchange
 
-**Device:** Samsung SM-A025F, Android 12  
-**Package:** com.aistudio.skillsexchange.nxptvq  
+**Device:** Samsung SM-A025F, Android 12<br>
+**Package:** com.aistudio.skillsexchange.nxptvq<br>
 **Base Folder:** D:\skills exchange\UI_UX_AUDIT\
 
 ---

@@ -1,3 +1,146 @@
+## 2026-11-24 continuation — FULL-001 fee-link reader (user-selected scope)
+
+The user selected the fee-link-only follow-up. `recordPlatformFee` no longer reads the first
+`momo_transactions` row matching `jobId` and legacy `status == "SUCCESS"`. It now follows the exact
+server-owned `jobData.escrowLockedByTransactionId` document and links it only when the payment's job and
+payer match, `status == "SUCCESSFUL"` with `successEvidenceVersion == 1`, and a valid escrow-application
+marker is present. The ledger value is the internal transaction document ID. Missing, malformed,
+mismatched, unverified or unreadable evidence remains the optional `null` link; there is no status/job
+scan or legacy alias fallback. Fee arithmetic and all payment behavior other than that optional link are
+unchanged.
+
+Five regressions cover exact-pointer selection among legacy matches, no-pointer fail-closed behavior,
+binding/status/version/escrow-marker refusal, read failure, and source wiring. Functions build passed;
+focused `collectionEvidence.test.mjs` passed 9/9; full Functions suite passed 2,913/2,913; coverage gate
+passed at 95.87/91.00/95.33 (line/branch/function); coverage transparency and suite-count guard passed.
+`applyRefundEffect` was not edited, and refund request/status plus provider gates remain false. The actual
+release callable is not exercised because outbound payouts are disabled; Firestore handler emulator,
+Android, provider, deployment and production acceptance are not claimed.
+
+The active checkout remains `/home/user/skills-exchange`, branch `arena/15535ed2-skills-exchange`; the
+index is clean and the broad worktree remains 765 paths, unstaged. No commit, push, merge, deployment,
+provider call or money movement occurred. Arena's `pr_open` status still conflicts with GitHub CLI's
+merged PR #257 / no-open-PR result; no PR action was taken.
+
+## 2026-11-24 continuation — SEC-010 rules-document source alignment
+
+Read-only comparison of `docs/security/SEC_010_CAPABILITY_MAPPING.md` and
+`docs/security/SEC_010_RULES_VERIFICATION.md` against current `firestore.rules`, role helpers, and tests
+found stale descriptions of the present dispute write grants, KYC/client-write boundaries, incident/chat
+read gates, and helper-check scripts. Updated the capability map to describe current source behavior and
+mark the original dispute write change historical in the verification record. Reconciled the parity
+count: `firestoreRulesRoleParity.test.mjs` has 15 top-level Node tests; §3.2 and §4.3 had stale 12-test
+references while §6.2 was already current. Updated both counts and described the current test coverage.
+No Firestore rules, application code, or tests changed.
+
+Validation: current role-matrix/parity test files pass 25/25, including the parity file's 15/15; stale-
+claim search returned no matches for the reviewed phrases; tracked diff checks plus a trailing-whitespace
+scan across all six updated text files passed; `prd.json` parses; index remains clean. No Firestore emulator
+or Android tests were run. The wider pre-existing worktree remains unstaged.
+
+## 2026-11-24 continuation — FULL-001 legacy-reader and retention review
+
+Read-only follow-up in `functions/src/index.ts` confirmed two legacy `momo_transactions.status == "SUCCESS"`
+readers. `recordPlatformFee` queries by job with unordered `limit(1)` and converts query failure/no match
+to a null optional fee-ledger link; it does not calculate the fee amount, but new `SUCCESSFUL` plus
+versioned-evidence rows do not match. `applyRefundEffect` uses a first-match legacy collection query for
+funded amount, then falls back to job price fields. Its separate `refunds.status == "SUCCESS"` history
+query is the refund vocabulary, not a collection-status alias. The current refund reservation instead
+uses exact `escrowLockedByTransactionId` binding and requires verified collection success plus recorded
+escrow application, exact whole-UGX amount and currency. Refund request/status gates remain false, so the
+legacy post-refund effect needs reconciliation before any enablement. No payment code changed.
+
+Retention review: the scheduled sweep executes `RETENTION_POLICY` only; `LEGAL_HOLDS` is declarative and
+not consulted. The payments catalog now names nine financial collections: `momo_transactions`,
+`momo_payouts`, `payouts`, `refunds`, `platform_fees`, `reconciliation_reports`, `wallet_entries`,
+`wallets`, and `wallet_withdrawals`. `reconciliation_reports` is a known catalog conflict: the
+account-deletion source classifies it as financial and the payments hold declares 2,555 days, but the
+collection-wide sweep target purges it at 400 days. The updated test compares individual names and
+requires actual overlaps to match `sweepConflicts`; this is catalog consistency/conflict detection only,
+not a sweep exclusion or legal-hold enforcement. Source inventory found three `index.ts` writers:
+`ESCROW` stores report counts, an at-risk total and job-level alert items; `AUDIT_CHAIN` stores counts and
+ledger findings; `REFUNDS` stores aggregate counts with an empty `items` array. No server-side
+reader/export was found in the searched source, and the collection-wide retention target has no `kind`
+filter. These shapes do not settle the legal period; a purge/hold change still needs owner/legal review.
+No financial pseudonymization or seven-year expiry lifecycle was found. Account deletion blocks on payment
+evidence and does not pseudonymize it. Validation: Functions build passed; `npm test` passed 2,908/2,908;
+`node scripts/check_retention_targets.mjs --verbose` passed for all 9 policy rows. No direct test of the
+`index.ts` legacy-reader query wiring was found. No payment behavior or refund gates changed. The exact
+code-migration scope remains unselected; `applyRefundEffect` must stay untouched absent an explicit
+refund-policy decision. Current shell status shows 765 worktree paths with a clean index. Arena says
+`pr_open`, but GitHub CLI reports PR #257 merged and no open PR for this head; no PR action was taken.
+FULL-001 stays P0 IMPLEMENTING; emulator, Android, provider or production acceptance is not claimed.
+
+## 2026-11-24 continuation — FULL-001 server-only MoMo transaction ledger
+
+The active checkout remains `/home/user/skills-exchange`, branch `arena/15535ed2-skills-exchange`,
+HEAD `3a40682929f4b1a2d53dc491eb4c941a25c9a1d7`; Arena reports `pr_open`. The index is clean and
+the pre-existing broad worktree remains at 765 status entries. No branch switch, reset, broad staging,
+commit, push, merge, deployment, or provider action occurred.
+
+**Finding/decision:** `firestore.rules` described `momo_transactions` as Admin-SDK-only but permitted
+`canSettlePayments()` clients to update arbitrary transaction fields. Per the user's selected
+server-only contract, client create/update/delete are now all denied, including legacy admins and every
+role-scoped admin; settlement writes remain in Admin-SDK workflows. Reads are unchanged. The helper and
+its `momo_payouts` create/update authorization were not changed. The capability map now distinguishes
+server-only transaction-ledger writes from the role-scoped payout rules.
+
+**Security tests:** the rules emulator case now checks create/update/delete denial for an owner, legacy
+admin shapes, and all seven role-scoped admin roles, including `payment_administrator` and
+`super_admin`. The Kotlin structural invariant pins `allow update: if false` and the unchanged
+`momo_payouts` capability gates.
+
+**Validation:** Functions build passed; role-matrix/parity suite 25/25; full Functions suite 2,908/2,908;
+pure-core coverage 95.86/90.96/95.32 and whole-code coverage 82.23/86.37/88.74 (line/branch/function).
+Repository CI-integrity guard passed 95 assertions; suite-count, story-status, test-registration,
+rule-helper/admin-gating guards and rules-test JavaScript syntax passed. The workflow/documentation
+count pins were corrected to the observed 2,908 total / 2,314 pure-core tests. The Firestore emulator
+and Android/Kotlin test were not run: Java and Firebase CLI are unavailable. No production Firestore,
+provider, or Android acceptance is claimed.
+
+**Source audit follow-up:** The `functions/src` inventory found three direct transaction-ledger mutation helpers: `collectionReservation.ts` creates a pending row; `confirmationUpdate.ts` performs guarded allowlisted non-success status updates; and `confirmationSuccess.ts` atomically commits versioned success evidence plus any eligible escrow lock. No explicit production delete of `momo_transactions` was found. Other references classify as read-only lookup/history fences, account-deletion blockers, subject export, or retention legal holds. Two legacy index readers (`recordPlatformFee` and `applyRefundEffect`) still query `status == "SUCCESS"`; they remain an open canonical-history review item, not additional writers. The Firestore emulator and Kotlin tests remain unexecuted locally.
+
+FULL-001 remains P0 `IMPLEMENTING`. Broader canonical consumer/history migration, actual Firestore behavior, Android acceptance, provider evidence and production acceptance remain open. No payout authorization, provider request, deployment, refund, or money movement changed.
+
+## 2026-11-24 continuation — FULL-001 immutable confirmation write boundary
+
+The current Arena checkout remains `arena/15535ed2-skills-exchange` at
+`3a40682929f4b1a2d53dc491eb4c941a25c9a1d7`; Arena marks it `pr_open`. A fresh `gh pr list --state
+open --head arena/15535ed2-skills-exchange` returned no matching PR, so this work is not attributed to
+PR #256 or another PR. The pre-existing broad worktree was preserved; it now has 765 status entries (217 modified tracked
+files, 4 deletions, 544 untracked paths) and a clean index. Compared with the 762-entry baseline
+(215/4/543), this slice adds two tracked source modifications and one new test path; no pre-existing
+path was removed or staged. No branch switch, reset, broad stage, commit, push, merge, deployment, or
+provider action occurred.
+
+The user selected the next dependency-ready implementation story. `FULL-001` is P0, has no dependencies,
+and remains `IMPLEMENTING`; `prd.json.current_story` now points to it. REM-027 remains `IN_PROGRESS`,
+`REFUNDS_ENABLED` and `VERIFIED_REFUND_STATUS_SUPPORTED` remain false, and no provider-specific refund
+acceptance is claimed.
+
+**Finding/fix:** `updateConfirmationIfUnchanged` and `commitSuccessfulConfirmation` accepted generic
+patch maps. Current production callers supplied status/evidence fields, but the storage boundary itself
+could also have been given a provider reference, transaction/job/payer identity, provider, amount,
+currency, creation time, or escrow marker. Added runtime allowlists at both persistence boundaries.
+Ordinary status updates cannot write `SUCCESSFUL` or success-only evidence; verified success uses the
+atomic helper, which adds escrow markers itself inside the same transaction. Unknown fields fail before
+any database read/write. No binding, price, history, provider adapter, feature flag, rule, index, or
+settlement policy was changed.
+
+**Validation:** the new FakeFirestore regressions were run first and failed on both unguarded writers.
+After the guard, TypeScript build passed; focused collection-reservation/confirmation tests passed
+61/61; full Functions suite passed 2,908/2,908. (The full suite includes the new confirmation-binding
+tests.) The Firestore handler emulator suite was not run locally because Java and Firebase CLI are
+unavailable. These tests do not establish actual Firestore contention, Android acceptance, provider
+behavior, or deployment readiness. No provider request, deployment, refund, or money movement occurred.
+
+**Still open:** FULL-001's cross-system/history/writer audit, global reference-alias uniqueness and real
+Firestore concurrency remain unfinished. FULL-003/FULL-058 and their emulator/provider/Android gates were
+not promoted. Keep the current broad worktree intact and do not introduce an alias registry/history
+migration before the actual collision/recovery tests and writer audit. Next: run the handler suite on CI
+or a JVM/Firebase-enabled environment, then continue the bounded canonical writer audit. Production
+readiness remains NOT READY.
+
 ## 2026-11-24 continuation — REM-027 unavailable status evidence requires reconciliation
 
 PR #255 is merged at `193b7623c8f4e081a2b352a989cf5fa1062cf216`; its GitHub checks passed. This

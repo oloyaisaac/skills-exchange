@@ -453,4 +453,3 @@ function requireManifestText() {
   // keeps the reproducibility assertion entirely in memory.
   return readFileSync(MANIFEST_PATH, "utf8");
 }
-
