@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.ui.EscrowGatingComposeTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:25.841Z" hostname="runnervmee2he" time="0.466">
+  <properties/>
+  <testcase name="worker dashboard does not infer payments from job totals" classname="com.example.ui.EscrowGatingComposeTest" time="0.086"/>
+  <testcase name="wallet sheet does not present job totals as verified money" classname="com.example.ui.EscrowGatingComposeTest" time="0.061"/>
+  <testcase name="a failed server release is surfaced to the user" classname="com.example.ui.EscrowGatingComposeTest" time="0.082"/>
+  <testcase name="the release action is disabled while a release is running" classname="com.example.ui.EscrowGatingComposeTest" time="0.096"/>
+  <testcase name="mobile money dialog never requests a PIN or starts a payment" classname="com.example.ui.EscrowGatingComposeTest" time="0.135"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

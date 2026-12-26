@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Requirement 45: which languages the app offers in the SYSTEM per-app language picker (Android 13+).
+
+  WHY THIS FILE EXISTS. values-sw has shipped since R12-P2-01, but nothing told Android the app supports
+  more than one language, so the platform picker offered only "System default" and a Swahili speaker had to
+  change their whole phone's language to read the app in Swahili. The translations were there; the mechanism
+  to select them was not. That is the difference between shipping a translation and shipping the language.
+
+  WHAT IS CLAIMED HERE. Only languages that actually have a values-<tag> folder with EVERY key the default
+  locale has. scripts/check_ui_copy.mjs refuses a gap, so a locale cannot be listed here half-done.
+  Luganda (lg) is NOT listed: values-lg does not exist, and adding a tag for a folder that is not there
+  would show a language in the picker that falls back to English. That is a worse outcome than not offering
+  it, because the person concludes the app is broken rather than untranslated.
+
+  en is listed explicitly so a speaker of another language can choose English back. Without it, a user who
+  switched to Swahili has no in-app way to return, which is why Google's own guidance says the default must
+  be listed. Android satisfies "en" from the bare values/ folder, not from values-en/.
+-->
+<locale-config xmlns:android="http://schemas.android.com/apk/res/android">
+    <locale android:name="en" />
+    <locale android:name="sw" />
+</locale-config>

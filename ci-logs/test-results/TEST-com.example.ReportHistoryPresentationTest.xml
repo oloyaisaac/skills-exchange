@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.ReportHistoryPresentationTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:50:59.466Z" hostname="runnervmee2he" time="0.008">
+  <properties/>
+  <testcase name="the first-response clock only counts for a report nobody closed" classname="com.example.ReportHistoryPresentationTest" time="0.001"/>
+  <testcase name="every category the server accepts has a label a person can read" classname="com.example.ReportHistoryPresentationTest" time="0.001"/>
+  <testcase name="the three empty states are three different sentences" classname="com.example.ReportHistoryPresentationTest" time="0.0"/>
+  <testcase name="a dismissed report never reads as resolved" classname="com.example.ReportHistoryPresentationTest" time="0.003"/>
+  <testcase name="an unnamed status does not render as a blank heading" classname="com.example.ReportHistoryPresentationTest" time="0.0"/>
+  <testcase name="an unknown status is passed through instead of being coerced to open" classname="com.example.ReportHistoryPresentationTest" time="0.0"/>
+  <testcase name="an account report falls back honestly when the name is missing" classname="com.example.ReportHistoryPresentationTest" time="0.001"/>
+  <testcase name="a stale open report says the deadline passed and stays open" classname="com.example.ReportHistoryPresentationTest" time="0.0"/>
+  <testcase name="a message report names the job rather than the account" classname="com.example.ReportHistoryPresentationTest" time="0.0"/>
+  <testcase name="a triaging report is 'being looked at', not 'answered'" classname="com.example.ReportHistoryPresentationTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

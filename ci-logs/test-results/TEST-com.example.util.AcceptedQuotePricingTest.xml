@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.AcceptedQuotePricingTest" tests="6" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:26.971Z" hostname="runnervmee2he" time="0.003">
+  <properties/>
+  <testcase name="accepted total becomes the grand total without repricing" classname="com.example.util.AcceptedQuotePricingTest" time="0.002"/>
+  <testcase name="inconsistent or fractional-shilling quote totals fail closed" classname="com.example.util.AcceptedQuotePricingTest" time="0.0"/>
+  <testcase name="provider-compatible quote components stay whole Uganda shillings" classname="com.example.util.AcceptedQuotePricingTest" time="0.001"/>
+  <testcase name="labor cannot exceed the agreed whole shilling total" classname="com.example.util.AcceptedQuotePricingTest" time="0.0"/>
+  <testcase name="invalid rate total and hours are refused" classname="com.example.util.AcceptedQuotePricingTest" time="0.0"/>
+  <testcase name="components sum to the accepted amount and worker fee remains separate" classname="com.example.util.AcceptedQuotePricingTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

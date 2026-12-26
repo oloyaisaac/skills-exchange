@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.LocationFabricationF13Test" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:27.044Z" hostname="runnervmee2he" time="0.014">
+  <properties/>
+  <testcase name="the resolver can report an unknown place" classname="com.example.util.LocationFabricationF13Test" time="0.001"/>
+  <testcase name="a null district name is distinguishable from a resolved one" classname="com.example.util.LocationFabricationF13Test" time="0.0"/>
+  <testcase name="an unresolvable name is modelled as nullable on the result" classname="com.example.util.LocationFabricationF13Test" time="0.0"/>
+  <testcase name="placeholders are still not real districts" classname="com.example.util.LocationFabricationF13Test" time="0.0"/>
+  <testcase name="an unresolvable name does not overwrite the district" classname="com.example.util.LocationFabricationF13Test" time="0.012"/>
+  <testcase name="the resolver never answers with a place it did not find" classname="com.example.util.LocationFabricationF13Test" time="0.001"/>
+  <testcase name="a failed signup location read does not choose a district" classname="com.example.util.LocationFabricationF13Test" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

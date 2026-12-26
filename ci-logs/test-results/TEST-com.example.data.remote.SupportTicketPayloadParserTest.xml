@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.SupportTicketPayloadParserTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:18.076Z" hostname="runnervmee2he" time="0.004">
+  <properties/>
+  <testcase name="malformed references, unknown statuses and incomplete success responses fail closed" classname="com.example.data.remote.SupportTicketPayloadParserTest" time="0.002"/>
+  <testcase name="queue payload retains ticket status and paging signal" classname="com.example.data.remote.SupportTicketPayloadParserTest" time="0.001"/>
+  <testcase name="thread parser accepts only known message authors and preserves server order" classname="com.example.data.remote.SupportTicketPayloadParserTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

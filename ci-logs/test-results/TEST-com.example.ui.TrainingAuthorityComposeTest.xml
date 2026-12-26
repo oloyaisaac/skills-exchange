@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.ui.TrainingAuthorityComposeTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:26.649Z" hostname="runnervmee2he" time="0.243">
+  <properties/>
+  <testcase name="pending review stays in progress and local module notes remain available" classname="com.example.ui.TrainingAuthorityComposeTest" time="0.072"/>
+  <testcase name="local COMPLETED with unknown server status is unconfirmed and refresh only" classname="com.example.ui.TrainingAuthorityComposeTest" time="0.05"/>
+  <testcase name="only server completion shows completed with separate activation caveat" classname="com.example.ui.TrainingAuthorityComposeTest" time="0.045"/>
+  <testcase name="review request action reports success without claiming completion" classname="com.example.ui.TrainingAuthorityComposeTest" time="0.074"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

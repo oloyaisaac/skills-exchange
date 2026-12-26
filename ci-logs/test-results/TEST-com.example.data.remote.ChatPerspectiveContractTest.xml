@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.ChatPerspectiveContractTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:17.497Z" hostname="runnervmee2he" time="0.045">
+  <properties/>
+  <testcase name="a send awaits server acknowledgement and cannot insert a local success" classname="com.example.data.remote.ChatPerspectiveContractTest" time="0.006"/>
+  <testcase name="live and paged history use the same perspective mapper" classname="com.example.data.remote.ChatPerspectiveContractTest" time="0.003"/>
+  <testcase name="the composer awaits delivery and keeps an unconfirmed draft" classname="com.example.data.remote.ChatPerspectiveContractTest" time="0.003"/>
+  <testcase name="history failures remain visible and moderation includes older pages" classname="com.example.data.remote.ChatPerspectiveContractTest" time="0.005"/>
+  <testcase name="durable intents are not generic background replays and logout closes the writer first" classname="com.example.data.remote.ChatPerspectiveContractTest" time="0.005"/>
+  <testcase name="the view model stops passing a display label and a perspective" classname="com.example.data.remote.ChatPerspectiveContractTest" time="0.004"/>
+  <testcase name="the wire write no longer carries a perspective" classname="com.example.data.remote.ChatPerspectiveContractTest" time="0.013"/>
+  <testcase name="older history is server paged with a complete stable cursor" classname="com.example.data.remote.ChatPerspectiveContractTest" time="0.002"/>
+  <testcase name="the reader decides both fields from the author uid" classname="com.example.data.remote.ChatPerspectiveContractTest" time="0.001"/>
+  <testcase name="an unknown author is never rendered as the reader" classname="com.example.data.remote.ChatPerspectiveContractTest" time="0.002"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

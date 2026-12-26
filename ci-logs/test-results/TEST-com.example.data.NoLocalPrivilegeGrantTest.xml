@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.NoLocalPrivilegeGrantTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:04.336Z" hostname="runnervmee2he" time="0.063">
+  <properties/>
+  <testcase name="training profile fact is only cached after a current server observation" classname="com.example.data.NoLocalPrivilegeGrantTest" time="0.037"/>
+  <testcase name="the removed local writers stay removed" classname="com.example.data.NoLocalPrivilegeGrantTest" time="0.01"/>
+  <testcase name="KYC approval and activation have no unconditional local writer" classname="com.example.data.NoLocalPrivilegeGrantTest" time="0.016"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.NotificationRecipientF16Test" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:04.405Z" hostname="runnervmee2he" time="0.212">
+  <properties/>
+  <testcase name="the raw insert really is what violated the foreign key" classname="com.example.data.NotificationRecipientF16Test" time="0.041"/>
+  <testcase name="a blank recipient is refused" classname="com.example.data.NotificationRecipientF16Test" time="0.03"/>
+  <testcase name="a notification for the device's own account is stored" classname="com.example.data.NotificationRecipientF16Test" time="0.053"/>
+  <testcase name="a notification for an account this device does not hold is refused, not thrown" classname="com.example.data.NotificationRecipientF16Test" time="0.036"/>
+  <testcase name="the drawer never reads another account's notifications" classname="com.example.data.NotificationRecipientF16Test" time="0.045"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

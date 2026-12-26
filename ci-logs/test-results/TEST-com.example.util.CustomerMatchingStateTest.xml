@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.CustomerMatchingStateTest" tests="14" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:26.999Z" hostname="runnervmee2he" time="0.004">
+  <properties/>
+  <testcase name="an unrecognised outcome is a neutral failure, never success and never searching" classname="com.example.util.CustomerMatchingStateTest" time="0.002"/>
+  <testcase name="an assignment without a catalogued name still reads as assigned" classname="com.example.util.CustomerMatchingStateTest" time="0.0"/>
+  <testcase name="a job that never enabled dispatch is not shown as searching" classname="com.example.util.CustomerMatchingStateTest" time="0.0"/>
+  <testcase name="an outcome of ASSIGNED with no worker uid is surfaced, not rendered as searching" classname="com.example.util.CustomerMatchingStateTest" time="0.0"/>
+  <testcase name="a cancelled job is cancelled whatever the outcome says" classname="com.example.util.CustomerMatchingStateTest" time="0.001"/>
+  <testcase name="a posted dispatchable job with no outcome is searching" classname="com.example.util.CustomerMatchingStateTest" time="0.0"/>
+  <testcase name="a blank name is treated as missing rather than shown as an empty name" classname="com.example.util.CustomerMatchingStateTest" time="0.0"/>
+  <testcase name="an expired job is expired" classname="com.example.util.CustomerMatchingStateTest" time="0.0"/>
+  <testcase name="an assignment outranks a stale outcome" classname="com.example.util.CustomerMatchingStateTest" time="0.0"/>
+  <testcase name="no state carries a worker count or a progress fraction" classname="com.example.util.CustomerMatchingStateTest" time="0.0"/>
+  <testcase name="cancelling is offered only while nothing is assigned" classname="com.example.util.CustomerMatchingStateTest" time="0.0"/>
+  <testcase name="only searching and not-dispatched are non-terminal" classname="com.example.util.CustomerMatchingStateTest" time="0.0"/>
+  <testcase name="every unsuccessful outcome is distinguished, not collapsed" classname="com.example.util.CustomerMatchingStateTest" time="0.0"/>
+  <testcase name="status and outcome are matched whatever their casing or padding" classname="com.example.util.CustomerMatchingStateTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

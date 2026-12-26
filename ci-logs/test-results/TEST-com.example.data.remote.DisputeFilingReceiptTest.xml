@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.DisputeFilingReceiptTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:17.673Z" hostname="runnervmee2he" time="0.002">
+  <properties/>
+  <testcase name="inconsistent receipt parties job or lifecycle cannot be accepted" classname="com.example.data.remote.DisputeFilingReceiptTest" time="0.001"/>
+  <testcase name="old backend id-only responses stay unconfirmed rather than inventing a case" classname="com.example.data.remote.DisputeFilingReceiptTest" time="0.0"/>
+  <testcase name="valid bound server receipt preserves the reference and server-derived case identity" classname="com.example.data.remote.DisputeFilingReceiptTest" time="0.001"/>
+  <testcase name="malformed receipt ids references and deadlines fail closed" classname="com.example.data.remote.DisputeFilingReceiptTest" time="0.0"/>
+  <testcase name="missing receipt map or any required field never implies a filed dispute" classname="com.example.data.remote.DisputeFilingReceiptTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.WorkerOnlinePersistenceTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:12.378Z" hostname="runnervmee2he" time="0.125">
+  <properties/>
+  <testcase name="toggling offline persists the choice" classname="com.example.data.WorkerOnlinePersistenceTest" time="0.034"/>
+  <testcase name="temporary pause end survives a new session manager instance (restart)" classname="com.example.data.WorkerOnlinePersistenceTest" time="0.023"/>
+  <testcase name="persisted choice survives a new session manager instance (restart)" classname="com.example.data.WorkerOnlinePersistenceTest" time="0.029"/>
+  <testcase name="worker online defaults to true when never toggled" classname="com.example.data.WorkerOnlinePersistenceTest" time="0.018"/>
+  <testcase name="toggling back online persists the choice" classname="com.example.data.WorkerOnlinePersistenceTest" time="0.019"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

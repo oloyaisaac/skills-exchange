@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.OpportunityLinkTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:27.084Z" hostname="runnervmee2he" time="0.001">
+  <properties/>
+  <testcase name="tolerates a query string appended by a messaging app" classname="com.example.util.OpportunityLinkTest" time="0.001"/>
+  <testcase name="tolerates a fragment" classname="com.example.util.OpportunityLinkTest" time="0.0"/>
+  <testcase name="the client length matches the server constant" classname="com.example.util.OpportunityLinkTest" time="0.0"/>
+  <testcase name="rejects a link that is not an opportunity link" classname="com.example.util.OpportunityLinkTest" time="0.0"/>
+  <testcase name="rejects a reference of the wrong length" classname="com.example.util.OpportunityLinkTest" time="0.0"/>
+  <testcase name="reads the reference out of the link the backend issues" classname="com.example.util.OpportunityLinkTest" time="0.0"/>
+  <testcase name="accepts a bare reference" classname="com.example.util.OpportunityLinkTest" time="0.0"/>
+  <testcase name="a whole url is not a plausible reference" classname="com.example.util.OpportunityLinkTest" time="0.0"/>
+  <testcase name="rejects characters that cannot appear in base64url" classname="com.example.util.OpportunityLinkTest" time="0.0"/>
+  <testcase name="accepts both base64url special characters" classname="com.example.util.OpportunityLinkTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

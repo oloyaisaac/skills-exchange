@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.WorkerIncapacityLogicTest" tests="8" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:50:59.481Z" hostname="runnervmee2he" time="0.018">
+  <properties/>
+  <testcase name="the least urgent chip is not first" classname="com.example.WorkerIncapacityLogicTest" time="0.003"/>
+  <testcase name="withdraw is offered only for an open report the viewer raised" classname="com.example.WorkerIncapacityLogicTest" time="0.0"/>
+  <testcase name="every one-tap chip is a note the server will accept on its own" classname="com.example.WorkerIncapacityLogicTest" time="0.001"/>
+  <testcase name="the worker is told their pay is not lost, and the resident is not" classname="com.example.WorkerIncapacityLogicTest" time="0.001"/>
+  <testcase name="a response with no report id is never treated as paused" classname="com.example.WorkerIncapacityLogicTest" time="0.0"/>
+  <testcase name="the client minimum matches the server's minimum" classname="com.example.WorkerIncapacityLogicTest" time="0.011"/>
+  <testcase name="a preset stands in for an empty note, but never overwrites a typed one" classname="com.example.WorkerIncapacityLogicTest" time="0.0"/>
+  <testcase name="the english labels and the resource ids are the same length, so no chip is dropped" classname="com.example.WorkerIncapacityLogicTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

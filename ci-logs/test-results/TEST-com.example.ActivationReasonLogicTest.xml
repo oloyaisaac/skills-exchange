@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.ActivationReasonLogicTest" tests="11" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:50:45.351Z" hostname="runnervmee2he" time="0.178">
+  <properties/>
+  <testcase name="control and format characters are stripped" classname="com.example.ActivationReasonLogicTest" time="0.047"/>
+  <testcase name="a reason at the bound is kept whole" classname="com.example.ActivationReasonLogicTest" time="0.002"/>
+  <testcase name="padding alone is not a reason" classname="com.example.ActivationReasonLogicTest" time="0.0"/>
+  <testcase name="the bounds match the server" classname="com.example.ActivationReasonLogicTest" time="0.001"/>
+  <testcase name="the minimum is inclusive, so the boundary agrees with the server" classname="com.example.ActivationReasonLogicTest" time="0.0"/>
+  <testcase name="normalising is idempotent" classname="com.example.ActivationReasonLogicTest" time="0.101"/>
+  <testcase name="whitespace is collapsed so padding cannot make a reason look longer" classname="com.example.ActivationReasonLogicTest" time="0.001"/>
+  <testcase name="a reason is bounded without splitting a character" classname="com.example.ActivationReasonLogicTest" time="0.011"/>
+  <testcase name="a real reason is accepted" classname="com.example.ActivationReasonLogicTest" time="0.0"/>
+  <testcase name="the guidance names the minimum and says where the text goes" classname="com.example.ActivationReasonLogicTest" time="0.005"/>
+  <testcase name="a short or blank reason is refused" classname="com.example.ActivationReasonLogicTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

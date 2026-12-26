@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.db.ServiceTaxonomyReachabilityTest" tests="11" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:17.114Z" hostname="runnervmee2he" time="0.003">
+  <properties/>
+  <testcase name="the catalogue still has its five categories and 125 services" classname="com.example.data.db.ServiceTaxonomyReachabilityTest" time="0.0"/>
+  <testcase name="every one of the 125 services is reachable from a category" classname="com.example.data.db.ServiceTaxonomyReachabilityTest" time="0.0"/>
+  <testcase name="every skill family resolves to its category" classname="com.example.data.db.ServiceTaxonomyReachabilityTest" time="0.001"/>
+  <testcase name="every category resolves to itself" classname="com.example.data.db.ServiceTaxonomyReachabilityTest" time="0.0"/>
+  <testcase name="the legacy provider vocabulary still resolves" classname="com.example.data.db.ServiceTaxonomyReachabilityTest" time="0.0"/>
+  <testcase name="all 22 skill families are expressible" classname="com.example.data.db.ServiceTaxonomyReachabilityTest" time="0.0"/>
+  <testcase name="resolution is case and whitespace tolerant" classname="com.example.data.db.ServiceTaxonomyReachabilityTest" time="0.0"/>
+  <testcase name="Mechanic resolves to a real family rather than nothing" classname="com.example.data.db.ServiceTaxonomyReachabilityTest" time="0.0"/>
+  <testcase name="every service name resolves to its own category" classname="com.example.data.db.ServiceTaxonomyReachabilityTest" time="0.001"/>
+  <testcase name="unknown labels resolve to null rather than to a wrong category" classname="com.example.data.db.ServiceTaxonomyReachabilityTest" time="0.0"/>
+  <testcase name="familiesIn returns only that category's families" classname="com.example.data.db.ServiceTaxonomyReachabilityTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

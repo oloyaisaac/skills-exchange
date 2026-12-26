@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.AdminAccessStateDistinctionTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:17.144Z" hostname="runnervmee2he" time="0.002">
+  <properties/>
+  <testcase name="every non-granted state refuses the capability" classname="com.example.data.remote.AdminAccessStateDistinctionTest" time="0.001"/>
+  <testcase name="Loading is distinguishable from NotAdmin, which is what the checking message relies on" classname="com.example.data.remote.AdminAccessStateDistinctionTest" time="0.0"/>
+  <testcase name="Unavailable carries a reason a screen can show, and Loading carries none" classname="com.example.data.remote.AdminAccessStateDistinctionTest" time="0.0"/>
+  <testcase name="hasAny refuses when only unknown capabilities are present" classname="com.example.data.remote.AdminAccessStateDistinctionTest" time="0.001"/>
+  <testcase name="a malformed grant refuses every capability even though it is a Granted" classname="com.example.data.remote.AdminAccessStateDistinctionTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.ChatHistoryTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:17.479Z" hostname="runnervmee2he" time="0.013">
+  <properties/>
+  <testcase name="lateBackdatedMessageIsOrderedWithoutLosingHistory" classname="com.example.data.remote.ChatHistoryTest" time="0.003"/>
+  <testcase name="equalTimestampsUseDocumentNames" classname="com.example.data.remote.ChatHistoryTest" time="0.001"/>
+  <testcase name="olderPagesAndLiveTailMerge" classname="com.example.data.remote.ChatHistoryTest" time="0.006"/>
+  <testcase name="advancingTailDoesNotDiscardLoadedMessages" classname="com.example.data.remote.ChatHistoryTest" time="0.001"/>
+  <testcase name="numericTimestampContract" classname="com.example.data.remote.ChatHistoryTest" time="0.001"/>
+  <testcase name="malformedBatchCannotPartiallyReplaceHistory" classname="com.example.data.remote.ChatHistoryTest" time="0.0"/>
+  <testcase name="overlappingPagesAndMetadataUpdatesDeduplicate" classname="com.example.data.remote.ChatHistoryTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

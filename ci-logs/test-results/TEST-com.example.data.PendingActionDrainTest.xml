@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.PendingActionDrainTest" tests="17" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:04.628Z" hostname="runnervmee2he" time="0.609">
+  <properties/>
+  <testcase name="a legacy queued dispute mirror is preserved as failed work without filing" classname="com.example.data.PendingActionDrainTest" time="0.048"/>
+  <testcase name="older job snapshot acknowledgement does not drop an edit made during transport" classname="com.example.data.PendingActionDrainTest" time="0.039"/>
+  <testcase name="concurrent job drains share a serialized pass and acknowledge only once" classname="com.example.data.PendingActionDrainTest" time="0.032"/>
+  <testcase name="an unknown action type is retired at the cap and its payload survives" classname="com.example.data.PendingActionDrainTest" time="0.038"/>
+  <testcase name="concurrent job retry producers insert once and conflicting existing evidence is preserved" classname="com.example.data.PendingActionDrainTest" time="0.027"/>
+  <testcase name="a queued job mirror is attempted and leaves the queue on success" classname="com.example.data.PendingActionDrainTest" time="0.034"/>
+  <testcase name="a failing job mirror is retried to the cap and then dead-lettered" classname="com.example.data.PendingActionDrainTest" time="0.045"/>
+  <testcase name="job retry beyond first page keeps its original identity and consumed retry budget" classname="com.example.data.PendingActionDrainTest" time="0.052"/>
+  <testcase name="one pass handles both kinds and reports what is left" classname="com.example.data.PendingActionDrainTest" time="0.029"/>
+  <testcase name="an empty queue drains to nothing" classname="com.example.data.PendingActionDrainTest" time="0.027"/>
+  <testcase name="purge during a job transport does not recreate its action or report fabricated completion" classname="com.example.data.PendingActionDrainTest" time="0.032"/>
+  <testcase name="job transport exception stays unconfirmed and consumes the same bounded retry budget" classname="com.example.data.PendingActionDrainTest" time="0.037"/>
+  <testcase name="a failing sync is retried to the cap and then dead-lettered" classname="com.example.data.PendingActionDrainTest" time="0.042"/>
+  <testcase name="a mirrored incident is synced once and leaves the queue" classname="com.example.data.PendingActionDrainTest" time="0.029"/>
+  <testcase name="cancelled job transport leaves its durable action unchanged for recovery" classname="com.example.data.PendingActionDrainTest" time="0.037"/>
+  <testcase name="repeated enqueue and store recreation never resurrect a failed job mirror" classname="com.example.data.PendingActionDrainTest" time="0.029"/>
+  <testcase name="a job mirror for a missing row is not deleted silently" classname="com.example.data.PendingActionDrainTest" time="0.029"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.EscrowProgressAuthorizationTest" tests="3" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:17.682Z" hostname="runnervmee2he" time="0.004">
+  <properties/>
+  <testcase name="worker-progress states are gated on the assigned worker" classname="com.example.data.remote.EscrowProgressAuthorizationTest" time="0.002"/>
+  <testcase name="the sheet has no role gate, which is why the repository must have one" classname="com.example.data.remote.EscrowProgressAuthorizationTest" time="0.001"/>
+  <testcase name="the client gate still mirrors the server rule" classname="com.example.data.remote.EscrowProgressAuthorizationTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

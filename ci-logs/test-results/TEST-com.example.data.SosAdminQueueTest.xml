@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.SosAdminQueueTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:06.934Z" hostname="runnervmee2he" time="2.403">
+  <properties/>
+  <testcase name="server-only incident reaches admin queue using the desk purpose" classname="com.example.data.SosAdminQueueTest" time="2.359"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

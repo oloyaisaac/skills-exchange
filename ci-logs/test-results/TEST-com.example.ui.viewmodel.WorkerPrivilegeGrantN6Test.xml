@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:26.969Z" hostname="runnervmee2he" time="0.001">
+  <properties/>
+  <testcase name="approval alone is not enough - the dashboard still needs activation" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.001"/>
+  <testcase name="server incomplete training revokes cached local completion" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.0"/>
+  <testcase name="training is a separate gate the server decision cannot bypass" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.0"/>
+  <testcase name="the demo placeholder row is never granted anything" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.0"/>
+  <testcase name="an unread or failed lookup grants nothing" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.0"/>
+  <testcase name="the defect is real - a restored worker fails authorization before the merge" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.0"/>
+  <testcase name="a failed training read denies cached local completion without changing KYC or activation" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.0"/>
+  <testcase name="server training completion replaces missing local study progress" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.0"/>
+  <testcase name="the server's approval activation and training unlock the dashboard" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.0"/>
+  <testcase name="only the exact server-approved value unlocks KYC" classname="com.example.ui.viewmodel.WorkerPrivilegeGrantN6Test" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

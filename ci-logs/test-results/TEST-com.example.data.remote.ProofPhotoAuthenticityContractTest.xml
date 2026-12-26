@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.ProofPhotoAuthenticityContractTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:17.990Z" hostname="runnervmee2he" time="0.027">
+  <properties/>
+  <testcase name="the after photo is never assigned a literal in place of an upload" classname="com.example.data.remote.ProofPhotoAuthenticityContractTest" time="0.004"/>
+  <testcase name="an absent proof photo reads as absent and never as a fallback image" classname="com.example.data.remote.ProofPhotoAuthenticityContractTest" time="0.003"/>
+  <testcase name="no bundled drawable is used as evidence in the escrow sheet" classname="com.example.data.remote.ProofPhotoAuthenticityContractTest" time="0.002"/>
+  <testcase name="posting photos are attached locally before a durable job mirror is queued" classname="com.example.data.remote.ProofPhotoAuthenticityContractTest" time="0.003"/>
+  <testcase name="the picker is offered only to the worker who can capture the proof" classname="com.example.data.remote.ProofPhotoAuthenticityContractTest" time="0.015"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

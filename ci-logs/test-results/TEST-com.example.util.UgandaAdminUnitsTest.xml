@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.UgandaAdminUnitsTest" tests="16" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:27.108Z" hostname="runnervmee2he" time="0.007">
+  <properties/>
+  <testcase name="districts are returned once and sorted" classname="com.example.util.UgandaAdminUnitsTest" time="0.004"/>
+  <testcase name="decodeIndex rejects a row with the wrong arity" classname="com.example.util.UgandaAdminUnitsTest" time="0.001"/>
+  <testcase name="decodeIndex handles an empty register" classname="com.example.util.UgandaAdminUnitsTest" time="0.0"/>
+  <testcase name="a fresh object reports no error before anything is loaded" classname="com.example.util.UgandaAdminUnitsTest" time="0.0"/>
+  <testcase name="sub-counties are scoped to district and county" classname="com.example.util.UgandaAdminUnitsTest" time="0.0"/>
+  <testcase name="decodeIndex handles several rows and surrounding whitespace" classname="com.example.util.UgandaAdminUnitsTest" time="0.0"/>
+  <testcase name="lookups are case insensitive and tolerate whitespace" classname="com.example.util.UgandaAdminUnitsTest" time="0.0"/>
+  <testcase name="decodeIndex reads the compact array form" classname="com.example.util.UgandaAdminUnitsTest" time="0.0"/>
+  <testcase name="decode unescapes quoted characters" classname="com.example.util.UgandaAdminUnitsTest" time="0.001"/>
+  <testcase name="decode rejects a truncated row" classname="com.example.util.UgandaAdminUnitsTest" time="0.0"/>
+  <testcase name="the register's own worked example resolves end to end" classname="com.example.util.UgandaAdminUnitsTest" time="0.0"/>
+  <testcase name="counties are scoped to their district" classname="com.example.util.UgandaAdminUnitsTest" time="0.0"/>
+  <testcase name="the four index regions are the register's own" classname="com.example.util.UgandaAdminUnitsTest" time="0.0"/>
+  <testcase name="decodeUnits rejects a row with the wrong arity" classname="com.example.util.UgandaAdminUnitsTest" time="0.001"/>
+  <testcase name="releaseVillageTier does not disturb the eager index" classname="com.example.util.UgandaAdminUnitsTest" time="0.0"/>
+  <testcase name="decodeUnits reads the compact array form" classname="com.example.util.UgandaAdminUnitsTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.ui.CriticalFlowComposeTest" tests="14" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:23.239Z" hostname="runnervmee2he" time="2.59">
+  <properties/>
+  <testcase name="unknown dispute amount is flagged even without a resolution type" classname="com.example.ui.CriticalFlowComposeTest" time="0.103"/>
+  <testcase name="job posting stays disabled until the required fields are valid" classname="com.example.ui.CriticalFlowComposeTest" time="0.45"/>
+  <testcase name="chat restores durable draft on reopen and exposes explicit same identity recovery" classname="com.example.ui.CriticalFlowComposeTest" time="0.283"/>
+  <testcase name="quote submit sheet refuses a fractional-UGX total" classname="com.example.ui.CriticalFlowComposeTest" time="0.236"/>
+  <testcase name="invalid price is explained and request is not submitted" classname="com.example.ui.CriticalFlowComposeTest" time="0.338"/>
+  <testcase name="quote submit sheet refuses a total it cannot store instead of showing one" classname="com.example.ui.CriticalFlowComposeTest" time="0.198"/>
+  <testcase name="quote comparison shows the worker quote and accepts it" classname="com.example.ui.CriticalFlowComposeTest" time="0.089"/>
+  <testcase name="pipeline renders the job and opens it" classname="com.example.ui.CriticalFlowComposeTest" time="0.133"/>
+  <testcase name="quote sheet displays minor units and returns the shown terms" classname="com.example.ui.CriticalFlowComposeTest" time="0.102"/>
+  <testcase name="invalid legacy quote displays review notice and cannot be accepted" classname="com.example.ui.CriticalFlowComposeTest" time="0.074"/>
+  <testcase name="pending send recovery read failure blocks transport until an explicit status retry" classname="com.example.ui.CriticalFlowComposeTest" time="0.212"/>
+  <testcase name="failed draft read disables composer and explicit retry restores instead of overwriting it" classname="com.example.ui.CriticalFlowComposeTest" time="0.104"/>
+  <testcase name="quote submit sheet previews and submits the connected whole-UGX total" classname="com.example.ui.CriticalFlowComposeTest" time="0.17"/>
+  <testcase name="negative dispute resolution is shown as needing review" classname="com.example.ui.CriticalFlowComposeTest" time="0.089"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

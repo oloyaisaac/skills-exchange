@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.CollectionSettlementBusTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:17.659Z" hostname="runnervmee2he" time="0.008">
+  <properties/>
+  <testcase name="a well-formed settlement is recorded and readable" classname="com.example.data.remote.CollectionSettlementBusTest" time="0.007"/>
+  <testcase name="lowercase status is NOT silently accepted" classname="com.example.data.remote.CollectionSettlementBusTest" time="0.0"/>
+  <testcase name="explicit server escrow effect is carried independently of provider status" classname="com.example.data.remote.CollectionSettlementBusTest" time="0.0"/>
+  <testcase name="only the four terminal states are accepted" classname="com.example.data.remote.CollectionSettlementBusTest" time="0.001"/>
+  <testcase name="a settlement missing either id is refused" classname="com.example.data.remote.CollectionSettlementBusTest" time="0.0"/>
+  <testcase name="provider success without explicit escrow proof stays unapplied" classname="com.example.data.remote.CollectionSettlementBusTest" time="0.0"/>
+  <testcase name="a later settlement replaces an earlier one, and clear removes it" classname="com.example.data.remote.CollectionSettlementBusTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

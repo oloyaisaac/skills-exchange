@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.CallableContractTest" tests="19" skipped="0" failures="1" errors="0" timestamp="2026-12-26T09:51:17.247Z" hostname="runnervmee2he" time="0.053">
+  <properties/>
+  <testcase name="payload validates required fields" classname="com.example.data.remote.CallableContractTest" time="0.001"/>
+  <testcase name="the disputes queue cannot be opened without a stated purpose" classname="com.example.data.remote.CallableContractTest" time="0.001"/>
+  <testcase name="payloads with no fields are allowed only for callables that take none" classname="com.example.data.remote.CallableContractTest" time="0.0"/>
+  <testcase name="null optionals are dropped and real optionals are kept" classname="com.example.data.remote.CallableContractTest" time="0.0"/>
+  <testcase name="training state is read only and owner only" classname="com.example.data.remote.CallableContractTest" time="0.0"/>
+  <testcase name="KYC initial submission carries typed evidence only" classname="com.example.data.remote.CallableContractTest" time="0.0"/>
+  <testcase name="an unknown field is refused instead of sent to the server" classname="com.example.data.remote.CallableContractTest" time="0.0"/>
+  <testcase name="every registered callable is exported by the functions module" classname="com.example.data.remote.CallableContractTest" time="0.014"/>
+  <testcase name="SOS queue request requires the desk purpose reference" classname="com.example.data.remote.CallableContractTest" time="0.0"/>
+  <testcase name="KYC correction requires exact server revision" classname="com.example.data.remote.CallableContractTest" time="0.001"/>
+  <testcase name="every call site in the app is registered" classname="com.example.data.remote.CallableContractTest" time="0.019"/>
+  <testcase name="worker training review request sends no UID or client completion evidence" classname="com.example.data.remote.CallableContractTest" time="0.0"/>
+  <testcase name="KYC owner state cannot select another account" classname="com.example.data.remote.CallableContractTest" time="0.0"/>
+  <testcase name="no call site builds a raw map payload any more" classname="com.example.data.remote.CallableContractTest" time="0.016">
+    <failure message="java.lang.AssertionError: raw map payloads must go through CallableContracts: [FirebaseService.kt] expected:&lt;[]&gt; but was:&lt;[FirebaseService.kt]&gt;" type="java.lang.AssertionError">java.lang.AssertionError: raw map payloads must go through CallableContracts: [FirebaseService.kt] expected:&lt;[]&gt; but was:&lt;[FirebaseService.kt]&gt;
+	at org.junit.Assert.fail(Assert.java:89)
+	at org.junit.Assert.failNotEquals(Assert.java:835)
+	at org.junit.Assert.assertEquals(Assert.java:120)
+	at com.example.data.remote.CallableContractTest.no call site builds a raw map payload any more(CallableContractTest.kt:231)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at org.junit.runners.model.FrameworkMethod$1.runReflectiveCall(FrameworkMethod.java:59)
+	at org.junit.internal.runners.model.ReflectiveCallable.run(ReflectiveCallable.java:12)
+	at org.junit.runners.model.FrameworkMethod.invokeExplosively(FrameworkMethod.java:56)
+	at org.junit.internal.runners.statements.InvokeMethod.evaluate(InvokeMethod.java:17)
+	at org.junit.runners.ParentRunner$3.evaluate(ParentRunner.java:306)
+	at org.junit.runners.BlockJUnit4ClassRunner$1.evaluate(BlockJUnit4ClassRunner.java:100)
+	at org.junit.runners.ParentRunner.runLeaf(ParentRunner.java:366)
+	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:103)
+	at org.junit.runners.BlockJUnit4ClassRunner.runChild(BlockJUnit4ClassRunner.java:63)
+	at org.junit.runners.ParentRunner$4.run(ParentRunner.java:331)
+	at org.junit.runners.ParentRunner$1.schedule(ParentRunner.java:79)
+	at org.junit.runners.ParentRunner.runChildren(ParentRunner.java:329)
+	at org.junit.runners.ParentRunner.access$100(ParentRunner.java:66)
+	at org.junit.runners.ParentRunner$2.evaluate(ParentRunner.java:293)
+	at org.junit.runners.ParentRunner$3.evaluate(ParentRunner.java:306)
+	at org.junit.runners.ParentRunner.run(ParentRunner.java:413)
+	at org.junit.runner.JUnitCore.run(JUnitCore.java:137)
+	at org.junit.runner.JUnitCore.run(JUnitCore.java:115)
+	at org.gradle.api.internal.tasks.testing.junit.JUnitTestExecutor.runRequest(JUnitTestExecutor.java:175)
+	at org.gradle.api.internal.tasks.testing.junit.JUnitTestExecutor.accept(JUnitTestExecutor.java:84)
+	at org.gradle.api.internal.tasks.testing.junit.JUnitTestExecutor.accept(JUnitTestExecutor.java:47)
+	at org.gradle.api.internal.tasks.testing.junit.AbstractJUnitTestDefinitionProcessor.processTestDefinition(AbstractJUnitTestDefinitionProcessor.java:65)
+	at org.gradle.api.internal.tasks.testing.SuiteTestDefinitionProcessor.processTestDefinition(SuiteTestDefinitionProcessor.java:53)
+	at java.base/jdk.internal.reflect.DirectMethodHandleAccessor.invoke(DirectMethodHandleAccessor.java:103)
+	at java.base/java.lang.reflect.Method.invoke(Method.java:580)
+	at org.gradle.internal.dispatch.MethodInvocation.invokeOn(MethodInvocation.java:77)
+	at org.gradle.internal.dispatch.ReflectionDispatch.dispatch(ReflectionDispatch.java:28)
+	at org.gradle.internal.dispatch.ReflectionDispatch.dispatch(ReflectionDispatch.java:19)
+	at org.gradle.internal.dispatch.ContextClassLoaderDispatch.dispatch(ContextClassLoaderDispatch.java:33)
+	at org.gradle.internal.dispatch.ProxyDispatchAdapter$DispatchingInvocationHandler.invoke(ProxyDispatchAdapter.java:88)
+	at jdk.proxy2/jdk.proxy2.$Proxy6.processTestDefinition(Unknown Source)
+	at org.gradle.api.internal.tasks.testing.worker.TestWorker$2.run(TestWorker.java:178)
+	at org.gradle.api.internal.tasks.testing.worker.TestWorker.executeAndMaintainThreadName(TestWorker.java:126)
+	at org.gradle.api.internal.tasks.testing.worker.TestWorker.execute(TestWorker.java:103)
+	at org.gradle.api.internal.tasks.testing.worker.TestWorker.execute(TestWorker.java:63)
+	at org.gradle.process.internal.worker.child.ActionExecutionWorker.execute(ActionExecutionWorker.java:56)
+	at org.gradle.process.internal.worker.child.SystemApplicationClassLoaderWorker.call(SystemApplicationClassLoaderWorker.java:122)
+	at org.gradle.process.internal.worker.child.SystemApplicationClassLoaderWorker.call(SystemApplicationClassLoaderWorker.java:72)
+	at worker.org.gradle.process.internal.worker.GradleWorkerMain.run(GradleWorkerMain.java:69)
+	at worker.org.gradle.process.internal.worker.GradleWorkerMain.main(GradleWorkerMain.java:74)
+</failure>
+  </testcase>
+  <testcase name="a wrongly typed field is refused" classname="com.example.data.remote.CallableContractTest" time="0.0"/>
+  <testcase name="a missing required field is refused before the call" classname="com.example.data.remote.CallableContractTest" time="0.001"/>
+  <testcase name="temporary availability requires a numeric duration and has no client supplied end time" classname="com.example.data.remote.CallableContractTest" time="0.0"/>
+  <testcase name="an unregistered callable name fails loudly" classname="com.example.data.remote.CallableContractTest" time="0.0"/>
+  <testcase name="KYC contract refuses caller owned review status" classname="com.example.data.remote.CallableContractTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

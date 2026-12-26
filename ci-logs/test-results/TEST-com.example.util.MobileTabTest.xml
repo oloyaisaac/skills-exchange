@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.MobileTabTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:27.068Z" hostname="runnervmee2he" time="0.003">
+  <properties/>
+  <testcase name="a label is not accepted as an id just because it reads like one" classname="com.example.util.MobileTabTest" time="0.003"/>
+  <testcase name="ids and labels are non-blank and distinct" classname="com.example.util.MobileTabTest" time="0.0"/>
+  <testcase name="an id differing only in case or padding still selects its destination" classname="com.example.util.MobileTabTest" time="0.0"/>
+  <testcase name="an id that names no destination is refused rather than becoming the list" classname="com.example.util.MobileTabTest" time="0.0"/>
+  <testcase name="the default is a real destination, and refusing is still not the default" classname="com.example.util.MobileTabTest" time="0.0"/>
+  <testcase name="ids are unique and entry order is stable" classname="com.example.util.MobileTabTest" time="0.0"/>
+  <testcase name="every destination round-trips through its id" classname="com.example.util.MobileTabTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

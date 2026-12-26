@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.MirrorReconciliationTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:03.995Z" hostname="runnervmee2he" time="0.339">
+  <properties/>
+  <testcase name="an unmirrored incident is adopted and a successful sync marks it mirrored" classname="com.example.data.MirrorReconciliationTest" time="0.037"/>
+  <testcase name="a later uploader cannot add attribution to a legacy retry" classname="com.example.data.MirrorReconciliationTest" time="0.04"/>
+  <testcase name="legacy mirror retries retain unknown raiser attribution" classname="com.example.data.MirrorReconciliationTest" time="0.029"/>
+  <testcase name="a recovered network finishes an abandoned incident on the next pass" classname="com.example.data.MirrorReconciliationTest" time="0.034"/>
+  <testcase name="active incident mirror failure schedules a durable retry" classname="com.example.data.MirrorReconciliationTest" time="0.035"/>
+  <testcase name="a failed sync keeps the incident local and schedules a retry" classname="com.example.data.MirrorReconciliationTest" time="0.029"/>
+  <testcase name="server-applied lifecycle state is never retried through participant intake" classname="com.example.data.MirrorReconciliationTest" time="0.036"/>
+  <testcase name="an offline raise persists its actual actor before the first network attempt" classname="com.example.data.MirrorReconciliationTest" time="0.036"/>
+  <testcase name="repeated failures hit the retry cap and the action is abandoned" classname="com.example.data.MirrorReconciliationTest" time="0.032"/>
+  <testcase name="already-mirrored incidents are left alone" classname="com.example.data.MirrorReconciliationTest" time="0.026"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

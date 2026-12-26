@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.ui.NotificationReadStateF15Test" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:26.310Z" hostname="runnervmee2he" time="0.002">
+  <properties/>
+  <testcase name="the per-row read is scoped to the signed-in account" classname="com.example.ui.NotificationReadStateF15Test" time="0.001"/>
+  <testcase name="the unread count only counts unread rows" classname="com.example.ui.NotificationReadStateF15Test" time="0.001"/>
+  <testcase name="opening one notification clears one badge" classname="com.example.ui.NotificationReadStateF15Test" time="0.0"/>
+  <testcase name="a developer test alert cannot be triggered in a release build" classname="com.example.ui.NotificationReadStateF15Test" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

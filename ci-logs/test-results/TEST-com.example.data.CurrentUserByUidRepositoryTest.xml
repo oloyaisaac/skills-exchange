@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.CurrentUserByUidRepositoryTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:01.813Z" hostname="runnervmee2he" time="0.223">
+  <properties/>
+  <testcase name="fails closed for null blank and legacy demo uids" classname="com.example.data.CurrentUserByUidRepositoryTest" time="0.051"/>
+  <testcase name="stale cached uid never wins over the authenticated firebase uid" classname="com.example.data.CurrentUserByUidRepositoryTest" time="0.049"/>
+  <testcase name="fails closed when the uid has no matching row" classname="com.example.data.CurrentUserByUidRepositoryTest" time="0.041"/>
+  <testcase name="resolves the authenticated uid and ignores the newer row" classname="com.example.data.CurrentUserByUidRepositoryTest" time="0.04"/>
+  <testcase name="a database holding only the demo placeholder yields no identity" classname="com.example.data.CurrentUserByUidRepositoryTest" time="0.037"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

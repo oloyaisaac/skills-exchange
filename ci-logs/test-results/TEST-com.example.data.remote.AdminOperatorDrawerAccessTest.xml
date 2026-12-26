@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.remote.AdminOperatorDrawerAccessTest" tests="7" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:17.147Z" hostname="runnervmee2he" time="0.009">
+  <properties/>
+  <testcase name="opening the drawer invalidates the cached grant before publishing open state" classname="com.example.data.remote.AdminOperatorDrawerAccessTest" time="0.001"/>
+  <testcase name="each capability exposes only its mapped operator destinations" classname="com.example.data.remote.AdminOperatorDrawerAccessTest" time="0.001"/>
+  <testcase name="incident read exposes only the four incident queues" classname="com.example.data.remote.AdminOperatorDrawerAccessTest" time="0.0"/>
+  <testcase name="a legacy admin with every server capability sees every mapped destination" classname="com.example.data.remote.AdminOperatorDrawerAccessTest" time="0.0"/>
+  <testcase name="loading unavailable non-admin and malformed access all fail closed" classname="com.example.data.remote.AdminOperatorDrawerAccessTest" time="0.002"/>
+  <testcase name="every drawer opening forces a fresh token and does not reuse stale capabilities" classname="com.example.data.remote.AdminOperatorDrawerAccessTest" time="0.002"/>
+  <testcase name="every mapped destination is guarded in the drawer and the host boolean is absent" classname="com.example.data.remote.AdminOperatorDrawerAccessTest" time="0.001"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

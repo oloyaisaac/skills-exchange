@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.util.GuarantorDraftTest" tests="13" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:27.019Z" hostname="runnervmee2he" time="0.003">
+  <properties/>
+  <testcase name="a value containing the record separator cannot forge a record" classname="com.example.util.GuarantorDraftTest" time="0.002"/>
+  <testcase name="the two guarantors do not swap places" classname="com.example.util.GuarantorDraftTest" time="0.0"/>
+  <testcase name="a full draft survives the round trip" classname="com.example.util.GuarantorDraftTest" time="0.0"/>
+  <testcase name="a blank draft survives the round trip" classname="com.example.util.GuarantorDraftTest" time="0.0"/>
+  <testcase name="different drafts do not encode alike" classname="com.example.util.GuarantorDraftTest" time="0.0"/>
+  <testcase name="the current step is preserved" classname="com.example.util.GuarantorDraftTest" time="0.0"/>
+  <testcase name="a malformed bundle yields a blank draft instead of throwing" classname="com.example.util.GuarantorDraftTest" time="0.0"/>
+  <testcase name="every field round-trips, not just the names" classname="com.example.util.GuarantorDraftTest" time="0.0"/>
+  <testcase name="an empty trailing field survives" classname="com.example.util.GuarantorDraftTest" time="0.0"/>
+  <testcase name="a value containing the field separator cannot forge a boundary" classname="com.example.util.GuarantorDraftTest" time="0.0"/>
+  <testcase name="a step outside the form's range is clamped rather than trusted" classname="com.example.util.GuarantorDraftTest" time="0.001"/>
+  <testcase name="newlines and tabs are preserved, because they are content" classname="com.example.util.GuarantorDraftTest" time="0.0"/>
+  <testcase name="the encoding is stable for the same draft" classname="com.example.util.GuarantorDraftTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

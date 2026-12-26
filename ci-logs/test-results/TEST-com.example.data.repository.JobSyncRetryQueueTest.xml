@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.example.data.repository.JobSyncRetryQueueTest" tests="17" skipped="0" failures="0" errors="0" timestamp="2026-12-26T09:51:18.107Z" hostname="runnervmee2he" time="0.662">
+  <properties/>
+  <testcase name="failed initial mirror remains local and explicit retry resolves after server acknowledgement" classname="com.example.data.repository.JobSyncRetryQueueTest" time="0.047"/>
+  <testcase name="idempotent remote acknowledgement writes one stable audit when local target already arrived" classname="com.example.data.repository.JobSyncRetryQueueTest" time="0.031"/>
+  <testcase name="status intent waits behind a new full job mirror without spending retry budget" classname="com.example.data.repository.JobSyncRetryQueueTest" time="0.031"/>
+  <testcase name="discarded picker grant is released only when no saved upload still references it" classname="com.example.data.repository.JobSyncRetryQueueTest" time="0.027"/>
+  <testcase name="partial photo failure retries the same immutable object and preserves uploaded photo" classname="com.example.data.repository.JobSyncRetryQueueTest" time="0.042"/>
+  <testcase name="stale mirror and photo failures are cleared only after durable success markers" classname="com.example.data.repository.JobSyncRetryQueueTest" time="0.034"/>
+  <testcase name="status intent retries server compare and set before local status and audit commit" classname="com.example.data.repository.JobSyncRetryQueueTest" time="0.04"/>
+  <testcase name="restart cleanup releases orphaned grants but keeps grants owned by saved uploads" classname="com.example.data.repository.JobSyncRetryQueueTest" time="0.041"/>
+  <testcase name="restart releases picker grant after upload receipt without reuploading" classname="com.example.data.repository.JobSyncRetryQueueTest" time="0.05"/>
+  <testcase name="status enqueue rereads the stored job inside its transaction" classname="com.example.data.repository.JobSyncRetryQueueTest" time="0.029"/>
+  <testcase name="status retry adopts a legacy random-key action without losing its transition" classname="com.example.data.repository.JobSyncRetryQueueTest" time="0.064"/>
+  <testcase name="repeated enqueue does not duplicate a stable job mirror action" classname="com.example.data.repository.JobSyncRetryQueueTest" time="0.028"/>
+  <testcase name="remote conflict and local out of order status updates never overwrite the current state" classname="com.example.data.repository.JobSyncRetryQueueTest" time="0.035"/>
+  <testcase name="restart adopts an unqueued local job and photo exactly once" classname="com.example.data.repository.JobSyncRetryQueueTest" time="0.031"/>
+  <testcase name="status outbox refuses cancellation and source keeps server first cancellation ordering" classname="com.example.data.repository.JobSyncRetryQueueTest" time="0.042"/>
+  <testcase name="status transition enqueue is idempotent and rejects a competing edge" classname="com.example.data.repository.JobSyncRetryQueueTest" time="0.03"/>
+  <testcase name="local edit made while mirror is in flight is kept and retried from latest snapshot" classname="com.example.data.repository.JobSyncRetryQueueTest" time="0.055"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
