@@ -809,7 +809,8 @@ object CallableContracts {
             // and nothing on the client could tell whether a call was even well formed.
             name = "appealDispute",
             required = mapOf(
-                "disputeId" to CallableValueType.STRING
+                "disputeId" to CallableValueType.STRING,
+                "requestId" to CallableValueType.STRING
             ),
             optional = mapOf(
                 "action" to CallableValueType.STRING,
@@ -840,6 +841,21 @@ object CallableContracts {
         CallableContract(
             name = "getMoMoCollectionStatus",
             required = mapOf("transactionRef" to CallableValueType.STRING)
+        ),
+        // GAP-015: party-only current appeal eligibility/status. The backend remains the authority.
+        CallableContract(
+            name = "getMyDisputeAppealStatus",
+            required = mapOf("disputeId" to CallableValueType.STRING)
+        ),
+        CallableContract(name = "getMyDisputeAppealStatuses"),
+        // GAP-011: payer-owned, server-paginated immutable receipt history and receipt detail.
+        CallableContract(
+            name = "getMyPaymentReceiptHistory",
+            optional = mapOf("limit" to CallableValueType.NUMBER, "cursor" to CallableValueType.MAP)
+        ),
+        CallableContract(
+            name = "getMyPaymentReceipt",
+            required = mapOf("receiptId" to CallableValueType.STRING)
         ),
         // R08-P2-02: the wallet balance lives on the server. The client reads it through this
         // callable instead of trusting a local ledger, and every cashout is decided server-side.

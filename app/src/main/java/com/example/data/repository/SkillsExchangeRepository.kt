@@ -3180,6 +3180,24 @@ class SkillsExchangeRepository(
 
     suspend fun getDisputeForJob(jobId: String): DisputeEntity? = db.disputeDao().getDisputeForJob(jobId)
 
+    suspend fun getMyDisputeAppealStatus(disputeId: String): Result<com.example.data.remote.DisputeAppealSnapshot> =
+        firebaseService.getMyDisputeAppealStatus(disputeId)
+
+    suspend fun getMyDisputeAppealStatuses(): Result<Map<String, com.example.data.remote.DisputeAppealSnapshot>> =
+        firebaseService.getMyDisputeAppealStatuses()
+
+    suspend fun appealDispute(disputeId: String, grounds: String, requestId: String): Boolean =
+        firebaseService.appealDispute(disputeId, grounds = grounds, requestId = requestId)
+
+    suspend fun getMyPaymentReceiptHistory(
+        limit: Int,
+        cursor: com.example.data.remote.PaymentReceiptCursor?
+    ): Result<com.example.data.remote.PaymentReceiptPage> =
+        firebaseService.getMyPaymentReceiptHistory(limit, cursor)
+
+    suspend fun getMyPaymentReceipt(receiptId: String): Result<com.example.data.remote.PaymentReceipt> =
+        firebaseService.getMyPaymentReceipt(receiptId)
+
     /** FULL-040: legacy local-first filing is retired; no local case may imply server acceptance. */
     @Deprecated("Use fileDispute and its authoritative receipt")
     suspend fun createDispute(dispute: DisputeEntity): Boolean = false

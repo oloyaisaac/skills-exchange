@@ -24,7 +24,7 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { addDoc, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, collection, getDocs, runTransaction, query, orderBy, documentId, limit, limitToLast, startAfter, getDocsFromServer, writeBatch } from "firebase/firestore";
+import { addDoc, doc, getDoc, setDoc, updateDoc, deleteDoc, deleteField, collection, getDocs, runTransaction, query, where, orderBy, documentId, limit, limitToLast, startAfter, getDocsFromServer, writeBatch } from "firebase/firestore";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..");
@@ -113,6 +113,10 @@ test.beforeEach(async () => {
     await setDoc(doc(db, "momo_transactions", "t2"), { clientUid: OWNER, amount: 1000, currency: "UGX" });
     await setDoc(doc(db, "momo_transactions", "t2", "events", "event_0000000001"), {
       sequence: 1, kind: "COLLECTION_RESERVED", transactionId: "t2", clientUid: OWNER,
+    });
+    await setDoc(doc(db, "payment_receipts", "receipt_owner"), {
+      receiptType: "COLLECTION", payerUid: OWNER, jobId: JOB, amountUgx: 1000,
+      currency: "UGX", status: "SUCCESSFUL", historyAtMillis: 1,
     });
     await setDoc(doc(db, "job_secrets", JOB), { pinHash: "hash", salt: "salt", attempts: 0 });
     // R08: the money books.
@@ -932,6 +936,22 @@ test("FULL-001: canonical payments are payer-readable through clientUid, but aud
   await assertFails(setDoc(event, { sequence: 2 }));
   await assertFails(updateDoc(event, { kind: "forged" }));
   await assertFails(deleteDoc(event));
+});
+
+test("GAP-011: immutable payment receipts are payer-readable and never client-writable", async () => {
+  const owner = as(OWNER, freshAuth());
+  const stranger = as(STRANGER, freshAuth());
+  const receipt = doc(owner, "payment_receipts", "receipt_owner");
+  await assertSucceeds(getDoc(receipt));
+  await assertSucceeds(getDocs(query(collection(owner, "payment_receipts"), where("payerUid", "==", OWNER))));
+  await assertFails(getDoc(doc(stranger, "payment_receipts", "receipt_owner")));
+  await assertFails(getDocs(collection(stranger, "payment_receipts")));
+  await assertFails(setDoc(doc(owner, "payment_receipts", "forged"), {
+    payerUid: OWNER, amountUgx: 999999, status: "SUCCESSFUL",
+  }));
+  await assertFails(updateDoc(receipt, { amountUgx: 2 }));
+  await assertFails(deleteDoc(receipt));
+  await assertSucceeds(getDoc(doc(as(ADMIN, adminAuth()), "payment_receipts", "receipt_owner")));
 });
 
 test("the MoMo ledger is server-only, including for settlement administrators", async () => {

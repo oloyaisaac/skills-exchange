@@ -96,6 +96,42 @@ class CallableContractTest {
     }
 
     @Test
+    fun `GAP-015 appeal mutations require a stable request id and status reads have typed contracts`() {
+        try {
+            CallableContracts.payload("appealDispute", "disputeId" to "dispute_01")
+            fail("appeal retries must carry a request id")
+        } catch (error: CallableContractException) {
+            assertTrue(error.message!!.contains("requestId"))
+        }
+        assertEquals(
+            mapOf("disputeId" to "dispute_01", "requestId" to "request_001", "grounds" to "A reason that is long enough."),
+            CallableContracts.payload(
+                "appealDispute",
+                "disputeId" to "dispute_01",
+                "requestId" to "request_001",
+                "grounds" to "A reason that is long enough."
+            )
+        )
+        assertEquals(emptyMap<String, Any>(), CallableContracts.payload("getMyDisputeAppealStatuses"))
+        assertEquals(
+            mapOf("disputeId" to "dispute_01"),
+            CallableContracts.payload("getMyDisputeAppealStatus", "disputeId" to "dispute_01")
+        )
+    }
+
+    @Test
+    fun `GAP-011 receipt history and detail callables have payer-safe typed contracts`() {
+        assertEquals(
+            mapOf("limit" to 25),
+            CallableContracts.payload("getMyPaymentReceiptHistory", "limit" to 25, "cursor" to null)
+        )
+        assertEquals(
+            mapOf("receiptId" to "rcpt_col_12345678"),
+            CallableContracts.payload("getMyPaymentReceipt", "receiptId" to "rcpt_col_12345678")
+        )
+    }
+
+    @Test
     fun `a wrongly typed field is refused`() {
         try {
             // `reason` is required by this contract now, so the fixture supplies a VALID one. Without

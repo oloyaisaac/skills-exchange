@@ -1041,6 +1041,16 @@ service cloud.firestore {
       }
     }
 
+    // GAP-011: immutable server-generated payer receipts. The Admin SDK writes them only in the
+    // verified collection-success transaction (or, for refunds, from exact refund-specific evidence).
+    // A payer can read their own history/detail; payment.read administrators can investigate. No
+    // client can create, edit, or delete receipt evidence.
+    match /payment_receipts/{receiptId} {
+      allow read: if isAuthenticated() &&
+        (resource.data.payerUid == request.auth.uid || canReadPayments());
+      allow create, update, delete: if false;
+    }
+
     // FULL-003: document-ID/provider-reference claims are a private uniqueness index. Only the
     // Admin SDK reservation transaction reads/writes this registry; the alias is already present in
     // the payer-readable payment row where an authorized client is permitted to see it.

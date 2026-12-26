@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -38,9 +39,13 @@ import com.example.data.db.DisputeEntity
 import com.example.data.db.JobPostEntity
 import com.example.data.db.UserProfileEntity
 import com.example.data.db.WorkerKycEntity
+import com.example.data.remote.PaymentReceipt
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.SkillsExchangeViewModel
+import com.example.ui.viewmodel.DisputeAppealUiState
 import com.example.util.CurrencyRegion
+import java.text.DateFormat
+import java.util.Date
 import androidx.compose.material3.MaterialTheme
 
 /**
@@ -144,9 +149,25 @@ fun EscrowWalletSheet(
 fun JobHistorySheet(
     isOpen: Boolean,
     jobs: List<JobPostEntity>,
+    receipts: List<PaymentReceipt> = emptyList(),
+    isLoadingReceipts: Boolean = false,
+    isLoadingMoreReceipts: Boolean = false,
+    hasMoreReceipts: Boolean = false,
+    receiptHistoryErrorCode: String? = null,
+    receiptDetail: PaymentReceipt? = null,
+    receiptDetailId: String? = null,
+    isLoadingReceiptDetail: Boolean = false,
+    receiptDetailErrorCode: String? = null,
+    onRefreshReceipts: () -> Unit = {},
+    onLoadMoreReceipts: () -> Unit = {},
+    onOpenReceipt: (String) -> Unit = {},
+    onCloseReceipt: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     if (!isOpen) return
+    LaunchedEffect(isOpen) {
+        if (isOpen) onRefreshReceipts()
+    }
 
     val historyJobs = jobs.filter {
         it.status in setOf("COMPLETED", "RELEASED") || it.escrowStatus == "RELEASED_TO_WORKER"
@@ -161,8 +182,89 @@ fun JobHistorySheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            SheetHeader(Icons.Outlined.ReceiptLong, "JOB HISTORY & RECEIPTS")
+            SheetHeader(Icons.Outlined.ReceiptLong, stringResource(R.string.receipt_sheet_title))
+            SheetSectionLabel(stringResource(R.string.receipt_history_heading))
+            SheetInfoBox(stringResource(R.string.receipt_history_explanation))
 
+            when {
+                isLoadingReceipts && receipts.isEmpty() -> Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Text(stringResource(R.string.receipt_history_loading), fontSize = 11.sp, color = Slate600)
+                }
+                receipts.isEmpty() && receiptHistoryErrorCode != null -> Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(
+                            when (receiptHistoryErrorCode) {
+                                "NO_AUTH" -> R.string.receipt_history_sign_in
+                                "ACCOUNT_CHANGED" -> R.string.receipt_history_account_changed
+                                else -> R.string.receipt_history_unavailable
+                            }
+                        ),
+                        fontSize = 11.sp,
+                        color = Slate600
+                    )
+                    OutlinedButton(onClick = onRefreshReceipts, enabled = !isLoadingReceipts) {
+                        Text(stringResource(R.string.receipt_history_retry))
+                    }
+                }
+                receipts.isEmpty() -> SheetInfoBox(stringResource(R.string.receipt_history_empty))
+                else -> {
+                    if (receiptHistoryErrorCode != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                stringResource(R.string.receipt_history_more_unavailable),
+                                fontSize = 11.sp,
+                                color = RedDanger
+                            )
+                            OutlinedButton(onClick = onRefreshReceipts, enabled = !isLoadingReceipts) {
+                                Text(stringResource(R.string.receipt_history_retry))
+                            }
+                        }
+                    }
+                    receipts.forEach { receipt ->
+                        ReceiptHistoryRow(receipt = receipt, onClick = { onOpenReceipt(receipt.receiptId) })
+                    }
+                    if (hasMoreReceipts) {
+                        OutlinedButton(
+                            onClick = onLoadMoreReceipts,
+                            enabled = !isLoadingMoreReceipts,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (isLoadingMoreReceipts) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                            }
+                            Text(stringResource(
+                                if (isLoadingMoreReceipts) R.string.receipt_history_loading_more
+                                else R.string.receipt_history_load_more
+                            ))
+                        }
+                    }
+                }
+            }
+
+            if (isLoadingReceipts && receipts.isNotEmpty()) {
+                Text(stringResource(R.string.receipt_history_refreshing), fontSize = 10.sp, color = Slate500)
+            }
+
+            if (isLoadingReceiptDetail || receiptDetail != null || receiptDetailErrorCode != null) {
+                ReceiptDetailPanel(
+                    receipt = receiptDetail,
+                    isLoading = isLoadingReceiptDetail,
+                    errorCode = receiptDetailErrorCode,
+                    canRetry = receiptDetailId != null,
+                    onRetry = { receiptDetailId?.let(onOpenReceipt) },
+                    onClose = onCloseReceipt
+                )
+            }
+
+            SheetSectionLabel(stringResource(R.string.job_history_heading))
             if (historyJobs.isEmpty()) {
                 SheetInfoBox(
                     "No completed jobs in this local history. Job status does not confirm payment."
@@ -191,6 +293,141 @@ fun JobHistorySheet(
     }
 }
 
+@Composable
+private fun ReceiptHistoryRow(receipt: PaymentReceipt, onClick: () -> Unit) {
+    val timestamp = remember(receipt.historyAtMillis) {
+        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(receipt.historyAtMillis))
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, Slate200)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    stringResource(
+                        if (receipt.receiptType == "REFUND") R.string.receipt_type_refund
+                        else R.string.receipt_type_collection
+                    ),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Slate900
+                )
+                Text(
+                    receipt.status.replace('_', ' '),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (receipt.status == "SUCCESSFUL" || receipt.status == "PROVIDER_CONFIRMED") IndustrialEmerald else AmberUrgent
+                )
+            }
+            Text(
+                CurrencyRegion.format(receipt.amountUgx.toDouble(), CurrencyRegion.UGANDA),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = Slate900
+            )
+            Text(timestamp, fontSize = 10.sp, color = Slate500)
+            Text(
+                stringResource(R.string.receipt_history_open_detail),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = SignalBlue
+            )
+        }
+    }
+}
+
+@Composable
+private fun ReceiptDetailPanel(
+    receipt: PaymentReceipt?,
+    isLoading: Boolean,
+    errorCode: String?,
+    canRetry: Boolean,
+    onRetry: () -> Unit,
+    onClose: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, Slate200)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                stringResource(R.string.receipt_detail_heading),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = Slate900
+            )
+            when {
+                isLoading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text(stringResource(R.string.receipt_detail_loading), fontSize = 11.sp, color = Slate600)
+                }
+                receipt == null -> {
+                    Text(
+                        stringResource(
+                            if (errorCode == "NO_AUTH") R.string.receipt_history_sign_in
+                            else if (errorCode == "ACCOUNT_CHANGED") R.string.receipt_history_account_changed
+                            else R.string.receipt_detail_unavailable
+                        ),
+                        fontSize = 11.sp,
+                        color = Slate600
+                    )
+                    OutlinedButton(onClick = onRetry, enabled = canRetry) {
+                        Text(stringResource(R.string.receipt_history_retry))
+                    }
+                }
+                else -> {
+                    ReceiptDetailLine(
+                        R.string.receipt_detail_type,
+                        stringResource(if (receipt.receiptType == "REFUND") R.string.receipt_type_refund else R.string.receipt_type_collection)
+                    )
+                    ReceiptDetailLine(R.string.receipt_detail_status, receipt.status.replace('_', ' '))
+                    ReceiptDetailLine(
+                        R.string.receipt_detail_amount,
+                        CurrencyRegion.format(receipt.amountUgx.toDouble(), CurrencyRegion.UGANDA)
+                    )
+                    ReceiptDetailLine(R.string.receipt_detail_currency, receipt.currency)
+                    ReceiptDetailLine(R.string.receipt_detail_provider, receipt.provider.replace('_', ' '))
+                    ReceiptDetailLine(R.string.receipt_detail_reference, receipt.reference)
+                    ReceiptDetailLine(R.string.receipt_detail_job_id, receipt.jobId)
+                    ReceiptDetailLine(R.string.receipt_detail_transaction_id, receipt.collectionTransactionId)
+                    ReceiptDetailLine(
+                        R.string.receipt_detail_date,
+                        DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(receipt.historyAtMillis))
+                    )
+                    receipt.pricingStatus?.let { ReceiptDetailLine(R.string.receipt_detail_pricing, it.replace('_', ' ')) }
+                    receipt.escrowStatus?.let { ReceiptDetailLine(R.string.receipt_detail_escrow, it.replace('_', ' ')) }
+                    receipt.refundId?.let { ReceiptDetailLine(R.string.receipt_detail_refund_id, it) }
+                }
+            }
+            OutlinedButton(onClick = onClose, modifier = Modifier.align(Alignment.End)) {
+                Text(stringResource(R.string.receipt_detail_close))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReceiptDetailLine(labelResource: Int, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(stringResource(labelResource), fontSize = 9.sp, color = Slate500)
+        Text(value, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Slate800)
+    }
+}
+
 /** AUDIT FIX (H7): Trust, Safety & Emergency SOS — real disputes plus the SOS flag. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -198,9 +435,16 @@ fun TrustSafetySheet(
     isOpen: Boolean,
     jobs: List<JobPostEntity>,
     disputes: List<DisputeEntity>,
+    appealStates: Map<String, DisputeAppealUiState> = emptyMap(),
+    onRefreshAppeals: () -> Unit = {},
+    onRefreshAppeal: (String) -> Unit = {},
+    onSubmitAppeal: (String, String) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
     if (!isOpen) return
+    LaunchedEffect(isOpen) {
+        if (isOpen) onRefreshAppeals()
+    }
 
     val sosJobs = jobs.filter { it.isSosTriggered }
     val openDisputes = disputes.filter { it.status.uppercase() != "RESOLVED" }
@@ -304,6 +548,12 @@ fun TrustSafetySheet(
                                     color = Slate500
                                 )
                             }
+                            DisputeAppealCard(
+                                disputeId = dispute.id,
+                                state = appealStates[dispute.id] ?: DisputeAppealUiState(isLoading = false),
+                                onRefresh = { onRefreshAppeal(dispute.id) },
+                                onSubmit = { grounds -> onSubmitAppeal(dispute.id, grounds) }
+                            )
                         }
                     }
                 }
@@ -317,6 +567,133 @@ fun TrustSafetySheet(
             }
 
             SheetFooterButton(onDismiss)
+        }
+    }
+}
+
+@Composable
+private fun DisputeAppealCard(
+    disputeId: String,
+    state: DisputeAppealUiState,
+    onRefresh: () -> Unit,
+    onSubmit: (String) -> Unit
+) {
+    var grounds by remember(disputeId, state.accountUid) { mutableStateOf("") }
+    val snapshot = state.snapshot
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, Slate200)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.dispute_appeal_heading),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = Slate900
+            )
+            when {
+                state.isLoading -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text(stringResource(R.string.dispute_appeal_loading), fontSize = 11.sp, color = Slate600)
+                }
+                snapshot == null -> {
+                    Text(stringResource(R.string.dispute_appeal_unavailable), fontSize = 11.sp, color = Slate600)
+                    OutlinedButton(onClick = onRefresh, enabled = !state.isSubmitting) {
+                        Text(stringResource(R.string.dispute_appeal_retry))
+                    }
+                }
+                snapshot.appealStatus == "PENDING" -> {
+                    Text(
+                        stringResource(
+                            if (snapshot.submittedByMe) R.string.dispute_appeal_submitted_pending
+                            else R.string.dispute_appeal_other_pending
+                        ),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AmberUrgent
+                    )
+                    snapshot.grounds?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, fontSize = 11.sp, color = Slate600, lineHeight = 15.sp)
+                    }
+                }
+                snapshot.appealStatus == "UPHELD" -> Text(
+                    stringResource(R.string.dispute_appeal_result_upheld),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = IndustrialEmerald
+                )
+                snapshot.appealStatus == "OVERTURNED" -> Text(
+                    stringResource(R.string.dispute_appeal_result_overturned),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = SignalBlue
+                )
+                snapshot.eligible -> {
+                    Text(stringResource(R.string.dispute_appeal_eligible), fontSize = 11.sp, color = Slate600)
+                    snapshot.deadlineAtMillis?.let { millis ->
+                        val formatted = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(millis))
+                        Text(stringResource(R.string.dispute_appeal_deadline, formatted), fontSize = 10.sp, color = Slate500)
+                    }
+                    OutlinedTextField(
+                        value = grounds,
+                        onValueChange = { grounds = it.take(2_000) },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !state.isSubmitting,
+                        label = { Text(stringResource(R.string.dispute_appeal_reason)) },
+                        placeholder = { Text(stringResource(R.string.dispute_appeal_reason_hint)) },
+                        minLines = 3,
+                        maxLines = 5,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text)
+                    )
+                    Text(
+                        stringResource(R.string.dispute_appeal_character_count, grounds.trim().length),
+                        modifier = Modifier.align(Alignment.End),
+                        fontSize = 10.sp,
+                        color = Slate500
+                    )
+                    Button(
+                        onClick = { onSubmit(grounds) },
+                        enabled = !state.isSubmitting && grounds.trim().length in 10..2_000,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(containerColor = Slate900)
+                    ) {
+                        if (state.isSubmitting) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.dispute_appeal_submitting))
+                        } else {
+                            Text(stringResource(R.string.dispute_appeal_submit))
+                        }
+                    }
+                }
+                else -> Text(
+                    text = stringResource(
+                        when (snapshot.eligibilityReason) {
+                            "ALREADY_APPEALED" -> R.string.dispute_appeal_already_appealed
+                            "WINDOW_CLOSED" -> R.string.dispute_appeal_window_closed
+                            "NOT_CLOSED" -> R.string.dispute_appeal_not_closed
+                            else -> R.string.dispute_appeal_unavailable_reason
+                        }
+                    ),
+                    fontSize = 11.sp,
+                    color = Slate600
+                )
+            }
+
+            val errorResource = when (state.errorCode) {
+                "NO_AUTH" -> R.string.dispute_appeal_sign_in
+                "ACCOUNT_CHANGED" -> R.string.dispute_appeal_account_changed
+                "INVALID_GROUNDS" -> R.string.dispute_appeal_invalid_reason
+                "SUBMISSION_UNCONFIRMED" -> R.string.dispute_appeal_unconfirmed
+                "SUBMISSION_REJECTED" -> R.string.dispute_appeal_submission_error
+                "STATUS_UNAVAILABLE" -> R.string.dispute_appeal_unavailable
+                else -> null
+            }
+            errorResource?.let { Text(stringResource(it), fontSize = 11.sp, color = RedDanger) }
         }
     }
 }

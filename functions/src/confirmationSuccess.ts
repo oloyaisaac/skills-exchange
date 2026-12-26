@@ -10,6 +10,11 @@ import {
 import { assertConfirmationSuccessPatch, confirmationRevision } from "./confirmationUpdate";
 import { TERMINAL_CONFIRMATION_STATUSES, type StoredCollectionRecord } from "./momoConfirmation";
 import { validateCollectionInput } from "./momoCollection";
+import {
+  buildCollectionPaymentReceipt,
+  collectionReceiptDocumentId,
+  sameCollectionReceiptBinding,
+} from "./paymentReceipt";
 
 export type SuccessCommit =
   | { applied: false }
@@ -62,6 +67,28 @@ export async function commitSuccessfulConfirmation(
     }
     const locked = reason === "locked";
     const paymentPatch: Record<string, unknown> = { ...patch, lastEscrowLockReason: reason };
+    const receiptPayment = {
+      ...payment,
+      ...patch,
+      transactionId: stored.transactionId,
+      status: "SUCCESSFUL",
+    };
+    const receipt = buildCollectionPaymentReceipt(receiptPayment, {
+      confirmedAtMillis: typeof patch.lastStatusCheckAt === "number" &&
+        Number.isSafeInteger(patch.lastStatusCheckAt) && patch.lastStatusCheckAt > 0
+        ? patch.lastStatusCheckAt
+        : Date.now(),
+      escrowLocked: locked,
+      escrowLockReason: reason,
+    });
+    if (canonical && !receipt) return { applied: false } as const;
+    const receiptRef = receipt ? db.collection("payment_receipts").doc(collectionReceiptDocumentId(stored.transactionId)) : null;
+    const receiptSnapshot = receiptRef ? await tx.get(receiptRef) : null;
+    if (receipt && receiptSnapshot?.exists && !sameCollectionReceiptBinding(receiptSnapshot.data() || {}, receipt)) {
+      // A deterministic receipt id with different immutable bindings is a collision/tamper condition;
+      // do not turn a success commit into an overwrite of another receipt.
+      return { applied: false } as const;
+    }
     if (canonical) {
       const sequence = canonical.auditSequence + 1;
       if (!Number.isSafeInteger(sequence)) return { applied: false } as const;
@@ -91,6 +118,9 @@ export async function commitSuccessfulConfirmation(
         db.collection(`momo_transactions/${stored.transactionId}/events`).doc(paymentAuditEventId(sequence)),
         event,
       );
+    }
+    if (receipt && receiptRef && !receiptSnapshot?.exists) {
+      tx.create(receiptRef, receipt);
     }
     if (locked && jobRef) {
       const now = FieldValue.serverTimestamp();

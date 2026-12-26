@@ -1,0 +1,380 @@
+import { createHash } from "node:crypto";
+import { hasVerifiedCollectionSuccess } from "./collectionEvidence";
+import { isSafeIdentifier } from "./paymentContract";
+
+export interface CollectionReceiptPricingSnapshot {
+  version: string | null;
+  source: string | null;
+  policyVersion: string | null;
+  laborUgx: number | null;
+  materialsUgx: number | null;
+  additionalChargesUgx: number | null;
+  customerTotalUgx: number | null;
+  commissionUgx: number | null;
+  maintenanceUgx: number | null;
+  platformFeeUgx: number | null;
+  workerNetEarningsUgx: number | null;
+  commissionBps: number | null;
+  maintenanceBps: number | null;
+}
+
+export interface CollectionReceiptContext {
+  version: 1;
+  payerUid: string;
+  jobId: string;
+  amountUgx: number;
+  workerUid: string | null;
+  pricingSnapshot: CollectionReceiptPricingSnapshot;
+  pricingStatus: "VERIFIED" | "REQUIRES_RECONCILIATION";
+}
+
+export interface CollectionPaymentReceipt {
+  schemaVersion: 1;
+  receiptType: "COLLECTION";
+  payerUid: string;
+  jobId: string;
+  collectionTransactionId: string;
+  refundId: null;
+  reference: string;
+  providerReferenceId: string;
+  providerExternalId: string;
+  providerFinancialTransactionId: string | null;
+  successEvidenceVersion: 1;
+  jobReferenceEvidenceVersion: 1;
+  amountUgx: number;
+  currency: "UGX";
+  pricingSnapshot: CollectionReceiptPricingSnapshot;
+  pricingStatus: "VERIFIED" | "REQUIRES_RECONCILIATION";
+  provider: "MTN_MOMO";
+  method: "MTN_MOMO";
+  status: "SUCCESSFUL";
+  escrowStatus: "LOCKED" | "REQUIRES_RECONCILIATION";
+  escrowLockReason: string;
+  initiatedAtMillis: number;
+  confirmedAtMillis: number;
+  historyAtMillis: number;
+  parties: { payerUid: string; workerUid: string | null };
+}
+
+function safeUgx(value: unknown, allowZero = true): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && (allowZero ? value >= 0 : value > 0);
+}
+
+function safeRate(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 10_000;
+}
+
+function optionalText(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 && value === value.trim() ? value : null;
+}
+
+function optionalAmount(value: unknown): number | null {
+  return safeUgx(value) ? value : null;
+}
+
+function optionalRate(value: unknown): number | null {
+  return safeRate(value) ? value : null;
+}
+
+export function collectionReceiptDocumentId(transactionId: string): string {
+  if (!isSafeIdentifier(transactionId)) throw new TypeError("Receipt transaction id is invalid.");
+  return `rcpt_col_${createHash("sha256").update(transactionId).digest("hex")}`;
+}
+
+function pricingSnapshotFromJob(job: Record<string, unknown>): CollectionReceiptPricingSnapshot {
+  return {
+    version: optionalText(job.pricingSnapshotVersion),
+    source: optionalText(job.pricingSnapshotSource),
+    policyVersion: optionalText(job.pricingPolicyVersion),
+    laborUgx: optionalAmount(job.laborTotal),
+    materialsUgx: optionalAmount(job.materialsSubtotal),
+    additionalChargesUgx: optionalAmount(job.additionalChargesUgx),
+    customerTotalUgx: optionalAmount(job.customerTotalUgx),
+    commissionUgx: optionalAmount(job.commissionUgx),
+    maintenanceUgx: optionalAmount(job.maintenanceUgx),
+    platformFeeUgx: optionalAmount(job.platformFeeUgx),
+    workerNetEarningsUgx: optionalAmount(job.workerNetEarningsUgx),
+    commissionBps: optionalRate(job.pricingCommissionBps),
+    maintenanceBps: optionalRate(job.pricingMaintenanceBps),
+  };
+}
+
+function isVerifiedPricingSnapshot(snapshot: CollectionReceiptPricingSnapshot, amountUgx: number): boolean {
+  const requiredAmounts = [
+    snapshot.laborUgx,
+    snapshot.materialsUgx,
+    snapshot.additionalChargesUgx,
+    snapshot.customerTotalUgx,
+    snapshot.commissionUgx,
+    snapshot.maintenanceUgx,
+    snapshot.platformFeeUgx,
+    snapshot.workerNetEarningsUgx,
+  ];
+  return snapshot.version === "worker-deducted-v1" &&
+    snapshot.source !== null && snapshot.policyVersion === "worker-deducted-v1" &&
+    snapshot.commissionBps !== null && snapshot.maintenanceBps !== null &&
+    requiredAmounts.every(value => value !== null) &&
+    snapshot.laborUgx! > 0 &&
+    snapshot.commissionUgx! <= Number.MAX_SAFE_INTEGER - snapshot.maintenanceUgx! &&
+    snapshot.commissionUgx! + snapshot.maintenanceUgx! === snapshot.platformFeeUgx &&
+    snapshot.workerNetEarningsUgx! <= Number.MAX_SAFE_INTEGER - snapshot.platformFeeUgx! &&
+    snapshot.workerNetEarningsUgx! + snapshot.platformFeeUgx! === amountUgx &&
+    snapshot.customerTotalUgx === amountUgx &&
+    snapshot.laborUgx! <= Number.MAX_SAFE_INTEGER - snapshot.materialsUgx! &&
+    snapshot.laborUgx! + snapshot.materialsUgx! <= Number.MAX_SAFE_INTEGER - snapshot.additionalChargesUgx! &&
+    snapshot.laborUgx! + snapshot.materialsUgx! + snapshot.additionalChargesUgx! === amountUgx;
+}
+
+/**
+ * Pin the payer, worker reference and exact server-written pricing fields at collection reservation.
+ * No fee, payout or amount is computed here. Incomplete or inconsistent legacy snapshots are kept
+ * as unavailable evidence, not reconstructed from today's policy.
+ */
+export function buildCollectionReceiptContext(
+  jobValue: unknown,
+  payerUid: string,
+  jobId: string,
+  amountUgx: number,
+): CollectionReceiptContext {
+  if (!isSafeIdentifier(payerUid) || !isSafeIdentifier(jobId) || !safeUgx(amountUgx, false)) {
+    throw new TypeError("Receipt context needs a bound payer, job and positive whole-UGX amount.");
+  }
+  const job = jobValue !== null && typeof jobValue === "object" && !Array.isArray(jobValue)
+    ? jobValue as Record<string, unknown>
+    : {};
+  const workerAliases = [job.assignedProviderUid, job.assignedProviderId, job.assignedWorkerId]
+    .filter(value => value !== undefined && value !== null && value !== "");
+  const validWorkerAliases = workerAliases.filter(isSafeIdentifier);
+  const workerUid = workerAliases.length > 0 && validWorkerAliases.length === workerAliases.length &&
+    new Set(validWorkerAliases).size === 1
+    ? validWorkerAliases[0]
+    : null;
+  const pricingSnapshot = pricingSnapshotFromJob(job);
+  return {
+    version: 1,
+    payerUid,
+    jobId,
+    amountUgx,
+    workerUid,
+    pricingSnapshot,
+    pricingStatus: isVerifiedPricingSnapshot(pricingSnapshot, amountUgx)
+      ? "VERIFIED"
+      : "REQUIRES_RECONCILIATION",
+  };
+}
+
+function receiptContextMatches(
+  context: unknown,
+  payment: Record<string, unknown>,
+): context is CollectionReceiptContext {
+  if (context === null || typeof context !== "object" || Array.isArray(context)) return false;
+  const row = context as Record<string, unknown>;
+  if (row.version !== 1 || row.payerUid !== payment.clientUid || row.jobId !== payment.jobId ||
+      row.amountUgx !== payment.amount ||
+      !(row.workerUid === null || isSafeIdentifier(row.workerUid)) ||
+      (row.pricingStatus !== "VERIFIED" && row.pricingStatus !== "REQUIRES_RECONCILIATION") ||
+      row.pricingSnapshot === null || typeof row.pricingSnapshot !== "object" || Array.isArray(row.pricingSnapshot)) {
+    return false;
+  }
+  const snapshot = row.pricingSnapshot as Record<string, unknown>;
+  const textKeys = ["version", "source", "policyVersion"];
+  const amountKeys = ["laborUgx", "materialsUgx", "additionalChargesUgx", "customerTotalUgx",
+    "commissionUgx", "maintenanceUgx", "platformFeeUgx", "workerNetEarningsUgx"];
+  const rateKeys = ["commissionBps", "maintenanceBps"];
+  return textKeys.every(key => snapshot[key] === null || optionalText(snapshot[key]) !== null) &&
+    amountKeys.every(key => snapshot[key] === null || safeUgx(snapshot[key])) &&
+    rateKeys.every(key => snapshot[key] === null || safeRate(snapshot[key]));
+}
+
+function deepEqual(left: unknown, right: unknown): boolean {
+  if (left === right) return true;
+  if (left === null || right === null || typeof left !== "object" || typeof right !== "object") return false;
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length &&
+      left.every((value, index) => deepEqual(value, right[index]));
+  }
+  const leftObject = left as Record<string, unknown>;
+  const rightObject = right as Record<string, unknown>;
+  const leftKeys = Object.keys(leftObject).sort();
+  const rightKeys = Object.keys(rightObject).sort();
+  return leftKeys.length === rightKeys.length && leftKeys.every((key, index) =>
+    key === rightKeys[index] && deepEqual(leftObject[key], rightObject[key]));
+}
+
+/**
+ * Build a payer receipt only from the exact verified provider success evidence already being committed.
+ * Failed, pending, legacy-unverified and mismatched external-job rows never produce a collection receipt.
+ */
+export function buildCollectionPaymentReceipt(
+  payment: Record<string, unknown>,
+  input: { confirmedAtMillis: number; escrowLocked: boolean; escrowLockReason: string },
+): CollectionPaymentReceipt | null {
+  if (!hasVerifiedCollectionSuccess(payment) || payment.status !== "SUCCESSFUL" ||
+      payment.provider !== "MTN_MOMO" ||
+      !isSafeIdentifier(payment.transactionId) || !isSafeIdentifier(payment.jobId) ||
+      !isSafeIdentifier(payment.clientUid) || !isSafeIdentifier(payment.providerReferenceId) ||
+      payment.providerExternalId !== payment.jobId ||
+      !safeUgx(payment.amount, false) || payment.currency !== "UGX" ||
+      !safeUgx(payment.createdAt, false) || !safeUgx(input.confirmedAtMillis, false) ||
+      typeof input.escrowLocked !== "boolean" || typeof input.escrowLockReason !== "string") {
+    return null;
+  }
+
+  const rawContext = payment.receiptContext;
+  const contextPresent = rawContext !== undefined && rawContext !== null;
+  if (contextPresent && !receiptContextMatches(rawContext, payment)) return null;
+  const context = contextPresent ? rawContext as CollectionReceiptContext : null;
+  const pricingSnapshot = context ? context.pricingSnapshot : pricingSnapshotFromJob({});
+  const pricingStatus = context?.pricingStatus === "VERIFIED" &&
+      isVerifiedPricingSnapshot(pricingSnapshot, payment.amount)
+    ? "VERIFIED"
+    : "REQUIRES_RECONCILIATION";
+  const providerFinancialTransactionId = optionalText(payment.providerFinancialTransactionId);
+  const receipt: CollectionPaymentReceipt = {
+    schemaVersion: 1,
+    receiptType: "COLLECTION",
+    payerUid: payment.clientUid,
+    jobId: payment.jobId,
+    collectionTransactionId: payment.transactionId,
+    refundId: null,
+    reference: payment.providerReferenceId,
+    providerReferenceId: payment.providerReferenceId,
+    providerExternalId: payment.providerExternalId as string,
+    providerFinancialTransactionId,
+    successEvidenceVersion: 1,
+    jobReferenceEvidenceVersion: 1,
+    amountUgx: payment.amount,
+    currency: "UGX",
+    pricingSnapshot,
+    pricingStatus,
+    provider: "MTN_MOMO",
+    method: "MTN_MOMO",
+    status: "SUCCESSFUL",
+    escrowStatus: input.escrowLocked ? "LOCKED" : "REQUIRES_RECONCILIATION",
+    escrowLockReason: input.escrowLocked ? "locked" : input.escrowLockReason,
+    initiatedAtMillis: payment.createdAt,
+    confirmedAtMillis: input.confirmedAtMillis,
+    historyAtMillis: input.confirmedAtMillis,
+    parties: { payerUid: payment.clientUid, workerUid: context ? context.workerUid : null },
+  };
+  return receipt;
+}
+
+export type RefundReceiptStatus =
+  | "REQUESTED"
+  | "PENDING"
+  | "PROVIDER_CONFIRMED"
+  | "FAILED"
+  | "REVERSED"
+  | "NEEDS_RECONCILIATION";
+
+export interface VerifiedRefundProviderEvidence {
+  /** Set only by an authenticated, exact-refund provider status adapter. */
+  evidenceVersion: 1;
+  provider: "MTN_MOMO";
+  operation: "REFUND_STATUS";
+  operationReference: string;
+  jobId: string;
+  amountUgx: number;
+  currency: "UGX";
+  providerStatus: "SUCCESSFUL" | "FAILED" | "REVERSED" | "PENDING";
+  verifiedAtMillis: number;
+}
+
+/** Stored labels alone are never provider evidence. An unverified terminal label is reconciliation-required. */
+export function refundReceiptStatus(
+  refund: Record<string, unknown>,
+  evidence?: VerifiedRefundProviderEvidence | null,
+): RefundReceiptStatus {
+  const stored = typeof refund.status === "string" ? refund.status.trim().toUpperCase() : "";
+  if (evidence) {
+    if (evidence.evidenceVersion !== 1 || evidence.provider !== "MTN_MOMO" ||
+        evidence.operation !== "REFUND_STATUS" || evidence.operationReference !== refund.refundRef ||
+        evidence.jobId !== refund.jobId || evidence.amountUgx !== refund.amount ||
+        evidence.currency !== refund.currency || evidence.currency !== "UGX" ||
+        !safeUgx(evidence.amountUgx, false) || !safeUgx(evidence.verifiedAtMillis, false)) {
+      return "NEEDS_RECONCILIATION";
+    }
+    if (evidence.providerStatus === "SUCCESSFUL") return "PROVIDER_CONFIRMED";
+    if (evidence.providerStatus === "FAILED") return "FAILED";
+    if (evidence.providerStatus === "REVERSED") return "REVERSED";
+    if (evidence.providerStatus === "PENDING") return "PENDING";
+    return "NEEDS_RECONCILIATION";
+  }
+  if (stored === "RESERVED" || stored === "REQUESTED") return "REQUESTED";
+  if (stored === "PENDING" && refund.initiationEvidenceVersion === 1) return "PENDING";
+  // A stored SUCCESS/FAILED label is not the authenticated, amount-bound provider evidence itself.
+  return "NEEDS_RECONCILIATION";
+}
+
+export interface RefundPaymentReceipt {
+  schemaVersion: 1;
+  receiptType: "REFUND";
+  payerUid: string;
+  jobId: string;
+  collectionTransactionId: string;
+  refundId: string;
+  reference: string;
+  amountUgx: number;
+  currency: "UGX";
+  provider: "MTN_MOMO";
+  method: "MTN_MOMO";
+  status: "PROVIDER_CONFIRMED";
+  occurredAtMillis: number;
+  historyAtMillis: number;
+  parties: { payerUid: string; workerUid: string | null };
+}
+
+export function refundReceiptDocumentId(refundRef: string): string {
+  if (!isSafeIdentifier(refundRef)) throw new TypeError("Refund receipt id is invalid.");
+  return `rcpt_ref_${createHash("sha256").update(refundRef).digest("hex")}`;
+}
+
+/** Only exact provider-confirmed refund evidence can produce a customer refund receipt. */
+export function buildRefundPaymentReceipt(
+  refund: Record<string, unknown>,
+  evidence: VerifiedRefundProviderEvidence,
+  collection: Record<string, unknown>,
+): RefundPaymentReceipt | null {
+  if (refundReceiptStatus(refund, evidence) !== "PROVIDER_CONFIRMED" ||
+      typeof refund.refundRef !== "string" || !isSafeIdentifier(refund.refundRef) ||
+      typeof refund.jobId !== "string" || !isSafeIdentifier(refund.jobId) ||
+      typeof refund.payerUid !== "string" || !isSafeIdentifier(refund.payerUid) ||
+      typeof refund.collectionTransactionId !== "string" || !isSafeIdentifier(refund.collectionTransactionId) ||
+      typeof refund.providerReferenceId !== "string" || !isSafeIdentifier(refund.providerReferenceId) ||
+      !safeUgx(refund.amount, false) || refund.currency !== "UGX" ||
+      collection.transactionId !== refund.collectionTransactionId || collection.jobId !== refund.jobId ||
+      collection.clientUid !== refund.payerUid || collection.provider !== "MTN_MOMO" ||
+      collection.currency !== "UGX" || !safeUgx(collection.amount, false) ||
+      evidence.operationReference !== refund.refundRef || evidence.jobId !== refund.jobId ||
+      evidence.amountUgx !== refund.amount || evidence.verifiedAtMillis <= 0) {
+    return null;
+  }
+  const rawContext = collection.receiptContext;
+  const context = receiptContextMatches(rawContext, collection) ? rawContext : null;
+  return {
+    schemaVersion: 1,
+    receiptType: "REFUND",
+    payerUid: refund.payerUid,
+    jobId: refund.jobId,
+    collectionTransactionId: refund.collectionTransactionId,
+    refundId: refund.refundRef,
+    reference: refund.providerReferenceId,
+    amountUgx: refund.amount,
+    currency: "UGX",
+    provider: "MTN_MOMO",
+    method: "MTN_MOMO",
+    status: "PROVIDER_CONFIRMED",
+    occurredAtMillis: evidence.verifiedAtMillis,
+    historyAtMillis: evidence.verifiedAtMillis,
+    parties: { payerUid: refund.payerUid, workerUid: context?.workerUid ?? null },
+  };
+}
+
+/** Existing deterministic receipt ids must match the complete immutable candidate, not just the amount. */
+export function sameCollectionReceiptBinding(
+  existing: Record<string, unknown>,
+  candidate: CollectionPaymentReceipt,
+): boolean {
+  return deepEqual(existing, candidate);
+}
