@@ -365,6 +365,8 @@ fun MainScreen(
     //
     // On an emergency desk the failure is worse than a dead button: the operator believes the raiser
     // has been told, and nobody is coming. Queue visibility is separately gated by incident.read.
+    // Acknowledgement and resolution currently share the same incident.investigate grant.
+    val canAcknowledgeIncidents = canInvestigateIncidents
     // The malformed-claim state: the server refuses EVERY capability check for such a token, so the
     // console must say so rather than render a grid of controls that each fail in turn.
     val adminAccessMalformed = adminAccess.let {
@@ -1652,7 +1654,7 @@ fun MainScreen(
         isAdminUnlocked = isAdminUnlocked,
         accessPending = adminAccessPending,
         canReadIncidents = canReadSafetyIncidents,
-        canInvestigateIncidents = canInvestigateIncidents,
+        canInvestigateIncidents = canAcknowledgeIncidents,
         error = adminSosError,
         onUnlockOperator = { viewModel.refreshAdminAccess() },
         onRefresh = { viewModel.loadAdminSosQueue() },
