@@ -2,8 +2,8 @@
 
 - **Snapshot label:** 2026-12-26
 - **Canonical source:** `prd.json`
-- **PRD SHA-256:** `ddf85182d22eb84d812d973e72617c2453d373bc50247369de65757e8419f6eb`
-- **Git HEAD at snapshot:** `cb61c5a4dec0f9ec75b93c6c3f96d7665960f97f`
+- **PRD SHA-256:** `a190fb504330946c6cd4deba6559c710659adfa2be420a95cccac4def647027e`
+- **Git HEAD at snapshot:** `1ada5bbf949b375898302b789479fcb983f0a376`
 - **Source worktree modified:** True
 
 This is the readable companion to the JSON inventory beside it. The PRD hash identifies the exact source bytes; the listed Git HEAD alone does not, because the PRD had uncommitted edits at snapshot time. The inventory includes every canonical PRD story whose status is not `DONE`. The request for 169 remains unresolved against 168 canonical non-DONE records; no 169th story is invented.
@@ -33,11 +33,11 @@ Task-file identifiers absent from the PRD (historical cross-references; not esta
 | `BLOCKED` | 4 |
 | `DONE` | 235 |
 | `IMPLEMENTING` | 14 |
-| `IN_PROGRESS` | 23 |
+| `IN_PROGRESS` | 22 |
 | `NOT_STARTED` | 75 |
 | `TESTING` | 15 |
 | `UNVERIFIED` | 8 |
-| `VERIFICATION_PENDING` | 29 |
+| `VERIFICATION_PENDING` | 30 |
 
 ## Provisional A–D triage
 
@@ -151,7 +151,7 @@ These classifications are repository triage, not owner-approved product policy. 
 | `GAP-026` | Integrate the commission module into the real price path | `IN_PROGRESS` | `P1` | **D** | — | No | Not estimated for the prohibited full story; 1–3 engineer-days for allowed negative tests/guardrails only |
 | `REM-082` | The operator desk cannot see an SOS raised on someone else's phone | `IN_PROGRESS` | `CRITICAL` | **A** | REM-081 | Yes | S — 1–3 engineer-days |
 | `REM-124` | The job machine has no PAUSED state, so a resident who needs to stop for a day must cancel | `NOT_STARTED` | `MEDIUM` | **A** | — | Yes | S — 1–3 engineer-days |
-| `REM-125` | A worker cannot record unavailability, so dispatch keeps offering work they cannot take | `IN_PROGRESS` | `MEDIUM` | **A** | — | Yes | S — 1–3 engineer-days |
+| `REM-125` | A worker cannot record unavailability, so dispatch keeps offering work they cannot take | `VERIFICATION_PENDING` | `MEDIUM` | **A** | — | Yes | S — 1–3 engineer-days |
 | `REM-126` | A suspended person can sign up again on the same number and reach the platform | `NOT_STARTED` | `HIGH` | **A** | — | Yes | S — 1–3 engineer-days |
 | `REM-127` | Reviews run worker-to-resident only, so a resident's behaviour is unrated | `NOT_STARTED` | `MEDIUM` | **C** | — | No | S — 1–3 engineer-days |
 | `REM-128` | A message inside a job cannot be reported, so harassment in chat has no route to a moderator | `VERIFICATION_PENDING` | `HIGH` | **B** | — | No | S — 1–3 engineer-days |
@@ -8657,7 +8657,7 @@ Unknown — not recorded in the source PRD; not inferred.
 - **verification_note:**
 
 ```text
-Re-verified 2026-12-26 by source inspection: no dedicated payment-receipt collection/writer or payment-receipt history/detail UI was found. Firestore permits payer-scoped reads on momo_transactions (userId/clientUid) and worker-scoped reads on momo_payouts (workerId); the authenticated getWallet callable returns that worker's balance and at most 50 recent wallet_entries. ServerWalletService and the repository wrapper exist, but no app UI call site for getServerWallet was found. Direct reads of wallet_entries, wallets, wallet_withdrawals, platform_fees, payouts, and refunds require canReadPayments() (super_admin/payment_administrator). This is not a complete payment receipt/history experience. Source: firestore.rules:1027-1102,1359; functions/src/index.ts:getWallet; app/src/main/java/com/example/data/remote/ServerWalletService.kt and app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt. No emulator/device run. Status remains NOT_STARTED.
+Re-verified 2026-12-26 by source inspection: no dedicated payment-receipt collection/writer or payment-receipt history/detail UI was found. Firestore permits payer-scoped reads on momo_transactions (userId/clientUid) and worker-scoped reads on momo_payouts (workerId); the authenticated getWallet callable returns that worker's balance and at most 50 recent wallet_entries. ServerWalletService and the repository wrapper exist, but no app UI call site for getServerWallet was found. Direct reads of wallet_entries, wallets, wallet_withdrawals, platform_fees, payouts, and refunds require canReadPayments() (super_admin/payment_administrator). This is not a complete payment receipt/history experience. Source: firestore.rules:1027-1102,1359; functions/src/index.ts:getWallet; app/src/main/java/com/example/data/remote/ServerWalletService.kt and app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt. No GAP-011-specific full receipt-flow emulator or device run. The shared Firestore rules job passed in hosted CI run 51943458131, but does not verify a complete receipt/history UI or end-to-end owner-facing payment flow. Status remains NOT_STARTED.
 ```
 
 **Specific blockers recorded by the inventory extraction**
@@ -10375,7 +10375,7 @@ Android unit tests cover the merge and the purpose
 - **verification:**
 
 ```text
-Android unit tests plus the contract guard
+2026-12-26 hosted GitHub Actions run 51943458212 PASS: Kotlin compile, debug APK assembly, JVM unit tests and Android Lint. Checked-in SosIncidentQueueTest and SosAdminQueueTest cover the server/Room merge, purpose forwarding and server-only desk path. No physical-device, Compose-rendering or cross-device refresh verification; keep IN_PROGRESS.
 ```
 
 - **unit_tests:**
@@ -10407,7 +10407,9 @@ A test proving a server-only incident reaches the desk
 - **verification_note:**
 
 ```text
-Implementation: the Android contract and getSosQueue wrapper are registered, the desk supplies operator_sos_queue_refresh, and the repository merges decoded server rows with Room. Added a test proving a server-only incident reaches the desk and that the purpose is forwarded. Static contract, Kotlin file-shape, UI-copy and audit-number guards pass. The repository Functions test-registration guard also passes. Android unit tests remain unrun because no JDK is available; no production deployment or mutation was performed.
+Pre-hosted-CI evidence: the Android contract and getSosQueue wrapper are registered, the desk supplies operator_sos_queue_refresh, and the repository merges decoded server rows with Room. Tests cover a server-only incident reaching the desk and purpose forwarding; static contract, Kotlin file-shape, UI-copy and audit-number guards pass. At that time Android tests had not run locally because no JDK was available; no production deployment or mutation occurred.
+
+2026-12-26 hosted CI: GitHub Actions run 51943458212 completed successfully. Its Compile and unit tests job compiled Kotlin, assembled the debug APK, ran the JVM unit-test task and Android Lint. The checked-in SosIncidentQueueTest and SosAdminQueueTest cover merge behavior, purpose forwarding and a server-only incident reaching the repository desk path. No physical-device, Compose-rendering or cross-device desk-refresh verification was performed; keep IN_PROGRESS pending that evidence. No deployment or production mutation occurred.
 ```
 
 **Specific blockers recorded by the inventory extraction**
@@ -10568,7 +10570,7 @@ No new recurring cost for code and local tests alone; any deployed Firebase/CI/s
 
 ### `REM-125` — A worker cannot record unavailability, so dispatch keeps offering work they cannot take
 
-- **Status:** `IN_PROGRESS`
+- **Status:** `VERIFICATION_PENDING`
 - **Priority:** `MEDIUM`
 - **Category:** **A**
 
@@ -10615,7 +10617,7 @@ The window has an end and does not silently become permanent.
 - **verification:**
 
 ```text
-Functions build, lint and freshness check pass; the full Functions pure/callable test suite passed 2,983/2,983, and 75 targeted matching tests passed (75/75). Handler/emulator/rules tests and Android build/JVM tests are written but NOT RUN: Firestore emulator, JDK 17/JBR and Android SDK are absent. Android fresh-fix publishing after expiry remains runtime-unverified.
+Local 2026-12-26 Functions build/lint/full Node suite PASS (2,983/2,983). Hosted GitHub Actions runs 51943458131 (backend build/test, Firestore handler emulator and rules emulator) and 51943458212 (Android Kotlin compile/JVM unit tests/Android Lint and release R8/shrink) PASS. Checked-in tests cover bounded server pause, location erasure, unchanged decline/statistics, concurrent publish, expiry/fresh publish, server-owned rules fields, Android persistence across SessionManager recreation, callable contract and finite-pause logic. No physical-device test of worker controls, startup reconciliation or expiry-to-fresh-fix publishing; keep VERIFICATION_PENDING, not DONE.
 ```
 
 - **unit_tests:**
@@ -10650,6 +10652,8 @@ An executed guard/test or a read of the code path, cited in verification_note.
 2026-11-24: REM-125 remains IN_PROGRESS, not DONE; the evidence date was corrected while preserving the status. Executed: `npm --prefix functions run build`, `npm --prefix functions run lint`, `npm --prefix functions run test:fresh`, `npm --prefix functions test` (2,983/2,983), and the 75-test targeted matching command (75/75). `matchingAvailability.test.mjs` covers bounded duration, server-derived finite window, expiry boundary and fresh-publish validation; `matchingEligibility.test.mjs` covers pre-score exclusion, expiry and fail-closed malformed markers; `acceptanceEligibility.test.mjs` and `dispatchContactEligibility.test.mjs` cover current acceptance/contact rechecks. `handlers.emulator.mjs` includes pause persistence, location erasure, unchanged acceptance/decline statistics, concurrent pause/publish serialization, and expiry followed by fresh publish, but was NOT RUN because no Firestore emulator is listening. `firestore.rules.test.mjs` and Android persistence/callable/expiry tests are written but NOT RUN. Source inspection traces startup reconciliation and the publisher's timed wake/fresh publish; no Android build, JVM test or device runtime evidence exists because the known JDK/JBR/SDK paths are absent. Do not promote until those integration checks pass.
 
 2026-12-26 verification: `npm --prefix functions run build` PASS; `npm --prefix functions run lint` PASS; `npm --prefix functions test` PASS (2,983/2,983). This local rerun does not execute Firestore rules/handler emulator tests or Android compile/JVM/UI/device tests; Java/JDK, Android SDK, Firebase CLI and emulator are unavailable. Keep IN_PROGRESS.
+
+2026-12-26 hosted CI after the local audit: GitHub Actions run 51943458131 completed successfully, including Backend build and tests, Backend handler tests (Firestore emulator), and Firestore rules tests (emulator). Run 51943458212 completed successfully; Compile and unit tests ran Kotlin compilation, debug APK assembly, JVM unit tests and Android Lint, and Release build (R8 + shrink) passed. Relevant checked-in coverage includes `functions/test/handlers.emulator.mjs` pause persistence, location erasure, unchanged acceptance/decline statistics, concurrent pause/publish serialization and expiry followed by fresh publish; `rules-test/firestore.rules.test.mjs` server-owned availability fields; and Android `WorkerOnlinePersistenceTest`, `CallableContractTest` and `AvailabilityPublishingTest`. These are hosted emulator/JVM results, not a physical-device test of worker controls, process-start reconciliation or expiry-to-fresh-fix publishing. Update status to VERIFICATION_PENDING, not DONE, pending that device/runtime evidence; no production deployment, live-money activation or marketplace activation occurred.
 ```
 
 **Specific blockers recorded by the inventory extraction**
@@ -11479,7 +11483,7 @@ An operator can work the queue with an audit row per action.
 - **verification:**
 
 ```text
-Functions build/lint and the full Functions suite PASS (2,983/2,983). A focused seven-file related run passed 105/105 in this session. Capability parity/enforcement, audit wiring, handler registration, callable/ViewModel reachability, index coverage (26/26), localization/resource, and operator-sheet capability guards PASS. Firestore rules emulator tests and Android compile/JVM/UI tests NOT RUN because Java/JDK and Android SDK are unavailable. No deployment or production verification.
+Local Functions build/lint/full suite PASS (2,983/2,983); the focused seven-file support/capability suite passed 105/105 and source guards pass. Hosted CI run 51943458131 passes backend build/tests plus Firestore handler/rules emulator jobs; run 51943458212 passes Android compile/JVM unit tests and Android Lint. No physical-device/UI verification of customer and operator ticket flows, and no production verification; keep IN_PROGRESS.
 ```
 
 - **unit_tests:**
@@ -11514,6 +11518,8 @@ An executed guard/test or a read of the code path, cited in verification_note.
 2026-11-24: REM-132 remains IN_PROGRESS. Executed `npm run build`, `npm run lint`, and `npm test` in functions/; the full Functions suite passed 2,983/2,983. A focused seven-file related run passed 105/105, including support ticket flows, admin audit/roles, capability access and dispute-boundary regressions. Passed source guards: support route/capability parity (7 action gates, 12 drawer entries), capability enforcement (47 callable gates / 22 capabilities), admin audit classification (51 gated callables), handler registration, contract and ViewModel reachability, Firestore indexes (26/26), string resources/localisation and operator-sheet capability gating. Direct client access is denied by `firestore.rules`; emulator coverage is written but not executed. Android typed parser tests and navigation/sheets are written and source-wired; no Android compile, JVM/UI test, or device verification ran because Java/JDK and Android SDK are absent. No deployment or production action.
 
 2026-12-26 verification: `npm --prefix functions run build` PASS; `npm --prefix functions run lint` PASS; `npm --prefix functions test` PASS (2,983/2,983). This local rerun does not execute Firestore rules/handler emulator tests or Android compile/JVM/UI/device tests; Java/JDK, Android SDK, Firebase CLI and emulator are unavailable. Keep IN_PROGRESS.
+
+2026-12-26 hosted CI: run 51943458131 completed successfully, including Backend build and tests, Backend handler tests (Firestore emulator) and Firestore rules tests (emulator). Run 51943458212 completed successfully, including Kotlin compile, debug APK assembly, JVM unit tests and Android Lint. These shared suites supplement the locally executed Functions and source-guard evidence; they do not establish a physical-device/UI end-to-end customer/operator ticket flow. Keep IN_PROGRESS; no deployment or production verification.
 ```
 
 **Specific blockers recorded by the inventory extraction**
@@ -12909,7 +12915,7 @@ A guard fails if a case type is added without a reference.
 - **verification:**
 
 ```text
-PASS locally on 2026-11-24: `npm --prefix functions run build`; `npm --prefix functions run lint`; `npm --prefix functions test` (2,954/2,954); focused dispute/reference Node suites (63/63); `node scripts/check_string_localisation.mjs`; both locale XML parses; and `node --check` for the edited Functions test sources. Android JUnit receipt/contract tests are written but not run; `./gradlew :app:testDebugUnitTest` was attempted and stopped before test execution because `JAVA_HOME` is unset and no `java` command exists on PATH. `functions/test/handlers.emulator.mjs` additions are syntax-checked only. Android/JVM, Firestore emulator, device, deployed and production verification remain unrun.
+Local 2026-11-24 Functions build/lint, full Node suite (2,954/2,954), focused dispute/reference suites (63/63), localization and syntax checks passed. Hosted CI run 51943458131 passes backend build/tests and Firestore handler/rules emulator jobs; run 51943458212 passes Android Kotlin compile/JVM unit tests and Android Lint. The handler job executes reference persistence/return/respondent-notice assertions and same-party concurrent-filing protection. No physical-device UI confirmation or emulator contention test proving daily sequence uniqueness for independent simultaneous jobs; keep IN_PROGRESS.
 ```
 
 - **unit_tests:**
@@ -12942,6 +12948,8 @@ An executed guard/test or a read of the code path, cited in verification_note.
 
 ```text
 IN_PROGRESS (2026-11-24). Functions TypeScript build and lint pass; full Node unit/callable suite passes 2,954/2,954 and the focused dispute/reference suites pass 63/63. Added explicit Android receipt tests for valid, malformed, missing, inconsistent and legacy id-only payloads, plus an admin callable-contract assertion that transports the optional reference exactly; these Kotlin tests are WRITTEN, NOT RUN; `./gradlew :app:testDebugUnitTest` stopped before test execution because JAVA_HOME is unset and `java` is absent from PATH. Strengthened the fake-Firestore admin search test to assert one exact `reference == DSP-...` query with limit 1 and rejection before a dispute query; added English/Swahili receipt/search resource assertions; localization guard and XML parsing pass. The emulator handler assertions for stored/returned/notice reference and preservation of jobId/jobRef, reportedBy/raisedBy and reportedUserId/respondentUid are WRITTEN and syntax-checked, NOT EXECUTED. Existing fake-Firestore concurrent sequence tests are not real Firestore concurrency evidence. No Android compile/JVM, Firestore emulator, handset, deployed-backend or production verification. Preserve all dispute IDs and migration aliases; keep IN_PROGRESS and do not claim integration or completion.
+
+2026-12-26 hosted CI: run 51943458131 completed successfully, including Backend handler tests (Firestore emulator), Firestore rules tests (emulator) and backend build/tests; run 51943458212 completed successfully, including Kotlin compile, debug APK assembly, JVM unit tests and Android Lint. The handler suite executes dispute reference storage, returned receipt, respondent notice and same-party concurrent-filing protection. The Android JVM job executes the checked-in dispute receipt/contract test source set. This does not prove the physical-device UI, and the same-party concurrency case is not a real-emulator contention test of daily sequence allocation across independent simultaneous jobs. Keep IN_PROGRESS; no deployment or production verification.
 ```
 
 **Specific blockers recorded by the inventory extraction**

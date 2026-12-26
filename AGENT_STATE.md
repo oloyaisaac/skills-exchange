@@ -11,21 +11,19 @@ the merged tree; they were absent only in the stale pre-fast-forward checkout an
 follow-up candidate. The prior 2026-11-24 and 2026-12-25 inventories remain unchanged as dated snapshots.
 
 Current PRD reconciliation: 403 unique IDs, 235 `DONE`, 168 non-`DONE`; the requested 169 remains
-unresolved and no story was invented. `REM-082`, `REM-125`, `REM-132`, and `REM-144` remain
-`IN_PROGRESS`; `GAP-011` remains `NOT_STARTED`. Current hash-bound inventory is
+unresolved and no story was invented. `REM-082`, `REM-132`, and `REM-144` remain `IN_PROGRESS`; `REM-125` is now
+`VERIFICATION_PENDING` after hosted emulator/JVM checks passed, pending physical-device runtime verification;
+`GAP-011` remains `NOT_STARTED`. Current hash-bound inventory is
 `docs/triage/unfinished_story_inventory_2026-12-26.json` plus its rendered `.md`, sourced from PRD SHA-256
-`ddf85182d22eb84d812d973e72617c2453d373bc50247369de65757e8419f6eb`. A–D counts are A33/B41/C67/D27;
+`a190fb504330946c6cd4deba6559c710659adfa2be420a95cccac4def647027e`. A–D counts are A33/B41/C67/D27;
 full-story startability A18/B2/C0/D0 is carried forward from the 2026-11-24 triage, not freshly
 reassessed. The GAP-011 read-surface note distinguishes owner-scoped `momo_transactions`/`momo_payouts`
-reads and the bounded `getWallet` callable from the missing complete receipt-history UI; no story status
-was promoted.
+reads and the bounded `getWallet` callable from the missing complete receipt-history UI; REM-125 moved to `VERIFICATION_PENDING`, and no story was
+marked `DONE`.
 
-Executed 2026-12-26: Functions build/lint/full Node unit+callable suite PASS (2,983/2,983); story status
-selftest/check, inventory renderer and source-hash/count invariants, document-map check, stale-doc guard,
-suite-count and handler-registration checks, secret scan + scanner selftest, PRD JSON parse and
-`git diff --check` PASS. No Firestore rules/handler emulator, Android compile/JVM/UI, device, provider or
-production test ran; Java/JDK, Android SDK, Firebase CLI and emulator were unavailable. No deployment,
-production write, live money, service/worker activation, migration/backfill or owner decision is claimed.
+Local sandbox verification on 2026-12-26: Functions build/lint/full Node unit+callable suite PASS (2,983/2,983); story-status selftest/check, inventory renderer and PRD hash/count invariants, document-map/stale-doc guards, suite-count, handler-registration and secret-scan checks PASS. Java/JDK, Android SDK, Firebase CLI and emulator were unavailable locally, so those tasks were not run in this sandbox.
+
+Hosted CI for initial follow-up commit `1ada5bbf949b375898302b789479fcb983f0a376` passed all 12 PR checks in runs `51943458131` and `51943458212`, including backend build/tests, Firestore handler/rules/Auth/SOS emulator jobs, Android compile/JVM unit tests/Android Lint, release R8/shrink, docs, secret scan and supply-chain. Those checks do not establish physical-device/UI, provider or production behavior. Follow-up PR #286 is open; this update changes project records only. No deployment, production write, live money, service/worker activation, migration/backfill or owner decision is claimed.
 
 ## 2026-11-24 continuation — REM-082 server-backed SOS desk; Android verification blocked
 
