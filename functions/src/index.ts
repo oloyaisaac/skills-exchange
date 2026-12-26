@@ -1557,7 +1557,8 @@ export const getMySupportTicket = functions.runWith(callable()).https.onCall(asy
   if (!snapshot.exists || snapshot.get("ownerUid") !== context.auth.uid) {
     throw new functions.https.HttpsError("not-found", "That support ticket was not found.");
   }
-  const messageSnapshot = await ticketRef.collection("messages").orderBy("createdAt", "desc").limit(100).get();
+  const messageSnapshot = await db.collection("support_tickets").doc(reference)
+    .collection("messages").orderBy("createdAt", "desc").limit(100).get();
   const ticket = snapshot.data() ?? {};
   return {
     ticket: {
@@ -1660,7 +1661,8 @@ export const getSupportTicketDetails = functions.runWith(callable()).https.onCal
     await recordSensitiveRead({ actorUid, recordType: "support_ticket", outcome: "DENIED", purposeRef: `support_ticket:${reference}`, denialReason: ownerUid ? "SELF_ACCESS" : "MALFORMED_OWNER", resultCount: 0 });
     throw new functions.https.HttpsError("permission-denied", "You cannot work your own support ticket.");
   }
-  const messageSnapshot = await ticketRef.collection("messages").orderBy("createdAt", "desc").limit(100).get();
+  const messageSnapshot = await db.collection("support_tickets").doc(reference)
+    .collection("messages").orderBy("createdAt", "desc").limit(100).get();
   await recordSensitiveRead({ actorUid, recordType: "support_ticket", outcome: "GRANTED", purposeRef: `support_ticket:${reference}`, resultCount: 1 + messageSnapshot.size });
   return {
     ticket: {

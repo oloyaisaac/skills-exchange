@@ -118,7 +118,7 @@ jobs:
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
             # Full Functions suite: pure-core tests plus callable tests, count pinned by check_suite_counts.
-            grep -qx "# pass 2954" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 2983" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -282,7 +282,7 @@ jobs:
           # The step only passes when exactly the handler tests ran and none failed: an exact count
           # makes a suite that silently runs nothing a failure rather than a green check.
           [ "$status" -eq 0 ] || exit "$status"
-          grep -qx "# pass 303" "$RUNNER_TEMP/handlers.log"
+          grep -qx "# pass 308" "$RUNNER_TEMP/handlers.log"
           grep -qx "# fail 0" "$RUNNER_TEMP/handlers.log"
 
       # A failing handler test is worth more than a red mark: this sandbox cannot read GitHub's log
@@ -387,11 +387,11 @@ jobs:
           # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
           # well so `pass` and `tests` cannot disagree.
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
-          # The configured suite has 232 test cases: 219 executable by default and 13 gated
+          # The configured suite has 234 test cases: 221 executable by default and 13 gated
           # Storage cases. FULL-003 adds registry-denial coverage; exact TAP totals are pinned below.
           # The gated Storage cases remain disabled for the documented storage/unknown emulator issue.
-          grep -qx "# tests 232" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 219" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 234" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 221" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing
