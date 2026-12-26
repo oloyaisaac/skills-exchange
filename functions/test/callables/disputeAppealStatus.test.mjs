@@ -12,6 +12,9 @@ const STRANGER = { auth: { uid: "stranger_01", token: {} } };
 
 function dispute(overrides = {}) {
   return {
+    jobId: "job_01",
+    disputeReason: "WORK_NOT_COMPLETED",
+    description: "The work did not match the agreed completion record.",
     reportedBy: "party_01",
     reportedUserId: "worker_01",
     status: "RESOLVED",
@@ -108,4 +111,82 @@ test("GAP-015 batched customer status returns only records bound to the authenti
   assert.equal(result.states.find(state => state.disputeId === "respondent_case").requestId, "appeal_request_02");
   assert.equal(result.states.find(state => state.disputeId === "alias_case").eligible, true);
   await assert.rejects(() => lib.getMyDisputeAppealStatuses.run({}, {}), isCode("unauthenticated"));
+});
+
+test("GAP-015 customer case pages include both parties, de-duplicate aliases, and skip malformed records", async () => {
+  const lib = await load({
+    reporter_case: dispute({
+      jobId: "job_reporter",
+      disputeReason: "WORK",
+      description: "Reporter case",
+      reference: "DSP-260301-234",
+    }),
+    respondent_case: dispute({ jobId: "job_respondent", reportedBy: "client_02", reportedUserId: "party_01", status: "ESCALATED",
+      appeal: { submittedAt: NOW - 100, submittedBy: "client_02", grounds: "A meaningful appeal reason.", raiseRequestId: "appeal_request_02" } }),
+    alias_case: dispute({ jobId: "job_alias", reportedBy: undefined, raisedBy: "party_01", reportedUserId: undefined, respondentUid: "worker_03" }),
+    workflow_status_case: dispute({ jobId: "job_legacy_status", status: undefined, workflowStatus: "RESOLVED" }),
+    malformed_reference_case: dispute({ jobId: "job_bad_reference", reference: "DSP-260301-I00" }),
+    overlong_reference_case: dispute({
+      jobId: "job_overlong_reference",
+      reference: `DSP-260301-${"2".repeat(12)}`,
+    }),
+    malformed_case: dispute({ jobId: "", reportedBy: "party_01" }),
+    conflicting_alias: dispute({ jobId: "job_conflict", raisedBy: "stranger_01" }),
+    private_case: dispute({ jobId: "job_private", reportedBy: "stranger_01", reportedUserId: "worker_04" }),
+  });
+
+  const page = await lib.getMyDisputePage.run({ limit: 10 }, PARTY);
+  assert.deepEqual(new Set(page.disputes.map(row => row.disputeId)), new Set([
+    "reporter_case",
+    "respondent_case",
+    "alias_case",
+    "workflow_status_case",
+    "malformed_reference_case",
+    "overlong_reference_case",
+  ]));
+  const reporterCase = page.disputes.find(row => row.disputeId === "reporter_case");
+  const respondentCase = page.disputes.find(row => row.disputeId === "respondent_case");
+  const aliasCase = page.disputes.find(row => row.disputeId === "alias_case");
+  const legacyStatusCase = page.disputes.find(row => row.disputeId === "workflow_status_case");
+  const malformedReferenceCase = page.disputes.find(row => row.disputeId === "malformed_reference_case");
+  const overlongReferenceCase = page.disputes.find(row => row.disputeId === "overlong_reference_case");
+  assert.equal(reporterCase.reportedBy, "party_01");
+  assert.equal(reporterCase.reference, "DSP-260301-234");
+  assert.equal(malformedReferenceCase.reference, null);
+  assert.equal(overlongReferenceCase.reference, null);
+  assert.equal(reporterCase.reportedUserId, "worker_01");
+  assert.equal(respondentCase.reportedBy, "client_02");
+  assert.equal(respondentCase.reportedUserId, "party_01");
+  assert.equal(respondentCase.appealStatus, "PENDING");
+  assert.equal(respondentCase.grounds, "A meaningful appeal reason.");
+  assert.equal(aliasCase.reportedBy, "party_01");
+  assert.equal(aliasCase.reportedUserId, "worker_03");
+  assert.equal(legacyStatusCase.status, "RESOLVED");
+  assert.equal(page.skippedMalformed, 2);
+  assert.equal(page.hasMore, false);
+  assert.equal(page.disputes.every(row => !Object.hasOwn(row, "adminNotes")), true);
+  await assert.rejects(() => lib.getMyDisputePage.run({}, {}), isCode("unauthenticated"));
+  await assert.rejects(
+    () => lib.getMyDisputePage.run({ cursor: { disputeId: "../unsafe" } }, PARTY),
+    isCode("invalid-argument"),
+  );
+});
+
+test("GAP-015 customer case pagination advances by stable case id and stays bounded", async () => {
+  const rows = Object.fromEntries(Array.from({ length: 5 }, (_, index) => [`case_${index + 1}`, dispute({ jobId: `job_${index + 1}` })]));
+  const lib = await load(rows);
+  const first = await lib.getMyDisputePage.run({ limit: 2 }, PARTY);
+  assert.deepEqual(first.disputes.map(row => row.disputeId), ["case_5", "case_4"]);
+  assert.equal(first.hasMore, true);
+  assert.deepEqual(first.nextCursor, { disputeId: "case_4" });
+  const second = await lib.getMyDisputePage.run({ limit: 2, cursor: first.nextCursor }, PARTY);
+  assert.deepEqual(second.disputes.map(row => row.disputeId), ["case_3", "case_2"]);
+  assert.equal(second.hasMore, true);
+  const third = await lib.getMyDisputePage.run({ limit: 2, cursor: second.nextCursor }, PARTY);
+  assert.deepEqual(third.disputes.map(row => row.disputeId), ["case_1"]);
+  assert.equal(third.hasMore, false);
+  assert.deepEqual(
+    [...first.disputes, ...second.disputes, ...third.disputes].map(row => row.disputeId),
+    ["case_5", "case_4", "case_3", "case_2", "case_1"],
+  );
 });

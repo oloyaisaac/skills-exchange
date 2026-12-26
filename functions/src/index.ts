@@ -9205,6 +9205,135 @@ export const getMyDisputeAppealStatuses = functions.runWith(callable()).https.on
   })
 );
 
+const MY_DISPUTE_PAGE_SIZE = 25;
+const MY_DISPUTE_PAGE_MAX_SIZE = 50;
+
+/** A deliberately small party-safe projection; never echo operator notes or unrelated dispute fields. */
+function customerDisputePageRow(
+  disputeId: string,
+  dispute: Record<string, unknown>,
+  callerUid: string,
+  nowMillis: number,
+): Record<string, unknown> | null {
+  if (!isSafeIdentifier(disputeId)) return null;
+  const appealState = customerAppealStatus(disputeId, dispute, callerUid, nowMillis);
+  if (!appealState) return null;
+
+  const reportedBy = typeof dispute.reportedBy === "string" ? dispute.reportedBy
+    : typeof dispute.raisedBy === "string" ? dispute.raisedBy : "";
+  const reportedUserId = typeof dispute.reportedUserId === "string" ? dispute.reportedUserId
+    : typeof dispute.respondentUid === "string" ? dispute.respondentUid : "";
+  const jobId = typeof dispute.jobId === "string" ? dispute.jobId
+    : typeof dispute.jobRef === "string" ? dispute.jobRef : "";
+  const reasonValue = typeof dispute.disputeReason === "string" ? dispute.disputeReason
+    : typeof dispute.reason === "string" ? dispute.reason : "";
+  const statusValue = typeof dispute.status === "string" ? dispute.status
+    : typeof dispute.workflowStatus === "string" ? dispute.workflowStatus : "";
+  const descriptionValue = typeof dispute.description === "string" ? dispute.description : "";
+  if (!isSafeIdentifier(jobId) || reasonValue.trim().length === 0 || statusValue.trim().length === 0 ||
+      reasonValue.length > 120 || statusValue.length > 80 || descriptionValue.length > 4_000) return null;
+
+  const resolutionAmount = typeof dispute.resolutionAmount === "number" && Number.isFinite(dispute.resolutionAmount) &&
+      dispute.resolutionAmount >= 0 && dispute.resolutionAmount <= Number.MAX_SAFE_INTEGER
+    ? dispute.resolutionAmount
+    : null;
+  const evidenceValue = dispute.evidenceUrlsCsv ?? dispute.evidenceUrls;
+  const evidenceUrls = Array.isArray(evidenceValue)
+    ? evidenceValue.filter((value): value is string => typeof value === "string" && value.length <= 2_000).slice(0, 20)
+    : typeof evidenceValue === "string"
+      ? evidenceValue.split(",").map(value => value.trim()).filter(value => value.length > 0 && value.length <= 2_000).slice(0, 20)
+      : [];
+
+  return {
+    ...appealState,
+    // The page supports the legacy workflowStatus alias for display, while appeal eligibility stays
+    // bound to the canonical live status consumed by customerAppealStatus.
+    status: statusValue.trim(),
+    // Canonical participant IDs are included only after customerAppealStatus has established that this
+    // caller is one of the two parties. Android uses them for its optional Room projection; the sheet
+    // does not reveal them as user-facing content.
+    reportedBy,
+    reportedUserId,
+    jobId,
+    // Expose only the generated canonical dispute reference. Malformed legacy values are omitted;
+    // never substitute the document id or invent a customer-facing identifier.
+    reference: normalizeCaseReference(dispute.reference, CASE_REFERENCE_RULES.DISPUTE.prefix),
+    disputeReason: reasonValue.trim(),
+    description: descriptionValue,
+    evidenceUrls,
+    resolutionType: typeof dispute.resolutionType === "string" && dispute.resolutionType.length <= 80
+      ? dispute.resolutionType
+      : "",
+    resolutionAmount,
+    createdAtMillis: toMillis(dispute.createdAt),
+    updatedAtMillis: toMillis(dispute.updatedAt),
+    resolvedAtMillis: toMillis(dispute.resolvedAt),
+  };
+}
+
+/**
+ * Party-scoped, bounded discovery for both dispute parties. Each alias query is bounded before unioning;
+ * the stable document-id cursor lets missing timestamps be displayed as unavailable rather than silently
+ * excluding a case. The client receives no internal admin notes or unrelated records.
+ */
+export const getMyDisputePage = functions.runWith(callable()).https.onCall(
+  rateLimited("getMyDisputePage", async (data, context) => {
+    if (!context.auth) {
+      throw new functions.https.HttpsError("unauthenticated", "Sign in to view your disputes.");
+    }
+    const uid = context.auth.uid;
+    const requestedLimit = data?.limit;
+    const limit = typeof requestedLimit === "number" && Number.isSafeInteger(requestedLimit)
+      ? Math.min(MY_DISPUTE_PAGE_MAX_SIZE, Math.max(1, requestedLimit))
+      : MY_DISPUTE_PAGE_SIZE;
+    const cursorValue = data?.cursor;
+    let afterRef: FirebaseFirestore.DocumentReference | null = null;
+    if (cursorValue !== undefined && cursorValue !== null) {
+      if (typeof cursorValue !== "object" || Array.isArray(cursorValue)) {
+        throw new functions.https.HttpsError("invalid-argument", "The dispute page cursor is malformed.");
+      }
+      const cursorId = (cursorValue as Record<string, unknown>).disputeId;
+      if (!isSafeIdentifier(cursorId)) {
+        throw new functions.https.HttpsError("invalid-argument", "The dispute page cursor is malformed.");
+      }
+      afterRef = db.collection("disputes").doc(cursorId);
+    }
+
+    const aliases = ["reportedBy", "reportedUserId", "raisedBy", "respondentUid"] as const;
+    const snapshots = await Promise.all(aliases.map(alias => {
+      let query: FirebaseFirestore.Query = db.collection("disputes")
+        .where(alias, "==", uid)
+        .orderBy(admin.firestore.FieldPath.documentId(), "desc");
+      if (afterRef) query = query.startAfter(afterRef);
+      return query.limit(limit + 1).get();
+    }));
+
+    const unique = new Map<string, Record<string, unknown>>();
+    for (const snapshot of snapshots) {
+      for (const row of snapshot.docs) unique.set(row.id, row.data());
+    }
+    const ordered = [...unique.entries()].sort(([left], [right]) => left === right ? 0 : left > right ? -1 : 1);
+    const pageRows = ordered.slice(0, limit);
+    const nowMillis = Date.now();
+    const disputes: Record<string, unknown>[] = [];
+    let skippedMalformed = 0;
+    for (const [disputeId, dispute] of pageRows) {
+      const row = customerDisputePageRow(disputeId, dispute, uid, nowMillis);
+      if (row) disputes.push(row);
+      else skippedMalformed++;
+    }
+    const hasMore = ordered.length > limit || snapshots.some(snapshot => snapshot.size > limit);
+    const nextId = hasMore && pageRows.length > 0 ? pageRows[pageRows.length - 1][0] : null;
+    return {
+      success: true,
+      disputes,
+      hasMore,
+      nextCursor: nextId ? { disputeId: nextId } : null,
+      skippedMalformed,
+    };
+  })
+);
+
 // =====================================================================================
 // R10: trust & safety — guarantor intake, reports, ratings, SOS dispatch truth, metrics.
 //

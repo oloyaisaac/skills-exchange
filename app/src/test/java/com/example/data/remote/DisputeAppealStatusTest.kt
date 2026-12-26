@@ -57,4 +57,48 @@ class DisputeAppealStatusTest {
         assertFalse(parsed.copy(grounds = "Different appeal grounds.").confirmsSubmission("appeal_request_01", expectedGrounds))
         assertFalse(parsed.copy(appealStatus = "UPHELD").confirmsSubmission("appeal_request_01", expectedGrounds))
     }
+
+    @Test
+    fun `party page projection includes canonical parties and drops malformed references`() {
+        val projection = response(mapOf(
+            "disputeId" to "case_0001",
+            "jobId" to "job_0001",
+            "reportedBy" to "party_0001",
+            "reportedUserId" to "worker_0001",
+            "disputeReason" to "WORK_NOT_COMPLETED",
+            "description" to "The work did not match the dated agreement.",
+            "evidenceUrls" to listOf("evidence/reference-01"),
+            "resolutionType" to "NO_ACTION",
+            "resolutionAmount" to 0L,
+            "createdAtMillis" to 1_700_000_000_000L,
+            "updatedAtMillis" to 1_700_000_000_100L,
+            "resolvedAtMillis" to 1_700_000_000_050L,
+            "reference" to "DSP-260301-234"
+        ))
+
+        val parsed = parsePartyDisputeRecord(projection)
+
+        assertNotNull(parsed)
+        assertEquals("party_0001", parsed!!.dispute.reportedBy)
+        assertEquals("worker_0001", parsed.dispute.reportedUserId)
+        assertEquals("ESCALATED", parsed.dispute.status)
+        assertEquals("appeal_request_01", parsed.appeal.requestId)
+        assertEquals("DSP-260301-234", parsed.reference)
+
+        val malformedReferences = listOf(
+            "DSP-0001",
+            "DSP-260301-I00",
+            "DSP-260301-22",
+            "DSP-260301-${"2".repeat(12)}",
+            "DSP-260301-234 ",
+            "dsp-260301-234",
+            "CASE-260301-234"
+        )
+        malformedReferences.forEach { reference ->
+            val malformedProjection = parsePartyDisputeRecord(projection + ("reference" to reference))
+            assertNotNull("The dispute remains displayable when its optional reference is invalid", malformedProjection)
+            assertNull("Malformed reference must not reach the customer UI", malformedProjection!!.reference)
+        }
+        assertNull(parsePartyDisputeRecord(projection - "reference")!!.reference)
+    }
 }

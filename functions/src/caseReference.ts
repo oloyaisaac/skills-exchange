@@ -6,6 +6,8 @@
  * across devices and the server. Case references identify records; they are never authorization tokens.
  */
 export const CASE_REFERENCE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+/** `Number.MAX_SAFE_INTEGER` in the 31-character alphabet needs at most eleven suffix characters. */
+export const CASE_REFERENCE_MAX_SUFFIX_LENGTH = 11;
 
 export const CASE_REFERENCE_KINDS = ["BUG_REPORT", "IMPROVEMENT_SUGGESTION", "DISPUTE", "SUPPORT_TICKET"] as const;
 export type CaseReferenceKind = (typeof CASE_REFERENCE_KINDS)[number];
@@ -92,6 +94,8 @@ export function normalizeCaseReference(value: unknown, expectedPrefix?: string):
   const prefix = expectedPrefix ? expectedPrefix.trim().toUpperCase() : "[A-Z]{2,3}";
   if (!/^[A-Z]{2,3}$/.test(prefix) && expectedPrefix) return null;
   const prefixPattern = expectedPrefix ? prefix : "[A-Z]{2,3}";
-  const pattern = new RegExp(`^${prefixPattern}-\\d{6}-[${CASE_REFERENCE_ALPHABET}]{3,}$`);
+  const pattern = new RegExp(
+    `^${prefixPattern}-\\d{6}-[${CASE_REFERENCE_ALPHABET}]{3,${CASE_REFERENCE_MAX_SUFFIX_LENGTH}}$`
+  );
   return pattern.test(normalized) ? normalized : null;
 }

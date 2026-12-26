@@ -16,12 +16,15 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performScrollTo
 import com.example.data.db.DisputeEntity
 import com.example.data.db.JobPostEntity
+import com.example.data.remote.DisputeAppealSnapshot
+import com.example.data.remote.PartyDisputeRecord
 import com.example.data.db.JobQuoteEntity
 import com.example.ui.components.JobPipelineKanban
 import com.example.ui.components.QuickRequestDrawer
 import com.example.ui.components.QuoteComparisonSheet
 import com.example.ui.components.QuoteSubmissionSheet
 import com.example.ui.components.TrustSafetySheet
+import com.example.ui.viewmodel.DisputeDiscoveryUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -43,6 +46,24 @@ class CriticalFlowComposeTest {
 
     @get:Rule
     val compose = createComposeRule()
+
+    private fun partyRecord(dispute: DisputeEntity) = PartyDisputeRecord(
+        dispute = dispute,
+        appeal = DisputeAppealSnapshot(
+            status = dispute.status,
+            eligible = false,
+            eligibilityReason = "NOT_CLOSED",
+            deadlineAtMillis = null,
+            appealStatus = "NOT_SUBMITTED",
+            requestId = null,
+            submittedByMe = false,
+            grounds = null,
+            submittedAtMillis = null,
+            outcome = null,
+            decidedAtMillis = null
+        ),
+        reference = null
+    )
 
     private fun job(id: String = "job_1", status: String = "In Progress") = JobPostEntity(
         id = id,
@@ -168,7 +189,17 @@ class CriticalFlowComposeTest {
         val dispute = DisputeEntity(id = "dispute", jobId = "job_1", reportedBy = "a",
             reportedUserId = "b", disputeReason = "OTHER", description = "Concern",
             status = "RESOLVED", resolutionType = "REFUND_PARTIAL", resolutionAmountMinor = -125L)
-        compose.setContent { TrustSafetySheet(isOpen = true, jobs = emptyList(), disputes = listOf(dispute), onDismiss = {}) }
+        val record = partyRecord(dispute)
+        compose.setContent {
+            TrustSafetySheet(
+                isOpen = true,
+                jobs = emptyList(),
+                isAuthenticated = true,
+                accountUid = "party",
+                discoveryState = DisputeDiscoveryUiState(accountUid = "party", records = listOf(record)),
+                onDismiss = {}
+            )
+        }
         compose.onNodeWithText("Resolution: REFUND PARTIAL • Amount needs review").performScrollTo().assertExists()
     }
 
@@ -177,7 +208,17 @@ class CriticalFlowComposeTest {
         val dispute = DisputeEntity(id = "dispute", jobId = "job_1", reportedBy = "a",
             reportedUserId = "b", disputeReason = "OTHER", description = "Concern",
             status = "OPEN", resolutionType = "", resolutionAmountMinor = null)
-        compose.setContent { TrustSafetySheet(isOpen = true, jobs = emptyList(), disputes = listOf(dispute), onDismiss = {}) }
+        val record = partyRecord(dispute)
+        compose.setContent {
+            TrustSafetySheet(
+                isOpen = true,
+                jobs = emptyList(),
+                isAuthenticated = true,
+                accountUid = "party",
+                discoveryState = DisputeDiscoveryUiState(accountUid = "party", records = listOf(record)),
+                onDismiss = {}
+            )
+        }
         compose.onNodeWithText("Resolution • Amount needs review").performScrollTo().assertExists()
     }
 

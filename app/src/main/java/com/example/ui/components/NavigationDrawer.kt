@@ -63,6 +63,7 @@ fun AppNavigationDrawer(
     currentUserPhone: String?,
     currentDistrict: String,
     onTriggerAuth: () -> Unit,
+    onTriggerTrustSafetyAuth: () -> Unit = onTriggerAuth,
     onNavigateToOnboarding: () -> Unit = {},
     onLogout: () -> Unit,
     currentUserProfile: UserProfileEntity? = null,
@@ -614,10 +615,12 @@ fun AppNavigationDrawer(
                         DrawerMenuItem(
                             icon = Icons.Outlined.Shield,
                             title = stringResource(R.string.drawer_safety_title),
-                            subtitle = stringResource(R.string.drawer_safety_sub),
+                            subtitle = stringResource(
+                                if (isAuthenticated) R.string.drawer_safety_sub else R.string.drawer_safety_sub_guest
+                            ),
                             onClick = {
                                 onDismiss()
-                                onOpenDisputes()
+                                if (isAuthenticated) onOpenDisputes() else onTriggerTrustSafetyAuth()
                             }
                         )
 

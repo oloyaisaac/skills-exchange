@@ -123,7 +123,7 @@ fun MainScreen(
     val availabilityBlockedReason by viewModel.availabilityBlockedReason.collectAsStateWithLifecycle()
 
     // AUDIT FIX (H3/H7/M1): data backing the Account & Services drawer destinations.
-    val myDisputes by viewModel.myDisputes.collectAsStateWithLifecycle()
+    val disputeDiscoveryState by viewModel.disputeDiscoveryState.collectAsStateWithLifecycle()
     val disputeAppealStates by viewModel.disputeAppealStates.collectAsStateWithLifecycle()
     val paymentReceiptHistoryState by viewModel.paymentReceiptHistoryState.collectAsStateWithLifecycle()
     val paymentReceiptDetailState by viewModel.paymentReceiptDetailState.collectAsStateWithLifecycle()
@@ -1440,7 +1440,12 @@ fun MainScreen(
         when (NotificationRouting.targetFor(notification.type)) {
             NotificationTarget.IDENTITY -> isIdentitySheetOpen = true
             NotificationTarget.WALLET -> isWalletSheetOpen = true
-            NotificationTarget.TRUST_SAFETY -> isTrustSafetySheetOpen = true
+            NotificationTarget.TRUST_SAFETY -> {
+                isTrustSafetySheetOpen = true
+                if (!isAuthenticated) {
+                    viewModel.triggerAuthFlow("Sign in to securely view your dispute cases and appeal status")
+                }
+            }
             NotificationTarget.QUOTE_COMPARISON -> if (job != null) {
                 quoteComparisonJob = job
                 isQuoteComparisonOpen = true
@@ -1467,7 +1472,8 @@ fun MainScreen(
         viewModel.resetAccountScopedEvidenceUiState(accountUid)
         if (accountUid != null) {
             if (isJobHistorySheetOpen) viewModel.loadPaymentReceiptHistory()
-            if (isTrustSafetySheetOpen) viewModel.loadMyDisputeAppealStatuses()
+            // Re-fetch after the account-scoped reset; the sheet effect can race this identity change.
+            if (isTrustSafetySheetOpen) viewModel.refreshMyDisputes()
         }
     }
 
@@ -1486,6 +1492,10 @@ fun MainScreen(
         currentUserPhone = currentUserPhone,
         currentDistrict = filterState.district,
         onTriggerAuth = { viewModel.triggerAuthFlow("Unlock account & verified credentials") },
+        onTriggerTrustSafetyAuth = {
+            isTrustSafetySheetOpen = true
+            viewModel.triggerAuthFlow("Sign in to securely view your dispute cases and appeal status")
+        },
         onNavigateToOnboarding = { viewModel.navigateToOnboarding() },
         onLogout = { viewModel.logoutUser() },
         currentUserProfile = currentUserProfile,
@@ -1782,9 +1792,13 @@ fun MainScreen(
     TrustSafetySheet(
         isOpen = isTrustSafetySheetOpen,
         jobs = jobs,
-        disputes = myDisputes,
+        isAuthenticated = isAuthenticated,
+        accountUid = viewerUid,
+        discoveryState = disputeDiscoveryState,
         appealStates = disputeAppealStates,
-        onRefreshAppeals = viewModel::loadMyDisputeAppealStatuses,
+        onRefreshDisputes = viewModel::refreshMyDisputes,
+        onLoadMoreDisputes = viewModel::loadMoreMyDisputes,
+        onTriggerAuth = { viewModel.triggerAuthFlow("Sign in to securely view your dispute cases and appeal status") },
         onRefreshAppeal = viewModel::loadDisputeAppealStatus,
         onSubmitAppeal = viewModel::submitDisputeAppeal,
         onDismiss = { isTrustSafetySheetOpen = false }
