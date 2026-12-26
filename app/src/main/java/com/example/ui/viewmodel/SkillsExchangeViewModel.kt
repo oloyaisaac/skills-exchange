@@ -5197,9 +5197,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     /** Continue the bounded page using only the cursor returned by the server. */
     fun loadMoreMyDisputes() = loadMyDisputePage(refresh = false)
 
-    /** Compatibility name retained for any older caller; this now loads the server dispute page. */
-    fun loadMyDisputeAppealStatuses() = refreshMyDisputes()
-
     private fun loadMyDisputePage(refresh: Boolean) {
         val actorUid = currentAuthenticatedUid()
         if (actorUid == null) {
