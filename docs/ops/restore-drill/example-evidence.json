@@ -1,0 +1,15 @@
+{
+  "_comment": "SHAPE ONLY. What an operator records after surveying the SCRATCH project. `now` is supplied by the script when absent.",
+  "restoredCounts": {
+    "users": 1800,
+    "jobs": 4200,
+    "wallets": 1600,
+    "worker_kyc": 310,
+    "admin_audit": 9100
+  },
+  "restoredIds": { "users": ["sample_user_1", "sample_user_2"], "jobs": ["sample_job_1"] },
+  "integrity": { "paymentsWithoutJob": 0, "kycWithoutUser": 0, "jobsWithoutOwner": 0, "auditWithoutActor": 0 },
+  "indexes": { "required": 21, "built": 21 },
+  "rules": { "deployed": true, "matchesRepository": true },
+  "restoreDurationMs": 0
+}
