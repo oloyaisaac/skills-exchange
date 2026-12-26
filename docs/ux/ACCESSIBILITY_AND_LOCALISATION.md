@@ -110,9 +110,10 @@ difference between *having* a translation and *shipping* the language.
 
 ## 4. Adding a locale
 
-1. Create `app/src/main/res/values-<lang>/strings.xml` with **every** name from `values/strings.xml`
-   (except `app_name`, which is exempt in the guard).
-2. `node scripts/check_ui_copy.mjs` — it prints the count and refuses a gap.
+1. Create `app/src/main/res/values-<lang>/strings.xml` with every name from `values/strings.xml`
+   (except `app_name`, which is exempt in the guard). If that file approaches the per-file asset limit,
+   split the translated entries across additional XML files in the same `values-<lang>/` folder.
+2. `node scripts/check_ui_copy.mjs` — it merges all locale XML files, prints the count and refuses a gap.
 3. Add the language to the copy matrix in the review documentation, and record who reviewed the
    translation and when. An unreviewed translation is a draft, not a locale.
 
