@@ -209,7 +209,7 @@ jobs:
           set -o pipefail
           npm run test:callables 2>&1 | tee /tmp/callables.log | grep -E "^# (pass|fail) "
           grep -qx "# fail 0" /tmp/callables.log
-          grep -qx "# pass 614" "/tmp/callables.log"
+          grep -qx "# pass 626" "/tmp/callables.log"
 
   supply-chain:
     name: Supply chain (SBOM, licences, hygiene)

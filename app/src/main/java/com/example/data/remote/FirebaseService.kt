@@ -723,7 +723,12 @@ class FirebaseService(private val context: Context? = null) {
         payload: Map<String, Any>,
         parse: (Map<*, *>?) -> T?
     ): Result<T> = try {
-        val response = FirebaseFunctions.getInstance().getHttpsCallable(name).call(payload).await()
+        // Revalidate at the single network boundary too, so a future caller cannot pass an untyped map.
+        val typedPayload = CallableContracts.payload(
+            name,
+            *payload.map { (field, value) -> field to (value as Any?) }.toTypedArray(),
+        )
+        val response = FirebaseFunctions.getInstance().getHttpsCallable(name).call(typedPayload).await()
         val data = response.data as? Map<*, *>
         val parsed = parse(data) ?: throw IllegalStateException("The support response was incomplete. Please retry.")
         Result.success(parsed)
