@@ -364,7 +364,8 @@ fun MainScreen(
     // next door, and it survived the first pass because the two capability names differ by one word.
     //
     // On an emergency desk the failure is worse than a dead button: the operator believes the raiser
-    // has been told, and nobody is coming.
+    // has been told, and nobody is coming. Queue visibility is separately gated by incident.read.
+    // Acknowledgement and resolution currently share the same incident.investigate grant.
     val canAcknowledgeIncidents = canInvestigateIncidents
     // The malformed-claim state: the server refuses EVERY capability check for such a token, so the
     // console must say so rather than render a grid of controls that each fail in turn.
@@ -397,6 +398,7 @@ fun MainScreen(
     val isAdminQueueLoading by viewModel.isAdminQueueLoading.collectAsStateWithLifecycle()
     val adminSosQueue by viewModel.adminSosQueue.collectAsStateWithLifecycle()
     val adminSosLoading by viewModel.adminSosLoading.collectAsStateWithLifecycle()
+    val adminSosQueueWarning by viewModel.adminSosQueueWarning.collectAsStateWithLifecycle()
     val adminSosError by viewModel.adminSosError.collectAsStateWithLifecycle()
     // R10-P2-02: the reporter's own outcome, and the safety desk's rows / metrics / last decision.
     // R10-P2-06: real reputation per worker, read from `worker_stats`. The cards used to show
@@ -1648,10 +1650,11 @@ fun MainScreen(
         isOpen = isAdminSosDeskOpen,
         queue = adminSosQueue,
         isLoading = adminSosLoading,
+        queueWarning = adminSosQueueWarning,
         isAdminUnlocked = isAdminUnlocked,
         accessPending = adminAccessPending,
-        canAcknowledgeIncidents = canAcknowledgeIncidents,
-        canInvestigateIncidents = canInvestigateIncidents,
+        canReadIncidents = canReadSafetyIncidents,
+        canInvestigateIncidents = canAcknowledgeIncidents,
         error = adminSosError,
         onUnlockOperator = { viewModel.refreshAdminAccess() },
         onRefresh = { viewModel.loadAdminSosQueue() },

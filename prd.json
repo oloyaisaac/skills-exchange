@@ -9162,11 +9162,11 @@
       "phase": 19,
       "title": "The operator desk cannot see an SOS raised on someone else's phone",
       "priority": "CRITICAL",
-      "status": "NOT_STARTED",
+      "status": "IN_PROGRESS",
       "depends_on": [
         "REM-081"
       ],
-      "description": "loadAdminSosQueue reads Room only. getSosQueue is the server queue that sees every incident, and no client code calls it; it is not a registered contract, which is why check_contracts_are_called passes.",
+      "description": "The operator desk previously read Room only even though getSosQueue contains cross-device SOS incidents. Without an Android call path and a merge, an SOS raised on another phone could not reach the desk.",
       "goal": "An SOS raised on any device appears on an operator desk within one refresh",
       "scope": {
         "include": [
@@ -9193,8 +9193,9 @@
       "source_finding": "SOS audit item 7",
       "reviewer": "R09",
       "review_report": "docs/TRUST_SAFETY_GAP_MATRIX.md",
-      "notes": "Not attempted in this pass: no JDK in the environment, the Kotlin suite cannot be compiled or run, and shipping unrun Android code to fix a life-safety path is worse than stating the gap.",
-      "status_reason": "Blocked by the environment: no JDK, so Kotlin cannot be compiled or tested here. The server side is ready."
+      "notes": "Implementation now wires the desk to the audited getSosQueue callable, merges decoded server incidents with open Room rows, gates queue visibility on incident.read, and warns when the server queue is unavailable or its 50-row limit may truncate results. Added Android unit tests for the server-only repository path, merge behavior, purpose forwarding, malformed responses and unavailable/full-page states. Contract, Kotlin-shape, UI-copy and audit-number guards pass; the repository Functions test-registration guard also passes. Android unit tests are written but remain unrun because no JDK is available in this environment; no deployment or production action occurred.",
+      "status_reason": "Android unit tests cannot be compiled or executed in this environment because no JDK is available; keep the story IN_PROGRESS until the Android tests run successfully.",
+      "verification_note": "Implementation: the Android contract and getSosQueue wrapper are registered, the desk supplies operator_sos_queue_refresh, and the repository merges decoded server rows with Room. Added a test proving a server-only incident reaches the desk and that the purpose is forwarded. Static contract, Kotlin file-shape, UI-copy and audit-number guards pass. The repository Functions test-registration guard also passes. Android unit tests remain unrun because no JDK is available; no production deployment or mutation was performed."
     },
     {
       "id": "REM-083",

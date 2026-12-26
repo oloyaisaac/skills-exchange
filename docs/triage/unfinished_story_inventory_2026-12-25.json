@@ -1,7 +1,7 @@
 {
   "inventory_date": "2026-12-25",
   "source_prd": "prd.json",
-  "source_prd_sha256": "00d7f64dc94dd5efcedb92bc2407f7d518c2cdcc073688af8b574a484c7dba7c",
+  "source_prd_sha256": "dc5aab4cc6ef94ded470cbc6b6b1d143fde63a5ecbcbdcc39f117a20451eba01",
   "scope": "All PRD story objects whose status is not DONE, using the current five-status vocabulary; exact IDs/titles/status/priorities/dependencies/acceptance and test fields are copied from prd.json.",
   "requested_story_count": 169,
   "authoritative_prd_story_count": 403,
@@ -14,8 +14,8 @@
     "status_breakdown": {
       "BLOCKED": 4,
       "IMPLEMENTING": 14,
-      "IN_PROGRESS": 20,
-      "NOT_STARTED": 78,
+      "IN_PROGRESS": 21,
+      "NOT_STARTED": 77,
       "TESTING": 15,
       "UNVERIFIED": 8,
       "VERIFICATION_PENDING": 29
@@ -3697,7 +3697,7 @@
     {
       "id": "REM-082",
       "title": "The operator desk cannot see an SOS raised on someone else's phone",
-      "status": "NOT_STARTED",
+      "status": "IN_PROGRESS",
       "priority": "CRITICAL",
       "category": "A",
       "category_rationale": "A bounded repository-only implementation/test/documentation slice can proceed without a production write, money effect, service activation, legal/policy choice, or new owner approval. Preserve the listed dependencies and fail-closed boundaries.",
@@ -3734,12 +3734,12 @@
         "test_results": null,
         "independent_verification": null,
         "evidence_required": "A test proving a server-only incident reaches the desk",
-        "verification_note": null
+        "verification_note": "Implementation: the Android contract and getSosQueue wrapper are registered, the desk supplies operator_sos_queue_refresh, and the repository merges decoded server rows with Room. Added a test proving a server-only incident reaches the desk and that the purpose is forwarded. Static contract, Kotlin file-shape, UI-copy and audit-number guards pass. The repository Functions test-registration guard also passes. Android unit tests remain unrun because no JDK is available; no production deployment or mutation was performed."
       },
       "specific_blockers": [
         {
           "source_field": "status_reason",
-          "text": "Blocked by the environment: no JDK, so Kotlin cannot be compiled or tested here. The server side is ready."
+          "text": "Android unit tests cannot be compiled or executed in this environment because no JDK is available; keep the story IN_PROGRESS until the Android tests run successfully."
         }
       ]
     },
@@ -8715,8 +8715,8 @@
     "BLOCKED": 4,
     "DONE": 235,
     "IMPLEMENTING": 14,
-    "IN_PROGRESS": 20,
-    "NOT_STARTED": 78,
+    "IN_PROGRESS": 21,
+    "NOT_STARTED": 77,
     "TESTING": 15,
     "UNVERIFIED": 8,
     "VERIFICATION_PENDING": 29

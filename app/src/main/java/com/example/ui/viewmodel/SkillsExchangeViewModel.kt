@@ -38,6 +38,9 @@ import com.example.data.remote.ConsentVersions
 import com.example.data.remote.ReportResolutionOutcome
 import com.example.data.remote.ReportSubmissionOutcome
 import com.example.data.remote.SosDispatchInfo
+import com.example.data.remote.SosIncidentQueue
+import com.example.data.remote.SosQueueReadWarning
+import com.example.data.remote.AdminCapability
 import com.example.data.remote.AccountDeletionRules
 import com.example.data.remote.PhoneVerificationService
 import com.example.data.remote.PhoneVerificationService.OtpResponse
@@ -1825,43 +1828,82 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         sosClearState.value = SosClearState.Idle
     }
 
-    // --- H7 / AUDIT-A-SOS: admin incident-monitoring queue (backend foundation, no UI yet) ---
+    // --- H7 / AUDIT-A-SOS: admin incident-monitoring queue ---------------------------------------------
     private val _adminSosLoading = MutableStateFlow(false)
     val adminSosLoading: StateFlow<Boolean> = _adminSosLoading.asStateFlow()
+    /** Latest queue request wins; logout/account changes invalidate any response still in flight. */
+    private var adminSosQueueRequestGeneration = 0L
 
     private val _adminSosQueue = MutableStateFlow<List<SosIncidentEntity>>(emptyList())
     val adminSosQueue: StateFlow<List<SosIncidentEntity>> = _adminSosQueue.asStateFlow()
+
+    private val _adminSosQueueWarning = MutableStateFlow<SosQueueReadWarning?>(null)
+    val adminSosQueueWarning: StateFlow<SosQueueReadWarning?> = _adminSosQueueWarning.asStateFlow()
 
     private val _adminSosError = MutableStateFlow<String?>(null)
     val adminSosError: StateFlow<String?> = _adminSosError.asStateFlow()
 
     /**
-     * ADMIN DESK: refresh the active-SOS queue from the authoritative Room record.
-     * The Firestore mirror is best-effort; Room is the source of truth for the UI.
+     * ADMIN DESK: refresh the merged Room/server SOS queue.
+     *
+     * Room retains a raise made while offline; the audited server read makes an incident raised on
+     * another phone visible here. A failed or capped response is surfaced as a warning instead of an
+     * empty-list success, and every request carries the desk's recorded purpose reference.
      */
     fun loadAdminSosQueue() {
+        val requestGeneration = ++adminSosQueueRequestGeneration
+        val sessionUid = currentAuthenticatedUid()
+        if (sessionUid == null || !hasSosQueueReadCapability()) {
+            _adminSosQueue.value = emptyList()
+            _adminSosQueueWarning.value = null
+            _adminSosError.value = null
+            _adminSosLoading.value = false
+            return
+        }
         viewModelScope.launch {
             _adminSosLoading.value = true
             _adminSosError.value = null
+            // Keep the last snapshot's availability/completeness caveat visible until this refresh succeeds.
             try {
-                _adminSosQueue.value = repository.getActiveSosIncidents().first()
+                if (!isCurrentAdminSosQueueRequest(requestGeneration, sessionUid)) return@launch
+                val snapshot = repository.getAdminSosQueueSnapshot(
+                    purposeRef = SosIncidentQueue.ADMIN_QUEUE_PURPOSE_REF
+                )
+                if (!isCurrentAdminSosQueueRequest(requestGeneration, sessionUid)) return@launch
+                _adminSosQueue.value = snapshot.incidents
+                _adminSosQueueWarning.value = snapshot.warning
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
-            } catch (t: Throwable) {
-                _adminSosError.value = "Could not load incident queue."
+            } catch (_: Throwable) {
+                if (isCurrentAdminSosQueueRequest(requestGeneration, sessionUid)) {
+                    // Preserve the last displayed rows; a failure is never evidence that the queue is clear.
+                    _adminSosQueueWarning.value = SosQueueReadWarning.SERVER_UNAVAILABLE
+                }
             } finally {
-                _adminSosLoading.value = false
+                if (requestGeneration == adminSosQueueRequestGeneration) {
+                    _adminSosLoading.value = false
+                }
             }
         }
     }
 
+    private fun hasSosQueueReadCapability(): Boolean {
+        val access = adminAccess.value
+        return access is com.example.data.remote.AdminAccess.Granted && !access.malformed &&
+            AdminCapability.INCIDENT_READ in access.capabilities
+    }
+
+    private fun isCurrentAdminSosQueueRequest(requestGeneration: Long, sessionUid: String): Boolean =
+        requestGeneration == adminSosQueueRequestGeneration &&
+            currentAuthenticatedUid() == sessionUid && hasSosQueueReadCapability()
+
     // --- Scenario 3: the worker-incapacity desk -------------------------------------------------------
     //
-    // A SEPARATE DESK FROM THE SOS QUEUE, and deliberately so. The SOS queue reads Room (`getActiveSosIncidents`),
-    // because a panic button's record is written on the device. An incapacity report is written by the SERVER
-    // inside a transaction -- it has to be, because the same transaction freezes the escrow -- so there is no
-    // local row to read. This desk therefore calls the callable, which is also the only path that records the
-    // operator's read in the ledger.
+    // A SEPARATE DESK FROM THE SOS QUEUE, and deliberately so. The SOS queue merges Room's offline raise
+    // record with the audited `getSosQueue` server mirror so an incident from another phone is visible too.
+    // An incapacity report is written by the SERVER inside a transaction -- it has to be, because the same
+    // transaction freezes the escrow -- so there is no local row to read. This desk therefore calls its
+    // callable, which is also the only path that records the operator's read in the ledger.
     private val _incapacityQueue = MutableStateFlow<List<Map<String, Any>>>(emptyList())
     val incapacityQueue: StateFlow<List<Map<String, Any>>> = _incapacityQueue.asStateFlow()
 
@@ -4222,6 +4264,12 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             val access = repository.checkAdminAccess(forceRefreshToken)
             if (requestGeneration != adminAccessRequestGeneration) return@launch
             adminAccess.value = access
+            if (!hasSosQueueReadCapability()) {
+                adminSosQueueRequestGeneration++
+                _adminSosLoading.value = false
+                _adminSosQueue.value = emptyList()
+                _adminSosQueueWarning.value = null
+            }
             if (access is com.example.data.remote.AdminAccess.Granted && !access.malformed) {
                 loadAdminVerificationQueue()
             }
@@ -4254,6 +4302,10 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     fun refreshAdminAccessOnDrawerOpen() {
         if (!hasSignedInUser()) {
             adminAccessRequestGeneration++
+            adminSosQueueRequestGeneration++
+            _adminSosLoading.value = false
+            _adminSosQueue.value = emptyList()
+            _adminSosQueueWarning.value = null
             adminAccess.value = com.example.data.remote.AdminAccess.NotAdmin
             return
         }
@@ -5628,11 +5680,14 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // decision in progress. None of it belongs to the next account on the device.
             // GAP-006: the whole model is cleared, not just the boolean. The capability set and the role
             // names belong to the previous operator and must not survive into the next account's session.
-            // Invalidate any access request still completing for the account that just signed out.
+            // Invalidate any access/queue request still completing for the account that just signed out.
             adminAccessRequestGeneration++
+            adminSosQueueRequestGeneration++
+            _adminSosLoading.value = false
             adminAccess.value = com.example.data.remote.AdminAccess.Loading
             adminVerificationQueue.value = emptyList()
             _adminSosQueue.value = emptyList()
+            _adminSosQueueWarning.value = null
             _adminSosError.value = null
             adminDisputeQueue.value = emptyList()
             selectedDispute.value = null

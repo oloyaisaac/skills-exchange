@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.db.SosIncidentEntity
+import com.example.data.remote.SosQueueReadWarning
 import com.example.ui.theme.IndustrialEmerald
 import com.example.ui.theme.IndustrialEmeraldDark
 import com.example.ui.theme.RedDanger
@@ -75,11 +76,10 @@ import java.util.Locale
  * `admin_audit` line records. `SkillsExchangeViewModel` now calls the server first and only then
  * writes Room, so the claim and the code agree.
  *
- * Rows arrive from Room. That ordering still matters for an emergency -- the queue must not depend on
- * a network round trip that the mirror may have lost -- but Room is no longer described as the source
- * of truth for the LIFECYCLE: the server callable is, because it is the one that decides whether the
- * transition is allowed and the one whose `admin_audit` line is append-only. Room holds a replica of
- * that decision, written after the server made it.
+ * Rows are merged from Room and the audited server queue. Room retains an emergency raised while the
+ * device was offline; the server read makes an incident raised on another phone visible and supersedes
+ * stale local lifecycle state. The server callable remains the authority for transitions and writes the
+ * append-only `admin_audit` line; Room holds a replica of that decision after the server made it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -87,6 +87,7 @@ fun AdminSosDeskSheet(
     isOpen: Boolean,
     queue: List<SosIncidentEntity>,
     isLoading: Boolean,
+    queueWarning: SosQueueReadWarning? = null,
     isAdminUnlocked: Boolean,
     /**
      * GAP-006: whether the server will honour `incident.read` for this operator.
@@ -98,13 +99,13 @@ fun AdminSosDeskSheet(
     // GAP-006: `true` while the capability answer is still in flight, so the desk can say "checking"
     // instead of telling an operator their role withholds the list when nobody has looked yet.
     accessPending: Boolean = false,
-    canAcknowledgeIncidents: Boolean = true,
+    canReadIncidents: Boolean = false,
     /**
      * GAP-006: whether the server will honour `incident.investigate`, which the acknowledge and resolve
      * transitions need. `incident.read` and `incident.investigate` are separate grants: an auditor may see
      * the queue and must not be able to clear an incident.
      */
-    canInvestigateIncidents: Boolean = true,
+    canInvestigateIncidents: Boolean = false,
     error: String?,
     onUnlockOperator: () -> Unit = {},
     onRefresh: () -> Unit,
@@ -122,8 +123,11 @@ fun AdminSosDeskSheet(
     val context = LocalContext.current
     val rejectedMessage = stringResource(R.string.sos_desk_rejected)
 
-    LaunchedEffect(isOpen) {
-        if (isOpen) {
+    val mayReadQueue = isAdminUnlocked && canReadIncidents && !accessPending
+    val visibleQueue = if (mayReadQueue) queue else emptyList()
+
+    LaunchedEffect(isOpen, mayReadQueue) {
+        if (isOpen && mayReadQueue) {
             inlineError = null
             successNote = null
             onRefresh()
@@ -145,7 +149,13 @@ fun AdminSosDeskSheet(
         ) {
             SosDeskTitle()
 
-            if (!isAdminUnlocked) {
+            if (accessPending) {
+                // Before answering, say we are asking. The alternative is the `!canReadIncidents`
+                // branch, which tells an operator their permissions are wrong when the truth is that the
+                // check has not returned -- on an emergency desk, the worst moment to be told that.
+                // Loading intentionally reports unlocked=false, so handle it before that fallback.
+                SosDeskBox(stringResource(R.string.sos_desk_checking_access))
+            } else if (!isAdminUnlocked) {
                 SosDeskBox(stringResource(R.string.sos_desk_locked_body))
                 OutlinedButton(
                     onClick = onUnlockOperator,
@@ -154,12 +164,7 @@ fun AdminSosDeskSheet(
                 ) {
                     Text(stringResource(R.string.sos_desk_unlock), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                 }
-            } else if (accessPending) {
-                // Before answering, say we are asking. The alternative is the `!canAcknowledgeIncidents`
-                // branch, which tells an operator their permissions are wrong when the truth is that the
-                // check has not returned -- on an emergency desk, the worst moment to be told that.
-                SosDeskBox(stringResource(R.string.sos_desk_checking_access))
-            } else if (!canAcknowledgeIncidents) {
+            } else if (!canReadIncidents) {
                 // GAP-006: the queue itself is gated on `incident.read`, so this operator sees no rows.
                 // A blank emergency desk reads as "nothing is happening", which is the worst possible
                 // wrong answer -- say plainly that the role is what is withholding the list.
@@ -176,8 +181,13 @@ fun AdminSosDeskSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (queue.isEmpty()) stringResource(R.string.sos_desk_none_active)
-                    else stringResource(R.string.sos_desk_active_count, queue.size),
+                    text = when {
+                        !mayReadQueue -> stringResource(R.string.sos_desk_queue_unverified_count)
+                        visibleQueue.isEmpty() && (isLoading || queueWarning != null) ->
+                            stringResource(R.string.sos_desk_queue_unverified_count)
+                        visibleQueue.isEmpty() -> stringResource(R.string.sos_desk_none_active)
+                        else -> stringResource(R.string.sos_desk_active_count, visibleQueue.size)
+                    },
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Slate700
@@ -188,7 +198,7 @@ fun AdminSosDeskSheet(
                         successNote = null
                         onRefresh()
                     },
-                    enabled = isAdminUnlocked && canAcknowledgeIncidents && pendingId == null,
+                    enabled = mayReadQueue && pendingId == null,
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(if (isLoading) stringResource(R.string.sos_desk_refreshing) else stringResource(R.string.common_refresh), fontSize = 11.5.sp)
@@ -196,17 +206,26 @@ fun AdminSosDeskSheet(
             }
 
             (inlineError ?: error)?.let { Text(it, fontSize = 11.5.sp, color = RedDanger) }
+            if (mayReadQueue) queueWarning?.let { warning ->
+                val message = when (warning) {
+                    SosQueueReadWarning.SERVER_UNAVAILABLE -> R.string.sos_desk_server_unavailable
+                    SosQueueReadWarning.SERVER_MAY_BE_INCOMPLETE -> R.string.sos_desk_queue_may_be_incomplete
+                }
+                SosDeskBox(stringResource(message))
+            }
             successNote?.let {
                 Text(it, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = IndustrialEmeraldDark)
             }
 
-            if (queue.isEmpty() && !isLoading) {
+            if (mayReadQueue && visibleQueue.isEmpty() && !isLoading && queueWarning == null) {
                 SosDeskBox(stringResource(R.string.sos_desk_empty))
             } else {
-                queue.forEach { incident ->
+                visibleQueue.forEach { incident ->
                     SosIncidentRow(
                         incident = incident,
-                        actionsEnabled = isAdminUnlocked && canInvestigateIncidents && pendingId == null,
+                        actionsEnabled = isAdminUnlocked && canInvestigateIncidents && pendingId == null &&
+                            (incident.status == SosIncidentEntity.STATUS_ACTIVE ||
+                                incident.status == SosIncidentEntity.STATUS_ACKNOWLEDGED),
                         isPending = pendingId == incident.id,
                         onAcknowledge = {
                             inlineError = null

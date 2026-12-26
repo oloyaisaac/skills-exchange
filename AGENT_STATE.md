@@ -1,3 +1,22 @@
+## 2026-11-24 continuation — REM-082 server-backed SOS desk; Android verification blocked
+
+Active checkout: `/home/user/skills-exchange`, branch `arena/15535ed2-skills-exchange`, HEAD
+`51ab3b57ab115e627b3e4df1b34199fae3608579`; Arena branch status is `pr_open`. The full working-tree
+status confirms 75 deletions under `functions/coverage/tmp/`; preserve them. No commit, push, merge,
+deployment, production mutation, provider call, money movement, or live service/worker activation occurred.
+
+REM-082 is `IN_PROGRESS` in `prd.json`, `TASKS.md`, and the refreshed triage inventory. Android now
+registers and calls `getSosQueue` with `operator_sos_queue_refresh`, strictly decodes the server response,
+merges it with open Room rows, lets server status supersede duplicate local state, and preserves local
+rows when the server is unavailable. The desk read is gated by `incident.read`, investigation actions by
+`incident.investigate`, and unavailable/full-page/empty states are not conflated. Tests cover merge,
+purpose contract/forwarding, server-only repository queue output, malformed payloads, and unavailable/
+50-row states. This is a data-path test, not a Compose rendering or device end-to-end test. `docs/safety/SAFETY_DESK_RUNBOOK.md` now records the source behavior and the remaining operational limits, and the read-only integrated audit has a scoped follow-up without changing its NO-GO conclusion.
+
+Android execution is blocked: `./gradlew :app:testDebugUnitTest --tests com.example.data.remote.CallableContractTest --tests com.example.data.remote.SosIncidentQueueTest --tests com.example.data.SosAdminQueueTest` exited before Gradle startup with `JAVA_HOME is not set and no 'java' command could be found in your PATH`; `java`, `javac`, `gradle`, and Android SDK variables are absent. Do not promote REM-082 until the Android compile and targeted tests succeed. Static verification passed: story-status guard (403 stories; DONE 235, IN_PROGRESS 21, VERIFICATION_PENDING 29, NOT_STARTED 77, UNVERIFIED 8, BLOCKED 4, IMPLEMENTING 14, TESTING 15), inventory renderer/hash (168 non-DONE records, 18 full-story-startable A and 2 B), callable-usage guard (115 registered / 109 invoked), Functions test-registration guard, Kotlin file-shape guard (306 files), audit-number and UI-copy guards, XML parsing, and `git diff --check`.
+
+The unfinished-story count remains unresolved: 403 canonical PRD stories include 168 non-DONE, not the requested 169. No 169th ID/title was invented. The current A/B audit classifies 18 category-A and 2 category-B stories as full-story-startable; this slice advances the already-authorized category-A REM-082 only. Next: when a JDK/Android toolchain is available in an authorized environment, run the Android compile and targeted tests; retain REM-082 as `IN_PROGRESS` until then. Continue the authorized A/B batch one story at a time without touching the 75 deletions or external systems.
+
 ## 2026-11-24 continuation — unfinished-story inventory, REM-144 receipt tests, deploy logs still unavailable
 
 Checkout remains `/home/user/skills-exchange`, branch `arena/15535ed2-skills-exchange`, HEAD

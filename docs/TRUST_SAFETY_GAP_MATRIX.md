@@ -312,9 +312,14 @@ would have put a false entry in a tamper-evident trail — worse than the silenc
 is now a required parameter and `sos_incident` is a `SensitiveRecord` mapped to `incident.read`.
 The SOS queue still returns full coordinates; it adds a record, not a redaction.
 
-**Not wired, and it matters:** the operator desk does not call `getSosQueue` at all
-(`loadAdminSosQueue` reads Room only — REM-082). Recording reads of a queue nobody calls protects
-nothing yet; the client wiring is the remaining work.
+**Android desk wiring (REM-082, 2026-11-24):** `loadAdminSosQueue` now requests `getSosQueue` through
+a required-purpose callable contract and merges the decoded server response with Room's open rows, so a
+server-only SOS can reach the desk while an offline local raise is retained. The ViewModel gates the read
+on `incident.read`, scopes the response to the current authenticated session, and shows an explicit warning
+for an unavailable or potentially truncated queue rather than presenting an empty list as an all-clear.
+Android unit tests were added for the merge, purpose forwarding, server-only row and failure/limit decoding;
+they remain unrun because no JDK is available here, so compilation and end-to-end device acceptance are not
+claimed.
 
 ---
 

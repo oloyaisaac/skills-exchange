@@ -1,6 +1,6 @@
 # Safety desk — triage, SLA and escalation runbook
 
-**Owner:** Trust & Safety lead · **Status:** implemented in code, **never operated** · **Last reviewed:** 2026-11-20
+**Owner:** Trust & Safety lead · **Status:** implemented in code, **never operated** · **SOS queue reviewed:** 2026-11-24
 
 This is the operating procedure for the safety desk the code now supports. It is written from the
 implementation, not from an intention: every number below is a constant in
@@ -61,23 +61,26 @@ the sixth is refused with a sentence that tells them to contact support instead.
 ## 4. Emergency alerts
 
 1. The device raises the alert; the app records `sosIncidents` and mirrors it to Firestore.
-2. `onSosIncidentCreated` sends the SMS dispatch to `SOS_DISPATCH_NUMBERS`, then writes
-   `dispatch.status` (`SENT` / `FAILED` / `NO_RECIPIENTS`) with counts, `dispatch.raiserUid` and
-   `dispatch.emergencyContactOnFile`, and pushes to the `sos_dispatch` topic.
+2. `onSosIncidentCreated` attempts SMS dispatch to `SOS_DISPATCH_NUMBERS` and the selected profile's
+   backup/emergency contact, records `dispatch.status`, recipient/accepted counts, `contactSubjectUid`,
+   `raiserAttribution`, and `emergencyContactOnFile`, and pushes to the `sos_dispatch` topic. Provider
+   acceptance is not handset delivery or an operator response.
 
    **Two honest caveats, verified in source:**
 
-   - **No personal emergency contact is ever alerted.** The trigger reads
-     `users/{uid}.emergencyContactPhone`, but nothing writes that field and the app has no control to
-     collect it, so `emergencyContactOnFile` is `false` for every real account. Until that field
-     exists, the only recipients are `SOS_DISPATCH_NUMBERS` — assert that it is configured, because
-     an empty value means every incident resolves to `NO_RECIPIENTS`.
-   - **Attribution is inferred, not recorded.** The incident does not store who raised it, so the
-     trigger prefers `assignedProviderUid` and falls back to `postedByUid`. That is right when the
-     dispatched provider raised it, and it is recorded as `dispatch.raiserUid` for review, but it is
-     not proof. It only ever chooses which contact to page; it is never an authorization decision.
+   - **A profile contact is attempted, but ownership and delivery are not guaranteed.** The trigger
+     looks up `backupContactPhone` first and uses `emergencyContactPhone` only as a legacy fallback.
+     `contactSubjectUid` is selected as `verifiedRaiserUid` when present, otherwise
+     `assignedProviderUid`, otherwise the job owner (`postedByUid`). The selected profile's contact may
+     not be the person who pressed SOS. `emergencyContactOnFile` means a non-empty string was present;
+     it does not prove freshness, validity, ownership or handset delivery. Keep `SOS_DISPATCH_NUMBERS`
+     configured; with no valid recipient the incident resolves to `NO_RECIPIENTS`.
+   - **The actor attribution is not an authorization decision.** Dispatch records
+     `raiserAttribution` (`authenticated_callable` only when `verifiedRaiserUid` is present, otherwise
+     `not_recorded_legacy_client`) and the chosen `contactSubjectUid`. A participant fallback is not
+     evidence of who pressed SOS; only server-side capability checks authorize operator actions.
 3. The app asks `getSosDispatchStatus`, which returns the sentence from `describeSosDispatch()`:
-   - `SENT` — names how many recipients were reached;
+   - `SENT` — names how many SMS submissions the provider accepted; handset delivery and operator response are unconfirmed;
    - `NO_RECIPIENTS`, `FAILED`, `PENDING`, `STALE`, `UNKNOWN` — says plainly that delivery was **not**
      confirmed and appends *"call the police or an ambulance yourself now."*
 4. The outcome is recorded in the job's chat as a system line so it survives the screen.
@@ -86,8 +89,18 @@ the sixth is refused with a sentence that tells them to contact support instead.
 platform never sees it. No operator action can recover that. This is a known limitation, not a
 behaviour to rely on: treat "no incident in `sosIncidents`" as *unknown*, never as *nothing happened*.
 
+The Android operator desk reads the server queue through `getSosQueue` with purpose reference
+`operator_sos_queue_refresh` and merges it with locally retained ACTIVE/ACKNOWLEDGED Room rows. Server
+copies win for duplicate IDs; a server-confirmed CLEARED row removes a stale local alert. Queue visibility
+requires the `incident.read` capability; acknowledge/resolve actions separately require
+`incident.investigate`. The callable returns at most 50 rows, so the desk warns when that page may be
+incomplete and distinguishes an unavailable server from a confirmed empty response. Android unit tests
+cover the merge, purpose, server-only queue path and response failures, but are not yet executed because
+this environment has no JDK; no device or live service operation is claimed.
+
 Operators acknowledge with `acknowledgeSos` and close with `resolveSosIncident`; both record the actor
-uid and the timestamp. `getSosQueue` lists the open ones.
+uid and the timestamp. The desk presents the server queue plus local rows, but still does not establish
+that an on-call person saw or acted on an incident.
 
 ## 5. Guarantor fraud signals
 
@@ -126,8 +139,9 @@ be incomplete — it never shows zeros it did not receive.
 
 ## 7. Escalation
 
-1. **P0 (`SAFETY`, or an escalated repeat):** acknowledge the alert in `getSosQueue` if it is an SOS;
-   otherwise triage the report, contact the reporter through the app, and record the outcome. If the
+1. **P0 (`SAFETY`, or an escalated repeat):** if it is an SOS, review it in `AdminSosDeskSheet` and
+   acknowledge through the server action (the queue read itself is `getSosQueue`); otherwise triage the
+   report, contact the reporter through the app, and record the outcome. If the
    dispatch state is anything other than `SENT`, tell the person to call emergency services directly —
    the app already says so; repeating it is not redundant.
 2. **A report about a worker with open reports already:** the priority has already escalated; check
@@ -142,9 +156,11 @@ be incomplete — it never shows zeros it did not receive.
   report; the only safeguard is the audit trail.
 - **No on-call, no paging provider.** `notifications/safety_desk` and the `sos_dispatch` topic are
   Firestore/FCM surfaces; whether a human is woken by them is an operational fact, not a code fact.
-- **No operator UI for SOS acknowledgement in the app.** `acknowledgeSos` and `resolveSosIncident`
-  exist as callables and are exercised by tests; the safety-desk sheet in this repository covers
-  reports only.
+- **The SOS operator UI is source-implemented but not Android-verified or operated.** `MainScreen`
+  opens `AdminSosDeskSheet`, whose queue now combines the audited server read and Room. Static guards
+  pass and Android unit tests are written, but they have not run in this environment (no JDK); a physical
+  device, deployed service and staffed response have not been verified. The server page is capped at 50
+  and the UI surfaces that it may be incomplete.
 - **`reports` reads are limited to 50 rows per call** and `getSafetyMetrics` to 500 documents per
   collection. Beyond that the numbers are a recent sample, not a census.
 - **No decisions have been executed against a real project.** The callables have never run outside
@@ -160,5 +176,6 @@ be incomplete — it never shows zeros it did not receive.
 | Rating and reputation aggregate | `functions/src/ratingsCore.ts` |
 | Callables | `functions/src/index.ts` |
 | Rules (reports, ratings, worker_stats, intake audit, server-only guarantors) | `firestore.rules` |
-| Operator console | `app/src/main/java/com/example/ui/components/SafetyReportQueueSheet.kt` |
+| Report operator console | `app/src/main/java/com/example/ui/components/SafetyReportQueueSheet.kt` |
+| SOS operator desk | `app/src/main/java/com/example/ui/components/AdminSosDeskSheet.kt` |
 | Reporter-facing outcome | `app/src/main/java/com/example/data/remote/SafetyOutcomes.kt` |

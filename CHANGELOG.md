@@ -1,3 +1,21 @@
+## 2026-11-24 — REM-082 server-backed SOS operator queue (Android tests pending)
+
+Registered the Android `getSosQueue` contract and Firebase callable wrapper with required purpose reference
+`operator_sos_queue_refresh`; the repository now strictly decodes and merges server incidents with open
+Room rows, retaining local rows during server failure and surfacing a warning for an unavailable or
+potentially truncated 50-row response. The desk only loads with `incident.read`; acknowledge/resolve remain
+separately gated by `incident.investigate`. English/Swahili warning copy was added, and the trust/safety gap
+matrix, safety runbook, and story tracking now describe the actual client wiring. The runbook also corrects stale SOS-contact/attribution and provider-acceptance language; the integrated audit keeps its earlier snapshot intact and adds a scoped follow-up, without changing its NO-GO assessment.
+
+Added tests for merge precedence/cleared rows, Room-only retention, valid-empty versus unavailable, page
+limit and malformed payload handling, required purpose forwarding, and a server-only incident reaching the
+repository's admin-queue snapshot. Static story/inventory, callable-usage, Functions test-registration, Kotlin
+file-shape, audit-number, UI-copy, XML, and whitespace checks pass. Android tests were not run: Gradle exits
+before startup because no JDK/`java` is available. REM-082 remains `IN_PROGRESS`; no compile, device,
+deployment, or production acceptance is claimed. The audit remains 168 canonical unfinished stories versus
+the requested 169, with no invented story; the authorized A/B inventory still has 18 A and 2 B
+full-story-startable records. The existing 75 deletions under `functions/coverage/tmp/` remain untouched.
+
 ## 2026-11-24 — INT-008 additive dispute fields and legacy status guards (verified; PR #280 merged)
 
 Took the recommended additive/no-money-change INT-008 slice. `fileDispute` now writes `jobRef`/`raisedBy`/

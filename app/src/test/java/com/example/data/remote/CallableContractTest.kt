@@ -122,6 +122,25 @@ class CallableContractTest {
     }
 
     @Test
+    fun `SOS queue request requires the desk purpose reference`() {
+        val purposeRef = SosIncidentQueue.ADMIN_QUEUE_PURPOSE_REF
+        assertEquals(
+            mapOf("purposeRef" to purposeRef),
+            CallableContracts.payload("getSosQueue", "purposeRef" to purposeRef)
+        )
+        assertEquals(
+            mapOf("purposeRef" to purposeRef, "status" to "ACTIVE"),
+            CallableContracts.payload("getSosQueue", "purposeRef" to purposeRef, "status" to "ACTIVE")
+        )
+        try {
+            CallableContracts.payload("getSosQueue")
+            fail("getSosQueue must not be sent without a purpose reference")
+        } catch (error: CallableContractException) {
+            assertTrue(error.message!!.contains("purposeRef"))
+        }
+    }
+
+    @Test
     fun `payloads with no fields are allowed only for callables that take none`() {
         // Requirement 50 changed `exportMyData` from a no-field call to one that carries a requestId, so it
         // is no longer an example of this. `getMyReferralCode` (Requirement 38) genuinely takes nothing:
