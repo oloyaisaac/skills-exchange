@@ -44,7 +44,7 @@ no story at all.
 | ~~**GAP-012**~~ **CLOSED (REM-106 audit)** | Review moderation | **WIRED** — this said "BUILT BUT NOT INTEGRATED — no hide/restore path". The path exists end to end: `decideReviewReport` (capability-gated on `review.moderate`) reads the report, resolves the review, calls `reviewModeration.decideReport`, then **recomputes** the subject's aggregate from every review's visibility rather than adjusting a running counter — which is the part that matters, since a subtraction on a drifted total is how a hidden review stays in the average. Visibility is written inside the same transaction as the report status. | — | none outstanding | — | — |
 | **GAP-013** | Provider responses to reviews | **NOT IMPLEMENTED** | No field | Response field + rules | GAP-012 | **P3** |
 | ~~**GAP-014**~~ **CLOSED (REM-108 audit)** | Report abusive reviews | **WIRED** — this said "NOT IMPLEMENTED — No report type". The report type exists: `REVIEW_REPORT_REASONS` in `reviewModeration.ts`, `fileReviewReport` (which refuses the review's own author, and requires an evidence reference for any reason that asserts a fact), and the `reportReview` callable that calls it. Decision is `decideReviewReport`, capability-gated on `review.moderate`. | — | none outstanding | — | — |
-| **GAP-015** | Dispute appeals | **VERIFICATION_PENDING** | Exact-commit Firestore emulator race/audit and Android customer-flow verification | Run backend build/lint/focused and full suites, Firestore emulator handlers, and Android CI; no money movement on appeal | INT-008 (implemented) | **P1** |
+| **GAP-015** | Dispute appeals | **VERIFICATION_PENDING** | Exact-head CI and Android checks pass (0423bcc2d7beb69ebe945c910fdcb7911e5ae70b), but no dedicated authenticated Android customer-flow/device test covers submission and server read-back | Record the customer-flow/read-back verification; no money movement on appeal | INT-008 (implemented) | **P1** |
 | **GAP-016** | Admin web dashboard | **NOT IMPLEMENTED** | Whole product | Separate app | GAP-006 | **P2** |
 | **GAP-017** | Crash/ANR telemetry | **NOT IMPLEMENTED** | No reporter | Enable after privacy approval | legal | **P2** |
 | **GAP-018** | Release signing key + Play artifact | **BLOCKED** | No keystore | You create + store key; signed AAB | owner | **P0 before users** |
@@ -62,7 +62,7 @@ no story at all.
 ### 1. Work that can be completed entirely in code
 GAP-002, GAP-003, GAP-004, GAP-005, GAP-006, INT-001, INT-002, INT-003, INT-004, INT-005, INT-011,
 INT-012, INT-013, INT-016, GAP-007, GAP-012, GAP-014.
-*GAP-015's implementation is present; it is awaiting exact-commit verification rather than a new callable build. GAP-011 is not code-only until the provider-specific refund status contract is independently verified.*
+*GAP-015's implementation and exact-head Firestore emulator/Android CI checks are present; only a dedicated authenticated customer-flow/device verification remains. GAP-011 is not code-only until the provider-specific refund-status contract is independently verified.*
 
 ### 2. Decisions **you** must make as project owner
 1. **INT-001**: should a posted job become `POSTED`, or should the dispatcher accept `REQUESTED`?
@@ -129,7 +129,7 @@ GAP-011 (receipts) → GAP-001 (deployment).
 ### Phase 3 — Safety and admin integrity
 - **Build:** GAP-006, GAP-007, INT-013, INT-014, INT-016.
 - **Why:** role boundaries, auditability, and user blocking still need their own completion work.
-- **Verification:** GAP-015's live appeal transition and customer status/read-back are implemented; keep VERIFICATION_PENDING until exact-commit Firestore handler and Android checks complete. Appeal itself moves no money.
+- **Verification:** exact-head hosted CI run 51977043004 and Android run 51977042994 passed for 0423bcc2d7beb69ebe945c910fdcb7911e5ae70b, including Firestore handlers/rules and the Android compile/Robolectric suite. No dedicated authenticated Android customer-flow/device test verifies submission plus server read-back, so keep VERIFICATION_PENDING until that check is recorded. Appeal itself moves no money.
 - **Test:** a KYC-only operator is refused a refund; a denial appears in the audit chain.
 
 ### Phase 4 — Money correctness (gated on law)
@@ -140,7 +140,7 @@ GAP-011 (receipts) → GAP-001 (deployment).
 
 ### Phase 5 — Agreements, disputes, reviews
 - **Build:** INT-007, INT-008, GAP-012, GAP-014.
-- **Test:** INT-008 additive-write, legacy-shaped resolver, duplicate-filing status, and retention-hold assertions passed in PR #280's Firestore emulator CI. GAP-015's callable, transactional audit, independent-decider and preserved-history paths are now implemented; its exact-commit emulator and Android verification remains pending. No claim of a device end-to-end flow or money movement.
+- **Test:** INT-008 additive-write, legacy-shaped resolver, duplicate-filing status, and retention-hold assertions passed in PR #280's Firestore emulator CI. GAP-015's callable, transactional audit, independent-decider and preserved-history paths passed exact-head hosted CI (run 51977043004) and Android compile/Robolectric checks (run 51977042994) at 0423bcc2d7beb69ebe945c910fdcb7911e5ae70b. A dedicated authenticated Android customer-flow/device test remains unrecorded; no device end-to-end or money movement is claimed.
 
 ### Phase 6 — Legal surface and pilot
 - **Build:** GAP-008, GAP-024, GAP-023.
