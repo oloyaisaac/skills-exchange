@@ -423,7 +423,7 @@ private fun ReceiptDetailPanel(
 @Composable
 private fun ReceiptDetailLine(labelResource: Int, value: String) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(stringResource(labelResource), fontSize = 9.sp, color = Slate500)
+        Text(stringResource(labelResource), fontSize = 10.sp, color = Slate500)
         Text(value, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Slate800)
     }
 }
