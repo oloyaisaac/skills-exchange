@@ -2946,6 +2946,29 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * REM-082: load the sensitive SOS desk queue from the server and preserve read failures as failures.
+     *
+     * A valid empty queue is `{success: true, incidents: []}`. A failed call, malformed response, or
+     * missing purpose is never converted to an empty list, because that would tell the operator no one
+     * needs help when the app actually could not verify the server queue. The desk purpose is passed
+     * to the server's sensitive-read ledger and the response is strictly decoded before use.
+     */
+    suspend fun getSosQueue(purposeRef: String): SosQueueCallResult = try {
+        val normalizedPurpose = purposeRef.trim()
+        require(normalizedPurpose.isNotEmpty()) { "A purpose reference is required to read the SOS queue." }
+        val result = FirebaseFunctions.getInstance()
+            .getHttpsCallable("getSosQueue")
+            .call(CallableContracts.payload("getSosQueue", "purposeRef" to normalizedPurpose))
+            .await()
+        SosQueueCallResult.Success(SosIncidentQueue.fromCallablePayload(result.data))
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        Log.e("FirebaseService", "getSosQueue failed: ${CrashSafeReporting.message(e)}")
+        SosQueueCallResult.Unavailable
+    }
+
+    /**
      * AUDIT-A-SOS / REM-038: move an incident through the ADMIN DESK's server callable.
      *
      * This closes the gap the desk was built on top of. `acknowledgeSos` and `resolveSosIncident`

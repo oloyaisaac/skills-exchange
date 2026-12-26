@@ -219,7 +219,10 @@
     <string name="sos_desk_none_active">No active incidents</string>
     <string name="sos_desk_active_count">%1$d active incident(s)</string>
     <string name="sos_desk_refreshing">Refreshing…</string>
-    <string name="sos_desk_empty">No active SOS. Either nobody needs help, or this account lacks the admin claim.</string>
+    <string name="sos_desk_queue_unverified_count">Queue status not verified</string>
+    <string name="sos_desk_server_unavailable">The server queue could not be refreshed. Previously fetched or locally saved incidents may remain visible; their current status is unverified, and an empty list does not confirm that no SOS is active.</string>
+    <string name="sos_desk_queue_may_be_incomplete">The server returned its 50-incident limit. More incidents may exist; the list may be incomplete.</string>
+    <string name="sos_desk_empty">The server returned no active SOS incidents on this refresh. Contact emergency services directly if someone is in immediate danger.</string>
     <string name="sos_desk_ack">Acknowledge</string>
     <string name="sos_desk_resolve">Resolve</string>
     <string name="sos_desk_working">Working…</string>

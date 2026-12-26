@@ -257,6 +257,14 @@ object CallableContracts {
             ),
             optional = mapOf()
         ),
+        // REM-082 / AUDIT-A-SOS: the desk's precise-location queue is a sensitive read. The server
+        // requires a purpose reference and records the result in the sensitive-read ledger; an empty
+        // response is not a valid substitute for a failed or malformed call.
+        CallableContract(
+            name = "getSosQueue",
+            required = mapOf("purposeRef" to CallableValueType.STRING),
+            optional = mapOf("status" to CallableValueType.STRING)
+        ),
         // AUDIT-A-SOS / REM-038: the two admin desk actions are SERVER decisions. They write the
         // append-only `admin_audit` line and the incident's lifecycle state, and the caller's admin
         // claim is checked there. The desk used to reach neither: it wrote its own Room row and told

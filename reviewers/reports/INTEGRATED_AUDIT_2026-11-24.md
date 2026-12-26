@@ -185,6 +185,22 @@ All gate evidence must refer to the same candidate SHA, environment and test coh
 | **G9 — Pilot governance** | Written cohort/geographic scope, consent and support plan, success metrics, budget, decision owner, escalation contacts and explicit stop thresholds. | **UNVERIFIED** — no date-specific plan found in the checked-in repository. | Product / pilot lead |
 
 **Decision rule:** Do not approve the proposed pilot on this audit alone. A future GO requires all applicable gates to be closed with reproducible evidence from the same candidate and deployment target, plus sign-off from the named accountable owners. Until then the recommendation is **NO-GO / NOT READY ON AVAILABLE EVIDENCE**.
-pecific plan found in the checked-in repository. | Product / pilot lead |
 
-**Decision rule:** Do not approve the proposed pilot on this audit alone. A future GO requires all applicable gates to be closed with reproducible evidence from the same candidate and deployment target, plus sign-off from the named accountable owners. Until then the recommendation is **NO-GO / NOT READY ON AVAILABLE EVIDENCE**.
+## 12. Follow-up — REM-082 Android operator queue wiring (2026-11-24)
+
+The F-05 and G6 statements above that the Android desk reads Room only and has no server-queue caller describe
+the earlier current-checkout audit snapshot. The current worktree now registers `getSosQueue` in
+`CallableContracts.kt`, supplies the required `operator_sos_queue_refresh` purpose in
+`FirebaseService.kt`, and merges strictly decoded server rows with open Room rows in
+`SkillsExchangeRepository.kt` / `SosIncidentQueue.kt`. The desk requests this snapshot only with
+`incident.read`; investigation actions remain gated separately by `incident.investigate`. The list warns
+when the server read is unavailable or the server's 50-row limit may mean truncation. The operator runbook
+and trust/safety gap matrix were updated to reflect this source wiring.
+
+A server-only incident/purpose test now checks the repository's admin queue snapshot, with additional
+merge, malformed-response and unavailable/full-page tests. Static guards pass. However, the Android tests
+have not been compiled or run because the environment has no `java`/JDK; this is not Compose-rendering,
+device, deployed-service, or operational evidence. REM-082 remains `IN_PROGRESS`. This follow-up does not
+change the audit's **NO-GO** conclusion: deployed cross-device queue visibility, robust audit-write/lifecycle coupling,
+provider delivery, staffed on-call response, and device/end-to-end acceptance remain unverified. No
+production deployment or mutation was performed.

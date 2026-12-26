@@ -40,6 +40,9 @@ import com.example.data.remote.ReportCategories
 import com.example.data.remote.ReportResolutionOutcome
 import com.example.data.remote.ReportSubmissionOutcome
 import com.example.data.remote.SosDispatchInfo
+import com.example.data.remote.AdminSosQueueSnapshot
+import com.example.data.remote.SosIncidentQueue
+import com.example.data.remote.SosQueueCallResult
 import com.example.data.remote.ServerCashoutResult
 import com.example.data.remote.ServerRefundStatus
 import com.example.data.remote.ServerWalletService
@@ -81,6 +84,14 @@ class SkillsExchangeRepository(
      */
     private val priceSource: PriceSource = FirebasePriceSource { laborTotal, materialsSubtotal ->
         firebaseService.priceJobQuote(laborTotal, materialsSubtotal)
+    },
+    /**
+     * REM-082: the sensitive queue reader. Fixed at construction so tests can prove the server-only
+     * path and purpose reference without initializing Firebase Functions; production always delegates
+     * to the real FirebaseService callable.
+     */
+    private val sosQueueReader: suspend (String) -> SosQueueCallResult = { purposeRef ->
+        firebaseService.getSosQueue(purposeRef)
     }
 ) {
     /**
@@ -3055,9 +3066,30 @@ class SkillsExchangeRepository(
 
     // ==================== H7 / AUDIT-A-SOS: SOS Incident Methods ====================
 
-    /** ADMIN DESK queue contents, straight from the authoritative Room record. */
+    /** Room's still-open SOS incidents, retained even when the device could not mirror them. */
     fun getActiveSosIncidents(): Flow<List<SosIncidentEntity>> =
         db.sosIncidentDao().getActiveSosIncidents()
+
+    /**
+     * REM-082: reconcile the live operator desk from local Room rows and the audited server queue.
+     *
+     * [purposeRef] is supplied by the desk and sent unchanged (after trimming) to `getSosQueue`. A
+     * server failure remains distinguishable from a confirmed empty response; the snapshot retains
+     * local rows and carries a warning so the UI cannot present a network failure as an all-clear.
+     */
+    suspend fun getAdminSosQueueSnapshot(purposeRef: String): AdminSosQueueSnapshot {
+        val normalizedPurpose = purposeRef.trim()
+        require(normalizedPurpose.isNotEmpty()) { "A purpose reference is required to read the SOS queue." }
+        val local = getActiveSosIncidents().first()
+        val serverResult = try {
+            sosQueueReader(normalizedPurpose)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            SosQueueCallResult.Unavailable
+        }
+        return SosIncidentQueue.snapshot(local, serverResult)
+    }
 
     /**
      * ADMIN DESK: acknowledge [incidentId] as reviewed. The server callable enforces the

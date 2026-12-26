@@ -2,7 +2,7 @@
 
 - **Snapshot label:** 2026-12-25
 - **Canonical source:** `prd.json`
-- **PRD SHA-256:** `00d7f64dc94dd5efcedb92bc2407f7d518c2cdcc073688af8b574a484c7dba7c`
+- **PRD SHA-256:** `dc5aab4cc6ef94ded470cbc6b6b1d143fde63a5ecbcbdcc39f117a20451eba01`
 - **Git HEAD at snapshot:** `121646f14443ec3619e71914942aee8ecb869caa`
 - **Source worktree modified:** True
 
@@ -33,8 +33,8 @@ Task-file identifiers absent from the PRD (historical cross-references; not esta
 | `BLOCKED` | 4 |
 | `DONE` | 235 |
 | `IMPLEMENTING` | 14 |
-| `IN_PROGRESS` | 20 |
-| `NOT_STARTED` | 78 |
+| `IN_PROGRESS` | 21 |
+| `NOT_STARTED` | 77 |
 | `TESTING` | 15 |
 | `UNVERIFIED` | 8 |
 | `VERIFICATION_PENDING` | 29 |
@@ -149,7 +149,7 @@ These classifications are repository triage, not owner-approved product policy. 
 | `GAP-024` | Published, lawyer-reviewed Terms and Privacy Notice | `NOT_STARTED` | `P0` | **C** | GAP-023 | No | S — 1–3 engineer-days |
 | `GAP-025` | Job status vocabulary and dispatchEnabled are consistent end to end | `NOT_STARTED` | `P0` | **B** | — | No | S — 1–3 engineer-days |
 | `GAP-026` | Integrate the commission module into the real price path | `IN_PROGRESS` | `P1` | **D** | — | No | Not estimated for the prohibited full story; 1–3 engineer-days for allowed negative tests/guardrails only |
-| `REM-082` | The operator desk cannot see an SOS raised on someone else's phone | `NOT_STARTED` | `CRITICAL` | **A** | REM-081 | Yes | S — 1–3 engineer-days |
+| `REM-082` | The operator desk cannot see an SOS raised on someone else's phone | `IN_PROGRESS` | `CRITICAL` | **A** | REM-081 | Yes | S — 1–3 engineer-days |
 | `REM-124` | The job machine has no PAUSED state, so a resident who needs to stop for a day must cancel | `NOT_STARTED` | `MEDIUM` | **A** | — | Yes | S — 1–3 engineer-days |
 | `REM-125` | A worker cannot record unavailability, so dispatch keeps offering work they cannot take | `NOT_STARTED` | `MEDIUM` | **A** | — | Yes | S — 1–3 engineer-days |
 | `REM-126` | A suspended person can sign up again on the same number and reach the platform | `NOT_STARTED` | `HIGH` | **A** | — | Yes | S — 1–3 engineer-days |
@@ -10328,7 +10328,7 @@ If separately authorized for live use: provider transaction/settlement charges, 
 
 ### `REM-082` — The operator desk cannot see an SOS raised on someone else's phone
 
-- **Status:** `NOT_STARTED`
+- **Status:** `IN_PROGRESS`
 - **Priority:** `CRITICAL`
 - **Category:** **A**
 
@@ -10406,14 +10406,16 @@ A test proving a server-only incident reaches the desk
 
 - **verification_note:**
 
-Unknown — not recorded in the source PRD; not inferred.
+```text
+Implementation: the Android contract and getSosQueue wrapper are registered, the desk supplies operator_sos_queue_refresh, and the repository merges decoded server rows with Room. Added a test proving a server-only incident reaches the desk and that the purpose is forwarded. Static contract, Kotlin file-shape, UI-copy and audit-number guards pass. The repository Functions test-registration guard also passes. Android unit tests remain unrun because no JDK is available; no production deployment or mutation was performed.
+```
 
 **Specific blockers recorded by the inventory extraction**
 
 - Source field: `status_reason`
 
 ```text
-Blocked by the environment: no JDK, so Kotlin cannot be compiled or tested here. The server side is ready.
+Android unit tests cannot be compiled or executed in this environment because no JDK is available; keep the story IN_PROGRESS until the Android tests run successfully.
 ```
 
 **Startability**

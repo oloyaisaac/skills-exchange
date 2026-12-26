@@ -178,7 +178,10 @@
     <string name="sos_desk_none_active">Hakuna tukio linaloendelea</string>
     <string name="sos_desk_active_count">Tukio %1$d linaloendelea</string>
     <string name="sos_desk_refreshing">Inaonyesha upya…</string>
-    <string name="sos_desk_empty">Hakuna SOS inayoendelea. Ama hakuna anayehitaji msaada, au akaunti hii haina idhini ya msimamizi.</string>
+    <string name="sos_desk_queue_unverified_count">Hali ya foleni haijathibitishwa</string>
+    <string name="sos_desk_server_unavailable">Foleni ya seva haikuweza kusasishwa. Matukio yaliyopatikana awali au yaliyohifadhiwa kwenye kifaa yanaweza kuendelea kuonekana; hali yake ya sasa haijathibitishwa, na orodha tupu haithibitishi kuwa hakuna SOS inayoendelea.</string>
+    <string name="sos_desk_queue_may_be_incomplete">Seva imerudisha kikomo chake cha matukio 50. Huenda mengine yapo; orodha inaweza kuwa pungufu.</string>
+    <string name="sos_desk_empty">Seva haikuonyesha SOS inayotumika katika sasisho hili. Ikiwa mtu yuko hatarini sasa, wasiliana moja kwa moja na huduma za dharura.</string>
     <string name="sos_desk_ack">Thibitisha</string>
     <string name="sos_desk_resolve">Tatua</string>
     <string name="sos_desk_working">Inafanya kazi…</string>
