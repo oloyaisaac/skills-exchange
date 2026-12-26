@@ -18,10 +18,13 @@
 import fs from "node:fs";
 import path from "node:path";
 
-/** Required `request.resource.data.<field> is <type>` checks in a rules `create` clause. */
+/** Required `request.resource.data.<field> is <type>` checks in the job-chat `create` clause. */
 export function requiredFields(ruleSource) {
-  const block = /match \/messages\/\{messageId\} \{([\s\S]*?)\n\s*\}/.exec(ruleSource);
-  if (!block) return { found: false, fields: [] };
+  // REM-132 adds an earlier, server-only support_tickets/{ticketId}/messages path. Select the
+  // writable job-chat rule rather than mistaking that unrelated denied subcollection for chat.
+  const blocks = [...ruleSource.matchAll(/match \/messages\/\{messageId\} \{([\s\S]*?)\n\s*\}/g)];
+  if (blocks.length === 0) return { found: false, fields: [] };
+  const block = blocks.find((match) => /allow create: if\b/.test(match[1])) ?? blocks[0];
   const create = /allow create: if ([\s\S]*?);/.exec(block[1]);
   if (!create) return { found: true, fields: [] };
   const fields = [...create[1].matchAll(/request\.resource\.data\.(\w+) is (\w+)/g)].map(
@@ -120,6 +123,23 @@ function runSelfTest() {
 
   // The real shapes agree.
   expect("the shipped rule accepts the shipped payload", ok(rulesWith("text"), client), false);
+  // REM-132 adds a server-only support-ticket messages path before the job-chat rule.
+  const supportMessagesFirst = `
+      match /support_tickets/{ticketId} {
+        match /messages/{messageId} {
+          allow read, write: if false;
+          allow delete: if false;
+        }
+      }
+      ${rulesWith("text")}`;
+  const selected = requiredFields(supportMessagesFirst);
+  if (selected.fields.map((item) => item.field).join(",") !== "text") {
+    console.error("  selftest 'server-only support messages do not shadow job chat': expected [text], got [" +
+      selected.fields.map((item) => item.field).join(",") + "]");
+    failures += 1;
+  } else {
+    console.log("  selftest 'server-only support messages do not shadow job chat': correct");
+  }
   // The exact historical bug: the rule demands a field the client does not write.
   expect("a rule requiring an unwritten field is refused", ok(rulesWith("senderName"), client), true);
   // Order must not matter.
@@ -158,7 +178,7 @@ function runSelfTest() {
     process.exit(1);
   }
   console.log(
-    "check_chat_create_contract --selftest: OK (6 cases: agreement, unwritten field, order, extra field, empty rule, extractors)"
+    "check_chat_create_contract --selftest: OK (7 cases: agreement, server-only path selection, unwritten field, order, extra field, empty rule, extractors)"
   );
 }
 
