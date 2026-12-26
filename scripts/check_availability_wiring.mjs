@@ -68,8 +68,14 @@ export function audit(read) {
   if (!/onClick = onToggleWorkerOnline/.test(header)) {
     problems.push("TopHeaderBar receives onToggleWorkerOnline and renders no control that uses it");
   }
-  if (!/onToggleWorkerOnline = \{ viewModel\.toggleWorkerOnline\(\) \}/.test(screen)) {
-    problems.push("MainScreen does not connect the toggle to the ViewModel");
+  const directToggle = /onToggleWorkerOnline = \{ viewModel\.toggleWorkerOnline\(\) \}/.test(screen);
+  const finitePauseToggle =
+    /val onToggleWorkerAvailability = \{[\s\S]{0,500}?viewModel\.toggleWorkerOnline\(\)/.test(screen) &&
+    /onToggleWorkerOnline = onToggleWorkerAvailability/.test(screen) &&
+    /onPauseAvailability = \{ durationMs -> viewModel\.markWorkerTemporarilyUnavailable\(durationMs\) \}/.test(screen) &&
+    /onResumeAvailability = \{ viewModel\.resumeWorkerAvailability\(\) \}/.test(screen);
+  if (!directToggle && !finitePauseToggle) {
+    problems.push("MainScreen does not connect the online toggle and finite-pause controls to the ViewModel");
   }
 
   // 4. A blocked reason reaches the screen.

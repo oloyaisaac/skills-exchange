@@ -7,7 +7,7 @@
  */
 export const CASE_REFERENCE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 
-export const CASE_REFERENCE_KINDS = ["BUG_REPORT", "IMPROVEMENT_SUGGESTION", "DISPUTE"] as const;
+export const CASE_REFERENCE_KINDS = ["BUG_REPORT", "IMPROVEMENT_SUGGESTION", "DISPUTE", "SUPPORT_TICKET"] as const;
 export type CaseReferenceKind = (typeof CASE_REFERENCE_KINDS)[number];
 
 /** Every registered case kind must select a rule that produces a readable reference prefix. */
@@ -24,6 +24,7 @@ export const CASE_REFERENCE_RULES = {
   BUG_REPORT: { kind: "CATEGORY_PREFIX" },
   IMPROVEMENT_SUGGESTION: { kind: "FIXED_PREFIX", prefix: "IDE" },
   DISPUTE: { kind: "FIXED_PREFIX", prefix: "DSP" },
+  SUPPORT_TICKET: { kind: "FIXED_PREFIX", prefix: "SUP" },
 } as const satisfies Readonly<Record<CaseReferenceKind, CaseReferenceRule>>;
 
 type CategoryPrefixKind = {

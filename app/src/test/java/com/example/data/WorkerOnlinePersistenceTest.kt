@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.SessionManager
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -58,5 +59,16 @@ class WorkerOnlinePersistenceTest {
         // Simulate an app restart: a fresh SessionManager reading the same persisted store.
         val restarted = SessionManager(ApplicationProvider.getApplicationContext<Context>())
         assertFalse(restarted.getWorkerOnline())
+    }
+
+    @Test
+    fun `temporary pause end survives a new session manager instance (restart)`() = runBlocking {
+        val unavailableUntil = System.currentTimeMillis() + 60 * 60 * 1000L
+        sessionManager.setWorkerUnavailableUntil(unavailableUntil)
+
+        val restarted = SessionManager(ApplicationProvider.getApplicationContext<Context>())
+        assertEquals(unavailableUntil, restarted.getWorkerUnavailableUntil())
+        restarted.setWorkerUnavailableUntil(null)
+        assertEquals(null, restarted.getWorkerUnavailableUntil())
     }
 }

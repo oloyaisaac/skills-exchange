@@ -1480,6 +1480,15 @@ test("a worker cannot make themselves available — availability is a server dec
   await assertFails(updateDoc(doc(as(WORKER), "providers", WORKER), { isAvailable: true }));
 });
 
+test("a worker cannot plant a temporary unavailability marker in the provider row", async () => {
+  // The bounded pause and its timestamp are server-owned just like isAvailable/lastLocationAt; a
+  // modified client must not create an effectively permanent or forged-expiry marker.
+  await assertFails(updateDoc(doc(as(WORKER), "providers", WORKER), {
+    unavailableUntil: Date.now() + 60_000,
+    unavailabilitySetAt: Date.now(),
+  }));
+});
+
 test("a worker cannot publish their own location through the catalogue row", async () => {
   // The freshness check is `lastLocationAt`, stamped by the server. A client write could set it to
   // any value, including one that never goes stale, so the position and its timestamp are
@@ -3591,6 +3600,44 @@ test("a bug report is written only by the server, and read only by its reporter 
     updateDoc(doc(as(REPORTER, freshAuth()), "bug_reports", "PAY-261124-2"), { status: "FIXED" })
   );
   await assertFails(deleteDoc(doc(as(ADMIN, adminAuth()), "bug_reports", "PAY-261124-2")));
+});
+
+// REM-132: the ticket body is read only through callables so operator reads can be purpose-audited.
+test("support tickets, replies, action rows and idempotency records are callable-only", async () => {
+  const owner = "uid_support_owner";
+  const reference = "SUP-261124-222";
+  await env.withSecurityRulesDisabled(async (context) => {
+    const store = context.firestore();
+    await setDoc(doc(store, "support_tickets", reference), {
+      reference,
+      ownerUid: owner,
+      subject: "Please correct my account name",
+      status: "OPEN",
+      messageCount: 1,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await setDoc(doc(store, "support_tickets", reference, "messages", "initial"), {
+      authorUid: owner,
+      authorKind: "CUSTOMER",
+      message: "My profile shows the wrong spelling and I need help correcting it.",
+      createdAt: 1,
+    });
+  });
+
+  const customer = as(owner, freshAuth());
+  const supportOfficer = as("uid_support_operator", roleAuth("support_officer"));
+  const admin = as(ADMIN, adminAuth());
+  for (const actor of [customer, supportOfficer, admin]) {
+    await assertFails(getDoc(doc(actor, "support_tickets", reference)));
+    await assertFails(getDoc(doc(actor, "support_tickets", reference, "messages", "initial")));
+    await assertFails(setDoc(doc(actor, "support_tickets", "forged"), { ownerUid: owner, status: "OPEN" }));
+    await assertFails(updateDoc(doc(actor, "support_tickets", reference), { status: "CLOSED" }));
+    await assertFails(deleteDoc(doc(actor, "support_tickets", reference)));
+    await assertFails(setDoc(doc(actor, "support_tickets", reference, "operator_actions", "forged"), { action: "CLOSE" }));
+    await assertFails(setDoc(doc(actor, "support_ticket_requests", "forged"), { reference }));
+    await assertFails(setDoc(doc(actor, "support_ticket_sequences", "261124"), { nextSequence: 99 }));
+  }
 });
 
 // T49: whoever can write the approval field controls the price.

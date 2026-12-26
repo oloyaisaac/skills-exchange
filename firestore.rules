@@ -1161,6 +1161,32 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // REM-132: ordinary support tickets are served only through audited callables. Even the owner and
+    // support officers cannot read these documents directly: operator reads must carry a purpose in the
+    // sensitive-access ledger, and all writes/status changes must pass the server transaction + audit row.
+    match /support_tickets/{ticketId} {
+      allow read, write: if false;
+      allow delete: if false;
+      match /messages/{messageId} {
+        allow read, write: if false;
+        allow delete: if false;
+      }
+      match /operator_actions/{actionId} {
+        allow read, write: if false;
+        allow delete: if false;
+      }
+    }
+
+    // The idempotency index and daily reference sequence are server-only implementation records.
+    match /support_ticket_requests/{requestId} {
+      allow read, write: if false;
+      allow delete: if false;
+    }
+    match /support_ticket_sequences/{sequenceId} {
+      allow read, write: if false;
+      allow delete: if false;
+    }
+
     // T7: account recovery requests.
     //
     // The platform signs people in with a phone number and an OTP -- one credential, in a country where a

@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import com.example.data.db.JobPostEntity
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
+import com.example.util.AvailabilityPublishing
 
 @Composable
 fun FreelancerDashboardView(
@@ -60,7 +61,12 @@ fun FreelancerDashboardView(
      * worker whose link was refused saw an ordinary feed and no explanation.
      */
     opportunityLinkMessage: OpportunityLinkMessage? = null,
-    onDismissOpportunityLinkMessage: () -> Unit = {}
+    onDismissOpportunityLinkMessage: () -> Unit = {},
+    /** REM-125: an active server-stored pause remains visible after app restart. */
+    temporaryUnavailableUntil: Long? = null,
+    availabilityActionPending: Boolean = false,
+    onPauseAvailability: (Long) -> Unit = {},
+    onResumeAvailability: () -> Unit = {}
 ) {
     // SEC-009 / G3 / H1 / H8: Authoritative access-control boundary.
     // Fail closed: never display worker dashboard controls, job lists, or toggle
@@ -105,6 +111,12 @@ fun FreelancerDashboardView(
         return
     }
 
+    var showPauseDialog by remember { mutableStateOf(false) }
+    val pauseUntilDisplay = remember(temporaryUnavailableUntil) {
+        temporaryUnavailableUntil?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) }
+    }
+    val isTemporarilyUnavailable = temporaryUnavailableUntil != null
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -138,13 +150,16 @@ fun FreelancerDashboardView(
                         )
                         Column {
                             Text(
-                                text = if (isOnline) "🟢 ONLINE & ACCEPTING JOBS" else "⚪ OFFLINE (PAUSED)",
+                                text = if (isTemporarilyUnavailable) stringResource(R.string.availability_pause_status)
+                                    else if (isOnline) "🟢 ONLINE & ACCEPTING JOBS" else "⚪ OFFLINE (PAUSED)",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (isOnline) IndustrialEmeraldLight else Slate300
                             )
                             Text(
-                                text = if (isOnline) "Receiving job requests within 5 miles" else "Toggle on to receive local resident work orders",
+                                text = if (isTemporarilyUnavailable && pauseUntilDisplay != null) {
+                                    stringResource(R.string.availability_temporary_pause_until, pauseUntilDisplay)
+                                } else if (isOnline) "Receiving job requests within 5 miles" else "Toggle on to receive local resident work orders",
                                 fontSize = 10.sp,
                                 color = Slate500
                             )
@@ -154,6 +169,7 @@ fun FreelancerDashboardView(
                     Switch(
                         checked = isOnline,
                         onCheckedChange = { onToggleOnline() },
+                        enabled = !availabilityActionPending,
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
                             checkedTrackColor = IndustrialEmerald,
@@ -161,6 +177,26 @@ fun FreelancerDashboardView(
                             uncheckedTrackColor = Slate700
                         )
                     )
+                }
+
+                if (isTemporarilyUnavailable) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(
+                            onClick = onResumeAvailability,
+                            enabled = !availabilityActionPending
+                        ) {
+                            Text(stringResource(R.string.availability_resume_now))
+                        }
+                    }
+                } else if (isOnline) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(
+                            onClick = { showPauseDialog = true },
+                            enabled = !availabilityActionPending
+                        ) {
+                            Text(stringResource(R.string.availability_pause_button))
+                        }
+                    }
                 }
 
                 // Quick metrics: payment totals remain unavailable until reconciled.
@@ -300,6 +336,42 @@ fun FreelancerDashboardView(
                 }
             }
         }
+    }
+
+    if (showPauseDialog) {
+        val pauseOptions = listOf(
+            R.string.availability_pause_one_hour to 60L * 60 * 1000,
+            R.string.availability_pause_four_hours to 4L * 60 * 60 * 1000,
+            R.string.availability_pause_eight_hours to 8L * 60 * 60 * 1000,
+            R.string.availability_pause_one_day to 24L * 60 * 60 * 1000,
+            R.string.availability_pause_seven_days to AvailabilityPublishing.MAX_TEMPORARY_UNAVAILABILITY_MS
+        )
+        AlertDialog(
+            onDismissRequest = { showPauseDialog = false },
+            title = { Text(stringResource(R.string.availability_pause_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(stringResource(R.string.availability_pause_explanation))
+                    pauseOptions.forEach { (label, durationMs) ->
+                        TextButton(
+                            onClick = {
+                                showPauseDialog = false
+                                onPauseAvailability(durationMs)
+                            },
+                            enabled = !availabilityActionPending,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(stringResource(label))
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPauseDialog = false }) {
+                    Text(stringResource(R.string.availability_pause_cancel))
+                }
+            }
+        )
     }
 }
 

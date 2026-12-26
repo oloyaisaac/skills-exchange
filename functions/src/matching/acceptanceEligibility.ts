@@ -24,6 +24,7 @@ export function currentAcceptanceExclusion(input: {
     isActivated: provider.isActivated === true,
     kycStatus: typeof provider.kycStatus === "string" ? provider.kycStatus : "",
     isAvailable: provider.isAvailable === true,
+    unavailableUntil: provider.unavailableUntil,
     suspended: provider.suspended === true || provider.isSuspended === true,
     busy: provider.busy === true,
     latitude: typeof provider.latitude === "number" && Math.abs(provider.latitude) <= 90 ? provider.latitude : null,

@@ -16,7 +16,7 @@
  *
  * Deliberately a source-shape check, not a behavioural one. It cannot tell whether the RIGHT capability
  * was chosen for each action; `docs/security/GAP_006_AUTHORIZATION_SPEC.md` §4 carries that mapping and
- * the review of all 27. This catches the sheet that has no gate while that one has the wrong one.
+ * the review of all 28. This catches the sheet that has no gate while that one has the wrong one.
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";

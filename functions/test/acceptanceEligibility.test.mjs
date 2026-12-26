@@ -33,6 +33,12 @@ test("FULL-025: stale/future/unreadable fix and changed skill fail closed", () =
   assert.equal(check({ provider: { ...provider, latitude: 1.3477 } }), "OUTSIDE_RADIUS");
 });
 
+test("MATCH-003: a temporary pause is rechecked at acceptance and expires without a rank penalty", () => {
+  assert.equal(check({ provider: { ...provider, unavailableUntil: now + 1 } }), "TEMPORARILY_UNAVAILABLE");
+  assert.equal(check({ provider: { ...provider, unavailableUntil: now } }), null);
+  assert.equal(check({ provider: { ...provider, unavailableUntil: "later" } }), "UNKNOWN");
+});
+
 test("FULL-025: blocks and each current provider gate are enforced", () => {
   assert.equal(check({ mutuallyBlocked: true }), "BLOCKED");
   assert.equal(check({ provider: null }), "NOT_ACTIVATED");

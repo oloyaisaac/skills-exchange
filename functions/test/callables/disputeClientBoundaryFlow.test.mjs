@@ -171,7 +171,7 @@ test("REM-144 guard: registered customer case kinds all use the shared reference
   const appReceipt = read("app/src/main/java/com/example/data/remote/DisputeFilingReceipt.kt");
   const appAdminSheet = read("app/src/main/java/com/example/ui/components/AdminDisputeArbitrationSheet.kt");
 
-  assert.match(references, /CASE_REFERENCE_KINDS = \["BUG_REPORT", "IMPROVEMENT_SUGGESTION", "DISPUTE"\] as const/);
+  assert.match(references, /CASE_REFERENCE_KINDS = \["BUG_REPORT", "IMPROVEMENT_SUGGESTION", "DISPUTE", "SUPPORT_TICKET"\] as const/);
   assert.match(references, /Record<CaseReferenceKind, CaseReferenceRule>/);
   assert.match(references, /BUG_REPORT: \{ kind: "CATEGORY_PREFIX" \}/);
   assert.match(references, /IMPROVEMENT_SUGGESTION: \{ kind: "FIXED_PREFIX", prefix: "IDE" \}/);

@@ -98,6 +98,8 @@ const MUST_AUDIT = [
     // request document records who decided, and `recordAdminDecision` puts it in the audit trail that
     // an operator cannot quietly edit.
     "decideDataCorrection",
+  // REM-132: each operator reply/status action commits with SUPPORT_TICKET_ACTION in the same transaction.
+  "updateSupportTicket",
 ];
 
 /**
@@ -228,6 +230,9 @@ const MUST_AUDIT_READ = [
   // history, so the read is recorded -- the same argument as the two above, and the same reason the
   // disputes queue is here rather than in READ_ONLY.
   "reviewAccountRecovery",
+  // REM-132: the subject/reference queue and full private thread are recorded as support_ticket reads.
+  "getSupportTicketQueue",
+  "getSupportTicketDetails",
   // T43: the queue returns other people's reports -- a screen name, a job id, and a free-text account of
   // what the person was doing when the app broke. It omits `reporterUid` from the rows, but the CONTENT is
   // still someone else's, so the read is recorded.
@@ -243,6 +248,11 @@ const MUST_AUDIT_READ = [
   // would have described only half of what the callable does.
   "decideDataAccessRequest",
 ];
+
+// A queue authorization refusal is recorded by `requireCapability` in capability_refusal_counts; no
+// ticket query runs until the capability succeeds. The one sensitive-read row is therefore the granted
+// queue disclosure itself, while the denied capability attempt remains counter-audited separately.
+const SENSITIVE_READ_CALL_FLOORS = new Map([["getSupportTicketQueue", 1]]);
 
 /** Admin-gated callables that only READ, and disclose nothing private. Listed so the set is closed. */
 const READ_ONLY = [
@@ -570,9 +580,11 @@ for (const name of MUST_AUDIT_READ) {
     continue;
   }
   const calls = (body.match(/\brecordSensitiveRead\(/g) || []).length;
-  if (calls < 2) {
+  const requiredCalls = SENSITIVE_READ_CALL_FLOORS.get(name) ?? 2;
+  if (calls < requiredCalls) {
     errors.push(
-      `\`${name}\` records ${calls} sensitive read(s). A refusal is as important as a grant: record both.`,
+      `\`${name}\` records ${calls} sensitive read(s); at least ${requiredCalls} are required by its ` +
+        `explicit grant/refusal audit classification.`,
     );
   }
 }
@@ -695,8 +707,9 @@ for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\
 // REM-121: 28 after `appealDispute` (raise is party-authenticated, decide gates on `dispute.decide`).
 // D-2026-11-24-48: 45 -> 46 for `getPlatformRevenueReport` (read-only, classified READ_ONLY above).
 // REM-027: 44 -> 45 for `readJobRefundStatus` (read-only, classified READ_ONLY above with the two other
-// refund reads). Re-pinned deliberately, not because a spelling stopped being recognised.
-const EXPECTED_GATED_TOTAL = 48;
+// refund reads). REM-132 adds three capability-gated support endpoints; updateSupportTicket writes an
+// action audit and queue/detail reads are classified above. Re-pinned deliberately, not by inference.
+const EXPECTED_GATED_TOTAL = 51;
 if (gated.size !== EXPECTED_GATED_TOTAL) {
   errors.push(
     `the guard detects ${gated.size} admin-gated callables, but ${EXPECTED_GATED_TOTAL} were expected. ` +

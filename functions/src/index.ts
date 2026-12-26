@@ -412,9 +412,12 @@ import {
   availabilityBlocker,
   buildAvailablePatch,
   buildLocationPatch,
+  buildTemporaryUnavailablePatch,
+  isValidUnavailabilityDuration,
   failureEffect,
   validatePublish,
   LOCATION_FIELD_NAMES,
+  TEMPORARY_UNAVAILABILITY_FIELD_NAMES,
   type LocationFailure,
 } from "./matching/availability";
 import { MAX_CELLS } from "./matching/geohash";
@@ -563,6 +566,18 @@ import { buildClosedNotice, planAttemptClosing } from "./matching/opportunity";
 import { decideDecline } from "./matching/decline";
 import { buildHistoryEntry } from "./jobHistory";
 import { buildBugReport, buildSuggestion, canTransition, isTriageOverdue, redact } from "./bugReporting";
+import {
+  buildSupportTicketContent,
+  buildSupportTicketReply,
+  canSupportOperatorTransition,
+  isValidSupportRequestId,
+  makeSupportTicketReference,
+  normaliseSupportTicketReference,
+  statusAfterCustomerReply,
+  supportActionDocumentId,
+  supportIdempotencyDocumentId,
+  supportSequenceDocumentId,
+} from "./supportTickets";
 import {
   SUPPORT_NEVER_ASKS,
   classifyInboundNumber,
@@ -1437,6 +1452,322 @@ export const submitSuggestion = functions.runWith(callable()).https.onCall(async
   });
 
   return { reference, status: result.suggestion.status };
+});
+
+/**
+ * REM-132: open a general account-support ticket. This is deliberately a separate collection and callable
+ * from bug reports, improvement suggestions, disputes and safety incidents. The client supplies only the
+ * request key and text; ownership, status, timestamps and reference are server-derived.
+ */
+export const createSupportTicket = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to contact support.");
+  const uid = context.auth.uid;
+  const requestId = typeof data?.requestId === "string" ? data.requestId : "";
+  if (!isValidSupportRequestId(requestId)) {
+    throw new functions.https.HttpsError("invalid-argument", "A valid requestId is required.");
+  }
+  const content = buildSupportTicketContent({ subject: data?.subject, description: data?.description });
+  if (!content.ok) {
+    throw new functions.https.HttpsError("invalid-argument", content.problems.join(" "), { problems: content.problems });
+  }
+
+  const requestRef = db.collection("support_ticket_requests").doc(supportIdempotencyDocumentId(uid, requestId));
+  const result = await db.runTransaction(async (tx) => {
+    const priorRequest = await tx.get(requestRef);
+    if (priorRequest.exists) {
+      const priorOwner = priorRequest.get("ownerUid");
+      const priorReference = normaliseSupportTicketReference(priorRequest.get("reference"));
+      if (priorOwner !== uid || !priorReference) {
+        throw new functions.https.HttpsError("internal", "The saved support request is inconsistent.");
+      }
+      const priorTicket = await tx.get(db.collection("support_tickets").doc(priorReference));
+      if (!priorTicket.exists || priorTicket.get("ownerUid") !== uid) {
+        throw new functions.https.HttpsError("internal", "The saved support ticket is unavailable.");
+      }
+      return { reference: priorReference, status: String(priorTicket.get("status") ?? "OPEN"), duplicate: true };
+    }
+
+    const now = Date.now();
+    const sequenceRef = db.collection("support_ticket_sequences").doc(supportSequenceDocumentId(now));
+    const sequenceSnap = await tx.get(sequenceRef);
+    const sequence = Number(sequenceSnap.get("nextSequence") ?? 0);
+    if (!Number.isSafeInteger(sequence) || sequence < 0 || sequence >= Number.MAX_SAFE_INTEGER) {
+      throw new functions.https.HttpsError("failed-precondition", "A support reference cannot be allocated right now.");
+    }
+    const reference = makeSupportTicketReference(now, sequence);
+    const ticketRef = db.collection("support_tickets").doc(reference);
+    const collision = await tx.get(ticketRef);
+    if (collision.exists) {
+      throw new functions.https.HttpsError("internal", "The support reference sequence is inconsistent.");
+    }
+
+    tx.create(ticketRef, {
+      reference,
+      ownerUid: uid,
+      subject: content.content.subject,
+      status: "OPEN",
+      messageCount: 1,
+      createdAt: now,
+      updatedAt: now,
+      lastMessageAt: now,
+    });
+    tx.create(ticketRef.collection("messages").doc("initial"), {
+      authorUid: uid,
+      authorKind: "CUSTOMER",
+      message: content.content.message,
+      createdAt: now,
+    });
+    tx.create(requestRef, { ownerUid: uid, reference, createdAt: now });
+    tx.set(sequenceRef, { nextSequence: sequence + 1, updatedAt: now });
+    return { reference, status: "OPEN", duplicate: false };
+  });
+  return result;
+});
+
+/** Owner-only list. A fixed limit keeps this callable bounded; hasMore makes that limit visible. */
+export const getMySupportTickets = functions.runWith(callable()).https.onCall(async (_data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to see your support tickets.");
+  const snapshot = await db.collection("support_tickets")
+    .where("ownerUid", "==", context.auth.uid)
+    .orderBy("updatedAt", "desc")
+    .limit(50)
+    .get();
+  return {
+    tickets: snapshot.docs.map((doc) => {
+      const row = doc.data();
+      return {
+        reference: String(row.reference ?? doc.id),
+        subject: String(row.subject ?? ""),
+        status: String(row.status ?? "UNKNOWN"),
+        createdAt: Number(row.createdAt ?? 0),
+        updatedAt: Number(row.updatedAt ?? 0),
+      };
+    }),
+    hasMore: snapshot.size === 50,
+  };
+});
+
+/** Owner-only thread read. The human reference is not an access token; the owner uid is checked every time. */
+export const getMySupportTicket = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to view this ticket.");
+  const reference = normaliseSupportTicketReference(data?.reference);
+  if (!reference) throw new functions.https.HttpsError("invalid-argument", "That support reference is not valid.");
+  const ticketRef = db.collection("support_tickets").doc(reference);
+  const snapshot = await ticketRef.get();
+  if (!snapshot.exists || snapshot.get("ownerUid") !== context.auth.uid) {
+    throw new functions.https.HttpsError("not-found", "That support ticket was not found.");
+  }
+  const messageSnapshot = await db.collection("support_tickets").doc(reference)
+    .collection("messages").orderBy("createdAt", "desc").limit(100).get();
+  const ticket = snapshot.data() ?? {};
+  return {
+    ticket: {
+      reference,
+      subject: String(ticket.subject ?? ""),
+      status: String(ticket.status ?? "UNKNOWN"),
+      createdAt: Number(ticket.createdAt ?? 0),
+      updatedAt: Number(ticket.updatedAt ?? 0),
+      messageCount: Number(ticket.messageCount ?? 0),
+    },
+    messages: messageSnapshot.docs.map((doc) => {
+      const row = doc.data();
+      return {
+        id: doc.id,
+        authorKind: String(row.authorKind ?? "UNKNOWN"),
+        message: String(row.message ?? ""),
+        createdAt: Number(row.createdAt ?? 0),
+      };
+    }).reverse(),
+    hasMoreOlderMessages: messageSnapshot.size === 100,
+  };
+});
+
+/** A customer reply is idempotent and cannot reopen a closed or malformed ticket. */
+export const replyToSupportTicket = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to reply to support.");
+  const uid = context.auth.uid;
+  const reference = normaliseSupportTicketReference(data?.reference);
+  if (!reference) throw new functions.https.HttpsError("invalid-argument", "That support reference is not valid.");
+  const requestId = typeof data?.requestId === "string" ? data.requestId : "";
+  if (!isValidSupportRequestId(requestId)) throw new functions.https.HttpsError("invalid-argument", "A valid requestId is required.");
+  const reply = buildSupportTicketReply(data?.message);
+  if (!reply.ok) throw new functions.https.HttpsError("invalid-argument", reply.problems.join(" "), { problems: reply.problems });
+
+  const ticketRef = db.collection("support_tickets").doc(reference);
+  const messageId = supportActionDocumentId(uid, requestId, "CUSTOMER");
+  const messageRef = ticketRef.collection("messages").doc(messageId);
+  const outcome = await db.runTransaction(async (tx) => {
+    const [ticketSnap, existingMessage] = await Promise.all([tx.get(ticketRef), tx.get(messageRef)]);
+    if (!ticketSnap.exists || ticketSnap.get("ownerUid") !== uid) {
+      throw new functions.https.HttpsError("not-found", "That support ticket was not found.");
+    }
+    const currentStatus = ticketSnap.get("status");
+    if (existingMessage.exists) {
+      return { reference, status: String(currentStatus ?? "UNKNOWN"), duplicate: true };
+    }
+    const nextStatus = statusAfterCustomerReply(currentStatus);
+    if (!nextStatus) {
+      throw new functions.https.HttpsError("failed-precondition", "This ticket is closed or has an unknown status. Open a new ticket for further help.");
+    }
+    const messageCount = Number(ticketSnap.get("messageCount") ?? 0);
+    if (!Number.isSafeInteger(messageCount) || messageCount < 1) {
+      throw new functions.https.HttpsError("failed-precondition", "This ticket needs operator review before it can be updated.");
+    }
+    const now = Date.now();
+    tx.create(messageRef, { authorUid: uid, authorKind: "CUSTOMER", message: reply.message, createdAt: now });
+    tx.update(ticketRef, { status: nextStatus, messageCount: messageCount + 1, updatedAt: now, lastMessageAt: now });
+    return { reference, status: nextStatus, duplicate: false };
+  });
+  return outcome;
+});
+
+/** Queue summaries require the dedicated support capability and are recorded as a sensitive queue read. */
+export const getSupportTicketQueue = functions.runWith(callable()).https.onCall(async (_data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to open the support queue.");
+  const actorUid = await requireCapability(context, "support.ticket.manage");
+  const snapshot = await db.collection("support_tickets")
+    .where("status", "in", ["OPEN", "IN_PROGRESS", "WAITING_FOR_USER"])
+    .orderBy("updatedAt", "asc")
+    .limit(100)
+    .get();
+  const tickets = snapshot.docs
+    .filter((doc) => doc.get("ownerUid") !== actorUid)
+    .map((doc) => {
+      const row = doc.data();
+      return {
+        reference: String(row.reference ?? doc.id),
+        subject: String(row.subject ?? ""),
+        status: String(row.status ?? "UNKNOWN"),
+        createdAt: Number(row.createdAt ?? 0),
+        updatedAt: Number(row.updatedAt ?? 0),
+      };
+    });
+  await recordSensitiveRead({ actorUid, recordType: "support_ticket", outcome: "GRANTED", purposeRef: "support_ticket_queue", resultCount: tickets.length });
+  return { tickets, hasMore: snapshot.size === 100 };
+});
+
+/** Operator detail read. The purpose and actor are server-derived; the reference is not authority. */
+export const getSupportTicketDetails = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to open this ticket.");
+  const actorUid = await requireCapability(context, "support.ticket.manage");
+  const reference = normaliseSupportTicketReference(data?.reference);
+  if (!reference) throw new functions.https.HttpsError("invalid-argument", "That support reference is not valid.");
+  const ticketRef = db.collection("support_tickets").doc(reference);
+  const snapshot = await ticketRef.get();
+  if (!snapshot.exists) throw new functions.https.HttpsError("not-found", "That support ticket was not found.");
+  const ticket = snapshot.data() ?? {};
+  const ownerUid = typeof ticket.ownerUid === "string" ? ticket.ownerUid : "";
+  if (!ownerUid || ownerUid === actorUid) {
+    await recordSensitiveRead({ actorUid, recordType: "support_ticket", outcome: "DENIED", purposeRef: `support_ticket:${reference}`, denialReason: ownerUid ? "SELF_ACCESS" : "MALFORMED_OWNER", resultCount: 0 });
+    throw new functions.https.HttpsError("permission-denied", "You cannot work your own support ticket.");
+  }
+  const messageSnapshot = await db.collection("support_tickets").doc(reference)
+    .collection("messages").orderBy("createdAt", "desc").limit(100).get();
+  await recordSensitiveRead({ actorUid, recordType: "support_ticket", outcome: "GRANTED", purposeRef: `support_ticket:${reference}`, resultCount: 1 + messageSnapshot.size });
+  return {
+    ticket: {
+      reference,
+      subject: String(ticket.subject ?? ""),
+      status: String(ticket.status ?? "UNKNOWN"),
+      createdAt: Number(ticket.createdAt ?? 0),
+      updatedAt: Number(ticket.updatedAt ?? 0),
+      messageCount: Number(ticket.messageCount ?? 0),
+    },
+    messages: messageSnapshot.docs.map((doc) => {
+      const row = doc.data();
+      return { id: doc.id, authorKind: String(row.authorKind ?? "UNKNOWN"), message: String(row.message ?? ""), createdAt: Number(row.createdAt ?? 0) };
+    }).reverse(),
+    hasMoreOlderMessages: messageSnapshot.size === 100,
+  };
+});
+
+/** Operator replies and status changes commit with one immutable admin_audit row. */
+export const updateSupportTicket = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to work support tickets.");
+  const actorUid = await requireCapability(context, "support.ticket.manage");
+  const reference = normaliseSupportTicketReference(data?.reference);
+  if (!reference) throw new functions.https.HttpsError("invalid-argument", "That support reference is not valid.");
+  const requestId = typeof data?.requestId === "string" ? data.requestId : "";
+  if (!isValidSupportRequestId(requestId)) throw new functions.https.HttpsError("invalid-argument", "A valid requestId is required.");
+  const action = data?.action === "REPLY" ? "REPLY" : data?.action === "SET_STATUS" ? "SET_STATUS" : "";
+  if (!action) throw new functions.https.HttpsError("invalid-argument", "Choose a supported ticket action.");
+  const targetStatus = typeof data?.status === "string" ? data.status.trim().toUpperCase() : "";
+  if (action === "SET_STATUS" && !["IN_PROGRESS", "WAITING_FOR_USER", "CLOSED"].includes(targetStatus)) {
+    throw new functions.https.HttpsError("invalid-argument", "Choose a supported ticket status.");
+  }
+  if (action === "REPLY" && data?.status !== undefined) {
+    throw new functions.https.HttpsError("invalid-argument", "A reply cannot also change ticket status.");
+  }
+  if (action === "SET_STATUS" && data?.message !== undefined) {
+    throw new functions.https.HttpsError("invalid-argument", "A status change cannot also add a reply.");
+  }
+  const reply = action === "REPLY" ? buildSupportTicketReply(data?.message) : null;
+  if (reply && !reply.ok) throw new functions.https.HttpsError("invalid-argument", reply.problems.join(" "), { problems: reply.problems });
+
+  const ticketRef = db.collection("support_tickets").doc(reference);
+  const actionId = supportActionDocumentId(actorUid, requestId, "OPERATOR");
+  const actionRef = ticketRef.collection("operator_actions").doc(actionId);
+  const messageRef = ticketRef.collection("messages").doc(actionId);
+  const outcome = await db.runTransaction(async (tx) => {
+    const [ticketSnap, previousAction] = await Promise.all([tx.get(ticketRef), tx.get(actionRef)]);
+    if (!ticketSnap.exists) throw new functions.https.HttpsError("not-found", "That support ticket was not found.");
+    if (previousAction.exists) {
+      return { reference, status: String(ticketSnap.get("status") ?? "UNKNOWN"), duplicate: true };
+    }
+    const ticket = ticketSnap.data() ?? {};
+    const ownerUid = typeof ticket.ownerUid === "string" ? ticket.ownerUid : "";
+    if (ownerUid === actorUid) throw new functions.https.HttpsError("permission-denied", "You cannot work your own support ticket.");
+    if (!/^[A-Za-z0-9_-]{6,128}$/.test(ownerUid)) {
+      throw new functions.https.HttpsError("failed-precondition", "This ticket has an invalid owner record and needs review.");
+    }
+    const previousStatus = String(ticket.status ?? "");
+    let nextStatus: string;
+    if (action === "REPLY") {
+      if (!["OPEN", "IN_PROGRESS", "WAITING_FOR_USER"].includes(previousStatus)) {
+        throw new functions.https.HttpsError("failed-precondition", "This ticket is closed or has an unknown status and cannot receive a reply.");
+      }
+      // An operator reply does not implicitly move the ticket through the queue. Status changes are
+      // explicit actions below, so the audit row and the customer-visible state always agree.
+      nextStatus = previousStatus;
+    } else {
+      if (!canSupportOperatorTransition(previousStatus, targetStatus)) {
+        throw new functions.https.HttpsError("failed-precondition", `A ticket cannot move from ${previousStatus} to ${targetStatus}.`);
+      }
+      nextStatus = targetStatus;
+    }
+    const messageCount = Number(ticket.messageCount ?? 0);
+    if (!Number.isSafeInteger(messageCount) || messageCount < 1) {
+      throw new functions.https.HttpsError("failed-precondition", "This ticket needs operator review before it can be updated.");
+    }
+    const now = Date.now();
+    tx.create(actionRef, {
+      actorUid,
+      action,
+      from: previousStatus,
+      to: nextStatus,
+      at: now,
+      ...(reply?.ok ? { messageId: actionId } : {}),
+    });
+    if (reply?.ok) {
+      tx.create(messageRef, { authorUid: actorUid, authorKind: "SUPPORT", message: reply.message, createdAt: now });
+    }
+    tx.update(ticketRef, {
+      status: nextStatus,
+      messageCount: messageCount + (reply?.ok ? 1 : 0),
+      updatedAt: now,
+      ...(reply?.ok ? { lastMessageAt: now } : {}),
+    });
+    await recordAdminDecision({
+      action: "SUPPORT_TICKET_ACTION",
+      targetUid: ownerUid,
+      actor: actorUid,
+      before: { reference, status: previousStatus },
+      after: { reference, status: nextStatus, action },
+      transaction: tx,
+    });
+    return { reference, status: nextStatus, duplicate: false };
+  });
+  return outcome;
 });
 
 /**
@@ -5796,9 +6127,9 @@ export const onSosIncidentCreated = functions.runWith({
  * existing or future `verifyChain` reader can verify what this writes.
  *
  * Scope, stated because the alternative is a false impression: this records the DISCLOSURE, not an
- * authorization decision. The live admin gate is the single `admin` claim; `adminRoles`' per-role
- * capabilities need a role model that does not exist on the callable path yet. A purpose reference is
- * required, which is the part of that model which needs no migration.
+ * authorization decision. The callable separately enforces the actor's capability through
+ * `requireCapability`; this trail records which sensitive record surface was opened and for what
+ * server-derived purpose.
  *
  * Best-effort on the write, deliberate on the consequence: a failed audit write is logged as an
  * `AUDIT_WRITE_FAILED` line and never turns a granted read into an exception, because failing the read
@@ -16521,8 +16852,9 @@ export const verifyDoorstepPin = functions.runWith(callable()).https.onCall(asyn
 
 // ============ MATCH-003: worker availability and location publication ============
 //
-// Two callables and no client write. `firestore.rules` only lets a provider edit the nine catalogue
-// keys `syncProviderToFirestore` writes, so `isAvailable`, `geohash` and `lastLocationAt` are
+// Availability callables and no client write. `firestore.rules` only lets a provider edit the nine
+// catalogue keys `syncProviderToFirestore` writes, so `isAvailable`, the finite-pause marker,
+// `geohash` and `lastLocationAt` are
 // already server-only by construction -- these functions are the only writers, and the Admin SDK
 // bypasses the rules to make that possible.
 //
@@ -16580,6 +16912,9 @@ export const setWorkerAvailability = functions.runWith(callable()).https.onCall(
     for (const field of LOCATION_FIELD_NAMES) {
       update[field] = admin.firestore.FieldValue.delete();
     }
+    for (const field of TEMPORARY_UNAVAILABILITY_FIELD_NAMES) {
+      update[field] = admin.firestore.FieldValue.delete();
+    }
     update.availabilityChangedAt = now;
     update.updatedAt = admin.firestore.FieldValue.serverTimestamp();
     await db.collection("providers").doc(uid).update(update);
@@ -16587,12 +16922,66 @@ export const setWorkerAvailability = functions.runWith(callable()).https.onCall(
   }
 
   const patch = buildAvailablePatch({ now });
-  await db.collection("providers").doc(uid).update({
+  const resumeUpdate: Record<string, unknown> = {
     ...patch,
     availabilityChangedAt: now,
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-  });
+  };
+  for (const field of TEMPORARY_UNAVAILABILITY_FIELD_NAMES) {
+    resumeUpdate[field] = admin.firestore.FieldValue.delete();
+  }
+  await db.collection("providers").doc(uid).update(resumeUpdate);
   return { success: true, isAvailable: true, locationErased: false };
+});
+
+/**
+ * Set a finite matching pause. This is a separate explicit action from the existing immediate opt-out:
+ * callers supply a bounded duration, never an absolute end time; the server derives the end from its
+ * clock and erases the previous location immediately. No scheduled task is needed: every discovery,
+ * acceptance, contact, and publish checks the timestamp against its own current server time.
+ */
+export const setWorkerTemporaryUnavailability = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Authentication required.");
+  }
+  const uid = context.auth.uid;
+  const durationMs = data?.durationMs;
+  if (!isValidUnavailabilityDuration(durationMs)) {
+    throw new functions.https.HttpsError(
+      "invalid-argument",
+      "durationMs must be a positive safe integer no longer than seven days."
+    );
+  }
+
+  const providerRef = db.collection("providers").doc(uid);
+  const pause = await db.runTransaction(async (tx) => {
+    const snapshot = await tx.get(providerRef);
+    if (!snapshot.exists) {
+      throw new functions.https.HttpsError("failed-precondition", "No worker profile exists for this account.");
+    }
+    const row = snapshot.data() ?? {};
+    if (row.isAvailable !== true) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "Turn availability on before setting a temporary pause."
+      );
+    }
+
+    const now = Date.now();
+    const unavailableUntil = now + durationMs;
+    const pausePatch = buildTemporaryUnavailablePatch(unavailableUntil, { now });
+    const update: FirebaseFirestore.UpdateData<FirebaseFirestore.DocumentData> = {
+      ...pausePatch,
+      availabilityChangedAt: now,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    for (const field of LOCATION_FIELD_NAMES) {
+      update[field] = admin.firestore.FieldValue.delete();
+    }
+    tx.update(providerRef, update);
+    return { unavailableUntil, serverNow: now };
+  });
+  return { success: true, isAvailable: true, ...pause, locationErased: true };
 });
 
 /**
@@ -16690,66 +17079,94 @@ export const publishWorkerLocation = functions.runWith(callable()).https.onCall(
   }
   const uid = context.auth.uid;
   const payload = data ?? {};
+  const providerRef = db.collection("providers").doc(uid);
 
-  const row = await readWorkerRow(uid);
-  if (!row) {
+  // A temporary pause and a location publish serialize on the provider document. If the pause wins,
+  // this transaction retries against its marker and refuses without restoring the erased position;
+  // if the publish wins, the pause runs next and erases that just-written fix.
+  const outcome = await db.runTransaction(async (tx) => {
+    const snapshot = await tx.get(providerRef);
+    if (!snapshot.exists) return { kind: "NO_PROFILE" as const };
+    const row = snapshot.data() ?? {};
+    const now = Date.now();
+    const refused = validatePublish(
+      {
+        latitude: payload.latitude,
+        longitude: payload.longitude,
+        accuracyMeters: payload.accuracyMeters ?? null,
+        // Recorded for diagnostics only. It never decides freshness.
+        deviceReportedAt: payload.deviceReportedAt ?? null,
+      },
+      { now, isAvailable: row.isAvailable === true, unavailableUntil: row.unavailableUntil }
+    );
+
+    if (refused === "TEMPORARILY_UNAVAILABLE" || refused === "NOT_AVAILABLE" || refused === "UNKNOWN") {
+      return { kind: "REFUSED" as const, reason: refused };
+    }
+    if (refused) {
+      tx.update(providerRef, {
+        availabilityBlockedReason: "LOCATION_UNUSABLE",
+        availabilityBlockedAt: now,
+      });
+      return { kind: "INVALID_FIX" as const };
+    }
+
+    const fix = buildLocationPatch(
+      {
+        latitude: payload.latitude,
+        longitude: payload.longitude,
+        accuracyMeters: payload.accuracyMeters ?? null,
+        deviceReportedAt: payload.deviceReportedAt ?? null,
+      },
+      { now }
+    );
+    tx.update(providerRef, {
+      latitude: fix.latitude,
+      longitude: fix.longitude,
+      geohash: fix.geohash,
+      // The server's clock, not the phone's.
+      lastLocationAt: fix.lastLocationAt,
+      accuracyMeters: fix.accuracyMeters,
+      availabilityBlockedReason: null,
+      unavailableUntil: admin.firestore.FieldValue.delete(),
+      unavailabilitySetAt: admin.firestore.FieldValue.delete(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return { kind: "PUBLISHED" as const, fix };
+  });
+
+  if (outcome.kind === "NO_PROFILE") {
     throw new functions.https.HttpsError("failed-precondition", "No worker profile exists for this account.");
   }
-
-  const now = Date.now();
-  const isAvailable = row.isAvailable === true;
-
-  const refused = validatePublish(
-    {
-      latitude: payload.latitude,
-      longitude: payload.longitude,
-      accuracyMeters: payload.accuracyMeters ?? null,
-      // Recorded for diagnostics only. It never decides freshness.
-      deviceReportedAt: payload.deviceReportedAt ?? null,
-    },
-    { now, isAvailable }
-  );
-
-  if (refused) {
-    // A refused publish while the worker believes they are available is a consent-relevant event,
-    // so the row records why. The position itself is not stored.
-    if (refused === "NOT_AVAILABLE") {
+  if (outcome.kind === "REFUSED") {
+    if (outcome.reason === "TEMPORARILY_UNAVAILABLE") {
       throw new functions.https.HttpsError(
         "failed-precondition",
-        "Go available before publishing a location."
+        "Your temporary availability pause has not ended yet.",
+        { blocker: "TEMPORARILY_UNAVAILABLE" }
       );
     }
-    await db.collection("providers").doc(uid).update({
-      availabilityBlockedReason: "LOCATION_UNUSABLE",
-      availabilityBlockedAt: now,
-    });
+    if (outcome.reason === "NOT_AVAILABLE") {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "Go available before publishing a location.",
+        { blocker: "NOT_AVAILABLE" }
+      );
+    }
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "Availability cannot be verified right now.",
+      { blocker: "UNKNOWN" }
+    );
+  }
+  if (outcome.kind === "INVALID_FIX") {
     throw new functions.https.HttpsError(
       "invalid-argument",
       "That fix is not usable: send finite coordinates and an accuracy under 1000 m."
     );
   }
 
-  const fix = buildLocationPatch(
-    {
-      latitude: payload.latitude,
-      longitude: payload.longitude,
-      accuracyMeters: payload.accuracyMeters ?? null,
-      deviceReportedAt: payload.deviceReportedAt ?? null,
-    },
-    { now }
-  );
-
-  await db.collection("providers").doc(uid).update({
-    latitude: fix.latitude,
-    longitude: fix.longitude,
-    geohash: fix.geohash,
-    // The server's clock, not the phone's.
-    lastLocationAt: fix.lastLocationAt,
-    accuracyMeters: fix.accuracyMeters,
-    availabilityBlockedReason: null,
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-  });
-
+  const fix = outcome.fix;
   return {
     success: true,
     geohash: fix.geohash,
@@ -16804,6 +17221,9 @@ export const reportWorkerLocationFailure = functions.runWith(callable()).https.o
     for (const field of ["latitude", "longitude", "geohash", "lastLocationAt"]) {
       update[field] = admin.firestore.FieldValue.delete();
     }
+    for (const field of TEMPORARY_UNAVAILABILITY_FIELD_NAMES) {
+      update[field] = admin.firestore.FieldValue.delete();
+    }
   }
   await db.collection("providers").doc(uid).update(update);
 
@@ -16826,19 +17246,21 @@ export const getWorkerAvailability = functions.runWith(callable()).https.onCall(
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Authentication required.");
   }
+  const now = Date.now();
   const row = await readWorkerRow(context.auth.uid);
   if (!row) {
-    return { exists: false, isAvailable: false, blocker: "NOT_AVAILABLE", canGoAvailable: false };
+    return { exists: false, isAvailable: false, blocker: "NOT_AVAILABLE", canGoAvailable: false, serverNow: now };
   }
   const blocker = availabilityBlocker(
     {
       isAvailable: row.isAvailable === true,
+      unavailableUntil: row.unavailableUntil,
       latitude: row.latitude ?? null,
       longitude: row.longitude ?? null,
       lastLocationAt: row.lastLocationAt ?? null,
       geohash: row.geohash ?? null,
     },
-    { now: Date.now() }
+    { now }
   );
   return {
     exists: true,
@@ -16848,6 +17270,8 @@ export const getWorkerAvailability = functions.runWith(callable()).https.onCall(
     blockedReason: row.availabilityBlockedReason ?? null,
     canGoAvailable: row.isActivated === true,
     lastLocationAt: row.lastLocationAt ?? null,
+    unavailableUntil: row.unavailableUntil ?? null,
+    serverNow: now,
   };
 });
 
@@ -16931,6 +17355,7 @@ function dispatchPorts(): DispatchPorts {
           isActivated: data.isActivated === true,
           kycStatus: String(data.kycStatus ?? ""),
           isAvailable: data.isAvailable === true,
+          unavailableUntil: data.unavailableUntil,
           suspended: data.suspended === true || data.isSuspended === true,
           latitude: typeof data.latitude === "number" ? data.latitude : null,
           longitude: typeof data.longitude === "number" ? data.longitude : null,

@@ -11041,7 +11041,7 @@
       "id": "REM-125",
       "phase": 12,
       "priority": "MEDIUM",
-      "status": "NOT_STARTED",
+      "status": "IN_PROGRESS",
       "depends_on": [],
       "title": "A worker cannot record unavailability, so dispatch keeps offering work they cannot take",
       "description": "`availability.ts` exists and gates dispatch, but no app surface writes it. A worker who is sick or already booked has no lever except declining, and every decline moves their acceptance rate -- the number a resident uses to judge them. The system records the honest worker as unreliable and the one who accepts and then no-shows as merely slow to cancel.",
@@ -11054,13 +11054,13 @@
         "Marking unavailability writes no decline and does not move the acceptance rate.",
         "The window has an end and does not silently become permanent."
       ],
-      "implementation": "Not started.",
-      "verification": "Not started.",
+      "implementation": "IN_PROGRESS — a finite server-timed pause is connected through the callable, matching/acceptance/contact gates, Android SessionManager cache and startup reconciliation, publisher expiry loop, and worker controls. The request is a duration capped at seven days; the server derives the end, retains isAvailable, erases location, and does not write decline or worker-stat records. A fresh location publish is required after expiry before dispatch eligibility returns.",
+      "verification": "Functions build, lint and freshness check pass; the full Functions pure/callable test suite passed 2,983/2,983, and 75 targeted matching tests passed (75/75). Handler/emulator/rules tests and Android build/JVM tests are written but NOT RUN: Firestore emulator, JDK 17/JBR and Android SDK are absent. Android fresh-fix publishing after expiry remains runtime-unverified.",
       "evidence_required": "An executed guard/test or a read of the code path, cited in verification_note.",
       "source_finding": "Tasks 1-50 master audit (2026-12-11)",
       "reviewer": "R09",
       "review_report": "",
-      "verification_note": "Not started. `functions/src/matching/availability.ts` reads the gate; no writer exists in `app/src/main/java`."
+      "verification_note": "2026-11-24: REM-125 remains IN_PROGRESS, not DONE; the evidence date was corrected while preserving the status. Executed: `npm --prefix functions run build`, `npm --prefix functions run lint`, `npm --prefix functions run test:fresh`, `npm --prefix functions test` (2,983/2,983), and the 75-test targeted matching command (75/75). `matchingAvailability.test.mjs` covers bounded duration, server-derived finite window, expiry boundary and fresh-publish validation; `matchingEligibility.test.mjs` covers pre-score exclusion, expiry and fail-closed malformed markers; `acceptanceEligibility.test.mjs` and `dispatchContactEligibility.test.mjs` cover current acceptance/contact rechecks. `handlers.emulator.mjs` includes pause persistence, location erasure, unchanged acceptance/decline statistics, concurrent pause/publish serialization, and expiry followed by fresh publish, but was NOT RUN because no Firestore emulator is listening. `firestore.rules.test.mjs` and Android persistence/callable/expiry tests are written but NOT RUN. Source inspection traces startup reconciliation and the publisher's timed wake/fresh publish; no Android build, JVM test or device runtime evidence exists because the known JDK/JBR/SDK paths are absent. Do not promote until those integration checks pass."
     },
     {
       "id": "REM-126",
@@ -11217,26 +11217,39 @@
       "id": "REM-132",
       "phase": 12,
       "priority": "MEDIUM",
-      "status": "NOT_STARTED",
+      "status": "IN_PROGRESS",
       "depends_on": [],
       "title": "There is no general support ticket, so an ordinary account question has no home",
       "description": "Bugs, disputes and incidents each have a path. An ordinary question -- a wrong charge, a name to change, a job that cannot be reposted -- has none, and the person is pushed toward a bug report or a dispute that does not fit. Tickets also give an operator a countable queue.",
       "goal": "Bugs, disputes and incidents each have a path. An ordinary question -- a wrong charge, a name to change, a job that cannot be reposted -- has none, and the person is pushed toward a bug report or a dispute that does not fit. Tickets also give an operator a countable queue.",
       "scope": "Backend + app, per the acceptance criteria.",
-      "files_likely_affected": [],
+      "files_likely_affected": [
+        "functions/src/supportTickets.ts",
+        "functions/src/index.ts",
+        "firestore.rules",
+        "firestore.indexes.json",
+        "app/src/main/java/com/example/data/remote/SupportTicketModels.kt",
+        "app/src/main/java/com/example/data/remote/CallableContracts.kt",
+        "app/src/main/java/com/example/data/remote/FirebaseService.kt",
+        "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt",
+        "app/src/main/java/com/example/ui/components/SupportTicketCenterSheet.kt",
+        "app/src/main/java/com/example/ui/components/AdminSupportTicketSheet.kt",
+        "app/src/main/java/com/example/ui/components/NavigationDrawer.kt",
+        "app/src/main/java/com/example/ui/screens/MainScreen.kt"
+      ],
       "acceptance_criteria": [
         "A person can open a ticket with a subject and description and receive a reference.",
         "A ticket has a status and a reply path; a closed ticket is not silently reopened by a new message.",
-        "Tickets are separate from bug reports, disputes and incidents.",
+        "Tickets are separate from bug reports, improvement suggestions, disputes and incidents.",
         "An operator can work the queue with an audit row per action."
       ],
-      "implementation": "Not started.",
-      "verification": "Not started.",
+      "implementation": "IN_PROGRESS — server-owned support tickets have bounded/redacted subject and message content, SUP references, owner-only customer callables, and capability-gated operator queue/detail/update callables. Closed tickets are terminal for customer and operator replies; operator status changes are explicit. Firestore rules deny direct client access, the required indexes are declared, and Android typed contracts/wrappers/ViewModel methods plus customer and operator sheets are wired through the drawer/MainScreen. Operator actions are transactionally audited without message text. Emulator rules execution and Android compilation/tests remain outstanding.",
+      "verification": "Functions build/lint and the full Functions suite PASS (2,983/2,983). A focused seven-file related run passed 105/105 in this session. Capability parity/enforcement, audit wiring, handler registration, callable/ViewModel reachability, index coverage (26/26), localization/resource, and operator-sheet capability guards PASS. Firestore rules emulator tests and Android compile/JVM/UI tests NOT RUN because Java/JDK and Android SDK are unavailable. No deployment or production verification.",
       "evidence_required": "An executed guard/test or a read of the code path, cited in verification_note.",
       "source_finding": "Tasks 1-50 master audit (2026-12-11)",
       "reviewer": "R09",
       "review_report": "",
-      "verification_note": "Not started. No ticket collection or callable exists."
+      "verification_note": "2026-11-24: REM-132 remains IN_PROGRESS. Executed `npm run build`, `npm run lint`, and `npm test` in functions/; the full Functions suite passed 2,983/2,983. A focused seven-file related run passed 105/105, including support ticket flows, admin audit/roles, capability access and dispute-boundary regressions. Passed source guards: support route/capability parity (7 action gates, 12 drawer entries), capability enforcement (47 callable gates / 22 capabilities), admin audit classification (51 gated callables), handler registration, contract and ViewModel reachability, Firestore indexes (26/26), string resources/localisation and operator-sheet capability gating. Direct client access is denied by `firestore.rules`; emulator coverage is written but not executed. Android typed parser tests and navigation/sheets are written and source-wired; no Android compile, JVM/UI test, or device verification ran because Java/JDK and Android SDK are absent. No deployment or production action."
     },
     {
       "id": "REM-133",

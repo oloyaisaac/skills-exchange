@@ -48,7 +48,7 @@ document.
 |---|---|---|---|---|
 | 1 | Commission / platform fee policy | **IMPLEMENTED, UNWIRED** | `functions/src/commission.ts` | 24 |
 | 1a | Shared fee calculator (one rounding rule for four call sites) | **WIRED** (`pricing.ts`, `feeLedger.ts`, `momoCollection.ts`, `workerDeductedQuote.ts` all call it) | `functions/src/platformFee.ts` | 7 |
-| 2 | Administrative role matrix, least privilege | **WIRED** (`requireCapability` gates 44 callable surfaces; 0 on the flat claim, pinned by `check_capability_enforcement.mjs`) | `functions/src/adminRoles.ts` -> `requireCapability` in `index.ts` | 35 |
+| 2 | Administrative role matrix, least privilege | **WIRED** (`requireCapability` gates 47 callable surfaces; 0 on the flat claim, pinned by `check_capability_enforcement.mjs`) | `functions/src/adminRoles.ts` -> `requireCapability` in `index.ts` | 35 |
 | 3 | Enforcement, suspension, appeals | **WIRED** (`buildEnforcement` at `index.ts:5723`) | `functions/src/enforcement.ts` | 26 |
 | 4 | Consent ledger, versioned legal documents | **IMPLEMENTED, UNWIRED** | `functions/src/consentLedger.ts` | 19 |
 | 5 | Versioned job agreement and amendments | **WIRED** | `functions/src/jobAgreement.ts` | 21 |
@@ -59,12 +59,12 @@ reader would have taken the word to mean administrators are held to their roles.
 kept because the mistakes are the useful part — each one was a plausible choice that would have been
 wrong. What is true on 2026-11-24, measured:
 
-- `requireCapability` exists and works, and it is now enforced at **44** callable gates, for **21** of the
-  27 declared capabilities (`announcement.publish`, `appeal.decide`, `audit.read`, `audit.reconcile`,
+- `requireCapability` exists and works, and it is now enforced at **47** callable gates, for **22** of the
+  28 declared capabilities (`announcement.publish`, `appeal.decide`, `audit.read`, `audit.reconcile`,
   `bug.triage`, `dispute.decide`, `dispute.read`, `incident.investigate`, `incident.read`, `payment.read`,
   `payment.refund`, `platform.maintenance`, `privacy.request.read`, `recovery.decide`,
-  `recovery.review`, `review.moderate`, `role.assign`, `user.read`, `user.suspend`,
-  `verification.review`).
+  `recovery.review`, `review.moderate`, `role.assign`, `support.ticket.manage`, `user.read`,
+  `user.suspend`, `verification.licence`, `verification.review`).
   `appeal.decide` joined the list in SAFETY-013: `decideSafetyAppeal` had been gating on
   `incident.investigate`, which let a `safety_officer` decide an appeal the matrix reserves to a
   `dispute_investigator`.

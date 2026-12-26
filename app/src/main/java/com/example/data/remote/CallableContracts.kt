@@ -328,6 +328,29 @@ object CallableContracts {
                 "diagnostics" to CallableValueType.MAP
             )
         ),
+        // REM-132: ordinary support tickets have their own owner-only thread and a separate operator queue.
+        CallableContract(name = "createSupportTicket", required = mapOf(
+            "requestId" to CallableValueType.STRING,
+            "subject" to CallableValueType.STRING,
+            "description" to CallableValueType.STRING
+        )),
+        CallableContract(name = "getMySupportTickets"),
+        CallableContract(name = "getMySupportTicket", required = mapOf("reference" to CallableValueType.STRING)),
+        CallableContract(name = "replyToSupportTicket", required = mapOf(
+            "reference" to CallableValueType.STRING,
+            "requestId" to CallableValueType.STRING,
+            "message" to CallableValueType.STRING
+        )),
+        CallableContract(name = "getSupportTicketQueue"),
+        CallableContract(name = "getSupportTicketDetails", required = mapOf("reference" to CallableValueType.STRING)),
+        CallableContract(name = "updateSupportTicket", required = mapOf(
+            "reference" to CallableValueType.STRING,
+            "requestId" to CallableValueType.STRING,
+            "action" to CallableValueType.STRING
+        ), optional = mapOf(
+            "status" to CallableValueType.STRING,
+            "message" to CallableValueType.STRING
+        )),
         // Scenario 3: worker incapacitation during a job.
         //
         // These are registered even though `getIncapacityReport` and `getIncapacityQueue` are read-only,
@@ -447,11 +470,15 @@ object CallableContracts {
             name = "verifyDoorstepPin",
             required = mapOf("jobId" to CallableValueType.STRING, "pin" to CallableValueType.STRING)
         ),
-        // MATCH-003: availability is a server decision. A client write could set `lastLocationAt`
-        // itself, which is the freshness check, so these four are callables by design.
+        // MATCH-003/REM-125: availability and finite pauses are server decisions. A client write
+        // could forge freshness or an unbounded pause, so these controls are callable-only.
         CallableContract(
             name = "setWorkerAvailability",
             required = mapOf("available" to CallableValueType.BOOLEAN)
+        ),
+        CallableContract(
+            name = "setWorkerTemporaryUnavailability",
+            required = mapOf("durationMs" to CallableValueType.NUMBER)
         ),
         CallableContract(
             name = "publishWorkerLocation",

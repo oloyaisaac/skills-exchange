@@ -71,6 +71,14 @@ test("FULL-025: current worker status, skill, position and freshness gate contac
   }
 });
 
+test("MATCH-003: a worker who starts a temporary pause after discovery is not contacted", async () => {
+  for (const channel of ["push", "sms"]) {
+    const { calls, outcome } = await delivered(fixture({ worker: { unavailableUntil: NOW + 60_000 } }), { channel });
+    assert.equal(calls, 0);
+    assert.deepEqual(outcome, { allowed: false });
+  }
+});
+
 test("FULL-025: paused/closed/assigned/expired/unowned and non-opted-in jobs cannot notify", async () => {
   for (const job of [{ moneyMovementFrozen: true }, { timersSuspended: true }, { status: "CANCELLED" },
     { assignedProviderUid: "somebody" }, { assignedProviderId: "provider" }, { expiresAt: NOW },

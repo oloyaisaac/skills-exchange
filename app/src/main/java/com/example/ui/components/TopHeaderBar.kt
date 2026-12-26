@@ -52,7 +52,10 @@ fun TopHeaderBar(
      * when nothing is blocked. A worker whose toggle reads "online" while the backend has cleared
      * their availability needs to be told, or they wait for work that cannot arrive.
      */
-    availabilityBlockedReason: String? = null
+    availabilityBlockedReason: String? = null,
+    /** REM-125: server-persisted finite pause end; null when not temporarily unavailable. */
+    temporaryUnavailableUntil: Long? = null,
+    availabilityActionPending: Boolean = false
 ) {
     var isDistrictDropdownExpanded by remember { mutableStateOf(false) }
     // T5 / OBS-001: this list was six invented American neighbourhood names
@@ -290,7 +293,8 @@ fun TopHeaderBar(
             // made every dispatch story below this one unreachable in practice.
             IconButton(
                 onClick = onToggleWorkerOnline,
-                modifier = Modifier.size(48.dp)
+                modifier = Modifier.size(48.dp),
+                enabled = !availabilityActionPending
             ) {
                 Icon(
                     imageVector = if (isWorkerOnline) Icons.Filled.Bolt else Icons.Outlined.Bolt,
@@ -342,6 +346,24 @@ fun TopHeaderBar(
         // THE TOGGLE AND THE BACKEND CAN DISAGREE. The toggle says the worker wants to be available;
         // the backend can still have cleared availability because the device stopped producing a
         // fix. Showing only the toggle would let a worker wait for work that cannot reach them.
+        if (userRoleMode == "Offer Skills") {
+            temporaryUnavailableUntil?.let { until ->
+                Surface(
+                    color = Slate800,
+                    contentColor = Color.White,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.availability_temporary_pause_until,
+                            java.text.DateFormat.getDateTimeInstance().format(java.util.Date(until))
+                        ),
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
         availabilityBlockedReason?.let { reason ->
             Surface(
                 color = Slate800,
@@ -369,5 +391,6 @@ private fun availabilityBlockedMessage(reason: String): String = when (reason) {
     "PERMISSION_REVOKED" -> stringResource(R.string.availability_blocked_revoked)
     "PROVIDER_DISABLED" -> stringResource(R.string.availability_blocked_services)
     "SETTINGS_INSUFFICIENT" -> stringResource(R.string.availability_blocked_insufficient)
+    "SERVER_UNAVAILABLE" -> stringResource(R.string.availability_server_unavailable)
     else -> stringResource(R.string.availability_blocked_insufficient)
 }

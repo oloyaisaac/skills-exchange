@@ -2315,14 +2315,14 @@ NOT CLAIMED. The Storage rules themselves remain unexecutable in this repo - the
 | SAFETY-011 | P1 | R09 | Tamper-evident audit trail for reading another person's private data | [ | NOT_STARTED |
 | SAFETY-012 | P1 | R09 | Retention by category with legal holds that outrank every expiry | [ | NOT_STARTED |
 | REM-124 | MEDIUM | R09 | The job machine has no PAUSED state, so a resident who needs to stop for a day must cancel | — | NOT_STARTED |
-| REM-125 | MEDIUM | R09 | A worker cannot record unavailability, so dispatch keeps offering work they cannot take | — | NOT_STARTED |
+| REM-125 | MEDIUM | R09 | A worker cannot record unavailability, so dispatch keeps offering work they cannot take | — | IN_PROGRESS — verification date reconciled to 2026-11-24; status remains open. Finite server-derived pause (duration capped at 7 days) persists in the provider row; pause erases location, keeps availability consent, and writes no decline/stat update. Matching excludes before score and rechecks on acceptance/contact. Full Functions suite 2,983/2,983 passed on 2026-11-24; 75 targeted matching tests passed (75/75). Handler/rules and Android tests are written but NOT RUN; Firestore emulator, JDK/JBR and Android SDK unavailable. Device-level expiry-to-fresh-location/dispatch path remains unverified. |
 | REM-126 | HIGH | R09 | A suspended person can sign up again on the same number and reach the platform | — | NOT_STARTED |
 | REM-127 | MEDIUM | R09 | Reviews run worker-to-resident only, so a resident's behaviour is unrated | — | NOT_STARTED |
 | REM-128 | HIGH | R09 | A message inside a job cannot be reported, so harassment in chat has no route to a moderator | — | VERIFICATION_PENDING |
 | REM-129 | HIGH | R09 | Room-to-Firestore sync has no conflict test, so the offline merge is asserted only by inspection | — | NOT_STARTED |
 | REM-130 | MEDIUM | R09 | Notifications are fire-and-forget: no history and no outbox, so a lost message is invisible | — | NOT_STARTED |
 | REM-131 | LOW | R09 | Onboarding has no appointment step, so a worker who needs help must find a person | — | NOT_STARTED |
-| REM-132 | MEDIUM | R09 | There is no general support ticket, so an ordinary account question has no home | — | NOT_STARTED |
+| REM-132 | MEDIUM | R09 | There is no general support ticket, so an ordinary account question has no home | — | IN_PROGRESS — backend policy/callables, server-only rules/indexes, typed Android contracts/ViewModel and customer/operator sheets are wired; operator access uses `support.ticket.manage` and actions are audited without message text. Functions build/lint and the full Functions suite pass (2,983/2,983); the selected seven-file support/capability suite passes (105/105). Capability, audit, handler, contract, index, resource and sheet-gating guards pass. Rules emulator and Android compile/JVM/UI tests are NOT RUN (no Java/JDK or Android SDK). No deployment. |
 | REM-133 | HIGH | R09 | An old app build can call the backend forever, so a breaking change has no floor | — | NOT_STARTED |
 | REM-134 | MEDIUM | R09 | Product analytics has no trusted source, so any dashboard would read client telemetry | — | NOT_STARTED |
 | REM-135 | MEDIUM | R09 | The bug report cannot carry a screenshot, so a display defect must be described in words | — | NOT_STARTED |

@@ -15,7 +15,7 @@
 
 The role system is **built, tested, and inert for every real administrator**.
 
-`functions/src/adminRoles.ts` defines 7 roles and 27 capabilities with a defensible grant matrix.
+`functions/src/adminRoles.ts` defines 7 roles and 28 capabilities with a defensible grant matrix.
 `requireCapability` gates **38 callables across 17 capabilities**, and `scripts/check_capability_enforcement.mjs`
 pins that (it passes: *"38 callables gated on 17 capabilities … 0 admin callables still on the flat
 claim"*).

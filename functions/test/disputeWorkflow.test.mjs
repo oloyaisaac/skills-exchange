@@ -61,7 +61,7 @@ test("REM-144: every registered case kind has a reference rule with the shared d
       ? makeCaseReferenceFor(kind, T0, 0, "CRASH")
       : makeCaseReferenceFor(kind, T0, 0)
   );
-  assert.deepEqual(references, ["CRA-260301-222", "IDE-260301-222", "DSP-260301-222"]);
+  assert.deepEqual(references, ["CRA-260301-222", "IDE-260301-222", "DSP-260301-222", "SUP-260301-222"]);
   const first = makeCaseReferenceFor("DISPUTE", T0, 0);
   const second = makeCaseReferenceFor("DISPUTE", T0, 1);
   assert.equal(first, "DSP-260301-222");

@@ -1,6 +1,6 @@
 # Accessibility and localisation
 
-**Owner:** UI/UX lead · **Updated:** 2026-11-20 (R12) · **Status:** the layer exists and is tested; the copy is not finished
+**Owner:** UI/UX lead · **Updated:** 2026-11-24 (R12, REM-125, REM-132 copy count recheck) · **Status:** the layer exists and is tested; the copy is not finished
 
 The reviewer's finding was that the app is usable but not navigable, and English-only for a market the
 product targets in four languages. This document records what was actually changed, what is measured,
@@ -51,10 +51,12 @@ and anything that depends on a real device's display. The review said contrast w
 
 ## 3. Localisation: a start, with the debt counted
 
-Before R12 the app had **one** string resource. It now has **15**, in a new `res/values-sw/` locale,
-covering the copy a user cannot afford to misunderstand: the panic and stand-down labels, the
-emergency dispatch heading, the release action and its failure, the offline banner, the safety desk
-title and empty state, and the four onboarding landmarks.
+Before R12 the app had **one** string resource. R12 introduced the first **15** resources in a new
+`res/values-sw/` locale, covering copy a user cannot afford to misunderstand: the panic and stand-down
+labels, the emergency dispatch heading, the release action and its failure, the offline banner, the
+safety desk title and empty state, and the four onboarding landmarks. The locale has since grown to
+**1,114** base resources used through **1,105** `stringResource(...)` call sites; the current UI tree
+also has **183** inline sentences across **164** composables, below the frozen 187-sentence ceiling.
 
 The strings are used through `stringResource(...)` in `OfflineStatusBar`, `SafetyDeskQueueSheet`,
 `EscrowAndProofSheet` and `OnboardingScreen`, and a test renders the escrow sheet under
@@ -73,7 +75,7 @@ awaiting review like everything else here. A mistranslation no longer means a co
 a person agreed to something other than what they were shown. Review this text first, and record who
 reviewed it and when.
 
-**The remaining debt is 187 inline sentences** across 157 composables. `scripts/check_ui_copy.mjs`
+**The remaining debt is 183 inline sentences** across 164 composables. `scripts/check_ui_copy.mjs`
 records that number as a baseline and **fails the build if it rises** — so new copy must be a resource
 even while the old copy is still inline. Lowering the baseline is the unfinished half of R12-P2-01.
 
@@ -118,7 +120,7 @@ difference between *having* a translation and *shipping* the language.
 
 1. **No human accessibility or translation review.** No TalkBack pass, no Accessibility Scanner run, no
    native-speaker review of `values-sw`.
-2. **187 inline sentences** remain; the guard freezes that number but does not shrink it.
+2. **183 inline sentences** remain; the 187 ceiling freezes that number from growing but does not shrink it.
 3. **No dark-theme contrast assertions**, and no rendered screenshots to compare.
 4. **No RTL evidence.** `supportsRtl` is declared; nothing exercises it.
 5. **No instrumented test.** Everything above runs on the JVM under Robolectric; nothing runs on a

@@ -2027,3 +2027,72 @@ atomically once. No commit-stage,timeout,arbitrary/application error or money ca
 this recovery. Exhaustion surfaces the original failure; retries must not manufacture success.
 Keep existing same/different-party race tests unchanged and inject the query-read error in a real
 Firestore transaction regression. No financial execution or broader lifecycle-readiness claim.
+
+
+## 2026-11-24 — REM-125 finite worker unavailability (IN_PROGRESS)
+
+The four REM-125 acceptance criteria remain unchanged. The story is IN_PROGRESS, not DONE; no deployment,
+service activation, or worker eligibility change is authorized by this repository work.
+
+**Source trace (code inspection):** `setWorkerTemporaryUnavailability` accepts a positive safe-integer
+duration capped at seven days, derives `unavailableUntil` from server time inside a Firestore transaction,
+retains the worker's explicit `isAvailable` consent, and deletes stored location fields. The server-owned
+pause marker is checked by discovery eligibility before scoring, by the current acceptance/contact gates,
+and by the location-publish transaction. A successful post-expiry location publish clears the pause
+marker; because the pause erased the prior fix, elapsed time alone does not restore dispatchability.
+`getWorkerAvailability` returns the current server snapshot. Android stores the server pause deadline in
+DataStore for display/restart reconciliation, applies the local pause before starting GPS publication,
+then reconciles with the callable snapshot. Its publisher uses a monotonic deadline while the process is
+alive and requests a new location fix after expiry. The UI pause controls are separate from turning the
+worker's availability consent off.
+
+**Executed backend evidence:** Functions TypeScript build, lint, freshness guard and test suite passed
+(2,983/2,983); the targeted matching/acceptance/contact suite passed 75/75. The executed tests include
+bounded duration, server-derived end, expiry boundary, fail-closed malformed markers, pre-score exclusion,
+and rechecks at acceptance/contact. These are local Node tests; they do not establish Android, device, or
+Firestore emulator behavior.
+
+**Written but not executed / remaining verification:** the assembled callable handler tests cover persisted
+pause state, location erasure, unchanged decline/stat counters, pause/publish transaction contention and
+expiry followed by fresh publish. Firestore rules tests cover client refusal to forge server-owned pause
+fields. Android JVM tests cover callable contracts, SessionManager restart persistence and pause-expiry
+publishing. None of those emulator/rules/Android tests has run here: no Firestore emulator was listening,
+and the checked JDK/JBR and Android SDK installations are absent. Device runtime behavior—including a
+fresh GPS fix after an elapsed pause and restored dispatch eligibility—remains unverified. Keep REM-125
+open until those integration checks pass; do not infer delivery or eligibility from source inspection.
+
+
+## 2026-11-24 — REM-132 general support tickets (IN_PROGRESS)
+
+The REM-132 accepted scope is: a person submits a subject and description and receives a separate
+support reference; ticket status and replies are tracked; a customer reply cannot silently reopen a closed
+ticket; support remains separate from bug reports, improvement suggestions, disputes and incidents; and
+authorized operator actions are audited. REM-132 is IN_PROGRESS, not DONE.
+
+**Implemented in the repository:** server-owned `support_tickets` and nested messages; `SUP` references;
+owner-only customer list/detail/reply/create callables; a dedicated operator queue/detail/update path;
+explicit operator status transitions; and transactional operator action audit rows that exclude message
+text. Queue, detail and update callables require `support.ticket.manage`; the support role receives that
+capability without gaining payment, KYC-document or private-message authority. Direct client access to
+tickets, messages, operator actions, idempotency records and reference sequences is denied by Firestore
+rules. Composite customer-list and operator-queue indexes are declared. The Android typed client, ViewModel,
+customer support centre and capability-gated operator queue/detail sheet are connected through navigation.
+
+**Workflow rules:** statuses are `OPEN`, `IN_PROGRESS`, `WAITING_FOR_USER` and terminal `CLOSED`. A
+customer reply may move a non-closed ticket to `OPEN`; it is refused for closed or malformed statuses.
+Operator replies preserve the current status, while status changes are separate explicit actions. Request
+and action IDs are actor-scoped and hashed before persistence. Text is bounded, cleaned and redacted on the
+server; the ticket reference is for tracking, never authorization.
+
+**Executed evidence:** Functions TypeScript build and lint passed; the full Functions suite passed 2,983/2,983.
+A focused seven-file related Functions run passed 105/105, including the support callable flow, content
+policy, capability, audit and separate case-boundary checks. Capability parity, enforcement and audit guards
+passed; callable handler/contract and ViewModel reachability checks passed; the Firestore index guard covered
+all 26 required composite queries; Android resource/localization and capability-gating source guards passed.
+
+**Not executed / remaining:** Firestore rules emulator coverage is written but not run. Android parser tests
+are written, and the customer/operator UI is source-wired, but Android compilation, JVM/UI tests and device
+verification did not run because Java/JDK and Android SDK are absent. No deployment, service activation or
+production verification occurred. No ticket retention duration is selected by this implementation; review
+the applicable retention policy before production use. Keep REM-132 open until the remaining verification is
+completed.

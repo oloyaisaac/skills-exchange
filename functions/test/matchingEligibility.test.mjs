@@ -90,6 +90,21 @@ test("a worker who never opted in is not dispatched to", () => {
   assert.equal(exclusionReason(at("w", 1, { isAvailable: undefined }), JOB, ctx()), "NOT_AVAILABLE");
 });
 
+test("temporary unavailability is a hard pre-score gate and expires at its end", () => {
+  const paused = at("paused", 0.1, { unavailableUntil: NOW + 1 });
+  const available = at("available", 2);
+  const filtered = filterEligible([paused, available], JOB, ctx());
+  assert.deepEqual(filtered.eligible.map(({ uid }) => uid), ["available"]);
+  assert.ok(filtered.excluded.some(({ uid, reason }) => uid === "paused" && reason === "TEMPORARILY_UNAVAILABLE"));
+  assert.equal(exclusionReason(at("resumed", 1, { unavailableUntil: NOW }), JOB, ctx()), null);
+  assert.equal(exclusionReason(at("malformed", 1, { unavailableUntil: "later" }), JOB, ctx()), "UNKNOWN");
+  assert.equal(exclusionReason(at("negative", 1, { unavailableUntil: -1 }), JOB, ctx()), "UNKNOWN");
+  assert.equal(
+    exclusionReason(at("overlong", 1, { unavailableUntil: NOW + 7 * 24 * 60 * 60 * 1000 + 1 }), JOB, ctx()),
+    "UNKNOWN"
+  );
+});
+
 test("a suspended worker is excluded", () => {
   assert.equal(exclusionReason(at("w", 1, { suspended: true }), JOB, ctx()), "SUSPENDED");
 });

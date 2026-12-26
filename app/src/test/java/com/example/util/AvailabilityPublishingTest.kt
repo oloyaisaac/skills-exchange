@@ -193,6 +193,24 @@ class AvailabilityPublishingTest {
     }
 
     @Test
+    fun `temporary unavailability durations are finite and capped at seven days`() {
+        assertTrue(AvailabilityPublishing.isValidTemporaryUnavailabilityDuration(1))
+        assertTrue(AvailabilityPublishing.isValidTemporaryUnavailabilityDuration(AvailabilityPublishing.MAX_TEMPORARY_UNAVAILABILITY_MS))
+        assertFalse(AvailabilityPublishing.isValidTemporaryUnavailabilityDuration(0))
+        assertFalse(AvailabilityPublishing.isValidTemporaryUnavailabilityDuration(-1))
+        assertFalse(AvailabilityPublishing.isValidTemporaryUnavailabilityDuration(AvailabilityPublishing.MAX_TEMPORARY_UNAVAILABILITY_MS + 1))
+    }
+
+    @Test
+    fun `a temporary pause expires at its server end instant`() {
+        val until = 5_000_000L
+        assertTrue(AvailabilityPublishing.isTemporaryPauseActive(until, until - 1))
+        assertFalse(AvailabilityPublishing.isTemporaryPauseActive(until, until))
+        assertFalse(AvailabilityPublishing.isTemporaryPauseActive(until, until + 1))
+        assertFalse(AvailabilityPublishing.isTemporaryPauseActive(null, until))
+    }
+
+    @Test
     fun `the loop keeps ticking only while the worker wants to be available`() {
         assertTrue(AvailabilityPublishing.shouldKeepTicking(true))
         assertFalse(AvailabilityPublishing.shouldKeepTicking(false))

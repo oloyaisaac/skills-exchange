@@ -111,6 +111,13 @@ fun MainScreen(
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val isNavigationDrawerOpen by viewModel.isNavigationDrawerOpen.collectAsStateWithLifecycle()
     val isWorkerOnline by viewModel.isWorkerOnline.collectAsStateWithLifecycle()
+    val workerUnavailableUntil by viewModel.workerUnavailableUntil.collectAsStateWithLifecycle()
+    val isAvailabilityActionPending by viewModel.isAvailabilityActionPending.collectAsStateWithLifecycle()
+    val isWorkerAcceptingJobs = isWorkerOnline && workerUnavailableUntil == null
+    val onToggleWorkerAvailability = {
+        if (workerUnavailableUntil != null) viewModel.resumeWorkerAvailability()
+        else viewModel.toggleWorkerOnline()
+    }
     // MATCH-003: a blocked location means the backend has cleared availability even though the local
     // toggle may still read online. Surfaced next to the toggle so the two cannot disagree silently.
     val availabilityBlockedReason by viewModel.availabilityBlockedReason.collectAsStateWithLifecycle()
@@ -242,6 +249,8 @@ fun MainScreen(
     // T43 / T44: the two Phase-12 doors. They were absent entirely -- see BugReportSheet's header for
     // why an unwired backend is worse than a missing one (it looks implemented on a dashboard).
     var isBugReportOpen by remember { mutableStateOf(false) }
+    var isSupportTicketCenterOpen by remember { mutableStateOf(false) }
+    var isSupportTicketQueueOpen by remember { mutableStateOf(false) }
     // GAP-007 AC4: the user's own report history. Its own flag rather than a mode of the bug-report
     // sheet: they answer different questions ("what did I report?" vs "something broke").
     var isReportHistoryOpen by remember { mutableStateOf(false) }
@@ -326,6 +335,7 @@ fun MainScreen(
     // boundary -- each is rendered from the capability list `getAdminAccess` returned, which is computed
     // with the same table `requireCapability` consults.
     val adminAccess by viewModel.adminAccess.collectAsStateWithLifecycle()
+    val canManageSupportTickets = adminAccess.has(com.example.data.remote.AdminCapability.SUPPORT_TICKET_MANAGE)
     var isSmsOperationsOpen by remember(currentUserProfile?.id) { mutableStateOf(false) }
     AdminSmsMessagingSheet(
         isOpen = isSmsOperationsOpen,
@@ -584,9 +594,11 @@ fun MainScreen(
                 onTriggerAuth = { viewModel.triggerAuthFlow("Sign in to unlock neighbor contact") },
                 onLogout = { viewModel.logoutUser() },
                 onOpenNavigationDrawer = { viewModel.setNavigationDrawerOpen(true) },
-                isWorkerOnline = isWorkerOnline,
-                onToggleWorkerOnline = { viewModel.toggleWorkerOnline() },
-                availabilityBlockedReason = availabilityBlockedReason
+                isWorkerOnline = isWorkerAcceptingJobs,
+                onToggleWorkerOnline = onToggleWorkerAvailability,
+                availabilityBlockedReason = availabilityBlockedReason,
+                temporaryUnavailableUntil = workerUnavailableUntil,
+                availabilityActionPending = isAvailabilityActionPending
             )
         },
         floatingActionButton = {
@@ -757,8 +769,12 @@ fun MainScreen(
                         // WORKER / FREELANCER MODE UI (ACTIVATED & APPROVED)
                         FreelancerDashboardView(
                             jobs = jobs,
-                            isOnline = isWorkerOnline,
-                            onToggleOnline = { viewModel.toggleWorkerOnline() },
+                            isOnline = isWorkerAcceptingJobs,
+                            onToggleOnline = onToggleWorkerAvailability,
+                            temporaryUnavailableUntil = workerUnavailableUntil,
+                            availabilityActionPending = isAvailabilityActionPending,
+                            onPauseAvailability = { durationMs -> viewModel.markWorkerTemporarilyUnavailable(durationMs) },
+                            onResumeAvailability = { viewModel.resumeWorkerAvailability() },
                             // MATCH-011: the offer, if the server has one for this worker.
                             opportunity = liveOpportunity,
                             opportunityResponsePending = opportunityResponsePending,
@@ -1489,6 +1505,7 @@ fun MainScreen(
         adminPendingCount = adminQueue.size,
         onOpenAdminQueue = { isAdminQueueOpen = true },
         onOpenSmsOperations = { isSmsOperationsOpen = true },
+        onOpenSupportTicketQueue = { isSupportTicketQueueOpen = true },
         onOpenLicenceQueue = {
             isLicenceQueueOpen = true
             viewModel.loadLicenceQueue()
@@ -1552,6 +1569,7 @@ fun MainScreen(
             bugReportScreen = "tab:${activeMobileTab.id.lowercase()}"
             isBugReportOpen = true
         },
+        onOpenSupportTicketCenter = { isSupportTicketCenterOpen = true },
         onSuggestImprovement = { isImprovementOpen = true },
         onOpenReportHistory = {
             // Loaded on OPEN, not on every recomposition: the list is a read of the server, and the
@@ -1829,6 +1847,32 @@ fun MainScreen(
         onSubmit = { category, title, description, screen ->
             viewModel.submitBugReport(category, title, description, screen)
         }
+    )
+
+    // REM-132: ordinary account questions go through a private owner-only conversation, not the defect queue.
+    SupportTicketCenterSheet(
+        isOpen = isSupportTicketCenterOpen,
+        sessionKey = viewerUid,
+        onDismiss = { isSupportTicketCenterOpen = false },
+        loadTickets = { viewModel.getMySupportTickets() },
+        loadThread = { reference -> viewModel.getMySupportTicket(reference) },
+        createTicket = { requestId, subject, description ->
+            viewModel.createSupportTicket(requestId, subject, description)
+        },
+        replyToTicket = { reference, requestId, message ->
+            viewModel.replyToSupportTicket(reference, requestId, message)
+        },
+    )
+
+    AdminSupportTicketSheet(
+        isOpen = isSupportTicketQueueOpen,
+        canManageSupportTickets = canManageSupportTickets,
+        onDismiss = { isSupportTicketQueueOpen = false },
+        loadQueue = { viewModel.getSupportTicketQueue() },
+        loadThread = { reference -> viewModel.getSupportTicketDetails(reference) },
+        updateTicket = { reference, requestId, action, status, message ->
+            viewModel.updateSupportTicket(reference, requestId, action, status, message)
+        },
     )
 
     // GAP-007 AC4: "my reports". Beside the bug sheet because both answer "what did I tell the

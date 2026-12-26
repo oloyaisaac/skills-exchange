@@ -29,6 +29,7 @@ class SessionManager(private val context: Context) {
         private val KEY_USER_ROLE = stringPreferencesKey("user_role")
         private val KEY_ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         private val KEY_WORKER_ONLINE = booleanPreferencesKey("worker_online")
+        private val KEY_WORKER_UNAVAILABLE_UNTIL = longPreferencesKey("worker_unavailable_until")
     }
 
     val isAuthenticated: Flow<Boolean> = context.dataStore.data.map { preferences ->
@@ -119,6 +120,17 @@ class SessionManager(private val context: Context) {
     suspend fun getWorkerOnline(): Boolean {
         return context.dataStore.data.first()[KEY_WORKER_ONLINE] ?: true
     }
+
+    /** Local display/scheduling cache only; server availability remains authoritative. */
+    suspend fun setWorkerUnavailableUntil(untilEpochMs: Long?) {
+        context.dataStore.edit { preferences ->
+            if (untilEpochMs == null) preferences.remove(KEY_WORKER_UNAVAILABLE_UNTIL)
+            else preferences[KEY_WORKER_UNAVAILABLE_UNTIL] = untilEpochMs
+        }
+    }
+
+    suspend fun getWorkerUnavailableUntil(): Long? =
+        context.dataStore.data.first()[KEY_WORKER_UNAVAILABLE_UNTIL]
 
     suspend fun saveFcmToken(token: String) {
         context.dataStore.edit { preferences ->

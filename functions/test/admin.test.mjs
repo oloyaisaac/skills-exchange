@@ -120,6 +120,21 @@ test("REFUND is a recordable action, and the audit cannot invent a claim for it"
   assert.equal(record.claims, undefined);
 });
 
+test("REM-132: a support-ticket action is auditable without copying the private message", () => {
+  const record = buildAdminAuditRecord({
+    action: "SUPPORT_TICKET_ACTION",
+    targetUid: "ticket_owner_1",
+    actor: "support_uid_1",
+    before: { reference: "SUP-261124-222", status: "OPEN" },
+    after: { reference: "SUP-261124-222", status: "WAITING_FOR_USER", action: "SET_STATUS" },
+  }, 42);
+  assert.equal(record.action, "SUPPORT_TICKET_ACTION");
+  assert.equal(record.targetUid, "ticket_owner_1");
+  assert.deepEqual(record.before, { reference: "SUP-261124-222", status: "OPEN" });
+  assert.deepEqual(record.after, { reference: "SUP-261124-222", status: "WAITING_FOR_USER", action: "SET_STATUS" });
+  assert.equal("message" in record, false);
+});
+
 test("an action outside the vocabulary is refused rather than recorded", () => {
   assert.throws(
     () => buildAdminAuditRecord({ action: "REFUND_MONEY_FAST", targetUid: "uid_123456", actor: "ops" }, 42),
