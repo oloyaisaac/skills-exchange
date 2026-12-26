@@ -1,0 +1,221 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Helper functions
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      // `.get()` with a default, NOT `request.auth.token.admin`. Dot access on a token that has no
+      // `admin` claim raises "Property admin is undefined on object", and an erroring subexpression
+      // denies the whole rule. Most call sites here evaluate `isAdmin()` FIRST (`isAdmin() || (...)`),
+      // so the erroring form would deny ordinary owners their own uploads rather than falling
+      // through to the owner branch. Same defect and same fix as `firestore.rules`.
+      return isAuthenticated() && request.auth.token.get('admin', false) == true;
+    }
+
+    // --- SEC-010, Storage half: identity documents are ROLE-scoped, not admin-scoped ---
+    //
+    // `isAdmin()` answers "is this person an administrator at all". `firestore.rules` was narrowed by
+    // SEC-010 and this file was not, so a `read_only_auditor` -- whose definition is "can read audit
+    // evidence and do nothing else" -- could still fetch any worker's national ID photograph, guarantor
+    // portrait and selfie verification straight from Storage. The rules gate the `worker_kyc` DOCUMENT
+    // and the object behind it was open to any admin claim, which makes the narrower rule decorative.
+    //
+    // These mirror `firestore.rules`' `canReadKyc()` exactly. They are written out rather than shared
+    // because Storage rules cannot import from Firestore rules.
+    // Deliberately IDENTICAL in shape to `firestore.rules`' `hasAnyRole`, including the two clauses that
+    // look redundant:
+    //
+    //   - `isAdmin()` is the outer gate. A token carrying `adminRoles` but not `admin` is not an
+    //     administrator, whatever roles it claims, which is the same answer the server gives.
+    //   - an ABSENT `adminRoles` returns true. That is the pre-migration administrator (`admin: true`,
+    //     no role list): the account the migration has not reached yet. Refusing it here would lock the
+    //     only real operators out of their own review console during a rolling deploy, and the migration
+    //     is what removes the clause -- not this file.
+    //
+    // A PRESENT but non-list claim (`adminRoles: "support_officer"`, `[1,2]`) fails `is list` and is
+    // therefore denied: a malformed claim must never be read as the legacy all-roles grant.
+    //
+    // Written out rather than shared because Storage rules cannot import from Firestore rules. The two are
+    // kept in step by `rules-test/storage.rules.check.mjs`, which asserts the identity roles are exactly
+    // the two `canReadKyc()` names in `firestore.rules`.
+    function hasAnyRole(roles) {
+      return isAdmin() && (
+        !request.auth.token.keys().hasAny(['adminRoles']) ||
+        (request.auth.token.adminRoles is list &&
+          // `[]` is the legacy state here for the same reason as in `firestore.rules`: the SERVER
+          // absorbs an empty role list into the absent branch (`readAdminRolesClaim` returns
+          // `{ kind: "absent" }`), so the rules must not deny what the API allows. Omitting this
+          // clause made a pre-migration administrator able to open a worker's KYC DOCUMENT but not
+          // the photograph behind it -- narrower than the API, which is still the two rule sets
+          // answering "who may read identity documents" differently.
+          (request.auth.token.adminRoles.size() == 0 ||
+            request.auth.token.adminRoles.hasAny(roles)))
+      );
+    }
+
+    function canReadIdentityDocuments() {
+      return hasAnyRole(['super_admin', 'verification_officer']);
+    }
+
+    // REM-014: job-photo authorization is derived from the Firestore job document, never from
+    // client-supplied object metadata. `jobOwnerId`/`assignedProviderId` metadata could be set
+    // to any value by the uploader, which let a stranger write into another job's folder.
+    function jobDoc(jobId) {
+      return firestore.get(/databases/(default)/documents/jobs/$(jobId)).data;
+    }
+
+    function isJobParticipant(jobId) {
+      return isAuthenticated() && (
+        jobDoc(jobId).postedByUid == request.auth.uid ||
+        jobDoc(jobId).assignedProviderUid == request.auth.uid
+      );
+    }
+
+    // --- SEC-003: PRIVATE KYC & IDENTITY DOCUMENT STORAGE ---
+    // Strict isolation: National IDs, guarantor documents, selfie verifications, and qualification certificates
+    // are accessible ONLY by the document owner and authorized administrators.
+    match /users/{userId}/kyc/{allPaths=**} {
+      // SEC-010: reading someone else's national ID needs `kyc.document.read`, not merely an admin claim.
+      allow read: if isOwner(userId) || canReadIdentityDocuments();
+      // SEC-003: an unbounded owner write let an owner upload ANY file, of ANY size, into the prefix
+      // that holds National ID photographs -- the same prefix an administrator later opens to make a
+      // verification decision. `guarantors` and `certificates` sit below with bounds; this one, the most
+      // sensitive of the three, had `allow write` with none. A 2 GB object or an executable named
+      // `national_id.jpg` is not verification evidence, and whatever a reviewer downloads because it is
+      // in that folder is not something the rules ever described.
+      //
+      // Split so the admin path is unchanged: an administrator correcting a review may still replace or
+      // remove an object of any size, because the size and type of a correction are not the uploader's
+      // risk. Only the OWNER's write is bounded.
+      //
+      // `request.resource` is null on delete, so the bound must be written as a create/update pair
+      // rather than on a shared `write`.
+      allow create, update: if canReadIdentityDocuments() || (
+        isOwner(userId)
+        && request.resource.size < 8 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*')
+      );
+      allow delete: if isOwner(userId) || canReadIdentityDocuments();
+    }
+
+    match /users/{userId}/guarantors/{allPaths=**} {
+      // REG-002: third-party NIN images and verification photographs stay private —
+      // owner and admins only, with no public read and no signed URLs issued to clients.
+      // Uploads are constrained to reasonable image sizes; reviewers fetch them through
+      // the admin-only Cloud Function.
+      allow read: if isOwner(userId) || canReadIdentityDocuments();
+      allow write: if canReadIdentityDocuments() || (
+        isOwner(userId)
+        && request.resource.size < 8 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*')
+      );
+    }
+
+    // F-6.6: qualification certificates are VERIFICATION EVIDENCE once submitted, so an existing
+    // object may not be replaced. A blanket `allow write` let an owner overwrite an approved
+    // certificate with different bytes after review, which makes the approval describe a file that
+    // no longer exists -- the same reason `jobs/{jobId}` evidence below denies `update`.
+    //
+    // Creating a new object stays open to the owner: the client names every upload
+    // `certificate_<millis>.jpg` / `video_<millis>`, so re-submitting after "changes required" is a
+    // CREATE of a fresh path, not an overwrite. Paths are therefore append-only; only an admin, who
+    // is correcting a review, may replace or remove one.
+    match /users/{userId}/certificates/{allPaths=**} {
+      allow read: if isOwner(userId) || canReadIdentityDocuments();
+      // SEC-003: bounded like the other identity prefixes. This one uploads the qualification
+      // CERTIFICATE, and the only client that writes here is `uploadQualificationEvidence`, which
+      // stores `certificate_<millis>.jpg` from picked image bytes. Its VIDEO branch uploads NOTHING
+      // (AUDIT-R39: it used to return a generated path with no object behind it; the video is a link
+      // the worker hosts elsewhere), so an image-only bound excludes no real upload today.
+      //
+      // The bound is on create only, deliberately: an existing certificate is verification evidence
+      // once submitted and may not be replaced by its owner, which `allow update` below already
+      // enforces. Re-submission after "changes required" is a fresh `certificate_<millis>` path.
+      allow create: if canReadIdentityDocuments() || (
+        isOwner(userId)
+        && request.resource.size < 8 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*')
+      );
+      allow update: if canReadIdentityDocuments();
+      allow delete: if canReadIdentityDocuments();
+    }
+
+    match /users/{userId}/verification/{allPaths=**} {
+      allow read: if isOwner(userId) || canReadIdentityDocuments();
+      // SEC-003: selfie-verification photographs sat behind a bare owner-or-admin write, so the owner
+      // could put any file of any size in the folder a reviewer opens to compare a face against a
+      // National ID. `guarantors` above bounded size and type; this did not. Bounded the same way, and
+      // split from `delete` because `request.resource` is null when there is no incoming object.
+      allow create, update: if canReadIdentityDocuments() || (
+        isOwner(userId)
+        && request.resource.size < 8 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*')
+      );
+      allow delete: if isOwner(userId) || canReadIdentityDocuments();
+    }
+
+    // Private documents bucket prefix
+    match /private_docs/{userId}/{allPaths=**} {
+      // Not an identity-document path by design, but it is a private-document prefix, so the same
+      // narrowing applies: an auditor has no reason to open one.
+      allow read: if isOwner(userId) || canReadIdentityDocuments();
+      allow write: if isOwner(userId) || canReadIdentityDocuments();
+    }
+
+    // --- SEC-008 / REM-014: JOB BEFORE/AFTER PHOTOS & RECEIPTS ---
+    // Only the job's owner, its assigned provider (by Firebase UID on the job document) and
+    // admins may read or upload evidence. Existing objects are immutable: updates (overwrites)
+    // are denied so submitted proof cannot be swapped after the fact. Deletion is admin-only.
+    match /jobs/{jobId}/{allPaths=**} {
+      allow read: if isAuthenticated() && (isAdmin() || isJobParticipant(jobId));
+      allow create: if isAuthenticated() && (
+        isAdmin() || (
+          isJobParticipant(jobId)
+          && request.resource.size < 10 * 1024 * 1024
+          && request.resource.contentType.matches('image/.*')
+        )
+      );
+      allow update: if false;
+      allow delete: if isAdmin();
+    }
+
+    // --- PUBLIC ASSETS & AVATARS ---
+    // Public assets (app icons, branding): publicly readable, but write operations are restricted
+    // to administrators to prevent arbitrary public file hosting or asset tampering.
+    match /public/{allPaths=**} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // R07-P2-07: avatars were world-readable, so anyone holding a URL could retrieve a user's
+    // photo. Every surface that shows an avatar is behind sign-in, so reads now require a session.
+    match /avatars/{userId}/{allPaths=**} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin() || (
+        isOwner(userId)
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*')
+      );
+    }
+
+    // DEPLOY-01 Storage avatar-gap cover: same avatar policy under the per-user
+    // prefix (public read for profile display, admin-or-owner write, owner
+    // uploads constrained to images < 5MB, fail closed otherwise).
+    match /users/{userId}/avatars/{allPaths=**} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin() || (
+        isOwner(userId)
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*')
+      );
+    }
+  }
+}
