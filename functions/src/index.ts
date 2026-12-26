@@ -4555,8 +4555,26 @@ export const getMyPaymentReceipt = functions.runWith(callable()).https.onCall(
     const receipt = snapshot.data() || {};
     const isPaymentAdmin = actorCan(context.auth.token, "payment.read", adminUidOrUndefined(context));
     if (receipt.payerUid !== context.auth.uid && !isPaymentAdmin) {
-      // Do not disclose another payer's receipt to a guessed document id.
+      // Preserve the indistinguishable not-found response, but retain an audit signal for an attempted
+      // cross-payer disclosure. The sensitive-read writer is best-effort and does not reveal ownership.
+      await recordSensitiveRead({
+        actorUid: context.auth.uid,
+        recordType: "payment_record",
+        outcome: "DENIED",
+        purposeRef: `payment_receipt:${receiptId}`,
+        denialReason: "NOT_PAYER_OR_PAYMENT_ADMIN",
+        resultCount: 0,
+      });
       throw new functions.https.HttpsError("not-found", "Receipt not found.");
+    }
+    if (receipt.payerUid !== context.auth.uid) {
+      await recordSensitiveRead({
+        actorUid: context.auth.uid,
+        recordType: "payment_record",
+        outcome: "GRANTED",
+        purposeRef: `payment_receipt:${receiptId}`,
+        resultCount: 1,
+      });
     }
     return { ...receipt, receiptId: snapshot.id };
   })

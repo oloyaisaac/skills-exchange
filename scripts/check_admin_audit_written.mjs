@@ -71,10 +71,6 @@ const MUST_AUDIT = [
   "reviewWorkerTraining",
   "setWorkerActivationStatus",
   "resolveDispute",
-    // REM-121: `appealDispute` decides an appeal, and an overturn WITHDRAWS a resolution -- a decision that
-    // released or refunded money stops standing. It gates on `dispute.decide` for the decide action and is
-    // party-authenticated for the raise action, which is what brings it into this list.
-    "appealDispute",
     // GAP-004 closed 2026-11-24. It approved or rejected a worker's guarantors, wrote NIN fingerprints
     // and notified the worker with no `admin_audit` row. Now it writes the decision conditionally, then
     // attributes it, and rolls the decision back (recording the failed attempt) if the audit cannot be
@@ -109,6 +105,10 @@ const MUST_AUDIT = [
  * `admin_audit`. Without this the category would be the old blind spot wearing a new label.
  */
 const DEDICATED_AUDIT_WRITER = {
+  // REM-121: both dispute-appeal transitions stage their audit row in the same Firestore transaction
+  // as the state change. The callable delegates both raise and decide to this helper; its transaction
+  // creates the admin_audit record, so there is no separate `recordAdminDecision` call to inspect.
+  appealDispute: "commitDisputeAppealTransition",
   acknowledgeSos: "writeSosAudit",
   resolveSosIncident: "writeSosAudit",
   // REM-085: a per-document record of every erasure, with the policy row that justified it.
@@ -196,6 +196,9 @@ const MUST_AUDIT_READ = [
   // Requirement 50: naming who has asked for a copy of their own records is itself a disclosure, and an
   // account probing the queue without the capability is the event that matters most.
   "getDataAccessQueue",
+  // GAP-011: the payer can read their own receipt without operator audit, but the capability-gated admin
+  // branch discloses another person's financial record and records both granted and refused lookups.
+  "getMyPaymentReceipt",
   // Requirement 49: the history names who addressed whom and why a notice was retracted.
   "listAnnouncementHistory",
   // Item C: the status read is public, but for an operator it discloses which windows are open and their
@@ -536,8 +539,9 @@ for (const [name, helper] of Object.entries(DEDICATED_AUDIT_WRITER)) {
     errors.push(`\`${name}\` was expected to audit through \`${helper}(...)\`, and does not call it.`);
     continue;
   }
-  const writer = helperBody(index, helper);
-  // The helper may stage its write in `admin_audit` or in a collection of its own that is defined for
+  const writer = helperBody(index, helper) ?? helperBody(allSourceText(), helper);
+  // The helper may live beside the callable or in a focused source module, and may stage its write in
+  // `admin_audit` or in a collection of its own that is defined for
   // exactly this purpose (`retention_deletions`). Either is legitimate; what must not happen is a helper
   // that names a collection the rules do not lock down, so the collection is checked against
   // `firestore.rules` below rather than merely appearing in the source.
@@ -709,7 +713,9 @@ for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\
 // REM-027: 44 -> 45 for `readJobRefundStatus` (read-only, classified READ_ONLY above with the two other
 // refund reads). REM-132 adds three capability-gated support endpoints; updateSupportTicket writes an
 // action audit and queue/detail reads are classified above. Re-pinned deliberately, not by inference.
-const EXPECTED_GATED_TOTAL = 51;
+// GAP-011: getMyPaymentReceipt adds one admin-gated detail read (payment.read), classified as a sensitive
+// payment-record disclosure rather than an unaudited read-only exception.
+const EXPECTED_GATED_TOTAL = 52;
 if (gated.size !== EXPECTED_GATED_TOTAL) {
   errors.push(
     `the guard detects ${gated.size} admin-gated callables, but ${EXPECTED_GATED_TOTAL} were expected. ` +
