@@ -1,0 +1,13 @@
+{
+  "schemaVersion": "1.0.0",
+  "catalogVersion": "0.0.0",
+  "catalogStatus": "INFRASTRUCTURE_ONLY",
+  "provenance": {
+    "sourceKind": "INFRASTRUCTURE_BOOTSTRAP",
+    "references": [
+      "A2-O: service definitions and legacy mappings intentionally omitted"
+    ]
+  },
+  "services": [],
+  "legacyMappings": []
+}
