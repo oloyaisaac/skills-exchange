@@ -4553,8 +4553,10 @@ export const getMyPaymentReceipt = functions.runWith(callable()).https.onCall(
     const snapshot = await db.collection("payment_receipts").doc(receiptId).get();
     if (!snapshot.exists) throw new functions.https.HttpsError("not-found", "Receipt not found.");
     const receipt = snapshot.data() || {};
-    const isPaymentAdmin = actorCan(context.auth.token, "payment.read", adminUidOrUndefined(context));
-    if (receipt.payerUid !== context.auth.uid && !isPaymentAdmin) {
+    const isAdmin = actorCan(context.auth.token, "payment.read", adminUidOrUndefined(context));
+    const isOwner = receipt.payerUid === context.auth.uid;
+    const allowed = isAdmin || isOwner;
+    if (!allowed) {
       // Preserve the indistinguishable not-found response, but retain an audit signal for an attempted
       // cross-payer disclosure. The sensitive-read writer is best-effort and does not reveal ownership.
       await recordSensitiveRead({
@@ -4567,7 +4569,7 @@ export const getMyPaymentReceipt = functions.runWith(callable()).https.onCall(
       });
       throw new functions.https.HttpsError("not-found", "Receipt not found.");
     }
-    if (receipt.payerUid !== context.auth.uid) {
+    if (!isOwner) {
       await recordSensitiveRead({
         actorUid: context.auth.uid,
         recordType: "payment_record",

@@ -145,8 +145,9 @@ const PINNED_FLAT_GATED_COUNT = 0;
  *
  * These are NOT admin surfaces, and gating them on a capability would be a regression.
  * `getRefundStatus` and `readRefundStatus` admit the administrator, the resident who requested the
- * refund, OR the job's owner; `getSosDispatchStatus` admits the reporter, the assigned provider, OR an
- * administrator. Each exists so a party can check their own record.
+ * refund, OR the job's owner; `getMyPaymentReceipt` admits its payer or a payment.read administrator;
+ * `getSosDispatchStatus` admits the reporter, the assigned provider, OR an administrator. Each exists so
+ * a party can check their own record.
  *
  * The first version of this guard tried to recognise the shape with a regex and got it wrong twice:
  * `readRefundStatus` matched because its admin test is inline, but `getRefundStatus` assigns
@@ -162,6 +163,7 @@ const PINNED_PARTY_SCOPED = {
   // REM-027: the job-scoped replacement for guessing `REFUND-<jobId>`. Same party scope, and it is
   // read-only by construction -- it never calls the provider and never writes.
   readJobRefundStatus: "administrator or the job owner",
+  getMyPaymentReceipt: "the receipt payer or an administrator with payment.read",
   getSosDispatchStatus: "the reporter, the assigned provider, or an administrator",
 };
 
