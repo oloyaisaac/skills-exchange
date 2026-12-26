@@ -120,14 +120,18 @@ data class PaymentReceipt(
     val jobId: String,
     val collectionTransactionId: String,
     val amountUgx: Long,
+    val providerAmountUgx: Long?,
+    val platformFeeUgx: Long?,
     val currency: String,
     val status: String,
     val reference: String,
     val provider: String,
+    val method: String,
     val historyAtMillis: Long,
     val pricingStatus: String?,
     val escrowStatus: String?,
-    val refundId: String?
+    val refundId: String?,
+    val workerUid: String?
 )
 
 data class PaymentReceiptPage(
@@ -143,6 +147,12 @@ private fun safeEpochMillis(value: Any?): Long? {
 }
 
 private fun safeReceiptAmount(value: Any?): Long? = safeEpochMillis(value)?.takeIf { it > 0L }
+
+private fun safeReceiptMoney(value: Any?): Long? {
+    val raw = (value as? Number)?.toDouble() ?: return null
+    if (!raw.isFinite() || raw < 0.0 || raw > 9_007_199_254_740_991.0 || raw % 1.0 != 0.0) return null
+    return raw.toLong()
+}
 
 private fun parseDisputeAppealSnapshot(value: Any?): DisputeAppealSnapshot? {
     val row = value as? Map<*, *> ?: return null
@@ -163,7 +173,7 @@ private fun parseDisputeAppealSnapshot(value: Any?): DisputeAppealSnapshot? {
     )
 }
 
-private fun parsePaymentReceipt(value: Any?): PaymentReceipt? {
+internal fun parsePaymentReceipt(value: Any?): PaymentReceipt? {
     val row = value as? Map<*, *> ?: return null
     val receiptId = row["receiptId"] as? String ?: return null
     val receiptType = row["receiptType"] as? String ?: return null
@@ -171,13 +181,35 @@ private fun parsePaymentReceipt(value: Any?): PaymentReceipt? {
     val jobId = row["jobId"] as? String ?: return null
     val collectionTransactionId = row["collectionTransactionId"] as? String ?: return null
     val amountUgx = safeReceiptAmount(row["amountUgx"]) ?: return null
+    val providerAmountUgx = when (val raw = row["providerAmountUgx"]) {
+        null -> null // Older server receipts did not expose a separate provider-amount field.
+        else -> safeReceiptMoney(raw)?.takeIf { it > 0L } ?: return null
+    }
+    val pricingStatus = row["pricingStatus"] as? String
+    val platformFeeUgx = if (pricingStatus == "VERIFIED") {
+        val raw = if (row.containsKey("platformFeeUgx")) row["platformFeeUgx"]
+        else (row["pricingSnapshot"] as? Map<*, *>)?.get("platformFeeUgx")
+        if (raw == null) null else safeReceiptMoney(raw) ?: return null
+    } else {
+        // An unverified or absent pricing status never turns a stored number into a fee claim.
+        null
+    }
     val currency = row["currency"] as? String ?: return null
     val status = row["status"] as? String ?: return null
     val reference = row["reference"] as? String ?: return null
     val provider = row["provider"] as? String ?: return null
+    val method = row["method"] as? String ?: return null
+    val parties = row["parties"] as? Map<*, *> ?: return null
+    val partyPayerUid = parties["payerUid"] as? String ?: return null
+    val workerUid = when (val raw = parties["workerUid"]) {
+        null -> null
+        is String -> raw.takeIf { it.isNotBlank() } ?: return null
+        else -> return null
+    }
     val historyAtMillis = safeReceiptAmount(row["historyAtMillis"]) ?: return null
-    if (receiptId.isBlank() || payerUid.isBlank() || jobId.isBlank() || collectionTransactionId.isBlank() ||
-        reference.isBlank() || currency != "UGX" || receiptType !in setOf("COLLECTION", "REFUND")) return null
+    if (receiptId.isBlank() || payerUid.isBlank() || partyPayerUid != payerUid || jobId.isBlank() ||
+        collectionTransactionId.isBlank() || reference.isBlank() || provider.isBlank() || method.isBlank() ||
+        currency != "UGX" || receiptType !in setOf("COLLECTION", "REFUND")) return null
     return PaymentReceipt(
         receiptId = receiptId,
         receiptType = receiptType,
@@ -185,14 +217,18 @@ private fun parsePaymentReceipt(value: Any?): PaymentReceipt? {
         jobId = jobId,
         collectionTransactionId = collectionTransactionId,
         amountUgx = amountUgx,
+        providerAmountUgx = providerAmountUgx,
+        platformFeeUgx = platformFeeUgx,
         currency = currency,
         status = status,
         reference = reference,
         provider = provider,
+        method = method,
         historyAtMillis = historyAtMillis,
-        pricingStatus = row["pricingStatus"] as? String,
+        pricingStatus = pricingStatus,
         escrowStatus = row["escrowStatus"] as? String,
-        refundId = row["refundId"] as? String
+        refundId = row["refundId"] as? String,
+        workerUid = workerUid
     )
 }
 

@@ -399,11 +399,27 @@ private fun ReceiptDetailPanel(
                         R.string.receipt_detail_amount,
                         CurrencyRegion.format(receipt.amountUgx.toDouble(), CurrencyRegion.UGANDA)
                     )
+                    ReceiptDetailLine(
+                        R.string.receipt_detail_provider_amount,
+                        receipt.providerAmountUgx?.let { CurrencyRegion.format(it.toDouble(), CurrencyRegion.UGANDA) }
+                            ?: stringResource(R.string.receipt_detail_value_unavailable)
+                    )
+                    ReceiptDetailLine(
+                        R.string.receipt_detail_platform_fee,
+                        receipt.platformFeeUgx?.let { CurrencyRegion.format(it.toDouble(), CurrencyRegion.UGANDA) }
+                            ?: stringResource(R.string.receipt_detail_value_unavailable)
+                    )
                     ReceiptDetailLine(R.string.receipt_detail_currency, receipt.currency)
                     ReceiptDetailLine(R.string.receipt_detail_provider, receipt.provider.replace('_', ' '))
+                    ReceiptDetailLine(R.string.receipt_detail_method, receipt.method.replace('_', ' '))
                     ReceiptDetailLine(R.string.receipt_detail_reference, receipt.reference)
                     ReceiptDetailLine(R.string.receipt_detail_job_id, receipt.jobId)
                     ReceiptDetailLine(R.string.receipt_detail_transaction_id, receipt.collectionTransactionId)
+                    ReceiptDetailLine(R.string.receipt_detail_payer, receipt.payerUid)
+                    ReceiptDetailLine(
+                        R.string.receipt_detail_worker,
+                        receipt.workerUid ?: stringResource(R.string.receipt_detail_value_unavailable)
+                    )
                     ReceiptDetailLine(
                         R.string.receipt_detail_date,
                         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(receipt.historyAtMillis))

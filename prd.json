@@ -4,7 +4,7 @@
     "status": "in_progress",
     "version": "1.2",
     "readiness": "FAIL - 0/13 domains pass; 15/15 reviews FAIL; reconciliation R01-R15 merged, 0 deployed",
-    "status_semantics": "R15 single vocabulary, enforced by scripts/check_story_status.mjs: DONE = implemented AND carrying a verification_note beginning 'evidence:'; VERIFICATION_PENDING = implemented but the verification needs a project, device or provider; IN_PROGRESS = work started, incomplete; NOT_STARTED = untouched; UNVERIFIED = an earlier agent marked it complete and this programme did not re-verify it, so it is claimed by nobody. 'completed' is no longer a status."
+    "status_semantics": "R15 single vocabulary, enforced by scripts/check_story_status.mjs: DONE = implemented AND carrying a verification_note beginning evidence:; IMPLEMENTING = work started with acceptance criteria still incomplete; VERIFICATION_PENDING = substantially complete implementation awaiting project, device, provider, or exact-commit test evidence; IN_PROGRESS is a legacy synonym retained for existing stories; NOT_STARTED = untouched; UNVERIFIED = an earlier agent marked it complete and this programme did not re-verify it, so it is claimed by nobody. completed is not a status."
   },
   "principles": [
     "Unified Account Identity: A single user profile supports both Client and Worker modes without creating duplicate accounts.",
@@ -8482,13 +8482,13 @@
       "phase": "23",
       "title": "Payment receipts",
       "priority": "P0",
-      "status": "NOT_STARTED",
-      "verification_note": "Re-verified 2026-12-26 by source inspection: no dedicated payment-receipt collection/writer or payment-receipt history/detail UI was found. Firestore permits payer-scoped reads on momo_transactions (userId/clientUid) and worker-scoped reads on momo_payouts (workerId); the authenticated getWallet callable returns that worker's balance and at most 50 recent wallet_entries. ServerWalletService and the repository wrapper exist, but no app UI call site for getServerWallet was found. Direct reads of wallet_entries, wallets, wallet_withdrawals, platform_fees, payouts, and refunds require canReadPayments() (super_admin/payment_administrator). This is not a complete payment receipt/history experience. Source: firestore.rules:1027-1102,1359; functions/src/index.ts:getWallet; app/src/main/java/com/example/data/remote/ServerWalletService.kt and app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt. No GAP-011-specific full receipt-flow emulator or device run. The shared Firestore rules job passed in hosted CI run 51943458131, but does not verify a complete receipt/history UI or end-to-end owner-facing payment flow. Status remains NOT_STARTED.",
+      "status": "IMPLEMENTING",
+      "verification_note": "Source review 2026-11-24: collection receipts are written with verified collection-success and escrow evidence in the confirmation transaction; payer-scoped history/detail callables, Firestore payer reads, and Android history/detail UI are present. The refund receipt schema and transactional commit helper are also present, including payer/collection/job/provider-reference/amount/currency/escrow binding, replay, collision, and terminal-state checks. HOWEVER, no trusted refund-specific MTN status adapter is implemented or wired. `refreshRefundStatus` returns NEEDS_RECONCILIATION while REFUNDS_ENABLED and VERIFIED_REFUND_STATUS_SUPPORTED are false; its legacy query targets the original collection reference and produces collection_status, never refund-specific REFUND_STATUS evidence. Therefore no trusted refund receipt can currently be committed through the live flow. A refund-specific authenticated adapter/response contract and its provider-backed acceptance remain implementation work. Do not synthesize confirmation or enable refunds. Local source-tree checks on 2026-11-24 pass (`npm run build`, `npm run lint`, `npm test` 3015/3015, `npm run test:coverage` 2367/2367 with the 90/80/90 floor, and `npm run test:callables` 648/648); these do not provide MTN refund evidence or validate the emulator-only test. Status remains IMPLEMENTING.",
       "completed_at": null,
       "verified_by": null,
       "depends_on": "[]",
       "description": "Payment receipts",
-      "problem": "No receipt document type exists; only consent receipts exist.",
+      "problem": "Collection receipts, payer-owned transaction history, and customer receipt detail now exist. A trusted refund-specific provider status adapter and a complete verified refund-receipt path are still missing.",
       "goal": "Close the gap named in docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md with the evidence cited there.",
       "scope": "{\"include\": [\"see the acceptance criteria\"], \"exclude\": []}",
       "files_likely_affected": "[]",
@@ -8496,7 +8496,7 @@
       "verification": "[\"see docs/SKILLS_EXCHANGE_REMAINING_WORK.md phase for the test\"]",
       "risks": "[\"A gap story marked done without a real end-to-end run would be the exact overclaim this audit exists to prevent\"]",
       "rollback": "Revert the story's change.",
-      "notes": "Added by the implementation-status audit (docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md). NOT_STARTED by design."
+      "notes": "Reconciled 2026-11-24: the old NOT_STARTED/no-receipt-history note is stale. Collection receipt/history UI is implemented; the refund-specific status adapter is absent. Keep financial gates disabled and do not infer provider confirmation."
     },
     {
       "id": "GAP-012",
@@ -8566,13 +8566,13 @@
       "phase": "23",
       "title": "Dispute appeals",
       "priority": "P0",
-      "status": "NOT_STARTED",
-      "verification_note": "",
+      "status": "VERIFICATION_PENDING",
+      "verification_note": "Source review 2026-11-24: the live appeal callable uses server-side party/date eligibility and stable request IDs; a Firestore transaction owns each dispute transition and its admin_audit row. Appeal decisions reject both parties and the original resolver using server-owned resolution provenance. Overturn preserves the original resolver/type/amount/time in the appeal snapshot and audit, clears transient settlement fields, and recuses the original resolver. Customer UI uses party-scoped server pending/final status; after submission the ViewModel reads back and confirms only matching actor, grounds, and PENDING state. Fake-Firestore tests cover idempotency, races, and audit rollback; the new real Firestore handler emulator test exercises concurrent raises and decisions with one winner and one audit per transition. Local Functions build/lint, full 3015-test suite, 2367-test coverage gate, and 648-test callable subset pass on 2026-11-24. The emulator handler/rules path (including the new race test) and Android build/Robolectric suite were not run locally because Java/JDK, Firebase CLI, Android SDK, and a local emulator are absent; exact-commit emulator and Android CI verification remains pending. No appeal transition itself moves money. Keep VERIFICATION_PENDING until required current CI evidence is recorded.",
       "completed_at": null,
       "verified_by": null,
       "depends_on": "[\"INT-008\"]",
       "description": "Dispute appeals",
-      "problem": "The live dispute path has no appeal; the module that models one is unwired.",
+      "problem": "The live appeal path is implemented; exact-commit Firestore emulator and Android customer-flow verification remains pending.",
       "goal": "Close the gap named in docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md with the evidence cited there.",
       "scope": "{\"include\": [\"see the acceptance criteria\"], \"exclude\": []}",
       "files_likely_affected": "[]",
@@ -8580,7 +8580,7 @@
       "verification": "[\"see docs/SKILLS_EXCHANGE_REMAINING_WORK.md phase for the test\"]",
       "risks": "[\"A gap story marked done without a real end-to-end run would be the exact overclaim this audit exists to prevent\"]",
       "rollback": "Revert the story's change.",
-      "notes": "Added by the implementation-status audit (docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md). NOT_STARTED by design."
+      "notes": "Reconciled 2026-11-24: the old NOT_STARTED/unwired note is stale. The callable, transaction/audit path, independent-decider check, preserved original decision, customer pending/final UI, and server read-back are present. Verification remains pending; overturn does not trigger settlement."
     },
     {
       "id": "GAP-016",

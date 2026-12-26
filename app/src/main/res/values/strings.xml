@@ -1274,11 +1274,17 @@
     <string name="receipt_detail_type">Receipt type</string>
     <string name="receipt_detail_status">Recorded status</string>
     <string name="receipt_detail_amount">Recorded amount</string>
+    <string name="receipt_detail_provider_amount">Provider-confirmed amount</string>
+    <string name="receipt_detail_platform_fee">Platform fee (from collection pricing)</string>
+    <string name="receipt_detail_value_unavailable">Not recorded or not verified</string>
     <string name="receipt_detail_currency">Currency</string>
     <string name="receipt_detail_provider">Provider</string>
+    <string name="receipt_detail_method">Payment method</string>
     <string name="receipt_detail_reference">Provider reference</string>
     <string name="receipt_detail_job_id">Job ID</string>
     <string name="receipt_detail_transaction_id">Collection transaction ID</string>
+    <string name="receipt_detail_payer">Payer account ID</string>
+    <string name="receipt_detail_worker">Worker account ID</string>
     <string name="receipt_detail_date">Receipt date</string>
     <string name="receipt_detail_pricing">Pricing evidence</string>
     <string name="receipt_detail_escrow">Escrow status</string>

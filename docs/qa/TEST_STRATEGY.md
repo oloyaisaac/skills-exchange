@@ -10,7 +10,7 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 ## 1. What runs, and where
 
 Configured test counts are discovery pins, not a claim that every external path has been accepted.
-The GAP-011/GAP-015 receipt and appeal additions bring the full Functions suite to 3,012 tests (2,364
+The GAP-011/GAP-015 receipt and appeal additions bring the full Functions suite to 3,015 tests (2,367
 pure-core + 648 callables); CI pins and the suite-count guard match those totals. Coverage figures in §3
 were remeasured from the current compiled tree; line percentages allow the documented ±0.1-point runner
 variance, while every count remains exact. The reference-registry reservation code claims deterministic
@@ -25,10 +25,10 @@ production money movement is not authorized by this test evidence.
 
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
-| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:coverage` / part of `npm test` | **2364** | local + CI; the `npm test` suite pins 3012 (2364 pure-core + 648 callables) | yes |
-| Backend coverage floor | same `test/*.test.mjs` pure-core suite | `npm run test:coverage` | **2364** | CI, same job; thresholds 90/80/90 | yes |
+| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:coverage` / part of `npm test` | **2367** | local + CI; the `npm test` suite pins 3015 (2367 pure-core + 648 callables) | yes |
+| Backend coverage floor | same `test/*.test.mjs` pure-core suite | `npm run test:coverage` | **2367** | CI, same job; thresholds 90/80/90 | yes |
 | Backend callables (worker training review, guarantor reuse, review queue, safety metrics, retention sweep, receipts, dispute appeals) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **648** | local + CI; count pinned to 648 | yes |
-| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **308** | CI (`Backend handler tests`), count pinned to 308; includes a cross-job provider-reference claim contention regression; local emulator unavailable (no Java); prior288-handler PR suite passed at74d6ae0; duplicate push had a documented incapacity-contention failure before unchanged rerun passed | yes |
+| Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **311** | CI (`Backend handler tests`), count pinned to 311; includes a cross-job provider-reference claim contention regression; local emulator unavailable (no Java); prior288-handler PR suite passed at74d6ae0; duplicate push had a documented incapacity-contention failure before unchanged rerun passed | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **235** (222 executable + 13 gated Storage; FULL-001 adds payer-read and ledger restrictions; FULL-003 adds private registry denial coverage; emulator not run locally because Java/Firebase CLI are unavailable) | **YES — CI run 48855966614 at `4fdcb70`** ran the whole suite green, and un-gating it (run 48860487842) produced `pass 174 / fail 13 / skipped 0`, which proves all 174 Firestore assertions execute. The 175th is the must-succeed regression test for the jobs-update evaluation error (run 48865503301). The 181st-182nd are GAP-009: a job the content moderator marked REFUSED, and one merely hidden, are both refused a quote while the SAME request against an ordinary open job is accepted in the same test — without that control, a rule that denied every quote would pass. The 176th-180th are SEC-003's denial-assertion self-test, which needs no emulator: it proves a "denied" assertion can distinguish a rule denial from `storage/unknown`, the error the gated Storage tests would otherwise report as a PASS. | **YES** |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
 | Storage rules — structure | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
@@ -65,11 +65,11 @@ three commands. Its `--selftest` proves the guard can fail.
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (3012 = 2364 pure-core + 648 callable), the same suite
+1. `functions`: install, `tsc` build, `npm test` (3015 = 2367 pure-core + 648 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
-   (2364 pure-core tests only), and `npm run test:callables` (648, pinned) as its own gate.
-2. `functions-handlers`: the 308 handler tests on the Firestore emulator; the step asserts
-   `# pass 308` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
+   (2367 pure-core tests only), and `npm run test:callables` (648, pinned) as its own gate.
+2. `functions-handlers`: the 311 handler tests on the Firestore emulator; the step asserts
+   `# pass 311` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
 3. `rules`: configured target is 235 emulator tests (222 executed when this gate runs, 13 gated; FULL-001 adds payer-read and audit-event denial coverage and FULL-003 adds private registry denials; unrun locally because Java/Firebase CLI are unavailable) asserted `# tests 235`, `# pass 222` and
    `# fail 0`, plus the static Storage-rules check. The count is pinned twice because the suite
    prints it twice; both pins are checked, because a guard that reads one of two tripwires cannot be
@@ -108,10 +108,10 @@ with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-11-24 (No
 
 | | Measurement | Tests | Line | Branch | Function | Enforced? |
 |---|---|---|---|---|---|---|
-| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2364 | **95.33 %** | 90.67 % | 95.01 % | **yes, 90/80/90** |
-| **B** | **Callable suite** — `test/callables/*.test.mjs` | 648 | `index.js` alone: 59.82 % | 67.73 % | 66.67 % | count-pinned, not coverage-gated |
-| **C** | **Emulator integration** — handler + SOS tests | 308 + 7 | **not collected** | — | — | count-pinned |
-| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 3012 | **82.92 %** | 85.65 % | 89.40 % | **no floor; reported only** |
+| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2367 | **95.38 %** | 90.53 % | 95.04 % | **yes, 90/80/90** |
+| **B** | **Callable suite** — `test/callables/*.test.mjs` | 648 | `index.js` alone: 59.62 % | 67.72 % | 66.37 % | count-pinned, not coverage-gated |
+| **C** | **Emulator integration** — handler + SOS tests | 311 + 7 | **not collected** | — | — | count-pinned |
+| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 3015 | **82.85 %** | 85.57 % | 89.33 % | **no floor; reported only** |
 
 **A is the gate**, and it describes the pure cores, not the backend. At measurement it covers 135 of
 143 compiled modules. Those numbers count instrumented JavaScript modules, not test files; the
@@ -152,7 +152,7 @@ follow-up, and it should be raised only against a measured number.
 - Android tests use Robolectric with a fixed SDK and an in-memory Room database.
 - The handler gate proved itself the day it was added: its first execution failed on an assertion that
   treated `breachingSla` as an envelope field when the queue returns it per row. The exact-count
-  assertion — `# pass 98` today, `# pass 19` at the time — is what made the failure visible instead
+  assertion — `# pass 311` in the current suite, `# pass 19` at the time — is what made the failure visible instead
   of silent.
 - **No repeated-run evidence exists for the Android or rules suites.** Three Android runs cost ~11
   minutes of CI each; that is a deliberate, stated gap (§7, gap 3), not an oversight.
@@ -194,8 +194,8 @@ follow-up, and it should be raised only against a measured number.
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
-   ({PERCENT} %) and sits at 59.82 % lines, which is why the whole-codebase figure is 82.92 % against a
-   95.33 % pure-core gate. The 308 handler tests and 648 callable tests exercise the safety and money
+   ({PERCENT} %) and sits at 59.62 % lines, which is why the whole-codebase figure is 82.85 % against a
+   95.38 % pure-core gate. The 311 handler tests and 648 callable tests exercise the safety and money
    callables; of the 145 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
    test. (Figures remeasured in continuation iteration14 after PR #234 by running all three coverage scopes with
    --experimental-test-coverage; prior PR #234 figures agreed with its CI annotation; the iteration7 code is locally verified only. The
@@ -231,7 +231,7 @@ Claims found in the repository that the committed code did not support, and what
 
 | Claim | Where it was | What was true | Resolution |
 |---|---|---|---|
-| "173 tests" (backend) | `README.md` | 310 at the time of this round | README no longer states a count; it names the command |
+| "173 tests" (backend) | `README.md` | 311 at the time of this round | README no longer states a count; it names the command |
 | "355 tests" (Android) | `README.md` | 478 at R11, 489 after the R12 suites, 494 after R13 | same |
 | "The Android job is intentionally absent until REM-001…" | `ci.yml` header | the Android job has existed since R01 | header rewritten |
 | "The rules job arrives with REM-019" | `ci.yml` header | arrived in R07 | header rewritten |

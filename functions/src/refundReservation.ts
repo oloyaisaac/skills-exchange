@@ -134,7 +134,7 @@ export async function reserveRefundAgainstCollection(
   paymentId: string,
   fields: { amount: number; reason: string; actor: string },
   serverTimestamp: () => unknown,
-): Promise<{ ok: true; refundRef: string; amount: number; currency: string; providerReferenceId: string } |
+): Promise<{ ok: true; refundRef: string; amount: number; currency: string; providerReferenceId: string; payerUid: string; collectionTransactionId: string } |
   { ok: false; message: string }> {
   const lock = db.collection("refund_reservation_locks").doc(jobId);
   const jobRef = db.collection("jobs").doc(jobId);
@@ -182,6 +182,10 @@ export async function reserveRefundAgainstCollection(
         if (funding.kind !== "VERIFIED") {
           return { ok: false as const, message: "Collection settlement or provider evidence needs reconciliation before refunding." };
         }
+        const payerUid = payment?.clientUid;
+        if (typeof payerUid !== "string" || !payerUid.trim() || payerUid.includes("/")) {
+          return { ok: false as const, message: "Collection payer identity needs reconciliation before refunding." };
+        }
         if (rows.size >= 500) return { ok: false as const, message: "Refund history requires manual reconciliation." };
         const historyRows = rows.docs.map(doc => ({ amount: doc.get("amount"), status: doc.get("status") }));
         // An unreadable historical row cannot safely be counted as zero.
@@ -223,11 +227,13 @@ export async function reserveRefundAgainstCollection(
         tx.set(lock, { version: prior + 1, updatedAt: serverTimestamp() });
         tx.create(ref, {
           refundRef, jobId, amount: decision.amount, attempt, currency: decision.currency,
+          payerUid, collectionTransactionId: paymentId,
           providerReferenceId: decision.providerReferenceId, status: "RESERVED",
           reason: fields.reason, actor: fields.actor, requestedBy: fields.actor, createdAt: serverTimestamp(),
         });
         return { ok: true as const, refundRef, amount: decision.amount,
-          currency: decision.currency, providerReferenceId: decision.providerReferenceId };
+          currency: decision.currency, providerReferenceId: decision.providerReferenceId,
+          payerUid, collectionTransactionId: paymentId };
       });
     } catch (error) {
       if (!(error instanceof RetryableHistoryRead)) throw error;

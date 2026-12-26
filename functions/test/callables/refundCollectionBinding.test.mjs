@@ -21,6 +21,10 @@ test("FULL-010: actual refund reservation accepts the verified collection writer
   assert.equal(result.ok, true);
   assert.equal(rows.size, 1);
   assert.equal(rows.docs[0].get("status"), "RESERVED", "no provider transfer or refund success is fabricated");
+  assert.equal(rows.docs[0].get("payerUid"), "owner");
+  assert.equal(rows.docs[0].get("collectionTransactionId"), "payment");
+  assert.equal(result.payerUid, "owner");
+  assert.equal(result.collectionTransactionId, "payment");
   assert.equal(lock.exists, true);
 });
 

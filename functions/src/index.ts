@@ -308,6 +308,8 @@ import { describeSosDispatch, dispatchChatMessage } from "./sosStatus";
 import { executeRefundProviderStage } from "./refundProviderOutcome";
 import { decideRefundStatus, applyRefundToEscrow, customerPaidUgx, refundPendingEscrowStatus, cancellationCollectedUgx, resolveRefundFunding } from "./refundStatus";
 import type { ProviderRefundView } from "./refundStatus";
+import { commitConfirmedRefundReceipt } from "./refundReceiptCommit";
+import type { VerifiedRefundProviderEvidence } from "./paymentReceipt";
 import { PROVIDER_CALL, callable, providerCallable } from "./runtime";
 import { enforceRate, type RateRecord, type RateStore } from "./rateLimit";
 import { withAppCheck } from "./appCheck";
@@ -3956,7 +3958,43 @@ export const refundEscrow = functions.runWith(providerCallable()).https.onCall(
 // released the full amount after part of it had gone back to the resident.
 // =====================================================================================
 
-/** Provider-verified refund status, with the escrow adjustment applied on success. */
+/** Accept only the refund-specific provider response after the status decision has verified its bindings. */
+function verifiedRefundEvidenceFromProvider(
+  refundRef: string,
+  refund: Record<string, unknown>,
+  provider: ProviderRefundView,
+  verifiedAtMillis = Date.now(),
+): VerifiedRefundProviderEvidence | null {
+  if (provider.kind !== "ok" || provider.operation !== "REFUND_STATUS" ||
+      provider.operationReference !== refundRef || refund.refundRef !== refundRef ||
+      typeof refund.jobId !== "string" || !isSafeIdentifier(refund.jobId) ||
+      !Number.isSafeInteger(refund.amount) || typeof refund.amount !== "number" || refund.amount <= 0 ||
+      refund.currency !== "UGX" || !Number.isSafeInteger(verifiedAtMillis) || verifiedAtMillis <= 0) {
+    return null;
+  }
+  const status = String(provider.status ?? "").trim().toUpperCase();
+  const providerAmount = typeof provider.amount === "number" ? provider.amount
+    : typeof provider.amount === "string" && /^[0-9]+(?:\.0+)?$/.test(provider.amount)
+      ? Number(provider.amount) : NaN;
+  if ((status !== "SUCCESSFUL" && status !== "SUCCESS") ||
+      !Number.isSafeInteger(providerAmount) || providerAmount <= 0 || providerAmount !== refund.amount ||
+      typeof provider.currency !== "string" || provider.currency.trim().toUpperCase() !== "UGX") {
+    return null;
+  }
+  return {
+    evidenceVersion: 1,
+    provider: "MTN_MOMO",
+    operation: "REFUND_STATUS",
+    operationReference: provider.operationReference,
+    jobId: refund.jobId,
+    amountUgx: providerAmount,
+    currency: "UGX",
+    providerStatus: "SUCCESSFUL",
+    verifiedAtMillis,
+  };
+}
+
+/** Provider-verified refund status, with receipt and escrow adjustment committed safely on success. */
 async function refreshRefundStatus(refundRef: string): Promise<{ status: string; reason: string } | null> {
   const refundSnap = await db.collection("refunds").doc(refundRef).get();
   if (!refundSnap.exists) return null;
@@ -3996,8 +4034,10 @@ async function refreshRefundStatus(refundRef: string): Promise<{ status: string;
       if (tokenResp.status !== 200 || !tokenResp.data?.access_token) {
         provider = { kind: "provider_error", error: "token exchange failed" };
       } else {
-        // This legacy query is for the original collection, never the refund operation. Preserve
-        // that distinction in the type so it cannot be passed off as verified refund evidence.
+        // GAP-011 blocker: no trusted refund-specific status adapter/response contract is wired yet.
+        // This query is for the original collection, never the refund operation. Preserve that
+        // distinction in the type so it cannot be passed off as verified refund evidence; do not
+        // flip VERIFIED_REFUND_STATUS_SUPPORTED until an independently reviewed adapter replaces it.
         const collection = await queryMomoProviderStatus(
           config, String(tokenResp.data.access_token), providerReferenceId);
         provider = collection.kind === "ok"
@@ -4029,15 +4069,55 @@ async function refreshRefundStatus(refundRef: string): Promise<{ status: string;
 
   if (action.kind === "NOOP") return { status: stored || "PENDING", reason: action.note };
 
+  if (action.kind === "SETTLE" && action.status === "SUCCESS") {
+    const evidence = verifiedRefundEvidenceFromProvider(refundRef, refund, provider);
+    let receiptCommit: Awaited<ReturnType<typeof commitConfirmedRefundReceipt>> | null = null;
+    if (evidence) {
+      try {
+        receiptCommit = await commitConfirmedRefundReceipt(
+          db,
+          refundRef,
+          evidence,
+          () => admin.firestore.FieldValue.serverTimestamp(),
+        );
+      } catch {
+        // The provider may have moved funds, but no success is returned until both the evidence and
+        // the immutable payer receipt commit. The reconciliation branch below preserves the outcome.
+      }
+    }
+    if (!evidence || !receiptCommit?.ok) {
+      let reason = "refund_receipt_commit_failed";
+      if (!evidence) reason = "refund_provider_evidence_mismatch";
+      else if (receiptCommit && !receiptCommit.ok) reason = receiptCommit.reason;
+      if (reason === "refund_state_conflict") {
+        // A concurrent terminal result won the refund row. Preserve that immutable status, but still
+        // apply-or-park escrow because this independent provider response says money was returned.
+        await applyRefundEffect(refundRef, refund);
+        return { status: "NEEDS_RECONCILIATION", reason };
+      }
+      await db.collection("refunds").doc(refundRef).update({
+        status: "NEEDS_RECONCILIATION",
+        statusReason: `Provider success needs receipt reconciliation: ${reason}`,
+        ...(evidence ? {
+          refundProviderEvidenceVersion: evidence.evidenceVersion,
+          refundProviderEvidence: evidence,
+        } : {}),
+        lastCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      // Even when the receipt cannot be committed, account for a provider-confirmed refund against
+      // the job or explicitly null the balance if collection linkage is no longer trustworthy.
+      await applyRefundEffect(refundRef, refund);
+      return { status: "NEEDS_RECONCILIATION", reason };
+    }
+    await applyRefundEffect(refundRef, refund);
+    return { status: "SUCCESS", reason: action.note };
+  }
+
   await db.collection("refunds").doc(refundRef).update({
     status: action.status,
     statusReason: action.note,
     lastCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
   });
-
-  if (action.kind === "SETTLE" && action.status === "SUCCESS") {
-    await applyRefundEffect(refundRef, refund);
-  }
   return { status: action.status, reason: action.note };
 }
 
@@ -11643,8 +11723,10 @@ const REFUNDS_ENABLED = false;
 // A separate provider-verification gate: requests being enabled would not prove the status API.
 const VERIFIED_REFUND_STATUS_SUPPORTED = false;
 function requireRefundsEnabled(): void {
-  if (!REFUNDS_ENABLED) {
-    throw new functions.https.HttpsError("failed-precondition", "Refunds are temporarily unavailable pending payment safety review.");
+  // The request gate alone is insufficient: until a trusted refund-specific status adapter exists,
+  // accepting a provider request could move funds with no supported way to verify its terminal result.
+  if (!REFUNDS_ENABLED || !VERIFIED_REFUND_STATUS_SUPPORTED) {
+    throw new functions.https.HttpsError("failed-precondition", "Refunds are temporarily unavailable pending provider verification and payment safety review.");
   }
 }
 function requireOutboundPayoutsEnabled(): void {
