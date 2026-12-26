@@ -48,6 +48,9 @@ import com.example.data.remote.PhoneVerificationService.VerificationResponse
 import com.example.data.remote.DeletionStep
 import com.example.data.remote.CollectionSettlementBus
 import com.example.data.remote.FirebaseService
+import com.example.data.remote.DisputeAppealSnapshot
+import com.example.data.remote.PaymentReceipt
+import com.example.data.remote.PaymentReceiptCursor
 import com.example.data.remote.WorkerAvailabilitySnapshot
 import com.example.data.remote.IdentityLinkRules
 import com.example.data.remote.IncidentSubmissionOutcome
@@ -96,6 +99,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 data class FilterState(
     val district: String = "Current Location",
@@ -124,6 +128,32 @@ data class GpsLocationState(
     val detectedNeighborhood: String = "Current Location",
     val accuracyMeters: Float = 12f,
     val errorMessage: String? = null
+)
+
+data class DisputeAppealUiState(
+    val accountUid: String? = null,
+    val isLoading: Boolean = true,
+    val snapshot: DisputeAppealSnapshot? = null,
+    val isSubmitting: Boolean = false,
+    val submissionConfirmed: Boolean = false,
+    val errorCode: String? = null
+)
+
+data class PaymentReceiptHistoryUiState(
+    val accountUid: String? = null,
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val receipts: List<PaymentReceipt> = emptyList(),
+    val hasMore: Boolean = false,
+    val nextCursor: PaymentReceiptCursor? = null,
+    val errorCode: String? = null
+)
+
+data class PaymentReceiptDetailUiState(
+    val isLoading: Boolean = false,
+    val receipt: PaymentReceipt? = null,
+    val receiptId: String? = null,
+    val errorCode: String? = null
 )
 
 class SkillsExchangeViewModel(application: Application) : AndroidViewModel(application) {
@@ -4814,6 +4844,16 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     // DISP-002: Dispute state
     val disputes = MutableStateFlow<List<DisputeEntity>>(emptyList())
     val disputeSubmissionState = MutableStateFlow<DisputeSubmissionState>(DisputeSubmissionState.Idle)
+    val disputeAppealStates = MutableStateFlow<Map<String, DisputeAppealUiState>>(emptyMap())
+    private val pendingAppealRequests = mutableMapOf<String, Triple<String, String, String>>()
+    private var appealRequestOwnerUid: String? = null
+    val paymentReceiptHistoryState = MutableStateFlow(PaymentReceiptHistoryUiState())
+    val paymentReceiptDetailState = MutableStateFlow(PaymentReceiptDetailUiState())
+    private var paymentReceiptHistoryGeneration = 0L
+    private var paymentReceiptDetailGeneration = 0L
+    private var disputeAppealBulkGeneration = 0L
+    private var accountScopedEvidenceUid: String? = null
+    private var accountScopedEvidenceInitialized = false
     private var disputeSubmissionGeneration = 0L
 
     // AUTH-001: Authentication state
@@ -5051,6 +5091,403 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     fun resetDisputeSubmissionState() {
         disputeSubmissionGeneration++
         disputeSubmissionState.value = DisputeSubmissionState.Idle
+    }
+
+    /** Clear account-owned receipt/appeal projections when Firebase changes identities or signs out. */
+    fun resetAccountScopedEvidenceUiState(accountUid: String?) {
+        if (accountScopedEvidenceInitialized && accountScopedEvidenceUid == accountUid) return
+        accountScopedEvidenceInitialized = true
+        accountScopedEvidenceUid = accountUid
+        paymentReceiptHistoryGeneration++
+        paymentReceiptDetailGeneration++
+        disputeAppealBulkGeneration++
+        paymentReceiptHistoryState.value = if (accountUid == null) {
+            PaymentReceiptHistoryUiState(errorCode = "NO_AUTH")
+        } else {
+            PaymentReceiptHistoryUiState(accountUid = accountUid)
+        }
+        paymentReceiptDetailState.value = PaymentReceiptDetailUiState()
+        pendingAppealRequests.clear()
+        appealRequestOwnerUid = accountUid
+        disputeAppealStates.value = if (accountUid == null) {
+            myDisputes.value.associate { dispute ->
+                dispute.id to DisputeAppealUiState(isLoading = false, errorCode = "NO_AUTH")
+            }
+        } else {
+            emptyMap()
+        }
+    }
+
+    private fun clearAppealStateIfOwnedBy(accountUid: String) {
+        val current = disputeAppealStates.value
+        if (current.values.any { it.accountUid == accountUid }) {
+            disputeAppealStates.value = current.filterValues { it.accountUid != accountUid }
+        }
+    }
+
+    /** Load appeal eligibility/status from the party-scoped server endpoint; never infer eligibility locally. */
+    fun loadDisputeAppealStatus(disputeId: String) {
+        if (disputeId.isBlank()) return
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            pendingAppealRequests.clear()
+            appealRequestOwnerUid = null
+            disputeAppealStates.value = myDisputes.value.associate { dispute ->
+                dispute.id to DisputeAppealUiState(isLoading = false, errorCode = "NO_AUTH")
+            }
+            return
+        }
+        if (appealRequestOwnerUid != actorUid) {
+            pendingAppealRequests.clear()
+            appealRequestOwnerUid = actorUid
+        }
+        if (disputeAppealStates.value.values.any { it.accountUid != null && it.accountUid != actorUid }) {
+            disputeAppealStates.value = emptyMap()
+        }
+        val existing = disputeAppealStates.value[disputeId]?.takeIf { it.accountUid == actorUid }
+        if (existing?.isLoading == true) return
+        val loadingState = DisputeAppealUiState(accountUid = actorUid, isLoading = true)
+        disputeAppealStates.value = disputeAppealStates.value + (disputeId to loadingState)
+        viewModelScope.launch {
+            try {
+                val result = repository.getMyDisputeAppealStatus(disputeId)
+                if (currentAuthenticatedUid() != actorUid) {
+                    clearAppealStateIfOwnedBy(actorUid)
+                    return@launch
+                }
+                disputeAppealStates.value = result.fold(
+                    onSuccess = { snapshot -> loadingState.copy(
+                        isLoading = false,
+                        snapshot = snapshot,
+                        submissionConfirmed = snapshot.submittedByMe && snapshot.appealStatus == "PENDING",
+                        errorCode = null
+                    ) },
+                    onFailure = { loadingState.copy(isLoading = false, errorCode = "STATUS_UNAVAILABLE") }
+                ).let { next -> disputeAppealStates.value + (disputeId to next) }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (currentAuthenticatedUid() != actorUid) {
+                    clearAppealStateIfOwnedBy(actorUid)
+                } else {
+                    disputeAppealStates.value = disputeAppealStates.value +
+                        (disputeId to loadingState.copy(isLoading = false, errorCode = "STATUS_UNAVAILABLE"))
+                }
+            }
+        }
+    }
+
+    /** Load all of this account's bounded appeal projections in one server-authoritative request. */
+    fun loadMyDisputeAppealStatuses() {
+        viewModelScope.launch {
+            val localIds = myDisputes.value.map { it.id }
+            val actorUid = currentAuthenticatedUid()
+            if (actorUid == null) {
+                disputeAppealBulkGeneration++
+                pendingAppealRequests.clear()
+                appealRequestOwnerUid = null
+                disputeAppealStates.value = localIds.associateWith { id ->
+                    DisputeAppealUiState(isLoading = false, errorCode = "NO_AUTH")
+                }
+                return@launch
+            }
+            if (appealRequestOwnerUid != actorUid) {
+                pendingAppealRequests.clear()
+                appealRequestOwnerUid = actorUid
+            }
+            val generation = ++disputeAppealBulkGeneration
+            disputeAppealStates.value = localIds.associateWith { id ->
+                DisputeAppealUiState(accountUid = actorUid, isLoading = true)
+            }
+            try {
+                val result = repository.getMyDisputeAppealStatuses()
+                if (generation != disputeAppealBulkGeneration) return@launch
+                if (currentAuthenticatedUid() != actorUid) {
+                    clearAppealStateIfOwnedBy(actorUid)
+                    return@launch
+                }
+                result.fold(
+                    onSuccess = { snapshots ->
+                        val loaded = snapshots.mapValues { (_, snapshot) ->
+                            DisputeAppealUiState(
+                                accountUid = actorUid,
+                                isLoading = false,
+                                snapshot = snapshot,
+                                submissionConfirmed = snapshot.submittedByMe && snapshot.appealStatus == "PENDING"
+                            )
+                        }
+                        val missingLocalRows = localIds.filterNot(snapshots::containsKey).associateWith {
+                            DisputeAppealUiState(accountUid = actorUid, isLoading = false, errorCode = "STATUS_UNAVAILABLE")
+                        }
+                        disputeAppealStates.value = loaded + missingLocalRows
+                    },
+                    onFailure = {
+                        disputeAppealStates.value = localIds.associateWith { id ->
+                            DisputeAppealUiState(accountUid = actorUid, isLoading = false, errorCode = "STATUS_UNAVAILABLE")
+                        }
+                    }
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (generation != disputeAppealBulkGeneration) return@launch
+                if (currentAuthenticatedUid() != actorUid) {
+                    clearAppealStateIfOwnedBy(actorUid)
+                } else {
+                    disputeAppealStates.value = localIds.associateWith { id ->
+                        DisputeAppealUiState(accountUid = actorUid, isLoading = false, errorCode = "STATUS_UNAVAILABLE")
+                    }
+                }
+            }
+        }
+    }
+
+    /** Fetch the first page of server-generated receipts for the authenticated payer. */
+    fun loadPaymentReceiptHistory() {
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            paymentReceiptHistoryGeneration++
+            paymentReceiptHistoryState.value = PaymentReceiptHistoryUiState(errorCode = "NO_AUTH")
+            return
+        }
+        val prior = paymentReceiptHistoryState.value
+        if (prior.accountUid == actorUid && prior.isLoading) return
+        val generation = ++paymentReceiptHistoryGeneration
+        paymentReceiptHistoryState.value = if (prior.accountUid == actorUid) {
+            prior.copy(isLoading = true, isLoadingMore = false, errorCode = null)
+        } else {
+            PaymentReceiptHistoryUiState(accountUid = actorUid, isLoading = true)
+        }
+        viewModelScope.launch {
+            try {
+                val result = repository.getMyPaymentReceiptHistory(limit = 25, cursor = null)
+                if (generation != paymentReceiptHistoryGeneration) return@launch
+                if (currentAuthenticatedUid() != actorUid) {
+                    paymentReceiptHistoryState.value = PaymentReceiptHistoryUiState(errorCode = "ACCOUNT_CHANGED")
+                    return@launch
+                }
+                result.fold(
+                    onSuccess = { page -> PaymentReceiptHistoryUiState(
+                        accountUid = actorUid,
+                        receipts = page.receipts,
+                        hasMore = page.hasMore,
+                        nextCursor = page.nextCursor
+                    ) },
+                    onFailure = {
+                        val latest = paymentReceiptHistoryState.value
+                        (latest.takeIf { it.accountUid == actorUid } ?: PaymentReceiptHistoryUiState(accountUid = actorUid))
+                            .copy(isLoading = false, errorCode = "HISTORY_UNAVAILABLE")
+                    }
+                ).also { paymentReceiptHistoryState.value = it }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (generation != paymentReceiptHistoryGeneration) return@launch
+                val latest = paymentReceiptHistoryState.value
+                paymentReceiptHistoryState.value = if (currentAuthenticatedUid() == actorUid) {
+                    (latest.takeIf { it.accountUid == actorUid } ?: PaymentReceiptHistoryUiState(accountUid = actorUid))
+                        .copy(isLoading = false, errorCode = "HISTORY_UNAVAILABLE")
+                } else {
+                    PaymentReceiptHistoryUiState(errorCode = "ACCOUNT_CHANGED")
+                }
+            }
+        }
+    }
+
+    /** Load the next server page only after a valid cursor has been received. */
+    fun loadMorePaymentReceipts() {
+        val current = paymentReceiptHistoryState.value
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            paymentReceiptHistoryGeneration++
+            paymentReceiptHistoryState.value = PaymentReceiptHistoryUiState(errorCode = "NO_AUTH")
+            return
+        }
+        if (current.accountUid != actorUid) {
+            loadPaymentReceiptHistory()
+            return
+        }
+        if (!current.hasMore || current.isLoading || current.isLoadingMore || current.nextCursor == null) return
+        val cursor = current.nextCursor
+        val generation = ++paymentReceiptHistoryGeneration
+        paymentReceiptHistoryState.value = current.copy(isLoadingMore = true, errorCode = null)
+        viewModelScope.launch {
+            try {
+                val result = repository.getMyPaymentReceiptHistory(limit = 25, cursor = cursor)
+                if (generation != paymentReceiptHistoryGeneration) return@launch
+                if (currentAuthenticatedUid() != actorUid) {
+                    paymentReceiptHistoryState.value = PaymentReceiptHistoryUiState(errorCode = "ACCOUNT_CHANGED")
+                    return@launch
+                }
+                result.fold(
+                    onSuccess = { page ->
+                        val latest = paymentReceiptHistoryState.value
+                        val byId = (latest.receipts + page.receipts).associateBy { it.receiptId }
+                        latest.copy(
+                            isLoadingMore = false,
+                            receipts = byId.values.toList(),
+                            hasMore = page.hasMore,
+                            nextCursor = page.nextCursor,
+                            errorCode = null
+                        )
+                    },
+                    onFailure = { paymentReceiptHistoryState.value.copy(isLoadingMore = false, errorCode = "HISTORY_UNAVAILABLE") }
+                ).also { paymentReceiptHistoryState.value = it }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (generation != paymentReceiptHistoryGeneration) return@launch
+                val latest = paymentReceiptHistoryState.value
+                paymentReceiptHistoryState.value = if (currentAuthenticatedUid() == actorUid) {
+                    latest.copy(isLoadingMore = false, errorCode = "HISTORY_UNAVAILABLE")
+                } else {
+                    PaymentReceiptHistoryUiState(errorCode = "ACCOUNT_CHANGED")
+                }
+            }
+        }
+    }
+
+    /** Fetch detail by receipt id; the server repeats the payer ownership check. */
+    fun loadPaymentReceiptDetail(receiptId: String) {
+        if (receiptId.isBlank()) return
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            paymentReceiptDetailGeneration++
+            paymentReceiptDetailState.value = PaymentReceiptDetailUiState(receiptId = receiptId, errorCode = "NO_AUTH")
+            return
+        }
+        val generation = ++paymentReceiptDetailGeneration
+        paymentReceiptDetailState.value = PaymentReceiptDetailUiState(isLoading = true, receiptId = receiptId)
+        viewModelScope.launch {
+            try {
+                val result = repository.getMyPaymentReceipt(receiptId)
+                if (generation != paymentReceiptDetailGeneration) return@launch
+                if (currentAuthenticatedUid() != actorUid) {
+                    paymentReceiptDetailState.value = PaymentReceiptDetailUiState(errorCode = "ACCOUNT_CHANGED")
+                    return@launch
+                }
+                paymentReceiptDetailState.value = result.fold(
+                    onSuccess = { receipt -> PaymentReceiptDetailUiState(receipt = receipt, receiptId = receipt.receiptId) },
+                    onFailure = { PaymentReceiptDetailUiState(receiptId = receiptId, errorCode = "DETAIL_UNAVAILABLE") }
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (generation != paymentReceiptDetailGeneration) return@launch
+                paymentReceiptDetailState.value = if (currentAuthenticatedUid() == actorUid) {
+                    PaymentReceiptDetailUiState(receiptId = receiptId, errorCode = "DETAIL_UNAVAILABLE")
+                } else {
+                    PaymentReceiptDetailUiState(errorCode = "ACCOUNT_CHANGED")
+                }
+            }
+        }
+    }
+
+    fun clearPaymentReceiptDetail() {
+        paymentReceiptDetailGeneration++
+        paymentReceiptDetailState.value = PaymentReceiptDetailUiState()
+    }
+
+    /** Submit one party appeal; the request id survives a retry of the same grounds in this ViewModel. */
+    fun submitDisputeAppeal(disputeId: String, grounds: String) {
+        val normalizedGrounds = grounds.trim()
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            pendingAppealRequests.clear()
+            appealRequestOwnerUid = null
+            disputeAppealStates.value = myDisputes.value.associate { dispute ->
+                dispute.id to DisputeAppealUiState(isLoading = false, errorCode = "NO_AUTH")
+            }
+            return
+        }
+        if (appealRequestOwnerUid != actorUid) {
+            pendingAppealRequests.clear()
+            appealRequestOwnerUid = actorUid
+        }
+        if (normalizedGrounds.length !in 10..2_000) {
+            val current = disputeAppealStates.value[disputeId]
+                ?.takeIf { it.accountUid == actorUid }
+                ?: DisputeAppealUiState(accountUid = actorUid, isLoading = false)
+            disputeAppealStates.value = disputeAppealStates.value +
+                (disputeId to current.copy(errorCode = "INVALID_GROUNDS"))
+            return
+        }
+        val pending = pendingAppealRequests[disputeId]
+        val requestId = pending?.takeIf { it.first == actorUid && it.second == normalizedGrounds }?.third
+            ?: UUID.randomUUID().toString()
+        pendingAppealRequests[disputeId] = Triple(actorUid, normalizedGrounds, requestId)
+        val current = disputeAppealStates.value[disputeId]
+            ?.takeIf { it.accountUid == actorUid }
+            ?: DisputeAppealUiState(accountUid = actorUid, isLoading = false)
+        disputeAppealStates.value = disputeAppealStates.value +
+            (disputeId to current.copy(accountUid = actorUid, isSubmitting = true, submissionConfirmed = false, errorCode = null))
+        viewModelScope.launch {
+            try {
+                val submitted = repository.appealDispute(disputeId, normalizedGrounds, requestId)
+                if (currentAuthenticatedUid() != actorUid) {
+                    clearAppealStateIfOwnedBy(actorUid)
+                    return@launch
+                }
+                val statusResult = repository.getMyDisputeAppealStatus(disputeId)
+                if (currentAuthenticatedUid() != actorUid) {
+                    clearAppealStateIfOwnedBy(actorUid)
+                    return@launch
+                }
+                val snapshot = statusResult.getOrNull()
+                val confirmed = snapshot?.submittedByMe == true && snapshot.grounds == normalizedGrounds &&
+                    snapshot.appealStatus == "PENDING"
+                val state = disputeAppealStates.value[disputeId]
+                    ?.takeIf { it.accountUid == actorUid }
+                    ?: current
+                val next = when {
+                    confirmed -> {
+                        pendingAppealRequests.remove(disputeId)
+                        state.copy(
+                            accountUid = actorUid,
+                            isLoading = false,
+                            snapshot = snapshot,
+                            isSubmitting = false,
+                            submissionConfirmed = true,
+                            errorCode = null
+                        )
+                    }
+                    statusResult.isFailure -> state.copy(
+                        accountUid = actorUid,
+                        isLoading = false,
+                        snapshot = null,
+                        isSubmitting = false,
+                        submissionConfirmed = false,
+                        errorCode = "SUBMISSION_UNCONFIRMED"
+                    )
+                    else -> state.copy(
+                        accountUid = actorUid,
+                        isLoading = false,
+                        snapshot = snapshot,
+                        isSubmitting = false,
+                        submissionConfirmed = false,
+                        errorCode = if (submitted) "SUBMISSION_UNCONFIRMED" else "SUBMISSION_REJECTED"
+                    )
+                }
+                disputeAppealStates.value = disputeAppealStates.value + (disputeId to next)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (currentAuthenticatedUid() != actorUid) {
+                    clearAppealStateIfOwnedBy(actorUid)
+                } else {
+                    val state = disputeAppealStates.value[disputeId]
+                        ?.takeIf { it.accountUid == actorUid }
+                        ?: current
+                    disputeAppealStates.value = disputeAppealStates.value + (disputeId to state.copy(
+                        isLoading = false,
+                        snapshot = null,
+                        isSubmitting = false,
+                        submissionConfirmed = false,
+                        errorCode = "SUBMISSION_UNCONFIRMED"
+                    ))
+                }
+            }
+        }
     }
 
 

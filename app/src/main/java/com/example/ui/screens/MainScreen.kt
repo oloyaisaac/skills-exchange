@@ -124,6 +124,9 @@ fun MainScreen(
 
     // AUDIT FIX (H3/H7/M1): data backing the Account & Services drawer destinations.
     val myDisputes by viewModel.myDisputes.collectAsStateWithLifecycle()
+    val disputeAppealStates by viewModel.disputeAppealStates.collectAsStateWithLifecycle()
+    val paymentReceiptHistoryState by viewModel.paymentReceiptHistoryState.collectAsStateWithLifecycle()
+    val paymentReceiptDetailState by viewModel.paymentReceiptDetailState.collectAsStateWithLifecycle()
     val myWorkerKyc by viewModel.myWorkerKyc.collectAsStateWithLifecycle()
 
     val isQuickRequestOpen by viewModel.isQuickRequestOpen.collectAsStateWithLifecycle()
@@ -1459,6 +1462,15 @@ fun MainScreen(
 
     // REM-145: revalidate on every drawer opening. The cached grant is cleared before the drawer becomes
     // visible, and the ViewModel refreshes the ID token before asking the server for the capability set.
+    LaunchedEffect(viewerUid, isAuthenticated) {
+        val accountUid = viewerUid.takeIf { isAuthenticated }
+        viewModel.resetAccountScopedEvidenceUiState(accountUid)
+        if (accountUid != null) {
+            if (isJobHistorySheetOpen) viewModel.loadPaymentReceiptHistory()
+            if (isTrustSafetySheetOpen) viewModel.loadMyDisputeAppealStatuses()
+        }
+    }
+
     LaunchedEffect(isNavigationDrawerOpen) {
         if (isNavigationDrawerOpen) viewModel.refreshAdminAccessOnDrawerOpen()
     }
@@ -1481,7 +1493,10 @@ fun MainScreen(
         // instead of silently switching to the Jobs tab or doing nothing.
         onOpenWallet = { isWalletSheetOpen = true },
         onOpenProfileSettings = { isProfileSettingsSheetOpen = true },
-        onOpenHistory = { isJobHistorySheetOpen = true },
+        onOpenHistory = {
+            isJobHistorySheetOpen = true
+            viewModel.loadPaymentReceiptHistory()
+        },
         onOpenDisputes = { isTrustSafetySheetOpen = true },
         // AUDIT FIX (H3/G5): feed the drawer the real KYC state instead of the
         // "Not verified" default, so the badge can never claim a false "Verified".
@@ -1744,7 +1759,23 @@ fun MainScreen(
     JobHistorySheet(
         isOpen = isJobHistorySheetOpen,
         jobs = jobs,
-        onDismiss = { isJobHistorySheetOpen = false }
+        receipts = paymentReceiptHistoryState.receipts,
+        isLoadingReceipts = paymentReceiptHistoryState.isLoading,
+        isLoadingMoreReceipts = paymentReceiptHistoryState.isLoadingMore,
+        hasMoreReceipts = paymentReceiptHistoryState.hasMore,
+        receiptHistoryErrorCode = paymentReceiptHistoryState.errorCode,
+        receiptDetail = paymentReceiptDetailState.receipt,
+        receiptDetailId = paymentReceiptDetailState.receiptId,
+        isLoadingReceiptDetail = paymentReceiptDetailState.isLoading,
+        receiptDetailErrorCode = paymentReceiptDetailState.errorCode,
+        onRefreshReceipts = viewModel::loadPaymentReceiptHistory,
+        onLoadMoreReceipts = viewModel::loadMorePaymentReceipts,
+        onOpenReceipt = viewModel::loadPaymentReceiptDetail,
+        onCloseReceipt = viewModel::clearPaymentReceiptDetail,
+        onDismiss = {
+            isJobHistorySheetOpen = false
+            viewModel.clearPaymentReceiptDetail()
+        }
     )
 
     // AUDIT FIX (H7): Trust, Safety & Emergency SOS — real SOS flags and dispute records.
@@ -1752,6 +1783,10 @@ fun MainScreen(
         isOpen = isTrustSafetySheetOpen,
         jobs = jobs,
         disputes = myDisputes,
+        appealStates = disputeAppealStates,
+        onRefreshAppeals = viewModel::loadMyDisputeAppealStatuses,
+        onRefreshAppeal = viewModel::loadDisputeAppealStatus,
+        onSubmitAppeal = viewModel::submitDisputeAppeal,
         onDismiss = { isTrustSafetySheetOpen = false }
     )
 

@@ -4,9 +4,10 @@
  *
  * Three things this refuses:
  *
- * 1. **A locale that falls behind.** Every string in `values/strings.xml` must exist in each
- *    `values-<lang>/strings.xml`. A half-translated locale silently drops to English per-key, which is
- *    how "mostly translated" ships.
+ * 1. **A locale that falls behind.** Every string in `values/strings.xml` must exist somewhere in the
+ *    corresponding `values-<lang>/` resource XML files. Android merges these files, so translations
+ *    can be split to respect the per-file asset budget. A missing key silently falls back to English,
+ *    which is how "mostly translated" ships.
  * 2. **Copy that grows back.** The UI still builds most of its sentences inline. That is a known,
  *    counted debt (the review's finding), so it is baselined: the count may fall, never rise. Any new
  *    sentence must be a resource.
@@ -63,11 +64,23 @@ const DECORATIVE_GLYPHS = ['"•"', '"➔"', '"→"', '"·"'];
  */
 const HARDCODED_COPY_BASELINE = 187;
 
-function readStringNames(file) {
-  const text = fs.readFileSync(file, "utf8");
+function stringResourceFiles(dir) {
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".xml"))
+    .map((entry) => path.join(dir, entry.name))
+    .sort();
+}
+
+function readStringNames(files) {
   const names = new Map();
-  for (const match of text.matchAll(/<string\s+name="([^"]+)"\s*>([\s\S]*?)<\/string>/g)) {
-    names.set(match[1], match[2].trim());
+  for (const file of Array.isArray(files) ? files : [files]) {
+    if (!fs.existsSync(file)) continue;
+    const text = fs.readFileSync(file, "utf8");
+    for (const match of text.matchAll(/<string\s+name="([^"]+)"\s*>([\s\S]*?)<\/string>/g)) {
+      names.set(match[1], match[2].trim());
+    }
   }
   return names;
 }
@@ -78,7 +91,9 @@ function localeDirs(resRoot) {
     .readdirSync(resRoot, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && /^values(-|$)/.test(entry.name))
     .map((entry) => entry.name)
-    .filter((name) => fs.existsSync(path.join(resRoot, name, "strings.xml")))
+    .filter((name) =>
+      stringResourceFiles(path.join(resRoot, name)).some((file) => /<string\s+name=/.test(fs.readFileSync(file, "utf8")))
+    )
     .sort();
 }
 
@@ -255,7 +270,7 @@ export function problems(root) {
 
   for (const locale of locales) {
     if (locale === "values") continue;
-    const translated = readStringNames(path.join(resRoot, locale, "strings.xml"));
+    const translated = readStringNames(stringResourceFiles(path.join(resRoot, locale)));
     for (const name of base.keys()) {
       if (LOCALE_EXEMPT.has(name)) continue;
       if (!translated.has(name)) found.push(`${locale}: string "${name}" is not translated`);
@@ -306,12 +321,16 @@ function selftest() {
     fs.writeFileSync(target, body);
   };
   const baseStrings = (extra = "") =>
-    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <string name="app_name">Skills Exchange</string>\n  <string name="safety_sos_panic">SOS PANIC</string>\n${extra}</resources>\n`;
+    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <string name="app_name">Skills Exchange</string>\n  <string name="safety_sos_panic">SOS PANIC</string>\n  <string name="receipt_sheet_title">Payment receipts</string>\n${extra}</resources>\n`;
 
   write(path.join(res, "values", "strings.xml"), baseStrings());
   write(
     path.join(res, "values-sw", "strings.xml"),
     `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <string name="safety_sos_panic">MSAADA WA HARAKA</string>\n</resources>\n`
+  );
+  write(
+    path.join(res, "values-sw", "strings_payments.xml"),
+    `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n  <string name="receipt_sheet_title">Risiti za malipo</string>\n</resources>\n`
   );
   write(
     path.join(ui, "Clean.kt"),

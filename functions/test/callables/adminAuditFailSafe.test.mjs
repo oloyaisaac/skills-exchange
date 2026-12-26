@@ -495,10 +495,10 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   // the record of who marked it, and a ledger row cannot exist for a change that did not happen.
   assert.equal(
     callLines.length,
-    // 15 since REM-121 added `appealDispute`, which has THREE audited sites: a party's raise (STANDS -- the
-    // dispute is already ESCALATED), an upheld appeal (STANDS -- the original decision was always live), and
-    // an overturned one (STANDS -- the prior resolution is withdrawn and cannot be un-withdrawn). None sits
-    // inside a try; all three were walked with `enclosingTry` and returned null.
+    // REM-121 originally added three post-mutation `recordAdminDecision` sites for appeals. GAP-015 now
+    // uses `commitDisputeAppealTransition`, which stages the dispute mutation and validated admin audit
+    // record in one Firestore transaction; those three non-atomic call sites were removed. The dedicated
+    // transaction-flow tests pin the new atomic audit path.
     //
     // 17 since Requirement 50 added `decideDataAccessRequest`, which has TWO: VERIFY and REFUSE. Both sit
     // directly in the callable body with no surrounding try, so a failure to attribute propagates, and the
@@ -550,8 +550,8 @@ test("C2: no production caller catches a mandatory audit failure", () => {
     // the grant stands. Walked with `enclosingTry`; the exemption is checked by compensation marker.
       // FULL-042/043 adds preparation and explicit acknowledgement inside the request transaction.
       // Both propagate; subjectExportFlow injects each audit commit failure and proves rollback/retry.
-      31, // REM-132 adds updateSupportTicket's transaction-bound audit write; its failure aborts the ticket action.
-    `expected 31 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
+      28, // GAP-015 replaced its three post-mutation sites with one transaction-bound helper; REM-132 adds its transaction-bound ticket audit.
+    `expected 28 audited call sites, found ${callLines.length} at lines ${callLines.map((e) => e.number).join(", ")}: ` +
       "re-verify each new one propagates rather than assuming"
   );
 

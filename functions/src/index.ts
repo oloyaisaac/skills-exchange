@@ -5,7 +5,7 @@ import { hasNoJobLevelMoneyMovementEvidence } from "./pricingSafety";
 import { reserveMaterialAdvanceSlot } from "./advanceReservation";
 import { holdCashoutForReconciliation } from "./cashoutReconciliation";
 import { recordCollectionInitiationOutcome, reserveCollectionTransaction } from "./collectionReservation";
-import { collectionIdempotencyKey } from "./paymentContract";
+import { collectionIdempotencyKey, isSafeIdentifier } from "./paymentContract";
 import { reservePayoutTransaction } from "./payoutReservation";
 import { reserveRefundAgainstCollection } from "./refundReservation";
 import { whereaboutsDisclosure, type Coordinate, type ViewerContext } from "./locationPrivacy";
@@ -135,7 +135,8 @@ import {
 } from "./auditChainVerification";
 import { cancelJob as cancelJobDecision, policyUsableInProduction } from "./cancellation";
 import { graphVerdict as jobGraphVerdict } from "./jobTransitions";
-import { appealAvailability, decideResolution } from "./disputeResolution";
+import { appealAvailability, decideResolution, toMillis } from "./disputeResolution";
+import { commitDisputeAppealTransition, DisputeAppealError } from "./disputeAppeal";
 import {
   loadMomoConfig,
   initiateCollection,
@@ -4489,6 +4490,98 @@ export const getRefundStatus = functions.runWith(callable()).https.onCall(async 
   };
 });
 
+/**
+ * Payer-owned immutable collection/refund receipt history. The query is deliberately scoped by the
+ * authenticated UID before pagination; document detail uses the same owner check and does not reveal
+ * whether another payer's receipt exists. Firestore rules independently enforce the same boundary.
+ */
+export const getMyPaymentReceiptHistory = functions.runWith(callable()).https.onCall(
+  rateLimited("getMyPaymentReceiptHistory", async (data, context) => {
+    if (!context.auth) {
+      throw new functions.https.HttpsError("unauthenticated", "Sign in to view payment receipts.");
+    }
+    const requestedLimit = data?.limit ?? 25;
+    if (typeof requestedLimit !== "number" || !Number.isSafeInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 50) {
+      throw new functions.https.HttpsError("invalid-argument", "Receipt page size must be between 1 and 50.");
+    }
+    const cursor = data?.cursor;
+    if (cursor !== undefined && cursor !== null &&
+        (typeof cursor !== "object" || Array.isArray(cursor) ||
+          !Number.isSafeInteger(cursor.historyAtMillis) || cursor.historyAtMillis <= 0 ||
+          !isSafeIdentifier(cursor.receiptId))) {
+      throw new functions.https.HttpsError("invalid-argument", "Receipt pagination cursor is invalid.");
+    }
+
+    let query = db.collection("payment_receipts")
+      .where("payerUid", "==", context.auth.uid)
+      .orderBy("historyAtMillis", "desc")
+      .limit(requestedLimit + 1);
+    if (cursor) {
+      const cursorSnapshot = await db.collection("payment_receipts").doc(cursor.receiptId).get();
+      if (!cursorSnapshot.exists || cursorSnapshot.get("payerUid") !== context.auth.uid ||
+          cursorSnapshot.get("historyAtMillis") !== cursor.historyAtMillis) {
+        throw new functions.https.HttpsError("invalid-argument", "Receipt pagination cursor is invalid.");
+      }
+      query = query.startAfter(cursorSnapshot);
+    }
+    const snapshot = await query.get();
+    const hasMore = snapshot.docs.length > requestedLimit;
+    const page = snapshot.docs.slice(0, requestedLimit);
+    const receipts = page.map(document => ({ ...document.data(), receiptId: document.id }));
+    const last = page[page.length - 1];
+    const lastData = last?.data() ?? {};
+    return {
+      receipts,
+      hasMore,
+      nextCursor: hasMore && last && Number.isSafeInteger(lastData.historyAtMillis)
+        ? { historyAtMillis: lastData.historyAtMillis, receiptId: last.id }
+        : null,
+    };
+  })
+);
+
+/** Retrieve one receipt only for its payer (or an administrator with payment.read). */
+export const getMyPaymentReceipt = functions.runWith(callable()).https.onCall(
+  rateLimited("getMyPaymentReceipt", async (data, context) => {
+    if (!context.auth) {
+      throw new functions.https.HttpsError("unauthenticated", "Sign in to view this receipt.");
+    }
+    const receiptId = typeof data?.receiptId === "string" ? data.receiptId.trim() : "";
+    if (!isSafeIdentifier(receiptId)) {
+      throw new functions.https.HttpsError("invalid-argument", "A valid receipt id is required.");
+    }
+    const snapshot = await db.collection("payment_receipts").doc(receiptId).get();
+    if (!snapshot.exists) throw new functions.https.HttpsError("not-found", "Receipt not found.");
+    const receipt = snapshot.data() || {};
+    const isAdmin = actorCan(context.auth.token, "payment.read", adminUidOrUndefined(context));
+    const isOwner = receipt.payerUid === context.auth.uid;
+    const allowed = isAdmin || isOwner;
+    if (!allowed) {
+      // Preserve the indistinguishable not-found response, but retain an audit signal for an attempted
+      // cross-payer disclosure. The sensitive-read writer is best-effort and does not reveal ownership.
+      await recordSensitiveRead({
+        actorUid: context.auth.uid,
+        recordType: "payment_record",
+        outcome: "DENIED",
+        purposeRef: `payment_receipt:${receiptId}`,
+        denialReason: "NOT_PAYER_OR_PAYMENT_ADMIN",
+        resultCount: 0,
+      });
+      throw new functions.https.HttpsError("not-found", "Receipt not found.");
+    }
+    if (!isOwner) {
+      await recordSensitiveRead({
+        actorUid: context.auth.uid,
+        recordType: "payment_record",
+        outcome: "GRANTED",
+        purposeRef: `payment_receipt:${receiptId}`,
+        resultCount: 1,
+      });
+    }
+    return { ...receipt, receiptId: snapshot.id };
+  })
+);
+
 // =====================================================================================
 // R09-P2-04: the retention sweep.
 //
@@ -8498,7 +8591,18 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
       resolutionAmount: resolutionDecision.amountUgx,
       adminNotes: String(adminNotes ?? "").trim(),
       resolvedAt: now,
-      resolvedBy: context.auth?.uid || "admin",
+      resolvedBy: context.auth!.uid,
+      // Server-owned decision provenance lets a later appeal prove who made this exact ruling. Legacy
+      // records without either this snapshot or a valid resolvedBy stay ineligible for appeal decisions.
+      decisionRecord: {
+        version: 1,
+        actorUid: context.auth!.uid,
+        status: resolutionDecision.status,
+        resolutionType: resolutionDecision.resolutionType,
+        resolutionAmount: resolutionDecision.amountUgx,
+        resolvedAt: now,
+        recordedAtMillis: Date.now(),
+      },
       // The workflow vocabulary, so an appeal and the settlement gate read the same record this callable
       // wrote rather than having to reinterpret it.
       workflowStatus: resolutionDecision.status === "ESCALATED" ? "APPEALED" : "RESOLVED",
@@ -8650,6 +8754,7 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
           status: resolutionDecision.status,
           resolutionType: resolutionDecision.resolutionType,
           resolutionAmount: resolutionDecision.amountUgx,
+          disputeId,
           suspendedWorker: resolutionDecision.resolutionType === "WORKER_SUSPENDED"
             ? String(disputeData?.reportedUserId || "") || null
             : null,
@@ -8869,160 +8974,146 @@ export const appealDispute = functions.runWith(callable()).https.onCall(
     }
     const callerUid = context.auth.uid;
     const disputeId = typeof data?.disputeId === "string" ? data.disputeId.trim() : "";
+    const action = String(data?.action ?? "raise").trim().toLowerCase();
     if (!disputeId) {
       throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: disputeId.");
     }
-    const action = String(data?.action ?? "raise").trim().toLowerCase();
-    const disputeRef = db.collection("disputes").doc(disputeId);
-    const disputeDoc = await disputeRef.get();
-    if (!disputeDoc.exists) {
-      throw new functions.https.HttpsError("not-found", "Dispute not found.");
-    }
-    const disputeData = disputeDoc.data() ?? {};
 
-    if (action === "raise") {
-      const grounds = typeof data?.grounds === "string" ? data.grounds.trim() : "";
-      const availability = appealAvailability(disputeData, callerUid, Date.now());
-      if (!availability.available) {
-        // Each refusal is its own message: "you cannot appeal" is not actionable, and a party is entitled to
-        // know whether the window closed or they were never a party. A stranger is refused before the state is
-        // consulted, so this never tells them where the dispute stands.
-        const message =
-          availability.reason === "NOT_A_PARTY"
-            ? "Only a party to this dispute may appeal it."
-            : availability.reason === "ALREADY_APPEALED"
-              ? "This dispute has already been appealed."
-              : availability.reason === "WINDOW_CLOSED"
-                ? "The appeal window for this dispute has closed."
-                : "Only a decided dispute can be appealed.";
-        throw new functions.https.HttpsError(
-          availability.reason === "NOT_A_PARTY" ? "permission-denied" : "failed-precondition",
-          message
-        );
-      }
-      if (grounds.length < 10) {
-        throw new functions.https.HttpsError(
-          "invalid-argument",
-          "An appeal must state its grounds (at least 10 characters)."
-        );
-      }
-      // ESCALATED is the live spelling of APPEALED, and it is the status that keeps settlement blocked until
-      // the appeal is decided: `liveStatusToWorkflowStatus` maps it to APPEALED and `settlementPermitted`
-      // treats that as live. Recording it here is what freezes the money while the appeal is heard.
-      const raisedAt = Date.now();
-      await disputeRef.update({
-        status: "ESCALATED",
-        appeal: { submittedAt: raisedAt, grounds, submittedBy: callerUid },
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-      // A party action that freezes money, so it must be attributable. `recordAdminDecision` rather than a
-      // hand-assembled document: it builds through `buildAdminAuditRecord`, which validates the action against
-      // the typed vocabulary and the target uid against the Firebase uid shape -- a hand-written document is
-      // how an unvalidated action spelling gets into the operator trail.
-      //
-      // Deliberately NOT inside a try: an audit failure here must escape the call, because a raise that
-      // reported success while leaving no record is an unattributable freeze on somebody's income. The
-      // dispute is already ESCALATED at this point, so the operator is told the state rather than invited to
-      // retry -- the same `STANDS` shape the other post-mutation audit sites use.
-      await recordAdminDecision({
-        action: "DISPUTE_APPEAL_RAISE",
-        targetUid: String(disputeData.reportedBy ?? ""),
-        actor: callerUid,
-        reason: grounds.slice(0, 500),
-        before: { status: String(disputeData.status ?? "") },
-        after: { status: "ESCALATED", disputeId },
-      });
-      return { success: true, status: "ESCALATED" };
-    }
-
-    if (action === "decide") {
-      await requireCapability(context, "dispute.decide");
-      const outcome = String(data?.outcome ?? "").trim().toUpperCase();
-      if (outcome !== "UPHELD" && outcome !== "OVERTURNED") {
-        throw new functions.https.HttpsError(
-          "invalid-argument",
-          "An appeal outcome must be UPHELD or OVERTURNED."
-        );
-      }
-      if (String(disputeData.status ?? "").trim().toUpperCase() !== "ESCALATED") {
-        throw new functions.https.HttpsError(
-          "failed-precondition",
-          "This dispute has no appeal awaiting a decision."
-        );
-      }
-      const appealed = (disputeData.appeal as Record<string, unknown> | undefined) ?? {};
-      const originalDecider = String(disputeData.resolvedBy ?? "");
-      // The same rule `decideAppealOutcome` applies, and for the same reason: a reviewer reviewing their own
-      // decision is not a review. Checked against the LIVE field, because that is what an overturn writes.
-      if (originalDecider !== "" && callerUid === originalDecider) {
-        throw new functions.https.HttpsError(
-          "permission-denied",
-          "Your own decision cannot be reviewed on appeal by you. Another administrator must decide it."
-        );
-      }
-      if (
-        callerUid === String(disputeData.reportedBy ?? "") ||
-        callerUid === String(disputeData.reportedUserId ?? "")
-      ) {
-        throw new functions.https.HttpsError("permission-denied", "A party to a dispute cannot review its appeal.");
-      }
-
-      const decidedAt = Date.now();
-      if (outcome === "UPHELD") {
-        // The original decision stood. Nothing about money changes and nobody is recused: the decider was
-        // vindicated and the dispute is closed.
-        await disputeRef.update({
-          status: "RESOLVED",
-          appeal: { ...appealed, decidedAt, decidedBy: callerUid, outcome: "UPHELD" },
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    try {
+      if (action === "raise") {
+        if (typeof data?.grounds !== "string") {
+          throw new functions.https.HttpsError("invalid-argument", "An appeal must state its grounds.");
+        }
+        return await commitDisputeAppealTransition(db, {
+          action: "raise",
+          disputeId,
+          actorUid: callerUid,
+          grounds: data.grounds,
+          requestId: data?.requestId,
         });
-        await recordAdminDecision({
-          action: "DISPUTE_APPEAL_DECIDE",
-          targetUid: String(disputeData.reportedBy ?? ""),
-          actor: callerUid,
-          reason: "appeal upheld; the original decision stands",
-          before: { status: "ESCALATED" },
-          after: { status: "RESOLVED", outcome: "UPHELD", disputeId },
-        });
-        return { success: true, status: "RESOLVED", outcome: "UPHELD" };
       }
 
-      // OVERTURNED. The resolution fields are DELETED rather than blanked, because `fromLiveDisputeDoc` treats
-      // a RESOLVED status as a decision and reads the outcome from those fields; a leftover `REFUND_FULL` on a
-      // reopened dispute is a ruling that no longer stands still able to move money.
-      // The previous resolution, for the audit row: an overturn withdraws a decision, and the decision it
-      // withdrew is the thing a reviewer will want to see. Read BEFORE the update below deletes it.
-      const withdrawn = {
-        resolvedBy: String(disputeData.resolvedBy ?? ""),
-        resolutionType: String(disputeData.resolutionType ?? ""),
-        resolutionAmount: Number(disputeData.resolutionAmount ?? 0),
-      };
-      await disputeRef.update({
-        status: "UNDER_REVIEW",
-        resolutionType: admin.firestore.FieldValue.delete(),
-        resolutionAmount: admin.firestore.FieldValue.delete(),
-        resolvedAt: admin.firestore.FieldValue.delete(),
-        resolvedBy: admin.firestore.FieldValue.delete(),
-        recusedAdministrators: admin.firestore.FieldValue.arrayUnion({
-          administratorUid: originalDecider,
-          reason: "their decision was overturned on appeal",
-          at: decidedAt,
-        }),
-        appeal: { ...appealed, decidedAt, decidedBy: callerUid, outcome: "OVERTURNED" },
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-      await recordAdminDecision({
-        action: "DISPUTE_APPEAL_DECIDE",
-        targetUid: String(disputeData.reportedBy ?? ""),
-        actor: callerUid,
-        reason: "appeal overturned; the previous decision is withdrawn and its author recused",
-        before: { status: "ESCALATED", withdrawn },
-        after: { status: "UNDER_REVIEW", outcome: "OVERTURNED", recused: originalDecider, disputeId },
-      });
-      return { success: true, status: "UNDER_REVIEW", outcome: "OVERTURNED" };
-    }
+      if (action === "decide") {
+        await requireCapability(context, "dispute.decide");
+        const outcome = String(data?.outcome ?? "").trim().toUpperCase();
+        if (outcome !== "UPHELD" && outcome !== "OVERTURNED") {
+          throw new functions.https.HttpsError(
+            "invalid-argument",
+            "An appeal outcome must be UPHELD or OVERTURNED."
+          );
+        }
+        return await commitDisputeAppealTransition(db, {
+          action: "decide",
+          disputeId,
+          actorUid: callerUid,
+          outcome,
+          requestId: data?.requestId,
+        });
+      }
 
-    throw new functions.https.HttpsError("invalid-argument", 'action must be "raise" or "decide".');
+      throw new functions.https.HttpsError("invalid-argument", 'action must be "raise" or "decide".');
+    } catch (error) {
+      if (error instanceof DisputeAppealError) {
+        throw new functions.https.HttpsError(error.code, error.message);
+      }
+      throw error;
+    }
+  })
+);
+
+/** Party-only appeal state/eligibility for the customer dispute sheet. */
+function customerAppealStatus(
+  disputeId: string,
+  dispute: Record<string, unknown>,
+  callerUid: string,
+  nowMillis: number,
+): Record<string, unknown> | null {
+  const reporter = typeof dispute.reportedBy === "string" ? dispute.reportedBy
+    : typeof dispute.raisedBy === "string" ? dispute.raisedBy : "";
+  const respondent = typeof dispute.reportedUserId === "string" ? dispute.reportedUserId
+    : typeof dispute.respondentUid === "string" ? dispute.respondentUid : "";
+  if (!isSafeIdentifier(reporter) || !isSafeIdentifier(respondent) || reporter === respondent ||
+      (typeof dispute.reportedBy === "string" && typeof dispute.raisedBy === "string" && dispute.reportedBy !== dispute.raisedBy) ||
+      (typeof dispute.reportedUserId === "string" && typeof dispute.respondentUid === "string" && dispute.reportedUserId !== dispute.respondentUid) ||
+      (callerUid !== reporter && callerUid !== respondent)) return null;
+  const appealValue = dispute.appeal;
+  const appeal = appealValue !== null && typeof appealValue === "object" && !Array.isArray(appealValue)
+    ? appealValue as Record<string, unknown>
+    : {};
+  const status = String(dispute.status ?? "").trim().toUpperCase();
+  const outcome = typeof appeal.outcome === "string" ? appeal.outcome.trim().toUpperCase() : null;
+  const submittedAtMillis = toMillis(appeal.submittedAt);
+  const decidedAtMillis = toMillis(appeal.decidedAt);
+  const appealStatus = outcome === "UPHELD" || outcome === "OVERTURNED"
+    ? outcome
+    : submittedAtMillis !== null
+      ? "PENDING"
+      : "NOT_SUBMITTED";
+  const availability = appealAvailability({
+    ...dispute,
+    reportedBy: reporter,
+    reportedUserId: respondent,
+  }, callerUid, nowMillis);
+  const eligibilityReason = appealStatus !== "NOT_SUBMITTED"
+    ? "ALREADY_APPEALED"
+    : availability.available ? null : availability.reason ?? "NOT_CLOSED";
+  return {
+    disputeId,
+    status,
+    eligible: availability.available && appealStatus === "NOT_SUBMITTED",
+    eligibilityReason,
+    deadlineAtMillis: availability.deadlineAt ?? null,
+    appealStatus,
+    submittedByMe: appeal.submittedBy === callerUid,
+    grounds: typeof appeal.grounds === "string" ? appeal.grounds : null,
+    submittedAtMillis,
+    outcome,
+    decidedAtMillis,
+  };
+}
+
+export const getMyDisputeAppealStatus = functions.runWith(callable()).https.onCall(
+  rateLimited("getMyDisputeAppealStatus", async (data, context) => {
+    if (!context.auth) {
+      throw new functions.https.HttpsError("unauthenticated", "Sign in to view appeal eligibility.");
+    }
+    const disputeId = typeof data?.disputeId === "string" ? data.disputeId.trim() : "";
+    if (!isSafeIdentifier(disputeId)) {
+      throw new functions.https.HttpsError("invalid-argument", "A valid dispute id is required.");
+    }
+    const snapshot = await db.collection("disputes").doc(disputeId).get();
+    if (!snapshot.exists) throw new functions.https.HttpsError("not-found", "Dispute not found.");
+    const status = customerAppealStatus(disputeId, snapshot.data() || {}, context.auth.uid, Date.now());
+    if (!status) {
+      throw new functions.https.HttpsError("permission-denied", "Only a party to this dispute may view its appeal state.");
+    }
+    return { success: true, ...status };
+  })
+);
+
+/** One payer-scoped bounded read for the customer dispute sheet; avoids one callable per local row. */
+export const getMyDisputeAppealStatuses = functions.runWith(callable()).https.onCall(
+  rateLimited("getMyDisputeAppealStatuses", async (_data, context) => {
+    if (!context.auth) {
+      throw new functions.https.HttpsError("unauthenticated", "Sign in to view your dispute appeals.");
+    }
+    const uid = context.auth.uid;
+    const snapshots = await Promise.all([
+      db.collection("disputes").where("reportedBy", "==", uid).limit(200).get(),
+      db.collection("disputes").where("reportedUserId", "==", uid).limit(200).get(),
+      db.collection("disputes").where("raisedBy", "==", uid).limit(200).get(),
+      db.collection("disputes").where("respondentUid", "==", uid).limit(200).get(),
+    ]);
+    const unique = new Map<string, Record<string, unknown>>();
+    for (const result of snapshots) {
+      for (const row of result.docs) unique.set(row.id, row.data());
+    }
+    const nowMillis = Date.now();
+    const states = [...unique.entries()].flatMap(([disputeId, dispute]) => {
+      const state = customerAppealStatus(disputeId, dispute, uid, nowMillis);
+      return state ? [state] : [];
+    });
+    return { success: true, states };
   })
 );
 

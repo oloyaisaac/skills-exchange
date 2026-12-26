@@ -14,6 +14,7 @@ import {
   type PaymentReconciliationState,
 } from "./paymentContract";
 import { validateCollectionInput, type InitiateInput, type ProviderInitiationOutcome, type ValidateCollectionResult, type JobRecord } from "./momoCollection";
+import { buildCollectionReceiptContext } from "./paymentReceipt";
 
 function referenceCollision(): ValidateCollectionResult {
   return { ok: false, error: { code: "invalid_job_state",
@@ -125,14 +126,19 @@ export async function reserveCollectionTransaction(
         // This can belong to another payer/job. Do not disclose its document or provider identity.
         return referenceCollision();
       }
-      const payment = createCollectionPayment({
-        transactionId,
-        providerReferenceId,
-        jobId: input.jobId,
-        clientUid: callerUid,
-        amount: validation.amountUgx,
-        createdAt: now,
-      });
+      const payment = {
+        ...createCollectionPayment({
+          transactionId,
+          providerReferenceId,
+          jobId: input.jobId,
+          clientUid: callerUid,
+          amount: validation.amountUgx,
+          createdAt: now,
+        }),
+        // Snapshot the exact server-owned parties and pricing at the same reservation boundary as
+        // the amount. Confirmation can later print it without recomputing current policy or job data.
+        receiptContext: buildCollectionReceiptContext(job, callerUid, input.jobId, validation.amountUgx),
+      };
       tx.create(transactionRef, payment);
       for (const claim of referenceClaims) {
         tx.create(claim.ref, {

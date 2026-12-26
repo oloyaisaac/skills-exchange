@@ -76,19 +76,33 @@ def table_cell(value: str) -> str:
 
 
 def main() -> None:
-    json_path = next(iter(sorted(INVENTORY_DIR.glob("unfinished_story_inventory_*.json"))), None)
-    if json_path is None:
+    # Snapshot filenames are labels, not freshness guarantees: an imported or future-dated artifact may
+    # sort after the current one. Render the newest JSON whose recorded source hash matches current PRD
+    # bytes, leaving every non-matching snapshot untouched.
+    prd_bytes = (ROOT / "prd.json").read_bytes()
+    actual_sha = hashlib.sha256(prd_bytes).hexdigest()
+    candidates = sorted(INVENTORY_DIR.glob("unfinished_story_inventory_*.json"), reverse=True)
+    if not candidates:
         fail("no unfinished_story_inventory_*.json found")
+    json_path = None
+    for candidate in candidates:
+        try:
+            candidate_inventory = json.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if candidate_inventory.get("source_prd_sha256") == actual_sha:
+            json_path = candidate
+            break
+    if json_path is None:
+        fail("no inventory JSON has a source_prd_sha256 matching current prd.json; refresh provenance")
     markdown_path = json_path.with_suffix(".md")
 
-    prd_bytes = (ROOT / "prd.json").read_bytes()
     prd = json.loads(prd_bytes)
     inventory = json.loads(json_path.read_text(encoding="utf-8"))
     prd_stories = prd["stories"]
     prd_by_id = {story["id"]: story for story in prd_stories}
     if len(prd_by_id) != len(prd_stories):
         fail("prd.json contains duplicate story IDs")
-    actual_sha = hashlib.sha256(prd_bytes).hexdigest()
     if inventory.get("source_prd_sha256") != actual_sha:
         fail("source_prd_sha256 does not match current prd.json; refresh the inventory provenance")
 

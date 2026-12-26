@@ -39,14 +39,30 @@
  *
  * `--selftest` proves it can fail on a bad file and pass on a good one.
  */
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 const ROOT = process.cwd();
-const FILES = [
-  "app/src/main/res/values/strings.xml",
-  "app/src/main/res/values-sw/strings.xml",
-];
+const RES_ROOT = join(ROOT, "app/src/main/res");
+const BASE_FILE = "app/src/main/res/values/strings.xml";
+
+/** Android merges every XML file in a values directory; inspect all locale resources, not only strings.xml. */
+function xmlFiles(relativeDirectory) {
+  const dir = join(ROOT, relativeDirectory);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".xml"))
+    .map((entry) => join(relativeDirectory, entry.name))
+    .sort();
+}
+
+const localeDirectories = existsSync(RES_ROOT)
+  ? readdirSync(RES_ROOT, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && /^values-/.test(entry.name))
+      .map((entry) => entry.name)
+      .sort()
+  : [];
+const FILES = [BASE_FILE, ...localeDirectories.flatMap((directory) => xmlFiles(join("app/src/main/res", directory)))];
 
 /** One `<string ...>text</string>` per entry, with its line number. */
 function entries(text) {

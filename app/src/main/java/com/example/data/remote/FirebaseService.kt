@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
+import java.util.UUID
 
 /** R09-P2-02: shown when a consent receipt could not be written — never a success claim. */
 private const val CONSENT_FAILURE =
@@ -97,10 +98,102 @@ data class TemporaryAvailabilityPause(
     val serverNow: Long
 )
 
+data class DisputeAppealSnapshot(
+    val status: String,
+    val eligible: Boolean,
+    val eligibilityReason: String?,
+    val deadlineAtMillis: Long?,
+    val appealStatus: String,
+    val submittedByMe: Boolean,
+    val grounds: String?,
+    val submittedAtMillis: Long?,
+    val outcome: String?,
+    val decidedAtMillis: Long?
+)
+
+data class PaymentReceiptCursor(val historyAtMillis: Long, val receiptId: String)
+
+data class PaymentReceipt(
+    val receiptId: String,
+    val receiptType: String,
+    val payerUid: String,
+    val jobId: String,
+    val collectionTransactionId: String,
+    val amountUgx: Long,
+    val currency: String,
+    val status: String,
+    val reference: String,
+    val provider: String,
+    val historyAtMillis: Long,
+    val pricingStatus: String?,
+    val escrowStatus: String?,
+    val refundId: String?
+)
+
+data class PaymentReceiptPage(
+    val receipts: List<PaymentReceipt>,
+    val hasMore: Boolean,
+    val nextCursor: PaymentReceiptCursor?
+)
+
 private fun safeEpochMillis(value: Any?): Long? {
     val raw = (value as? Number)?.toDouble() ?: return null
     if (!raw.isFinite() || raw < 0.0 || raw > 9_007_199_254_740_991.0 || raw % 1.0 != 0.0) return null
     return raw.toLong()
+}
+
+private fun safeReceiptAmount(value: Any?): Long? = safeEpochMillis(value)?.takeIf { it > 0L }
+
+private fun parseDisputeAppealSnapshot(value: Any?): DisputeAppealSnapshot? {
+    val row = value as? Map<*, *> ?: return null
+    val status = row["status"] as? String ?: return null
+    val eligible = row["eligible"] as? Boolean ?: return null
+    val appealStatus = row["appealStatus"] as? String ?: return null
+    return DisputeAppealSnapshot(
+        status = status,
+        eligible = eligible,
+        eligibilityReason = row["eligibilityReason"] as? String,
+        deadlineAtMillis = safeEpochMillis(row["deadlineAtMillis"]),
+        appealStatus = appealStatus,
+        submittedByMe = row["submittedByMe"] as? Boolean ?: false,
+        grounds = row["grounds"] as? String,
+        submittedAtMillis = safeEpochMillis(row["submittedAtMillis"]),
+        outcome = row["outcome"] as? String,
+        decidedAtMillis = safeEpochMillis(row["decidedAtMillis"])
+    )
+}
+
+private fun parsePaymentReceipt(value: Any?): PaymentReceipt? {
+    val row = value as? Map<*, *> ?: return null
+    val receiptId = row["receiptId"] as? String ?: return null
+    val receiptType = row["receiptType"] as? String ?: return null
+    val payerUid = row["payerUid"] as? String ?: return null
+    val jobId = row["jobId"] as? String ?: return null
+    val collectionTransactionId = row["collectionTransactionId"] as? String ?: return null
+    val amountUgx = safeReceiptAmount(row["amountUgx"]) ?: return null
+    val currency = row["currency"] as? String ?: return null
+    val status = row["status"] as? String ?: return null
+    val reference = row["reference"] as? String ?: return null
+    val provider = row["provider"] as? String ?: return null
+    val historyAtMillis = safeReceiptAmount(row["historyAtMillis"]) ?: return null
+    if (receiptId.isBlank() || payerUid.isBlank() || jobId.isBlank() || collectionTransactionId.isBlank() ||
+        reference.isBlank() || currency != "UGX" || receiptType !in setOf("COLLECTION", "REFUND")) return null
+    return PaymentReceipt(
+        receiptId = receiptId,
+        receiptType = receiptType,
+        payerUid = payerUid,
+        jobId = jobId,
+        collectionTransactionId = collectionTransactionId,
+        amountUgx = amountUgx,
+        currency = currency,
+        status = status,
+        reference = reference,
+        provider = provider,
+        historyAtMillis = historyAtMillis,
+        pricingStatus = row["pricingStatus"] as? String,
+        escrowStatus = row["escrowStatus"] as? String,
+        refundId = row["refundId"] as? String
+    )
 }
 
 /** Result of one compare-and-set status write; only retryable failures consume the outbox budget. */
@@ -4809,7 +4902,8 @@ class FirebaseService(private val context: Context? = null) {
         disputeId: String,
         action: String = "raise",
         grounds: String? = null,
-        outcome: String? = null
+        outcome: String? = null,
+        requestId: String = UUID.randomUUID().toString()
     ): Boolean {
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
@@ -4821,7 +4915,8 @@ class FirebaseService(private val context: Context? = null) {
                         "disputeId" to disputeId,
                         "action" to action,
                         "grounds" to grounds,
-                        "outcome" to outcome
+                        "outcome" to outcome,
+                        "requestId" to requestId
                     )
                 )
                 .await()
@@ -4832,6 +4927,95 @@ class FirebaseService(private val context: Context? = null) {
             CrashReporting.recordNonFatal(e)
             false
         }
+    }
+
+    /** Read only the signed-in party's appeal state and server-calculated eligibility. */
+    suspend fun getMyDisputeAppealStatus(disputeId: String): Result<DisputeAppealSnapshot> = try {
+        val result = FirebaseFunctions.getInstance()
+            .getHttpsCallable("getMyDisputeAppealStatus")
+            .call(CallableContracts.payload("getMyDisputeAppealStatus", "disputeId" to disputeId))
+            .await()
+        val data = result.data as? Map<*, *> ?: error("Appeal status response was unavailable.")
+        val snapshot = parseDisputeAppealSnapshot(data) ?: error("Appeal status response was incomplete.")
+        Result.success(snapshot)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        CrashReporting.recordNonFatal(error)
+        Result.failure(error)
+    }
+
+    /** Read the authenticated user's bounded dispute list in one server call, including fresh appeal state. */
+    suspend fun getMyDisputeAppealStatuses(): Result<Map<String, DisputeAppealSnapshot>> = try {
+        val result = FirebaseFunctions.getInstance()
+            .getHttpsCallable("getMyDisputeAppealStatuses")
+            .call(CallableContracts.payload("getMyDisputeAppealStatuses"))
+            .await()
+        val data = result.data as? Map<*, *> ?: error("Dispute appeal states were unavailable.")
+        val rows = data["states"] as? List<*> ?: error("Dispute appeal states were incomplete.")
+        val states = rows.associate { raw ->
+            val row = raw as? Map<*, *> ?: error("A dispute appeal state was malformed.")
+            val disputeId = row["disputeId"] as? String ?: error("A dispute appeal id was missing.")
+            val snapshot = parseDisputeAppealSnapshot(row) ?: error("A dispute appeal state was incomplete.")
+            disputeId to snapshot
+        }
+        Result.success(states)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        CrashReporting.recordNonFatal(error)
+        Result.failure(error)
+    }
+
+    /** Fetch one authenticated payer's receipt page. A missing result is an error, never an empty page. */
+    suspend fun getMyPaymentReceiptHistory(
+        limit: Int = 25,
+        cursor: PaymentReceiptCursor? = null
+    ): Result<PaymentReceiptPage> = try {
+        val cursorMap = cursor?.let {
+            mapOf("historyAtMillis" to it.historyAtMillis, "receiptId" to it.receiptId)
+        }
+        val result = FirebaseFunctions.getInstance()
+            .getHttpsCallable("getMyPaymentReceiptHistory")
+            .call(CallableContracts.payload(
+                "getMyPaymentReceiptHistory",
+                "limit" to limit,
+                "cursor" to cursorMap
+            ))
+            .await()
+        val data = result.data as? Map<*, *> ?: error("Receipt history response was unavailable.")
+        val rawRows = data["receipts"] as? List<*> ?: error("Receipt history response was incomplete.")
+        val parsedRows = rawRows.map { parsePaymentReceipt(it) ?: error("A receipt could not be verified.") }
+        val rawCursor = data["nextCursor"] as? Map<*, *>
+        val nextCursor = rawCursor?.let {
+            val historyAt = safeReceiptAmount(it["historyAtMillis"]) ?: error("Receipt cursor was invalid.")
+            val receiptId = it["receiptId"] as? String ?: error("Receipt cursor was invalid.")
+            PaymentReceiptCursor(historyAt, receiptId)
+        }
+        val hasMore = data["hasMore"] as? Boolean ?: error("Receipt page state was unavailable.")
+        if (hasMore != (nextCursor != null)) error("Receipt page cursor did not match its state.")
+        Result.success(PaymentReceiptPage(parsedRows, hasMore, nextCursor))
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        CrashReporting.recordNonFatal(error)
+        Result.failure(error)
+    }
+
+    /** Fetch one receipt through the payer-owned backend check, not a local transaction mirror. */
+    suspend fun getMyPaymentReceipt(receiptId: String): Result<PaymentReceipt> = try {
+        val result = FirebaseFunctions.getInstance()
+            .getHttpsCallable("getMyPaymentReceipt")
+            .call(CallableContracts.payload("getMyPaymentReceipt", "receiptId" to receiptId))
+            .await()
+        val receipt = parsePaymentReceipt(result.data) ?: error("Receipt details could not be verified.")
+        if (receipt.receiptId != receiptId) error("Receipt details did not match the request.")
+        Result.success(receipt)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        CrashReporting.recordNonFatal(error)
+        Result.failure(error)
     }
 
     /**

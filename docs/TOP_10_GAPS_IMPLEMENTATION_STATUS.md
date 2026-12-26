@@ -1,7 +1,8 @@
 # Top 10 Critical Gaps — Implementation Status
 
-**Verified:** 2026-11-24 against branch `arena/15535ed2-skills-exchange` @ `7f9c7c3`
-**Method:** source inspection + test execution in this sandbox. No deploy, no rules change, no code change.
+**Snapshot verified:** 2026-11-24 against branch `arena/15535ed2-skills-exchange` @ `7f9c7c3`
+**GAP 9 source-only recheck:** 2026-12-26; the other gap rows remain the 2026-11-24 snapshot and were not re-audited in this pass.
+**Method:** the 2026-11-24 snapshot used source inspection + test execution; the 2026-12-26 GAP 9 recheck used current source inspection only. No payment-flow/app/backend/rules change, deploy or production write was made for that recheck.
 **Rule applied:** a gap is only *FIXED AND VERIFIED* if the real workflow works **and** test evidence exists.
 Modules that exist but are imported by nothing are recorded as **NOT INTEGRATED**, never as fixed.
 
@@ -25,7 +26,7 @@ Modules that exist but are imported by nothing are recorded as **NOT INTEGRATED*
 | **GAP 6** | User blocking | **NOT IMPLEMENTED** | Zero matches for blocking in `app/`, `functions/`, or `firestore.rules`. `fileReport` callable **exists** but has **0 UI references**. | Build block/unblock end-to-end; wire reporting UI | **P1** |
 | **GAP 7** | Age gate | **NOT IMPLEMENTED** | Zero matches for age confirmation in Android or functions. Not in Terms (no Terms exist). | Add confirmation at registration; enforce server-side | **P1** |
 | **GAP 8** | Commission hardcoded 10% | **BUILT BUT NOT INTEGRATED** | `pricing.ts:6` `PLATFORM_FEE_RATE = 0.1`; `JobMoney.kt:16` `PLATFORM_FEE_RATE = 0.10` — **the rate lives in three places**. `commission.ts` exists, is tested, and is **imported by nothing**. | Import `commission.ts` into the real price path; retire the duplicates | **P1** |
-| **GAP 9** | Receipts | **NOT IMPLEMENTED** | No `receipts` collection in rules or functions. `wallet_entries` (the ledger) is `allow read: if isAdmin()` — **users cannot read their own transactions**. | Add user-readable receipts + history screen | **P1** |
+| **GAP 9** | Payment receipts | **NOT IMPLEMENTED** | Rechecked 2026-12-26 (source only): no dedicated payment-receipt collection/writer/history UI. Owner reads exist for payer `momo_transactions` and worker `momo_payouts`; `getWallet` returns an authenticated worker's bounded recent statement, but its Android UI call site was not found. Direct reads of the raw wallet/payment books remain `canReadPayments()`-gated. | Build a complete owner-scoped payment receipt/history and detail UI; keep raw ledgers restricted | **P1** |
 | **GAP 10** | Legal review & documents | **PARTIALLY IMPLEMENTED** | Consent **is** recorded server-side (`recordConsent:4916`, versioned, server-written, non-forgeable) and withdrawal exists. But **no Terms or Privacy document exists** — `docs/legal/` holds only `UGANDA_COMPLIANCE_REGISTER.md`. | Draft + lawyer review; display; record acceptance of the real document | **P1** |
 
 ### Counts
@@ -259,21 +260,25 @@ Do **not** add escrow/holding until the Uganda regulatory questions are answered
 ### GAP 9 — Receipts
 **Status: NOT IMPLEMENTED.**
 
-There is no `receipts` collection in `firestore.rules` and no receipt document written by any function.
-`functions/src/commission.ts` *describes* what a receipt should contain — and is never called.
+**Source-only recheck (2026-12-26; no rules emulator or device run):** No dedicated payment-receipt
+collection or payment-receipt document writer was found. `functions/src/commission.ts` describes a
+possible receipt but has no production import. Firestore rules permit authenticated owner reads for
+payer-bound `momo_transactions` and worker-bound `momo_payouts`. The authenticated `getWallet` callable
+returns the caller's wallet aggregate and up to 50 newest `wallet_entries`; the Kotlin service/parser
+and repository wrapper exist, but no UI call site for `getServerWallet` was found. Direct client reads
+of `wallet_entries`, `wallets`, `wallet_withdrawals`, `platform_fees`, `payouts`, and `refunds` remain
+restricted to `canReadPayments()` (`super_admin` or `payment_administrator`). Thus the current system
+has limited owner-scoped transaction/statement paths, but not a complete payment-receipt history/detail
+experience. This corrects older wording that implied all user wallet-history reads were blocked.
 
-A ledger does exist (`wallet_entries`, described at `index.ts:719` as "the immutable ledger"), plus
-`momo_transactions`, `platform_fees`, `refunds`. But the access rules block the user:
-```
-match /wallet_entries/{entryId} { allow read: if isAdmin(); }
-match /platform_fees/{feeId}   { allow read: if isAdmin(); }
-```
-**So a client cannot read their own transaction history**, and the Wallet surfaces in Android have no
-`wallet_entries` read path. There is no post-payment receipt screen.
+Source pointers checked: `firestore.rules:1027-1102,1359`; `functions/src/index.ts:getWallet`; the
+`ServerWalletService` and `SkillsExchangeRepository.getServerWallet` client wrapper. This was static
+inspection only; rules-emulator, Android, device, and production behavior were not tested here.
 
-**What remains:** decide whether the receipt *is* a rendered view of `wallet_entries` (preferred — one
-source of truth) or a separate immutable document; grant owner-scoped read; build history + detail UI
-with the fields listed in the brief.
+**What remains:** define a complete owner-scoped payment-receipt contract across applicable transaction
+and payout records; build an authenticated history + detail UI with the fields listed in the brief; keep
+raw wallet/payment ledgers capability-gated. The existing 50-row `getWallet` statement is not complete
+receipt history.
 
 ---
 
