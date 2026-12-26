@@ -1,3 +1,32 @@
+## 2026-12-26 continuation — accumulated-work audit, current inventory and verification limits
+
+At audit start, GitHub showed PR #285 as merged and no open PR for the branch. The stale local base was
+fast-forwarded on the same branch from `3a40682929f4b1a2d53dc491eb4c941a25c9a1d7` to
+`cb61c5a4dec0f9ec75b93c6c3f96d7665960f97f`, whose tree is identical to merged `origin/main`
+`3dec4af580665eac17f05003e1aaa2faf69766ce`. Existing implementation, test and report files were
+therefore already merged, not new candidate work. The four deletions against the stale base were
+verified against the merged tree and prior commits; they are not unreviewed local deletions. The 75
+`functions/coverage/tmp/coverage-*.json` paths are per-process V8 coverage artifacts already tracked in
+the merged tree; they were absent only in the stale pre-fast-forward checkout and were not added to the
+follow-up candidate. The prior 2026-11-24 and 2026-12-25 inventories remain unchanged as dated snapshots.
+
+Current PRD reconciliation: 403 unique IDs, 235 `DONE`, 168 non-`DONE`; the requested 169 remains
+unresolved and no story was invented. `REM-082`, `REM-125`, `REM-132`, and `REM-144` remain
+`IN_PROGRESS`; `GAP-011` remains `NOT_STARTED`. Current hash-bound inventory is
+`docs/triage/unfinished_story_inventory_2026-12-26.json` plus its rendered `.md`, sourced from PRD SHA-256
+`ddf85182d22eb84d812d973e72617c2453d373bc50247369de65757e8419f6eb`. A–D counts are A33/B41/C67/D27;
+full-story startability A18/B2/C0/D0 is carried forward from the 2026-11-24 triage, not freshly
+reassessed. The GAP-011 read-surface note distinguishes owner-scoped `momo_transactions`/`momo_payouts`
+reads and the bounded `getWallet` callable from the missing complete receipt-history UI; no story status
+was promoted.
+
+Executed 2026-12-26: Functions build/lint/full Node unit+callable suite PASS (2,983/2,983); story status
+selftest/check, inventory renderer and source-hash/count invariants, document-map check, stale-doc guard,
+suite-count and handler-registration checks, secret scan + scanner selftest, PRD JSON parse and
+`git diff --check` PASS. No Firestore rules/handler emulator, Android compile/JVM/UI, device, provider or
+production test ran; Java/JDK, Android SDK, Firebase CLI and emulator were unavailable. No deployment,
+production write, live money, service/worker activation, migration/backfill or owner decision is claimed.
+
 ## 2026-11-24 continuation — REM-082 server-backed SOS desk; Android verification blocked
 
 Active checkout: `/home/user/skills-exchange`, branch `arena/15535ed2-skills-exchange`, HEAD
@@ -17,7 +46,7 @@ Android execution is blocked: `./gradlew :app:testDebugUnitTest --tests com.exam
 
 The unfinished-story count remains unresolved: 403 canonical PRD stories include 168 non-DONE, not the requested 169. No 169th ID/title was invented. The current A/B audit classifies 18 category-A and 2 category-B stories as full-story-startable; this slice advances the already-authorized category-A REM-082 only. Next: when a JDK/Android toolchain is available in an authorized environment, run the Android compile and targeted tests; retain REM-082 as `IN_PROGRESS` until then. Continue the authorized A/B batch one story at a time without touching the 75 deletions or external systems.
 
-## 2026-11-24 continuation — unfinished-story inventory, REM-144 receipt tests, deploy logs still unavailable
+## 2026-12-25 continuation — unfinished-story snapshot; 2026-11-24 REM-144 evidence
 
 Checkout remains `/home/user/skills-exchange`, branch `arena/15535ed2-skills-exchange`, HEAD
 `121646f14443ec3619e71914942aee8ecb869caa`. The 75 pre-existing unstaged deletions under

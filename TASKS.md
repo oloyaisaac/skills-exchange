@@ -1,3 +1,63 @@
+## 2026-12-26 — accumulated-work audit and current inventory
+
+This audit followed the merge of PR #285. GitHub reports that PR #285 is MERGED and that no open PR
+existed for this head at audit time. The stale local checkout at `3a40682929f4b1a2d53dc491eb4c941a25c9a1d7`
+was safely fast-forwarded on the same branch to `cb61c5a4dec0f9ec75b93c6c3f96d7665960f97f`; its tree
+matches merged `origin/main` (`3dec4af580665eac17f05003e1aaa2faf69766ce`). This is a branch-base
+reconciliation, not a PR merge or a new implementation replay. The accumulated source, tests and
+reports already present in that tree were not duplicated. Four deletions visible only against the stale
+base are intentional merged-history changes; `AfricaTalkingService.kt` was replaced by
+`PhoneVerificationService.kt`, `MoMoCollectionApi.kt` and `DataBackupDialog.kt` are absent from the
+merged tree, and `scripts/grant-admin.js` is replaced by `grant-admin.cjs`.
+
+The 75 `functions/coverage/tmp/coverage-*.json` paths absent before reconciliation are raw per-process
+Node/V8 coverage artifacts (PID/timestamp names and V8 coverage payloads) already present in merged
+history; they are not new project changes or candidate additions. No new coverage artifact was staged.
+The 2026-11-24 inventory pair is preserved unchanged, as is the separate 2026-12-25 pair.
+
+Current `prd.json`: 403 unique stories, 235 `DONE`, 168 non-`DONE` (75 `NOT_STARTED`, 29
+`VERIFICATION_PENDING`, 23 `IN_PROGRESS`, 15 `TESTING`, 14 `IMPLEMENTING`, 8 `UNVERIFIED`, 4
+`BLOCKED`). The requested count of 169 remains unresolved; no 169th story was invented. `REM-082`,
+`REM-125`, `REM-132`, and `REM-144` remain `IN_PROGRESS`; `GAP-011` remains `NOT_STARTED`. The new
+hash-bound current inventory is `docs/triage/unfinished_story_inventory_2026-12-26.json` with its
+rendered `.md`; PRD SHA-256 `ddf85182d22eb84d812d973e72617c2453d373bc50247369de65757e8419f6eb`.
+A–D triage counts are A33/B41/C67/D27, with A18/B2/C0/D0 full-story-startable; classifications,
+low-confidence estimates and startability were carried forward from 2026-11-24 and were not
+reassessed story by story on 2026-12-26. The renderer now selects the newest inventory whose source hash
+matches `prd.json`, leaving non-matching dated snapshots untouched.
+
+Verification on 2026-12-26: Functions build and lint PASS; full Functions `npm test` PASS (2,983/2,983).
+Story-status selftest/check, PRD/inventory count and hash validation, inventory renderer, document-map
+check, stale-doc-claim check, suite-count guard, handler-registration guard, secret scan and secret-scan
+selftest PASS. `git diff --check` and PRD JSON parsing PASS. Firestore rules/handler emulator and Android
+compile/JVM/UI/device tests were NOT RUN; Java/JDK, Android SDK, Firebase CLI and emulator were absent.
+No deployment, production write, provider call, live-money action, service/worker activation, migration,
+backfill or owner decision is claimed or authorized.
+
+## 2026-11-24 — REM-125 / REM-132 verification record (historical evidence)
+
+REM-125 remains `IN_PROGRESS`. Its verification-note date in `prd.json`, the section heading in
+`requirement_file.md`, and the task row were reconciled on 2026-11-24; this is the date of that evidence,
+not a new current-session test. No status promotion was made. The remaining Firestore-emulator and
+Android/device gaps are recorded.
+
+REM-132 remains `IN_PROGRESS`. The separate support-ticket backend, server-only Firestore boundary and
+indexes, `support.ticket.manage` operator access, audited operator actions, typed Android client, and
+customer/operator sheets are implemented and source-wired. The 2026-11-24 Functions build/lint and full
+suite passed (2,983/2,983); source guards passed for capability parity/enforcement, audit classification,
+handler/contract registration, ViewModel reachability, indexes, localization/resources and sheet gating.
+Firestore rules-emulator tests and Android compile/JVM/UI/device verification were NOT RUN because
+Java/JDK and Android SDK were absent. No deployment, service activation or production verification was
+claimed.
+
+`prd.json` top-level `last_updated` was 2026-11-24 in that source snapshot. The hash-bound inventory for
+that review is `docs/triage/unfinished_story_inventory_2026-11-24.json` with its generated `.md` rendering;
+the separate 2026-12-25 pair is a later dated snapshot. Both are preserved, and neither is asserted current
+by this historical block. The 2026-12-26 PRD and inventory state is recorded in the newer audit entry.
+The 2026-11-24 reconciliation was 403 unique stories: 235 DONE and 168 non-DONE. The requested count of
+169 remained unresolved; no 169th story was invented. No deployment, production mutation, live provider
+action, worker/service activation or money movement was claimed.
+
 ## FULL-001 current continuation — prospective reference claims and refund funding (2026-11-24)
 
 New collection reservations now claim deterministic registry documents for both the internal payment ID
@@ -2315,14 +2375,14 @@ NOT CLAIMED. The Storage rules themselves remain unexecutable in this repo - the
 | SAFETY-011 | P1 | R09 | Tamper-evident audit trail for reading another person's private data | [ | NOT_STARTED |
 | SAFETY-012 | P1 | R09 | Retention by category with legal holds that outrank every expiry | [ | NOT_STARTED |
 | REM-124 | MEDIUM | R09 | The job machine has no PAUSED state, so a resident who needs to stop for a day must cancel | — | NOT_STARTED |
-| REM-125 | MEDIUM | R09 | A worker cannot record unavailability, so dispatch keeps offering work they cannot take | — | IN_PROGRESS — verification date reconciled to 2026-11-24; status remains open. Finite server-derived pause (duration capped at 7 days) persists in the provider row; pause erases location, keeps availability consent, and writes no decline/stat update. Matching excludes before score and rechecks on acceptance/contact. Full Functions suite 2,983/2,983 passed on 2026-11-24; 75 targeted matching tests passed (75/75). Handler/rules and Android tests are written but NOT RUN; Firestore emulator, JDK/JBR and Android SDK unavailable. Device-level expiry-to-fresh-location/dispatch path remains unverified. |
+| REM-125 | MEDIUM | R09 | A worker cannot record unavailability, so dispatch keeps offering work they cannot take | — | IN_PROGRESS — verification date reconciled to 2026-11-24; status remains open. Finite server-derived pause (duration capped at 7 days) persists in the provider row; pause erases location, keeps availability consent, and writes no decline/stat update. Matching excludes before score and rechecks on acceptance/contact. Full Functions suite 2,983/2,983 passed on 2026-11-24; 75 targeted matching tests passed (75/75). Handler/rules and Android tests are written but NOT RUN; Firestore emulator, JDK/JBR and Android SDK unavailable. Device-level expiry-to-fresh-location/dispatch path remains unverified.; 2026-12-26 rerun: Functions build/lint and full suite PASS (2,983/2,983); emulator and Android/device checks remain NOT RUN. |
 | REM-126 | HIGH | R09 | A suspended person can sign up again on the same number and reach the platform | — | NOT_STARTED |
 | REM-127 | MEDIUM | R09 | Reviews run worker-to-resident only, so a resident's behaviour is unrated | — | NOT_STARTED |
 | REM-128 | HIGH | R09 | A message inside a job cannot be reported, so harassment in chat has no route to a moderator | — | VERIFICATION_PENDING |
 | REM-129 | HIGH | R09 | Room-to-Firestore sync has no conflict test, so the offline merge is asserted only by inspection | — | NOT_STARTED |
 | REM-130 | MEDIUM | R09 | Notifications are fire-and-forget: no history and no outbox, so a lost message is invisible | — | NOT_STARTED |
 | REM-131 | LOW | R09 | Onboarding has no appointment step, so a worker who needs help must find a person | — | NOT_STARTED |
-| REM-132 | MEDIUM | R09 | There is no general support ticket, so an ordinary account question has no home | — | IN_PROGRESS — backend policy/callables, server-only rules/indexes, typed Android contracts/ViewModel and customer/operator sheets are wired; operator access uses `support.ticket.manage` and actions are audited without message text. Functions build/lint and the full Functions suite pass (2,983/2,983); the selected seven-file support/capability suite passes (105/105). Capability, audit, handler, contract, index, resource and sheet-gating guards pass. Rules emulator and Android compile/JVM/UI tests are NOT RUN (no Java/JDK or Android SDK). No deployment. |
+| REM-132 | MEDIUM | R09 | There is no general support ticket, so an ordinary account question has no home | — | IN_PROGRESS — backend policy/callables, server-only rules/indexes, typed Android contracts/ViewModel and customer/operator sheets are wired; operator access uses `support.ticket.manage` and actions are audited without message text. Functions build/lint and the full Functions suite pass (2,983/2,983); the selected seven-file support/capability suite passes (105/105). Capability, audit, handler, contract, index, resource and sheet-gating guards pass. Rules emulator and Android compile/JVM/UI tests are NOT RUN (no Java/JDK or Android SDK). No deployment.; 2026-12-26 rerun: Functions build/lint and full suite PASS (2,983/2,983); rules emulator and Android compile/JVM/UI/device checks remain NOT RUN. |
 | REM-133 | HIGH | R09 | An old app build can call the backend forever, so a breaking change has no floor | — | NOT_STARTED |
 | REM-134 | MEDIUM | R09 | Product analytics has no trusted source, so any dashboard would read client telemetry | — | NOT_STARTED |
 | REM-135 | MEDIUM | R09 | The bug report cannot carry a screenshot, so a display defect must be described in words | — | NOT_STARTED |
@@ -3147,9 +3207,9 @@ No new Android/Room/Firestore execution or production acceptance claim. NOT READ
 
 ## 2026-11-24 — requested unfinished-story inventory and reconciliation
 
-Machine-readable per-story inventory: `docs/triage/unfinished_story_inventory_2026-12-25.json`.
-The current canonical `prd.json` has **403 unique story objects: 235 DONE and 168 non-DONE**;
-status breakdown is 78 NOT_STARTED, 29 VERIFICATION_PENDING, 20 IN_PROGRESS, 15 TESTING,
+The hash-bound inventory for the PRD bytes reviewed on 2026-11-24 is `docs/triage/unfinished_story_inventory_2026-11-24.json` (human rendering: the matching `.md`). It is a historical snapshot, not the current 2026-12-26 inventory. The separate 2026-12-25 pair is preserved as a later dated snapshot; the current hash-bound pair is `docs/triage/unfinished_story_inventory_2026-12-26.json` and its matching `.md`.
+The canonical `prd.json` snapshot used for this 2026-11-24 inventory had **403 unique story objects: 235 DONE and 168 non-DONE**;
+status breakdown was 75 NOT_STARTED, 29 VERIFICATION_PENDING, 23 IN_PROGRESS, 15 TESTING,
 14 IMPLEMENTING, 8 UNVERIFIED and 4 BLOCKED. The requested count of 169 remains **unresolved**:
 no 169th canonical PRD story ID/title was found, so the inventory contains 168 records and does not
 invent one. `requirement_file.md` has no story identifiers missing from the PRD; TASKS contains
