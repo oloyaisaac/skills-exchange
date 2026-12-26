@@ -2,7 +2,7 @@
  * GAP-006 / F4: `getAdminAccess` reports effective capabilities, not just a boolean.
  *
  * The callable returned `{ admin: boolean }`. A `support_officer` and a `super_admin` both received
- * `true`, and the Android console showed all 26 admin controls to both. A restricted operator could
+ * `true`, and the Android console showed all 27 admin controls to both. A restricted operator could
  * press buttons the server would refuse, and the client had no way to render a narrower console because
  * the server never said which capabilities it would honour.
  *
@@ -52,8 +52,8 @@ test("a super_admin is told every capability", async () => {
   assert.equal(result.provisioned, true);
   assert.equal(result.malformed, false);
   assert.deepEqual(result.roles, ["super_admin"]);
-  // 27 declared capabilities in the server's matrix.
-  assert.equal(result.capabilities.length, 27);
+  // 28 declared capabilities in the server's matrix.
+  assert.equal(result.capabilities.length, 28);
 });
 
 test("a read_only_auditor is told only the read capabilities, and can render no other control", async () => {
@@ -71,6 +71,7 @@ test("a support_officer cannot be shown a KYC read or a recovery decision", asyn
   // ...but keeps what support genuinely does.
   assert.equal(result.capabilities.includes("recovery.review"), true);
   assert.equal(result.capabilities.includes("privacy.request.read"), true);
+  assert.equal(result.capabilities.includes("support.ticket.manage"), true);
 });
 
 test("a safety_officer cannot decide an appeal", async () => {
@@ -107,7 +108,7 @@ test("a legacy administrator is reported as NOT provisioned, holding all seven",
   assert.equal(result.provisioned, false);
   assert.equal(result.malformed, false);
   assert.equal(result.roles.length, 7);
-  assert.equal(result.capabilities.length, 27);
+  assert.equal(result.capabilities.length, 28);
 });
 
 test("an empty adminRoles array is the legacy state, not a provisioned empty role set", async () => {

@@ -28,6 +28,9 @@ const drawerAccess = readFileSync(join(ROOT, "app/src/main/java/com/example/data
 const drawer = readFileSync(join(ROOT, "app/src/main/java/com/example/ui/components/NavigationDrawer.kt"), "utf8");
 const viewModel = readFileSync(join(ROOT, "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt"), "utf8");
 const firebaseService = readFileSync(join(ROOT, "app/src/main/java/com/example/data/remote/FirebaseService.kt"), "utf8");
+const customerTicketSheet = readFileSync(join(ROOT, "app/src/main/java/com/example/ui/components/SupportTicketCenterSheet.kt"), "utf8");
+const operatorTicketSheet = readFileSync(join(ROOT, "app/src/main/java/com/example/ui/components/AdminSupportTicketSheet.kt"), "utf8");
+const ticketContracts = readFileSync(join(ROOT, "app/src/main/java/com/example/data/remote/CallableContracts.kt"), "utf8");
 
 /** Every capability `fn` enforces, read from its body with brace matching. */
 function capabilitiesOf(fn) {
@@ -88,6 +91,7 @@ const KOTLIN_TO_WIRE = {
   RECOVERY_REVIEW: "recovery.review",
   RECOVERY_DECIDE: "recovery.decide",
   BUG_TRIAGE: "bug.triage",
+  SUPPORT_TICKET_MANAGE: "support.ticket.manage",
   ANNOUNCEMENT_PUBLISH: "announcement.publish",
   PLATFORM_MAINTENANCE: "platform.maintenance",
 };
@@ -133,6 +137,7 @@ const DRAWER_PAIRS = [
   ["ANNOUNCEMENT_COMPOSER", "listAnnouncementHistory"],
   ["DATA_ACCESS_QUEUE", "getDataAccessQueue"],
   ["SAFETY_APPEAL_QUEUE", "getSafetyAppealQueue"],
+  ["SUPPORT_TICKETS", "getSupportTicketQueue"],
 ];
 // Actions launched inside a drawer destination are checked separately from its opening/read callable.
 // Preserve the licence-review action check that previously resolved through MainScreen's flag.
@@ -256,6 +261,42 @@ if (tokenRefresh < 0 || accessCallable < 0 || tokenRefresh >= accessCallable) {
   problems.push("getAdminAccess must not read potentially stale custom claims before the forced token refresh");
 }
 
+// REM-132 customer/operator client parity: the customer door is authenticated but capability-free; the
+// operator door and all detail/update calls are capability-gated, reachable, and connected to the typed
+// callable/UI path. This complements the server-vs-drawer read-capability checks above.
+const SUPPORT_TICKET_WIRING = [
+  [drawer, "onOpenSupportTicketCenter: () -> Unit", "NavigationDrawer must expose the customer support callback"],
+  [drawer, "if (!isAuthenticated) onTriggerAuth() else onOpenSupportTicketCenter()", "customer support must route through sign-in"],
+  [drawer, "if (AdminOperatorDrawerEntry.SUPPORT_TICKETS in operatorEntries)", "operator support row must be capability-filtered"],
+  [drawer, "onOpenSupportTicketQueue()", "operator support row must invoke its queue callback"],
+  [screen, "onOpenSupportTicketCenter = { isSupportTicketCenterOpen = true }", "MainScreen must connect the customer drawer callback"],
+  [screen, "onOpenSupportTicketQueue = { isSupportTicketQueueOpen = true }", "MainScreen must connect the operator drawer callback"],
+  [screen, "SupportTicketCenterSheet(", "MainScreen must render the customer support sheet"],
+  [screen, "AdminSupportTicketSheet(", "MainScreen must render the operator ticket sheet"],
+  [screen, "adminAccess.has(com.example.data.remote.AdminCapability.SUPPORT_TICKET_MANAGE)", "operator sheet visibility must use the exact support capability"],
+  [screen, "loadTickets = { viewModel.getMySupportTickets() }", "customer sheet must call the owner-only ticket list"],
+  [screen, "viewModel.getSupportTicketQueue()", "operator sheet must call the capability-gated queue"],
+  [screen, "viewModel.updateSupportTicket(reference, requestId, action, status, message)", "operator actions must reach the typed ViewModel update"],
+  [viewModel, "AdminCapability.SUPPORT_TICKET_MANAGE in access.capabilities", "operator ViewModel calls must recheck support capability"],
+  [customerTicketSheet, "SupportTicketCenterMode.CREATE", "customer UI must expose ticket creation"],
+  [customerTicketSheet, "replyToTicket(thread.ticket.reference, requestId, reply)", "customer UI must expose thread replies"],
+  [operatorTicketSheet, "updateTicket(thread.ticket.reference, UUID.randomUUID().toString(), \"SET_STATUS\"", "operator UI must change status explicitly"],
+];
+for (const [source, expected, message] of SUPPORT_TICKET_WIRING) {
+  if (!source.includes(expected)) problems.push(`REM-132 wiring: ${message}`);
+}
+for (const callable of [
+  "createSupportTicket", "getMySupportTickets", "getMySupportTicket", "replyToSupportTicket",
+  "getSupportTicketQueue", "getSupportTicketDetails", "updateSupportTicket",
+]) {
+  if (!ticketContracts.includes(`name = \"${callable}\"`)) {
+    problems.push(`REM-132: ${callable} is missing from Android CallableContracts`);
+  }
+  if (!firebaseService.includes(`fun ${callable}(`) && !firebaseService.includes(`fun ${callable}():`)) {
+    problems.push(`REM-132: ${callable} has no typed FirebaseService wrapper`);
+  }
+}
+
 if (problems.length > 0) {
   console.error("check_admin_capability_parity: FAILED");
   for (const problem of problems) console.error(`  - ${problem}`);
@@ -268,5 +309,5 @@ if (problems.length > 0) {
 }
 
 console.log(
-  `check_admin_capability_parity: OK (${PAIRS.length + DRAWER_ACTION_PAIRS.length} action gates and ${DRAWER_PAIRS.length} operator drawer entries match their server capabilities; no host boolean override)`
+  `check_admin_capability_parity: OK (${PAIRS.length + DRAWER_ACTION_PAIRS.length} action gates and ${DRAWER_PAIRS.length} operator drawer entries match their server capabilities; REM-132 customer/operator routes are wired; no host boolean override)`
 );

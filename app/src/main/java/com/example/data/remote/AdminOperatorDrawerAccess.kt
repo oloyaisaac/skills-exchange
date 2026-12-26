@@ -20,6 +20,7 @@ enum class AdminOperatorDrawerEntry(val requiredCapability: AdminCapability) {
     ANNOUNCEMENT_COMPOSER(AdminCapability.ANNOUNCEMENT_PUBLISH),
     DATA_ACCESS_QUEUE(AdminCapability.PRIVACY_REQUEST_READ),
     SAFETY_APPEAL_QUEUE(AdminCapability.INCIDENT_INVESTIGATE),
+    SUPPORT_TICKETS(AdminCapability.SUPPORT_TICKET_MANAGE),
 }
 
 /**

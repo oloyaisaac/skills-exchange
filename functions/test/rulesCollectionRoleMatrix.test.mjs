@@ -110,10 +110,23 @@ test("each collection is ACTUALLY gated on the helper this test claims for it", 
   // `allow read: if isAdmin();` on `payouts` left all eight other assertions green, and only the separate
   // guard script noticed. A test that reads its own expectation has to check that expectation is wired.
   for (const [collection, helper] of Object.entries(COLLECTIONS)) {
-    const start = RULES_CODE.search(new RegExp(`match /${collection}/\\{`));
+    // Most entries are root-level collections. `messages` is the job subcollection, not a root
+    // collection; REM-132 also adds a server-only ticket/messages path, so select the nested path
+    // explicitly instead of allowing whichever identical leaf name appears first to shadow it.
+    const nestedJobMessages = collection === "messages";
+    let start;
+    if (nestedJobMessages) {
+      const jobs = RULES_CODE.search(/^    match \/jobs\/\{jobId\}/m);
+      start = jobs < 0 ? -1 : RULES_CODE.indexOf("      match /messages/{messageId}", jobs);
+    } else {
+      start = RULES_CODE.search(new RegExp(`^    match /${collection}/\\{`, "m"));
+    }
     assert.ok(start > -1, `${collection} must be matched by firestore.rules`);
     const rest = RULES_CODE.slice(start);
-    const next = rest.slice(1).search(/\n    match \//);
+    const boundaries = [rest.slice(1).search(/\n    match \//)];
+    if (nestedJobMessages) boundaries.push(rest.slice(1).search(/\n      match \//));
+    const nextMatches = boundaries.filter((index) => index >= 0);
+    const next = nextMatches.length ? Math.min(...nextMatches) : -1;
     const block = next > -1 ? rest.slice(0, next + 1) : rest;
     assert.match(
       block,

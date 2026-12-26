@@ -14,17 +14,69 @@ import {
   availabilityBlocker,
   buildAvailablePatch,
   buildLocationPatch,
+  buildTemporaryUnavailablePatch,
   buildUnavailablePatch,
   failureEffect,
   isDispatchable,
+  isValidUnavailabilityDuration,
+  isValidUnavailabilityEnd,
   shouldPublishForMovement,
+  unavailabilityBlocker,
   validatePublish,
   LOCATION_FIELD_NAMES,
+  MAX_TEMPORARY_UNAVAILABILITY_MS,
+  TEMPORARY_UNAVAILABILITY_FIELD_NAMES,
 } from "../lib/matching/availability.js";
 import { decodeCell, encode } from "../lib/matching/geohash.js";
 
 const NOW = 1_800_000_000_000;
 const KAMPALA = { latitude: 0.3476, longitude: 32.5825 };
+
+test("a worker-selected pause duration is positive, integral, and capped at seven days", () => {
+  assert.equal(isValidUnavailabilityDuration(1), true);
+  assert.equal(isValidUnavailabilityDuration(MAX_TEMPORARY_UNAVAILABILITY_MS), true);
+  for (const durationMs of [undefined, null, "60000", 0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, MAX_TEMPORARY_UNAVAILABILITY_MS + 1]) {
+    assert.equal(isValidUnavailabilityDuration(durationMs), false, String(durationMs));
+  }
+});
+
+test("a temporary unavailability window is explicit, future, and capped at seven days", () => {
+  assert.equal(isValidUnavailabilityEnd(NOW + 1, NOW), true);
+  assert.equal(isValidUnavailabilityEnd(NOW + MAX_TEMPORARY_UNAVAILABILITY_MS, NOW), true);
+  for (const unavailableUntil of [undefined, null, "tomorrow", NOW, NOW - 1, NOW + MAX_TEMPORARY_UNAVAILABILITY_MS + 1, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.equal(isValidUnavailabilityEnd(unavailableUntil, NOW), false, String(unavailableUntil));
+  }
+  assert.equal(isValidUnavailabilityEnd(NOW + 1, Number.NaN), false);
+});
+
+test("a temporary pause is server-stamped and contains only the finite pause state", () => {
+  const patch = buildTemporaryUnavailablePatch(NOW + 60_000, { now: NOW });
+  assert.deepEqual(patch, {
+    unavailableUntil: NOW + 60_000,
+    unavailabilitySetAt: NOW,
+    availabilityBlockedReason: null,
+  });
+  assert.deepEqual(TEMPORARY_UNAVAILABILITY_FIELD_NAMES, ["unavailableUntil", "unavailabilitySetAt"]);
+  assert.throws(() => buildTemporaryUnavailablePatch(NOW, { now: NOW }), /within the next seven days/);
+});
+
+test("a temporary pause blocks matching until its server end, then expires", () => {
+  const until = NOW + 60_000;
+  assert.equal(unavailabilityBlocker(undefined, NOW), null);
+  assert.equal(unavailabilityBlocker(until, NOW), "TEMPORARILY_UNAVAILABLE");
+  assert.equal(unavailabilityBlocker(until, until), null, "the exact end instant is expired");
+  assert.equal(unavailabilityBlocker(until, until + 1), null);
+  assert.equal(unavailabilityBlocker("later", NOW), "UNKNOWN");
+  assert.equal(unavailabilityBlocker(-1, NOW), "UNKNOWN");
+  assert.equal(unavailabilityBlocker(NOW + MAX_TEMPORARY_UNAVAILABILITY_MS + 1, NOW), "UNKNOWN");
+});
+
+test("a paused worker cannot publish a fix early, but publishing resumes at expiry", () => {
+  const publish = { ...KAMPALA };
+  const until = NOW + 60_000;
+  assert.equal(validatePublish(publish, { now: NOW, isAvailable: true, unavailableUntil: until }), "TEMPORARILY_UNAVAILABLE");
+  assert.equal(validatePublish(publish, { now: until, isAvailable: true, unavailableUntil: until }), null);
+});
 
 test("a worker who never opted in is not available", () => {
   // The central claim of the story: availability is never inferred. Every value that is not a
@@ -33,6 +85,12 @@ test("a worker who never opted in is not available", () => {
     assert.equal(availabilityBlocker(state, { now: NOW }), "NOT_AVAILABLE", JSON.stringify(state));
     assert.equal(isDispatchable(state, { now: NOW }), false);
   }
+});
+
+test("availability reports a temporary pause before considering location freshness", () => {
+  const paused = { isAvailable: true, unavailableUntil: NOW + 60_000 };
+  assert.equal(availabilityBlocker(paused, { now: NOW }), "TEMPORARILY_UNAVAILABLE");
+  assert.equal(availabilityBlocker({ ...paused, unavailableUntil: NOW }, { now: NOW }), "NO_FIX_WRITTEN");
 });
 
 test("available with a fresh fix is dispatchable", () => {
@@ -225,7 +283,7 @@ test("the stale window matches the one eligibility uses", () => {
 });
 
 test("every blocker reason is one of the declared values", () => {
-  const declared = new Set(["NOT_AVAILABLE", "NO_LOCATION", "STALE_LOCATION", "NO_FIX_WRITTEN", "UNKNOWN"]);
+  const declared = new Set(["NOT_AVAILABLE", "TEMPORARILY_UNAVAILABLE", "NO_LOCATION", "STALE_LOCATION", "NO_FIX_WRITTEN", "UNKNOWN"]);
   const states = [
     null,
     { isAvailable: true, latitude: "x", longitude: 1, geohash: "s", lastLocationAt: NOW },

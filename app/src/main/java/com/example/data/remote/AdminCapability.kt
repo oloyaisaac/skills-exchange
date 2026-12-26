@@ -4,7 +4,7 @@ package com.example.data.remote
  * GAP-006 / item H: what an administrator may DO, as reported by the server.
  *
  * The console used a single boolean. `isAdminUnlocked` was true for a `support_officer` and for a
- * `super_admin` alike, so all 26 admin controls were rendered to both. A restricted operator could press
+ * `super_admin` alike, so all 27 admin controls were rendered to both. A restricted operator could press
  * buttons the server would refuse -- and worse, the UI implied a power they did not have, which is how an
  * operator comes to believe an approval went through when it did not.
  *
@@ -43,6 +43,7 @@ enum class AdminCapability(val wire: String) {
     RECOVERY_REVIEW("recovery.review"),
     RECOVERY_DECIDE("recovery.decide"),
     BUG_TRIAGE("bug.triage"),
+    SUPPORT_TICKET_MANAGE("support.ticket.manage"),
     ANNOUNCEMENT_PUBLISH("announcement.publish"),
     PLATFORM_MAINTENANCE("platform.maintenance");
 

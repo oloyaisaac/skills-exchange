@@ -52,8 +52,6 @@ const APP_SRC = "app/src/main/java";
  */
 const ALLOWED_UNCALLED = new Map([
   [
-  ],
-  [
     "createMoMoCollection",
     "FirebaseService.initiateMoMoCollection() is a stub returning FAILED_PRECONDITION 'Collections are unavailable pending payment safety review.' -- it never calls the server. Switch the stub back to the callable to re-enable."
   ],
@@ -72,10 +70,6 @@ const ALLOWED_UNCALLED = new Map([
   [
     "getRefundStatus",
     "No client wrapper exists and none is wanted yet: the refund path is parked behind the same payment-safety review as the cashout and collection stubs."
-  ],
-  [
-    "getWorkerAvailability",
-    "Availability is read from the worker's own profile document by the screens that show it; this callable, which answers for one worker to a caller who is not that worker, has no screen yet. It is a booking-time availability check waiting for the scheduling flow."
   ],
 ]);
 

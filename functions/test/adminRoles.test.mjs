@@ -35,10 +35,13 @@ test("a verification officer cannot administer payments", () => {
   assert.equal(can(actor(["verification_officer"]), "commission.manage"), false);
 });
 
-test("a support officer cannot read private KYC documents", () => {
-  assert.equal(can(actor(["support_officer"]), "kyc.document.read"), false);
-  assert.equal(can(actor(["support_officer"]), "message.read"), false);
-  assert.equal(can(actor(["support_officer"]), "payment.read"), false);
+test("a support officer can work ordinary tickets without gaining unrelated private access", () => {
+  const support = actor(["support_officer"]);
+  assert.equal(can(support, "support.ticket.manage"), true);
+  assert.equal(can(support, "kyc.document.read"), false);
+  assert.equal(can(support, "message.read"), false);
+  assert.equal(can(support, "payment.read"), false);
+  assert.equal(can(support, "incident.investigate"), false);
 });
 
 test("a payment administrator cannot read KYC documents", () => {
@@ -120,6 +123,8 @@ test("each sensitive record maps to its own capability", () => {
   const pay = actor(["payment_administrator"]);
   assert.equal(canAccessEvidence(pay, "payment_record", "u1", "r1").ok, true);
   assert.equal(canAccessEvidence(pay, "kyc_document", "u1", "r1").ok, false);
+  assert.equal(canAccessEvidence(actor(["support_officer"]), "support_ticket", "u1", "r1").ok, true);
+  assert.equal(canAccessEvidence(actor(["support_officer"]), "support_ticket", "u1", "").ok, false);
 });
 
 // Role changes.

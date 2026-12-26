@@ -92,6 +92,7 @@ fun AppNavigationDrawer(
     adminPendingCount: Int = 0,
     onOpenAdminQueue: () -> Unit = {},
     onOpenSmsOperations: () -> Unit = {},
+    onOpenSupportTicketQueue: () -> Unit = {},
     // REM-040: SOS desk. The count is shown so an active emergency is visible from the drawer,
     // not hidden one tap deeper — an operator who has to guess whether someone needs help is
     // the failure mode this story exists to remove.
@@ -184,6 +185,7 @@ fun AppNavigationDrawer(
      */
     onOpenMaintenanceMode: () -> Unit = {},
     onOpenBugReport: () -> Unit = {},
+    onOpenSupportTicketCenter: () -> Unit = {},
     /**
      * T44: Suggest an Improvement. Distinct from a bug on purpose, and distinct from a support ticket:
      * a suggestion is not a complaint, and routing it into a triage queue with an SLA is how suggestions
@@ -698,6 +700,17 @@ fun AppNavigationDrawer(
                             }
                         )
 
+                        // REM-132: ordinary account-support requests are separate from defect reports and suggestions.
+                        DrawerMenuItem(
+                            icon = Icons.Outlined.HelpOutline,
+                            title = stringResource(R.string.drawer_support_ticket_title),
+                            subtitle = stringResource(R.string.drawer_support_ticket_sub),
+                            onClick = {
+                                onDismiss()
+                                if (!isAuthenticated) onTriggerAuth() else onOpenSupportTicketCenter()
+                            }
+                        )
+
                         // GAP-007 AC4: where a person checks what became of a report. Placed
                         // immediately AFTER "Report a Bug" and before suggestions, because it is the
                         // follow-up to the entry above it rather than a peer of it.
@@ -751,6 +764,19 @@ fun AppNavigationDrawer(
                                 title = stringResource(R.string.sms_operations_title),
                                 subtitle = stringResource(R.string.sms_operations_subtitle),
                                 onClick = { onDismiss(); onOpenSmsOperations() }
+                            )
+                        }
+
+                        // REM-132: the support-ticket queue is visible only to the support-ticket capability.
+                        if (AdminOperatorDrawerEntry.SUPPORT_TICKETS in operatorEntries) {
+                            DrawerMenuItem(
+                                icon = Icons.Outlined.SupportAgent,
+                                title = stringResource(R.string.drawer_support_ticket_queue_title),
+                                subtitle = stringResource(R.string.drawer_support_ticket_queue_sub),
+                                onClick = {
+                                    onDismiss()
+                                    onOpenSupportTicketQueue()
+                                }
                             )
                         }
 

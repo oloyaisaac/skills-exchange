@@ -66,6 +66,9 @@ export type AdminAuditAction =
   // is the question a reporter asking about their report is really asking, and because a "FIXED" that
   // nobody can attribute is a claim rather than a fact.
   | "BUG_TRIAGE"
+  // REM-132: an operator replied to or changed the state of an ordinary support ticket. The free-text
+  // message is never copied into this ledger; ticket reference and status delta are sufficient evidence.
+  | "SUPPORT_TICKET_ACTION"
   // REM-121: an appeal. The RAISE action is a PARTY action rather than an operator one, and it is here
   // because raising it freezes settlement of the job -- the same money-stopping consequence as a
   // resolution, and one a worker's income can be parked behind for as long as nobody looks at it.
@@ -145,7 +148,7 @@ export function hasAdminClaim(token: unknown): boolean {
  *
  * The callable used to return `{ admin: boolean }` and nothing else. That is a gate, not an answer to the
  * question the console actually has: a `support_officer` and a `super_admin` both received `true` and both
- * were shown all 26 admin controls, so a restricted operator could press buttons the server would refuse.
+ * were shown all 27 admin controls, so a restricted operator could press buttons the server would refuse.
  * The client had no way to render "you may read this, not edit it" because the server never said which
  * capabilities it would honour.
  *
@@ -228,6 +231,7 @@ export const ADMIN_AUDIT_ACTIONS: readonly AdminAuditAction[] = [
   "DATA_ACCESS",
   "REFUND",
   "BUG_TRIAGE",
+  "SUPPORT_TICKET_ACTION",
   "DISPUTE_APPEAL_RAISE",
   "DISPUTE_APPEAL_DECIDE",
   // THE LIST HAD GONE STALE, and nothing noticed until a new action was used for the first time.

@@ -105,6 +105,7 @@ const {
   setDoorstepPin,
   verifyDoorstepPin,
   setWorkerAvailability,
+  setWorkerTemporaryUnavailability,
   publishWorkerLocation,
   reportWorkerLocationFailure,
   getWorkerAvailability,
@@ -184,6 +185,7 @@ const callable = {
   setPin: ft.wrap(setDoorstepPin),
   verifyPin: ft.wrap(verifyDoorstepPin),
   setAvailability: ft.wrap(setWorkerAvailability),
+  setTemporaryUnavailable: ft.wrap(setWorkerTemporaryUnavailability),
   publishLocation: ft.wrap(publishWorkerLocation),
   locationFailure: ft.wrap(reportWorkerLocationFailure),
   availability: ft.wrap(getWorkerAvailability),
@@ -4141,6 +4143,105 @@ test("a worker can go available and the backend records the consent", async () =
   assert.equal(typeof row.availabilitySetAt, "number");
 });
 
+test("a temporary availability window persists server-side, erases location, and does not record a decline", async () => {
+  await reset();
+  await seedProvider();
+  await callable.setAvailability({ available: true }, WORKER);
+  await callable.publishLocation({ latitude: 0.3476, longitude: 32.5825 }, WORKER);
+  await db.collection("worker_stats").doc("worker_1").set({ acceptedCount: 4, declinedCount: 2 });
+
+  const result = await callable.setTemporaryUnavailable({ durationMs: 60_000 }, WORKER);
+  assert.equal(result.success, true);
+  assert.equal(result.isAvailable, true, "the consent state remains enabled so the finite pause can expire");
+  assert.equal(result.locationErased, true);
+  assert.equal(result.unavailableUntil - result.serverNow, 60_000);
+
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(row.isAvailable, true);
+  assert.equal(row.unavailableUntil, result.unavailableUntil);
+  assert.equal(typeof row.unavailabilitySetAt, "number");
+  for (const field of ["latitude", "longitude", "geohash", "lastLocationAt"]) {
+    assert.equal(row[field], undefined, `${field} must be erased during the pause`);
+  }
+
+  const status = await callable.availability({}, WORKER);
+  assert.equal(status.blocker, "TEMPORARILY_UNAVAILABLE");
+  assert.equal(status.dispatchable, false);
+  assert.equal(status.unavailableUntil, result.unavailableUntil);
+  assert.equal((await db.collection("worker_stats").doc("worker_1").get()).data().declinedCount, 2);
+  assert.equal((await db.collection("worker_stats").doc("worker_1").get()).data().acceptedCount, 4);
+  assert.equal((await db.collection("dispatch_attempts").get()).size, 0, "pausing is not a decline or dispatch response");
+
+  await assert.rejects(callable.publishLocation({ latitude: 0.3476, longitude: 32.5825 }, WORKER), (error) => {
+    assert.equal(error.code, "failed-precondition");
+    return true;
+  });
+  const afterRefusal = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(afterRefusal.latitude, undefined, "a refused in-window publish cannot restore the position");
+});
+
+test("a pause and an in-flight location publish serialize so no location survives the pause", async () => {
+  await reset();
+  await seedProvider();
+  await callable.setAvailability({ available: true }, WORKER);
+  await callable.publishLocation({ latitude: 0.3476, longitude: 32.5825 }, WORKER);
+
+  const [pauseResult] = await Promise.allSettled([
+    callable.setTemporaryUnavailable({ durationMs: 60_000 }, WORKER),
+    callable.publishLocation({ latitude: 0.348, longitude: 32.583 }, WORKER),
+  ]);
+  assert.equal(pauseResult.status, "fulfilled");
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.ok(row.unavailableUntil > Date.now());
+  for (const field of ["latitude", "longitude", "geohash", "lastLocationAt"]) {
+    assert.equal(row[field], undefined, `${field} must not survive a concurrent publish`);
+  }
+});
+
+test("an expired temporary pause stops blocking after a fresh fix is published", async () => {
+  await reset();
+  await seedAvailableWorker("worker_1", {
+    unavailableUntil: Date.now() - 1,
+    unavailabilitySetAt: Date.now() - 60_000,
+  });
+
+  const status = await callable.availability({}, WORKER);
+  assert.equal(status.dispatchable, true);
+  assert.equal(status.blocker, null);
+
+  await callable.publishLocation({ latitude: 0.3476, longitude: 32.5825 }, WORKER);
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(row.unavailableUntil, undefined, "the expired marker is cleared on the next fresh publish");
+  assert.equal(row.unavailabilitySetAt, undefined);
+  assert.equal((await callable.availability({}, WORKER)).dispatchable, true);
+});
+
+test("a worker cannot create a finite pause while their availability consent is off", async () => {
+  await reset();
+  await seedProvider();
+  await assert.rejects(callable.setTemporaryUnavailable({ durationMs: 60_000 }, WORKER), (error) => {
+    assert.equal(error.code, "failed-precondition");
+    return true;
+  });
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.notEqual(row.isAvailable, true);
+  assert.equal(row.unavailableUntil, undefined);
+});
+
+test("invalid temporary availability durations are refused without writing a pause", async () => {
+  await reset();
+  await seedProvider();
+  await callable.setAvailability({ available: true }, WORKER);
+  for (const durationMs of [0, -1, 1.5, "60000", 604_800_001, Number.NaN]) {
+    await assert.rejects(callable.setTemporaryUnavailable({ durationMs }, WORKER), (error) => {
+      assert.equal(error.code, "invalid-argument");
+      return true;
+    });
+  }
+  const row = (await db.collection("providers").doc("worker_1").get()).data();
+  assert.equal(row.unavailableUntil, undefined);
+});
+
 test("a worker who never opted in is not dispatchable", async () => {
   await reset();
   await seedProvider();
@@ -4296,6 +4397,10 @@ test("availability callables require authentication", async () => {
   await reset();
   for (const caller of [{}, undefined]) {
     await assert.rejects(callable.setAvailability({ available: true }, caller), (error) => {
+      assert.equal(error.code, "unauthenticated");
+      return true;
+    });
+    await assert.rejects(callable.setTemporaryUnavailable({ durationMs: 60_000 }, caller), (error) => {
       assert.equal(error.code, "unauthenticated");
       return true;
     });

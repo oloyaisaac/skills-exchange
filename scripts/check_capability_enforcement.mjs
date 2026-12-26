@@ -3,7 +3,7 @@
  * REM-093: the capability matrix must be enforced at least as widely as this repo claims.
  *
  * `docs/TRUST_SAFETY_GAP_MATRIX.md` row 2 says, in as many words, that `requireCapability` is enforced
- * at N callable gates for M of the 21 declared capabilities, and that the rest of the admin surface still
+ * at N callable gates for M of the currently declared capabilities, and that the rest of the admin surface still
  * authorises on the flat `admin: true` claim. That sentence was true when it was written and nothing
  * kept it true: every one of these numbers is a property of `functions/src/index.ts`, and the next
  * callable added the old way would quietly re-widen the gap while the document kept claiming the
@@ -64,6 +64,10 @@ const PINNED_GATES = {
   decideSafetyAppeal: ["appeal.decide"],
   getSafetyAppealQueue: ["incident.investigate"],
   getDataAccessQueue: ["privacy.request.read"],
+  // REM-132: both queue/detail reads disclose private customer messages and the update mutates a case.
+  getSupportTicketQueue: ["support.ticket.manage"],
+  getSupportTicketDetails: ["support.ticket.manage"],
+  updateSupportTicket: ["support.ticket.manage"],
   publishAnnouncement: ["announcement.publish"],
   withdrawAnnouncement: ["announcement.publish"],
   listAnnouncementHistory: ["announcement.publish"],
@@ -460,8 +464,8 @@ if (invokedDirectly && process.argv.includes("--selftest")) {
 
   const declared = declaredCapabilities(readFileSync(ROLES, "utf8"));
   // Every capability any callable requires, not just the first per callable: a split gate introduces a
-  // capability no single-gate callable needs, and undercounting it would make the document's "for N of
-  // the 21" wrong in the reassuring direction.
+  // capability no single-gate callable needs, and undercounting it would make the document's declared
+  // coverage wrong in the reassuring direction.
   const enforced = new Set([...gates.values()].flat());
   for (const capability of enforced) {
     if (!declared.includes(capability)) {

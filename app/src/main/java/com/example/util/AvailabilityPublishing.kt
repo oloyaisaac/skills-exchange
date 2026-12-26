@@ -82,6 +82,15 @@ object AvailabilityPublishing {
 
     /** How long a published fix stays fresh enough to skip another request. */
     const val PUBLISH_INTERVAL_MS: Long = 45_000
+    /** Mirror of the server's hard cap: a temporary pause can never become an effective permanent opt-out. */
+    const val MAX_TEMPORARY_UNAVAILABILITY_MS: Long = 7L * 24 * 60 * 60 * 1000
+
+    fun isValidTemporaryUnavailabilityDuration(durationMs: Long): Boolean =
+        durationMs in 1..MAX_TEMPORARY_UNAVAILABILITY_MS
+
+    /** The finite pause ends at the exact server-provided timestamp; an expired pause is not re-created. */
+    fun isTemporaryPauseActive(unavailableUntilEpochMs: Long?, nowEpochMs: Long): Boolean =
+        unavailableUntilEpochMs != null && unavailableUntilEpochMs > nowEpochMs
 
     /**
      * The decision for one tick.

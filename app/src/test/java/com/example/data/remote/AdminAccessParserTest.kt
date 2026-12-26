@@ -275,8 +275,8 @@ class AdminAccessParserTest {
     }
 
     @Test
-    fun `there are exactly 27 capabilities, matching the server's matrix`() {
-        assertEquals(27, AdminCapability.entries.size)
+    fun `there are exactly 28 capabilities, matching the server's matrix`() {
+        assertEquals(28, AdminCapability.entries.size)
     }
 
     /* ------------------------------------------------------------------------ helpers */
@@ -298,7 +298,7 @@ class AdminAccessParserTest {
 
     companion object {
         /**
-         * The 27 spellings, duplicated here ON PURPOSE.
+         * The 28 spellings, duplicated here ON PURPOSE.
          *
          * If this were derived from `AdminCapability` the equality test above would be tautological. It is
          * a third copy -- the enum, the server, and this list -- and the test fails if the enum diverges
@@ -312,7 +312,7 @@ class AdminAccessParserTest {
             "evidence.read", "message.read", "review.moderate", "appeal.decide",
             "privacy.request.read", "retention.manage", "audit.read", "audit.reconcile",
             "role.assign", "recovery.review", "recovery.decide", "bug.triage",
-            "announcement.publish", "platform.maintenance",
+            "support.ticket.manage", "announcement.publish", "platform.maintenance",
         )
     }
 }

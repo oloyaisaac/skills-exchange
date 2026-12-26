@@ -54,10 +54,56 @@ export const AVAILABILITY_DEFAULTS = {
 /** Why a worker is not currently dispatchable, from the availability point of view only. */
 export type AvailabilityBlocker =
   | "NOT_AVAILABLE"
+  | "TEMPORARILY_UNAVAILABLE"
   | "NO_LOCATION"
   | "STALE_LOCATION"
   | "NO_FIX_WRITTEN"
   | "UNKNOWN";
+
+/** Server-owned fields for a finite matching pause. They are never added to the provider client allowlist. */
+export const TEMPORARY_UNAVAILABILITY_FIELD_NAMES = ["unavailableUntil", "unavailabilitySetAt"] as const;
+/** Hard cap prevents a nominally temporary pause from becoming an effectively permanent opt-out. */
+export const MAX_TEMPORARY_UNAVAILABILITY_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Validate the server-derived end; an absent, malformed, or out-of-range window is refused. */
+export function isValidUnavailabilityEnd(unavailableUntil: unknown, now: number): unavailableUntil is number {
+  return Number.isSafeInteger(now) && now >= 0 &&
+    Number.isSafeInteger(unavailableUntil) &&
+    Number(unavailableUntil) > now &&
+    Number(unavailableUntil) - now <= MAX_TEMPORARY_UNAVAILABILITY_MS;
+}
+
+/** The client chooses a duration; the server adds it to its own clock to produce the durable end. */
+export function isValidUnavailabilityDuration(durationMs: unknown): durationMs is number {
+  return Number.isSafeInteger(durationMs) && Number(durationMs) > 0 &&
+    Number(durationMs) <= MAX_TEMPORARY_UNAVAILABILITY_MS;
+}
+
+/** Interpret the durable pause marker against server time; malformed persisted state blocks rather than becoming absence. */
+export function unavailabilityBlocker(unavailableUntil: unknown, now: number): AvailabilityBlocker | null {
+  if (unavailableUntil === undefined || unavailableUntil === null) return null;
+  if (!Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(unavailableUntil) || Number(unavailableUntil) < 0) {
+    return "UNKNOWN";
+  }
+  if (Number(unavailableUntil) > now + MAX_TEMPORARY_UNAVAILABILITY_MS) return "UNKNOWN";
+  return Number(unavailableUntil) > now ? "TEMPORARILY_UNAVAILABLE" : null;
+}
+
+/** The only fields the timed-pause callable writes; the caller separately deletes the previously stored location. */
+export function buildTemporaryUnavailablePatch(unavailableUntil: unknown, context: { now: number }): {
+  unavailableUntil: number;
+  unavailabilitySetAt: number;
+  availabilityBlockedReason: null;
+} {
+  if (!isValidUnavailabilityEnd(unavailableUntil, context.now)) {
+    throw new Error("unavailability must have a safe end time within the next seven days");
+  }
+  return {
+    unavailableUntil,
+    unavailabilitySetAt: context.now,
+    availabilityBlockedReason: null,
+  };
+}
 
 // ---------------------------------------------------------------------------------------------
 // Inputs
@@ -78,6 +124,8 @@ export interface LocationPublish {
 
 export interface AvailabilityState {
   isAvailable?: boolean;
+  /** Server-owned epoch milliseconds. An expired marker is inert; a malformed present marker fails closed. */
+  unavailableUntil?: unknown;
   latitude?: number | null;
   longitude?: number | null;
   lastLocationAt?: number | null;
@@ -99,7 +147,7 @@ export interface AvailabilityState {
  */
 export function validatePublish(
   publish: LocationPublish,
-  context: { now: number; isAvailable: boolean }
+  context: { now: number; isAvailable: boolean; unavailableUntil?: unknown }
 ): AvailabilityBlocker | null {
   // Publishing while unavailable is not a soft error: accepting the fix would store a position the
   // worker has not consented to publish. This is the check that makes "publish only while
@@ -107,6 +155,8 @@ export function validatePublish(
   if (context.isAvailable !== true) return "NOT_AVAILABLE";
 
   if (!Number.isFinite(context.now)) return "UNKNOWN";
+  const pause = unavailabilityBlocker(context.unavailableUntil, context.now);
+  if (pause) return pause;
 
   const { latitude, longitude, accuracyMeters } = publish;
   if (
@@ -227,6 +277,8 @@ export function availabilityBlocker(
   context: { now: number }
 ): AvailabilityBlocker | null {
   if (!state) return "NOT_AVAILABLE";
+  const pause = unavailabilityBlocker(state.unavailableUntil, context.now);
+  if (pause) return pause;
   // Strict true. `undefined`, false, "true" and 1 are all "did not opt in".
   if (state.isAvailable !== true) return "NOT_AVAILABLE";
 

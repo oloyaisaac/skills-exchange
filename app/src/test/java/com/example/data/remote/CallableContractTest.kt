@@ -50,6 +50,32 @@ class CallableContractTest {
     }
 
     @Test
+    fun `temporary availability requires a numeric duration and has no client supplied end time`() {
+        assertEquals(
+            mapOf("durationMs" to 3_600_000L),
+            CallableContracts.payload("setWorkerTemporaryUnavailability", "durationMs" to 3_600_000L)
+        )
+        try {
+            CallableContracts.payload("setWorkerTemporaryUnavailability")
+            fail("the pause duration must be required")
+        } catch (error: CallableContractException) {
+            assertTrue(error.message!!.contains("durationMs"))
+        }
+        try {
+            CallableContracts.payload("setWorkerTemporaryUnavailability", "durationMs" to "tomorrow")
+            fail("the pause duration must be numeric")
+        } catch (error: CallableContractException) {
+            assertTrue(error.message!!.contains("durationMs"))
+        }
+        try {
+            CallableContracts.payload("setWorkerTemporaryUnavailability", "durationMs" to 60_000L, "unavailableUntil" to 9_999L)
+            fail("the client must not choose the server's end timestamp")
+        } catch (error: CallableContractException) {
+            assertTrue(error.message!!.contains("unavailableUntil"))
+        }
+    }
+
+    @Test
     fun `a missing required field is refused before the call`() {
         try {
             CallableContracts.payload("releaseEscrowToWorker", "jobId" to "job_1")

@@ -83,6 +83,26 @@ data class CancellationOutcome(
     val message: String
 )
 
+/** Server-owned availability state needed to restore a worker's finite pause after app restart. */
+data class WorkerAvailabilitySnapshot(
+    val exists: Boolean,
+    val isAvailable: Boolean,
+    val unavailableUntil: Long?,
+    val serverNow: Long
+)
+
+/** The server-selected end instant and clock reading for a temporary availability pause. */
+data class TemporaryAvailabilityPause(
+    val unavailableUntil: Long,
+    val serverNow: Long
+)
+
+private fun safeEpochMillis(value: Any?): Long? {
+    val raw = (value as? Number)?.toDouble() ?: return null
+    if (!raw.isFinite() || raw < 0.0 || raw > 9_007_199_254_740_991.0 || raw % 1.0 != 0.0) return null
+    return raw.toLong()
+}
+
 /** Result of one compare-and-set status write; only retryable failures consume the outbox budget. */
 sealed class JobStatusWriteResult {
     object Applied : JobStatusWriteResult()
@@ -695,6 +715,98 @@ class FirebaseService(private val context: Context? = null) {
     }
 
     /**
+     * REM-132: call a support endpoint and reject malformed success payloads. The callable remains the
+     * authorization boundary; this wrapper only gives the UI a typed, fail-closed response.
+     */
+    private suspend fun <T> callSupportTicket(
+        name: String,
+        payload: Map<String, Any>,
+        parse: (Map<*, *>?) -> T?
+    ): Result<T> = try {
+        val response = FirebaseFunctions.getInstance().getHttpsCallable(name).call(payload).await()
+        val data = response.data as? Map<*, *>
+        val parsed = parse(data) ?: throw IllegalStateException("The support response was incomplete. Please retry.")
+        Result.success(parsed)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+
+    suspend fun createSupportTicket(
+        requestId: String,
+        subject: String,
+        description: String,
+    ): Result<SupportTicketMutation> = callSupportTicket(
+        "createSupportTicket",
+        CallableContracts.payload(
+            "createSupportTicket",
+            "requestId" to requestId,
+            "subject" to subject,
+            "description" to description,
+        ),
+        SupportTicketPayloadParser::parseMutation,
+    )
+
+    suspend fun getMySupportTickets(): Result<SupportTicketList> = callSupportTicket(
+        "getMySupportTickets",
+        CallableContracts.payload("getMySupportTickets"),
+        SupportTicketPayloadParser::parseList,
+    )
+
+    suspend fun getMySupportTicket(reference: String): Result<SupportTicketThread> = callSupportTicket(
+        "getMySupportTicket",
+        CallableContracts.payload("getMySupportTicket", "reference" to reference),
+        SupportTicketPayloadParser::parseThread,
+    )
+
+    suspend fun replyToSupportTicket(
+        reference: String,
+        requestId: String,
+        message: String,
+    ): Result<SupportTicketMutation> = callSupportTicket(
+        "replyToSupportTicket",
+        CallableContracts.payload(
+            "replyToSupportTicket",
+            "reference" to reference,
+            "requestId" to requestId,
+            "message" to message,
+        ),
+        SupportTicketPayloadParser::parseMutation,
+    )
+
+    suspend fun getSupportTicketQueue(): Result<SupportTicketList> = callSupportTicket(
+        "getSupportTicketQueue",
+        CallableContracts.payload("getSupportTicketQueue"),
+        SupportTicketPayloadParser::parseList,
+    )
+
+    suspend fun getSupportTicketDetails(reference: String): Result<SupportTicketThread> = callSupportTicket(
+        "getSupportTicketDetails",
+        CallableContracts.payload("getSupportTicketDetails", "reference" to reference),
+        SupportTicketPayloadParser::parseThread,
+    )
+
+    suspend fun updateSupportTicket(
+        reference: String,
+        requestId: String,
+        action: String,
+        status: String? = null,
+        message: String? = null,
+    ): Result<SupportTicketMutation> = callSupportTicket(
+        "updateSupportTicket",
+        CallableContracts.payload(
+            "updateSupportTicket",
+            "reference" to reference,
+            "requestId" to requestId,
+            "action" to action,
+            "status" to status,
+            "message" to message,
+        ),
+        SupportTicketPayloadParser::parseMutation,
+    )
+
+    /**
      * T7: request account recovery. Works while SIGNED OUT -- that is the entire point.
      *
      * Returns a single message regardless of whether an account exists at that number. The client must not
@@ -1045,6 +1157,63 @@ class FirebaseService(private val context: Context? = null) {
             throw cancelled
         } catch (e: Exception) {
             Log.w("FirebaseService", "setWorkerAvailability failed: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * REM-125: set a bounded pause using a duration; the backend derives its end from server time.
+     * The provider document remains server-owned and the callable erases its previous location.
+     */
+    suspend fun setMyTemporaryUnavailability(durationMs: Long): Result<TemporaryAvailabilityPause> {
+        return try {
+            val result = FirebaseFunctions.getInstance()
+                .getHttpsCallable("setWorkerTemporaryUnavailability")
+                .call(CallableContracts.payload("setWorkerTemporaryUnavailability", "durationMs" to durationMs))
+                .await()
+            val data = result.data as? Map<*, *> ?: error("Temporary pause response was malformed.")
+            val unavailableUntil = safeEpochMillis(data["unavailableUntil"])
+                ?: error("Temporary pause response omitted its end time.")
+            val serverNow = safeEpochMillis(data["serverNow"])
+                ?: error("Temporary pause response omitted server time.")
+            if (data["success"] != true || data["isAvailable"] != true) {
+                error("Temporary pause was not accepted.")
+            }
+            Result.success(TemporaryAvailabilityPause(unavailableUntil, serverNow))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "setWorkerTemporaryUnavailability failed: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    /** Read server-owned availability state so an active pause is restored after process restart. */
+    suspend fun getMyAvailability(): Result<WorkerAvailabilitySnapshot> {
+        return try {
+            val result = FirebaseFunctions.getInstance()
+                .getHttpsCallable("getWorkerAvailability")
+                .call(CallableContracts.payload("getWorkerAvailability"))
+                .await()
+            val data = result.data as? Map<*, *> ?: error("Availability response was malformed.")
+            val rawUntil = data["unavailableUntil"]
+            val unavailableUntil = when (rawUntil) {
+                null -> null
+                else -> safeEpochMillis(rawUntil) ?: error("Availability response contained an invalid pause end.")
+            }
+            val serverNow = safeEpochMillis(data["serverNow"]) ?: System.currentTimeMillis()
+            Result.success(
+                WorkerAvailabilitySnapshot(
+                    exists = data["exists"] as? Boolean ?: false,
+                    isAvailable = data["isAvailable"] as? Boolean ?: false,
+                    unavailableUntil = unavailableUntil,
+                    serverNow = serverNow
+                )
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "getWorkerAvailability failed: ${e.javaClass.simpleName}")
             Result.failure(e)
         }
     }
@@ -4233,7 +4402,7 @@ class FirebaseService(private val context: Context? = null) {
      * state precisely so the UI can say "could not check" instead of asserting something false.
      *
      * Returns the rich model rather than a boolean because the console needs to know WHICH controls to
-     * render. A `support_officer` and a `super_admin` both used to receive `true` and were shown all 26.
+     * render. A `support_officer` and a `super_admin` both used to receive `true` and were shown all 27.
      */
     suspend fun checkAdminAccess(forceRefreshToken: Boolean = false): AdminAccess {
         return try {

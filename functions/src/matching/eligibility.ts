@@ -16,6 +16,7 @@
  */
 
 import { haversineKm, type LatLng } from "./geohash.js";
+import { unavailabilityBlocker } from "./availability.js";
 
 // ---------------------------------------------------------------------------------------------
 // Configuration
@@ -68,6 +69,8 @@ export interface Candidate {
   kycStatus: string;
   /** Explicit opt-in. Absent/false means the worker never agreed to be dispatched to. */
   isAvailable?: boolean;
+  /** Server-owned finite pause marker. Malformed present values fail closed. */
+  unavailableUntil?: unknown;
   suspended?: boolean;
   latitude?: number | null;
   longitude?: number | null;
@@ -100,6 +103,7 @@ export type ExclusionReason =
   | "KYC_NOT_APPROVED"
   | "SUSPENDED"
   | "NOT_AVAILABLE"
+  | "TEMPORARILY_UNAVAILABLE"
   | "SKILL_MISMATCH"
   | "BUSY"
   | "NO_LOCATION"
@@ -161,6 +165,8 @@ export function exclusionReason(
   if (!candidate.isActivated) return "NOT_ACTIVATED";
   if (normalise(candidate.kycStatus ?? "") !== "approved") return "KYC_NOT_APPROVED";
   if (candidate.suspended === true) return "SUSPENDED";
+  const pauseBlocker = unavailabilityBlocker(candidate.unavailableUntil, context.now);
+  if (pauseBlocker === "UNKNOWN" || pauseBlocker === "TEMPORARILY_UNAVAILABLE") return pauseBlocker;
   if (candidate.isAvailable !== true) return "NOT_AVAILABLE";
   if (!hasSkill(candidate, job)) return "SKILL_MISMATCH";
   if (candidate.busy === true) return "BUSY";

@@ -48,6 +48,7 @@ import com.example.data.remote.PhoneVerificationService.VerificationResponse
 import com.example.data.remote.DeletionStep
 import com.example.data.remote.CollectionSettlementBus
 import com.example.data.remote.FirebaseService
+import com.example.data.remote.WorkerAvailabilitySnapshot
 import com.example.data.remote.IdentityLinkRules
 import com.example.data.remote.IncidentSubmissionOutcome
 import com.example.data.remote.ReviewModerationOutcome
@@ -86,6 +87,7 @@ import com.example.util.OpportunityPresentation
 import com.example.util.OpportunityState
 import com.example.util.ProfileValidators
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.functions.FirebaseFunctionsException
 import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -254,6 +256,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     val themeMode = MutableStateFlow("LIGHT") // "LIGHT", "DARK", "SYSTEM"
     val isNavigationDrawerOpen = MutableStateFlow(false)
     val isWorkerOnline = MutableStateFlow(true)
+    /** Server-owned finite pause shown separately from the worker's durable availability consent. */
+    val workerUnavailableUntil = MutableStateFlow<Long?>(null)
+    val isAvailabilityActionPending = MutableStateFlow(false)
 
     // Progressive Authentication & Gated Credential state
     val isAuthenticated = MutableStateFlow(false)
@@ -583,12 +588,19 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 authState.value = AuthState.SignedIn
                 userRoleMode.value =
                     if (restoredProfile.currentActiveMode == "WORKER") "Offer Skills" else "Hire a Neighbor"
-                // B4: restore the persisted worker online/availability choice (defaults online).
+                // Restore the local choice first, then reconcile the authoritative server pause.
+                // The pause marker is durable on the provider row, so a process restart must not
+                // restart GPS publishing before `getWorkerAvailability` has had a chance to restore it.
                 isWorkerOnline.value = sessionManager.getWorkerOnline()
-                // MATCH-003: a worker who chose to be available before the app was killed is still
-                // available, and must start publishing again -- otherwise they stay "online" in the
-                // UI while their fix ages out and dispatch stops choosing them.
-                if (isWorkerOnline.value) startAvailabilityPublisher() else stopAvailabilityPublisher()
+                val cachedPauseUntil = sessionManager.getWorkerUnavailableUntil()
+                setWorkerTemporaryPause(cachedPauseUntil, System.currentTimeMillis())
+                val availabilitySnapshot = firebaseService.getMyAvailability().getOrNull()
+                if (availabilitySnapshot != null) {
+                    applyWorkerAvailabilitySnapshot(availabilitySnapshot)
+                } else {
+                    availabilityBlockedReason.value = "SERVER_UNAVAILABLE"
+                    if (isWorkerOnline.value) startAvailabilityPublisher() else stopAvailabilityPublisher()
+                }
 
                 if (!cachedIdentityTrusted) {
                     // The cached identity was stale: rewrite it with the AUTHORITATIVE Firebase UID
@@ -874,6 +886,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         viewModelScope.launch {
             val result = firebaseService.setMyAvailability(newOnline)
             if (result.isSuccess) {
+                workerUnavailableUntil.value = null
+                workerUnavailableDeadlineElapsedMs = null
+                sessionManager.setWorkerUnavailableUntil(null)
                 if (newOnline) startAvailabilityPublisher() else stopAvailabilityPublisher()
             }
             result.exceptionOrNull()?.let { error ->
@@ -882,6 +897,68 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 isWorkerOnline.value = !newOnline
                 viewModelScope.launch { sessionManager.setWorkerOnline(!newOnline) }
                 authError.value = "Could not change availability: ${CrashSafeReporting.message(error)}"
+            }
+        }
+    }
+
+    /** Set a server-timed availability pause without writing a decline or changing worker statistics. */
+    fun markWorkerTemporarilyUnavailable(durationMs: Long) {
+        if (!canAccessWorkerFeatures() || !isWorkerOnline.value) {
+            authError.value = "Turn availability on before pausing job offers."
+            return
+        }
+        if (!AvailabilityPublishing.isValidTemporaryUnavailabilityDuration(durationMs)) {
+            authError.value = "Choose a pause no longer than seven days."
+            return
+        }
+        if (isAvailabilityActionPending.value) return
+
+        isAvailabilityActionPending.value = true
+        val localNow = System.currentTimeMillis()
+        setWorkerTemporaryPause(localNow + durationMs, localNow)
+        stopAvailabilityPublisher()
+        viewModelScope.launch {
+            try {
+                val result = firebaseService.setMyTemporaryUnavailability(durationMs)
+                val pause = result.getOrNull()
+                if (pause != null) {
+                    setWorkerTemporaryPause(pause.unavailableUntil, pause.serverNow)
+                    sessionManager.setWorkerUnavailableUntil(workerUnavailableUntil.value)
+                    availabilityBlockedReason.value = null
+                    startAvailabilityPublisher()
+                } else {
+                    setWorkerTemporaryPause(null, System.currentTimeMillis())
+                    sessionManager.setWorkerUnavailableUntil(null)
+                    val failure = result.exceptionOrNull()
+                    authError.value = "Could not pause job offers: ${failure?.let(CrashSafeReporting::message) ?: "Please try again."}"
+                    if (isWorkerOnline.value) startAvailabilityPublisher()
+                }
+            } finally {
+                isAvailabilityActionPending.value = false
+            }
+        }
+    }
+
+    /** Resume early through the existing server availability callable; never trusts a client-only flag. */
+    fun resumeWorkerAvailability() {
+        if (!canAccessWorkerFeatures() || isAvailabilityActionPending.value) return
+        isAvailabilityActionPending.value = true
+        viewModelScope.launch {
+            try {
+                val result = firebaseService.setMyAvailability(true)
+                if (result.isSuccess) {
+                    isWorkerOnline.value = true
+                    sessionManager.setWorkerOnline(true)
+                    setWorkerTemporaryPause(null, System.currentTimeMillis())
+                    sessionManager.setWorkerUnavailableUntil(null)
+                    availabilityBlockedReason.value = null
+                    restartAvailabilityPublisher()
+                } else {
+                    val failure = result.exceptionOrNull()
+                    authError.value = "Could not resume job offers: ${failure?.let(CrashSafeReporting::message) ?: "Please try again."}"
+                }
+            } finally {
+                isAvailabilityActionPending.value = false
             }
         }
     }
@@ -1120,6 +1197,39 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     val availabilityBlockedReason = MutableStateFlow<String?>(null)
 
     private var availabilityJob: kotlinx.coroutines.Job? = null
+    /** Monotonic deadline prevents wall-clock edits from ending a pause early while the process lives. */
+    private var workerUnavailableDeadlineElapsedMs: Long? = null
+
+    private fun setWorkerTemporaryPause(unavailableUntil: Long?, serverNow: Long) {
+        val activeUntil = unavailableUntil.takeIf {
+            AvailabilityPublishing.isTemporaryPauseActive(it, serverNow)
+        }
+        workerUnavailableUntil.value = activeUntil
+        workerUnavailableDeadlineElapsedMs = activeUntil?.let { until ->
+            android.os.SystemClock.elapsedRealtime() + (until - serverNow)
+        }
+    }
+
+    private fun temporaryPauseRemainingMs(): Long {
+        val elapsedDeadline = workerUnavailableDeadlineElapsedMs
+        if (elapsedDeadline != null) return elapsedDeadline - android.os.SystemClock.elapsedRealtime()
+        val until = workerUnavailableUntil.value ?: return 0L
+        return until - System.currentTimeMillis()
+    }
+
+    private suspend fun applyWorkerAvailabilitySnapshot(snapshot: WorkerAvailabilitySnapshot) {
+        isWorkerOnline.value = snapshot.isAvailable
+        sessionManager.setWorkerOnline(snapshot.isAvailable)
+        setWorkerTemporaryPause(snapshot.unavailableUntil, snapshot.serverNow)
+        sessionManager.setWorkerUnavailableUntil(workerUnavailableUntil.value)
+        availabilityBlockedReason.value = null
+        if (snapshot.isAvailable) startAvailabilityPublisher() else stopAvailabilityPublisher()
+    }
+
+    private fun restartAvailabilityPublisher() {
+        stopAvailabilityPublisher()
+        startAvailabilityPublisher()
+    }
 
     private fun startAvailabilityPublisher() {
         if (availabilityJob?.isActive == true) return
@@ -1130,6 +1240,16 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             var everGranted = LocationHelper.hasLocationPermission(appContext)
             var lastReported: String? = null
             while (isWorkerOnline.value) {
+                val pauseRemainingMs = temporaryPauseRemainingMs()
+                if (pauseRemainingMs > 0) {
+                    kotlinx.coroutines.delay(pauseRemainingMs)
+                    continue
+                }
+                if (workerUnavailableUntil.value != null) {
+                    setWorkerTemporaryPause(null, System.currentTimeMillis())
+                    viewModelScope.launch { sessionManager.setWorkerUnavailableUntil(null) }
+                }
+
                 val granted = LocationHelper.hasLocationPermission(appContext)
                 if (granted) everGranted = true
                 val capability = com.example.util.LocationCapability(
@@ -1149,17 +1269,33 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     is AvailabilityTick.Stop -> return@launch
                     is AvailabilityTick.Idle -> Unit
                     is AvailabilityTick.RequestFix -> {
-                        val published = requestAndPublishFix()
-                        if (published) {
-                            lastPublishAtMs = System.currentTimeMillis()
-                            availabilityBlockedReason.value = null
-                            lastReported = null
-                        } else {
-                            // A failed fix is reported once, not every tick: repeating it would spam
-                            // the server with writes that all say the same thing.
-                            if (lastReported != AvailabilityBlockReason.SETTINGS_INSUFFICIENT.wireValue) {
-                                lastReported = AvailabilityBlockReason.SETTINGS_INSUFFICIENT.wireValue
-                                availabilityBlockedReason.value = lastReported
+                        when (requestAndPublishFix()) {
+                            AvailabilityPublishOutcome.PUBLISHED -> {
+                                lastPublishAtMs = System.currentTimeMillis()
+                                availabilityBlockedReason.value = null
+                                lastReported = null
+                            }
+                            AvailabilityPublishOutcome.TEMPORARILY_UNAVAILABLE -> {
+                                // A pause may have been set on another device while this fix was in
+                                // flight. Re-read the server end; never misreport it as a GPS failure.
+                                val snapshot = firebaseService.getMyAvailability().getOrNull()
+                                if (snapshot == null) {
+                                    availabilityBlockedReason.value = "SERVER_UNAVAILABLE"
+                                    stopAvailabilityPublisher()
+                                    return@launch
+                                }
+                                applyWorkerAvailabilitySnapshot(snapshot)
+                                lastPublishAtMs = null
+                                lastReported = null
+                                continue
+                            }
+                            AvailabilityPublishOutcome.FAILED -> {
+                                // A failed fix is reported once, not every tick: repeating it would
+                                // spam the server with writes that all say the same thing.
+                                if (lastReported != AvailabilityBlockReason.SETTINGS_INSUFFICIENT.wireValue) {
+                                    lastReported = AvailabilityBlockReason.SETTINGS_INSUFFICIENT.wireValue
+                                    availabilityBlockedReason.value = lastReported
+                                }
                             }
                         }
                     }
@@ -1195,13 +1331,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    private enum class AvailabilityPublishOutcome { PUBLISHED, FAILED, TEMPORARILY_UNAVAILABLE }
+
     /**
-     * One fix, published. Returns false when the device could not produce one this round.
-     *
-     * `LocationHelper` already refuses to invent coordinates when location services are off, so a
-     * failure here is a real "no position", never a fabricated one.
+     * One fix, published. A finite-pause refusal is distinct from a device/GPS failure and must not
+     * call `reportWorkerLocationFailure`, which would turn the pause into a permanent opt-out.
      */
-    private suspend fun requestAndPublishFix(): Boolean {
+    private suspend fun requestAndPublishFix(): AvailabilityPublishOutcome {
         // The repo's own pattern (FirebaseService.kt): resume only while active. Without the guard a
         // callback landing after cancellation throws, which on a background dispatcher surfaces as an
         // uncaught coroutine exception rather than a dropped frame.
@@ -1218,13 +1354,20 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 onLocationReceived = { result -> finish(result) },
                 onError = { finish(null) }
             )
-        } ?: return false
-        return firebaseService.publishMyLocation(
+        } ?: return AvailabilityPublishOutcome.FAILED
+        val result = firebaseService.publishMyLocation(
             latitude = fix.latitude,
             longitude = fix.longitude,
             accuracyMeters = fix.accuracy,
             deviceReportedAt = System.currentTimeMillis()
-        ).isSuccess
+        )
+        if (result.isSuccess) return AvailabilityPublishOutcome.PUBLISHED
+        val details = (result.exceptionOrNull() as? FirebaseFunctionsException)?.details as? Map<*, *>
+        return if (details?.get("blocker") == "TEMPORARILY_UNAVAILABLE") {
+            AvailabilityPublishOutcome.TEMPORARILY_UNAVAILABLE
+        } else {
+            AvailabilityPublishOutcome.FAILED
+        }
     }
 
     override fun onCleared() {
@@ -3606,6 +3749,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     private suspend fun clearLocalStateAfterSignOut() {
         repository.clearAllUserData()
         sessionManager.clearSession()
+        stopAvailabilityPublisher()
+        setWorkerTemporaryPause(null, System.currentTimeMillis())
+        isAvailabilityActionPending.value = false
         authState.value = AuthState.SignedOut
         isAuthenticated.value = false
         authError.value = null
@@ -5409,6 +5555,75 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         return firebaseService.submitSuggestion(title, description, area, screen)
     }
 
+    /** REM-132 customer support calls; request ids are created by the sheet and retained for exact retries. */
+    suspend fun createSupportTicket(
+        requestId: String,
+        subject: String,
+        description: String,
+    ): Result<com.example.data.remote.SupportTicketMutation> {
+        if (currentAuthenticatedUid() == null) {
+            return Result.failure(IllegalStateException("Sign in to contact support."))
+        }
+        return firebaseService.createSupportTicket(requestId, subject, description)
+    }
+
+    suspend fun getMySupportTickets(): Result<com.example.data.remote.SupportTicketList> {
+        if (currentAuthenticatedUid() == null) {
+            return Result.failure(IllegalStateException("Sign in to see your support tickets."))
+        }
+        return firebaseService.getMySupportTickets()
+    }
+
+    suspend fun getMySupportTicket(reference: String): Result<com.example.data.remote.SupportTicketThread> {
+        if (currentAuthenticatedUid() == null) {
+            return Result.failure(IllegalStateException("Sign in to view this support ticket."))
+        }
+        return firebaseService.getMySupportTicket(reference)
+    }
+
+    suspend fun replyToSupportTicket(
+        reference: String,
+        requestId: String,
+        message: String,
+    ): Result<com.example.data.remote.SupportTicketMutation> {
+        if (currentAuthenticatedUid() == null) {
+            return Result.failure(IllegalStateException("Sign in to reply to support."))
+        }
+        return firebaseService.replyToSupportTicket(reference, requestId, message)
+    }
+
+    private fun canManageSupportTickets(): Boolean {
+        val access = adminAccess.value as? com.example.data.remote.AdminAccess.Granted ?: return false
+        return !access.malformed && AdminCapability.SUPPORT_TICKET_MANAGE in access.capabilities
+    }
+
+    suspend fun getSupportTicketQueue(): Result<com.example.data.remote.SupportTicketList> {
+        if (!canManageSupportTickets()) {
+            return Result.failure(IllegalStateException("Support-ticket access is not available for this operator."))
+        }
+        return firebaseService.getSupportTicketQueue()
+    }
+
+    suspend fun getSupportTicketDetails(reference: String): Result<com.example.data.remote.SupportTicketThread> {
+        if (!canManageSupportTickets()) {
+            return Result.failure(IllegalStateException("Support-ticket access is not available for this operator."))
+        }
+        return firebaseService.getSupportTicketDetails(reference)
+    }
+
+    suspend fun updateSupportTicket(
+        reference: String,
+        requestId: String,
+        action: String,
+        status: String? = null,
+        message: String? = null,
+    ): Result<com.example.data.remote.SupportTicketMutation> {
+        if (!canManageSupportTickets()) {
+            return Result.failure(IllegalStateException("Support-ticket access is not available for this operator."))
+        }
+        return firebaseService.updateSupportTicket(reference, requestId, action, status, message)
+    }
+
     /**
      * INCIDENT-01: clear the last safety-report outcome.
      *
@@ -5653,6 +5868,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             firebaseService.signOut()
             repository.clearAllUserData()
             sessionManager.clearSession()
+            stopAvailabilityPublisher()
+            setWorkerTemporaryPause(null, System.currentTimeMillis())
+            isAvailabilityActionPending.value = false
             authState.value = AuthState.SignedOut
             isAuthenticated.value = false
             authError.value = null

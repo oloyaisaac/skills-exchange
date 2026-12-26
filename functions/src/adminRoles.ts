@@ -88,6 +88,10 @@ export const ADMIN_CAPABILITIES = [
   // conflating the two would either hand every support agent the whole defect queue or give the queue no
   // owner. `read_only_auditor` does not hold it -- triage changes a report's status, which is a write.
   "bug.triage",
+  // REM-132: an ordinary account-support ticket is distinct from a product defect, dispute or incident.
+  // `support_officer` may read and work this queue through audited callables, but gains no payment, KYC,
+  // private-message or safety authority as a side effect.
+  "support.ticket.manage",
   // Requirement 49: publishing a platform announcement.
   //
   // Its own capability rather than `user.read` or `bug.triage`, because an announcement is addressed to
@@ -170,7 +174,7 @@ export const GRANTS: Readonly<Record<AdminRole, readonly AdminCapability[]>> = {
   // T7: `recovery.review` opens the workflow (see the capability's own note). `recovery.decide` is NOT
   // granted here: a recovery that changes a number needs a second approver, and giving support both would
   // make the dual-approval rule a formality one role can perform alone.
-  support_officer: ["user.read", "privacy.request.read", "audit.read", "recovery.review", "bug.triage"],
+  support_officer: ["user.read", "privacy.request.read", "audit.read", "recovery.review", "bug.triage", "support.ticket.manage"],
   read_only_auditor: ["user.read", "audit.read"],
 };
 
@@ -252,6 +256,8 @@ export type SensitiveRecord =
   | "account_recovery"
   // T43: a bug report -- a screen, a job id and a free-text account of what the person was doing.
   | "bug_report"
+  // REM-132: an ordinary support ticket and its private reply thread.
+  | "support_ticket"
   // Requirement 50: a personal-data access request. Deciding one is not a read of a dispute or a payment;
   // it is the act that authorises releasing a copy of everything held about an account. Recording it as
   // `payment_record` or `dispute_evidence` would stamp a false type into the trail, which is the defect
@@ -301,6 +307,7 @@ const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   sos_incident: "incident.read",
   account_recovery: "recovery.review",
   bug_report: "bug.triage",
+  support_ticket: "support.ticket.manage",
   data_access_request: "privacy.request.read",
   // Requirement 49: only the publisher may read the announcement history, including withdrawal reasons.
   announcement: "announcement.publish",
