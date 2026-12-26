@@ -9129,6 +9129,13 @@ function customerAppealStatus(
     : submittedAtMillis !== null
       ? "PENDING"
       : "NOT_SUBMITTED";
+  // The idempotency key is server-written only after the authenticated transaction validates it.
+  // Echo it only to a dispute party so Android can match its retry to this exact appeal record;
+  // a status/grounds match without the same request id is not submission confirmation.
+  const rawRequestId = appeal.raiseRequestId ?? appeal.requestId;
+  const requestId = typeof rawRequestId === "string" && /^[A-Za-z0-9_-]{8,128}$/.test(rawRequestId)
+    ? rawRequestId
+    : null;
   const availability = appealAvailability({
     ...dispute,
     reportedBy: reporter,
@@ -9144,6 +9151,7 @@ function customerAppealStatus(
     eligibilityReason,
     deadlineAtMillis: availability.deadlineAt ?? null,
     appealStatus,
+    requestId,
     submittedByMe: appeal.submittedBy === callerUid,
     grounds: typeof appeal.grounds === "string" ? appeal.grounds : null,
     submittedAtMillis,

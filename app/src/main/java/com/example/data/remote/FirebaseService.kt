@@ -104,6 +104,8 @@ data class DisputeAppealSnapshot(
     val eligibilityReason: String?,
     val deadlineAtMillis: Long?,
     val appealStatus: String,
+    /** Server-stored idempotency key, exposed only by the party-scoped status callable. */
+    val requestId: String?,
     val submittedByMe: Boolean,
     val grounds: String?,
     val submittedAtMillis: Long?,
@@ -154,7 +156,9 @@ private fun safeReceiptMoney(value: Any?): Long? {
     return raw.toLong()
 }
 
-private fun parseDisputeAppealSnapshot(value: Any?): DisputeAppealSnapshot? {
+private val DISPUTE_APPEAL_REQUEST_ID_PATTERN = Regex("^[A-Za-z0-9_-]{8,128}$")
+
+internal fun parseDisputeAppealSnapshot(value: Any?): DisputeAppealSnapshot? {
     val row = value as? Map<*, *> ?: return null
     val status = row["status"] as? String ?: return null
     val eligible = row["eligible"] as? Boolean ?: return null
@@ -165,6 +169,7 @@ private fun parseDisputeAppealSnapshot(value: Any?): DisputeAppealSnapshot? {
         eligibilityReason = row["eligibilityReason"] as? String,
         deadlineAtMillis = safeEpochMillis(row["deadlineAtMillis"]),
         appealStatus = appealStatus,
+        requestId = (row["requestId"] as? String)?.takeIf(DISPUTE_APPEAL_REQUEST_ID_PATTERN::matches),
         submittedByMe = row["submittedByMe"] as? Boolean ?: false,
         grounds = row["grounds"] as? String,
         submittedAtMillis = safeEpochMillis(row["submittedAtMillis"]),

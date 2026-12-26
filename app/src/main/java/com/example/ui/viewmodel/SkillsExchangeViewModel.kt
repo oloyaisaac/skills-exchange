@@ -49,6 +49,7 @@ import com.example.data.remote.DeletionStep
 import com.example.data.remote.CollectionSettlementBus
 import com.example.data.remote.FirebaseService
 import com.example.data.remote.DisputeAppealSnapshot
+import com.example.data.remote.confirmsSubmission
 import com.example.data.remote.PaymentReceipt
 import com.example.data.remote.PaymentReceiptCursor
 import com.example.data.remote.WorkerAvailabilitySnapshot
@@ -5434,8 +5435,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     return@launch
                 }
                 val snapshot = statusResult.getOrNull()
-                val confirmed = snapshot?.submittedByMe == true && snapshot.grounds == normalizedGrounds &&
-                    snapshot.appealStatus == "PENDING"
+                val confirmed = snapshot?.confirmsSubmission(requestId, normalizedGrounds) == true
                 val state = disputeAppealStates.value[disputeId]
                     ?.takeIf { it.accountUid == actorUid }
                     ?: current
