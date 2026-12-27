@@ -1,8 +1,8 @@
 # Skills Exchange — Remaining Work and Roadmap
 
 **Companion to:** `docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md` (the audit and its evidence)
-**Date:** 2026-11-24 · **Branch:** `arena/15535ed2-skills-exchange` @ `09c1c77`
-**Mode:** planning only. Nothing here has been built, deployed, migrated or transacted.
+**Date:** 2026-11-24 · **Branch:** `arena/15535ed2-skills-exchange`
+**Mode:** historical roadmap snapshot. The current GAP-011/GAP-015 status below and in `prd.json` supersedes the initial NOT_STARTED entries; no deployment or money movement is authorized.
 
 Statuses use the same vocabulary as the audit. IDs reuse existing PRD story IDs where one exists;
 `INT-0NN` are the integration stories added by the PR #183 audit; `GAP-0NN` are new, for gaps that had
@@ -40,11 +40,11 @@ no story at all.
 | **GAP-008** | Age confirmation | **NOT IMPLEMENTED** | Zero code | 18+ gate at signup + server check | legal | **P1** |
 | **GAP-009** | Prohibited services policy | **NOT IMPLEMENTED** | No list | Policy list + taxonomy filter | legal | **P2** |
 | **GAP-010** | Professional licensing check | **NOT IMPLEMENTED** | No licence field | Licence field + verification for regulated trades | legal | **P2** |
-| **GAP-011** | Payment receipts | **NOT IMPLEMENTED** | No receipt type | Receipt document + screen | MTN | **P1** |
+| **GAP-011** | Payment receipts | **IMPLEMENTING** | Refund-specific trusted provider status adapter and end-to-end refund receipt commit remain missing; collection receipts and payer history/detail UI exist | First obtain current authoritative MTN documentation or written MTN confirmation of a refund-specific status operation; verify its request, response, authentication, and status semantics, bound to the exact refund reference, amount, and currency. Only then consider an adapter and owner-authorized provider-backed acceptance; no provider call or gate change before that evidence. | MTN | **P1** |
 | ~~**GAP-012**~~ **CLOSED (REM-106 audit)** | Review moderation | **WIRED** — this said "BUILT BUT NOT INTEGRATED — no hide/restore path". The path exists end to end: `decideReviewReport` (capability-gated on `review.moderate`) reads the report, resolves the review, calls `reviewModeration.decideReport`, then **recomputes** the subject's aggregate from every review's visibility rather than adjusting a running counter — which is the part that matters, since a subtraction on a drifted total is how a hidden review stays in the average. Visibility is written inside the same transaction as the report status. | — | none outstanding | — | — |
 | **GAP-013** | Provider responses to reviews | **NOT IMPLEMENTED** | No field | Response field + rules | GAP-012 | **P3** |
 | ~~**GAP-014**~~ **CLOSED (REM-108 audit)** | Report abusive reviews | **WIRED** — this said "NOT IMPLEMENTED — No report type". The report type exists: `REVIEW_REPORT_REASONS` in `reviewModeration.ts`, `fileReviewReport` (which refuses the review's own author, and requires an evidence reference for any reason that asserts a fact), and the `reportReview` callable that calls it. Decision is `decideReviewReport`, capability-gated on `review.moderate`. | — | none outstanding | — | — |
-| **GAP-015** | Dispute appeals | **BUILT BUT NOT INTEGRATED** | No live appeal path | Appeal callable + different-decider rule | INT-008 | **P1** |
+| **GAP-015** | Dispute appeals | **VERIFICATION_PENDING** | Exact-head CI (51978318999) and Android (51978318988) pass at 924cc54993ee83081ef4169ff09424846cb56134 after the handler-job retry; same-SHA push runs 51978313712/51978313731 also pass. The first handler attempt failed in the concurrent collection-receipt test (`INVALID_ARGUMENT: Transaction is invalid or closed`); cause unconfirmed. No dedicated authenticated Android customer-flow/device test covers submission and server read-back | Record the customer-flow/read-back verification; no money movement on appeal | INT-008 (implemented) | **P1** |
 | **GAP-016** | Admin web dashboard | **NOT IMPLEMENTED** | Whole product | Separate app | GAP-006 | **P2** |
 | **GAP-017** | Crash/ANR telemetry | **NOT IMPLEMENTED** | No reporter | Enable after privacy approval | legal | **P2** |
 | **GAP-018** | Release signing key + Play artifact | **BLOCKED** | No keystore | You create + store key; signed AAB | owner | **P0 before users** |
@@ -61,8 +61,8 @@ no story at all.
 
 ### 1. Work that can be completed entirely in code
 GAP-002, GAP-003, GAP-004, GAP-005, GAP-006, INT-001, INT-002, INT-003, INT-004, INT-005, INT-011,
-INT-012, INT-013, INT-016, GAP-007, GAP-012, GAP-014, GAP-015.
-*All of these are unblocked today and need no external input.*
+INT-012, INT-013, INT-016, GAP-007, GAP-012, GAP-014.
+*GAP-015's implementation and exact-head Firestore emulator/Android CI checks are present; only a dedicated authenticated customer-flow/device verification remains. GAP-011 is not code-only until the provider-specific refund-status contract is independently verified.*
 
 ### 2. Decisions **you** must make as project owner
 1. **INT-001**: should a posted job become `POSTED`, or should the dispatcher accept `REQUESTED`?
@@ -96,8 +96,7 @@ One supervised pilot job with a real client and a real worker; a device accessib
 walkthrough of the admin console by an actual operator.
 
 ### 6. Testing requiring a device or emulator
-INT-004 (emulator), GAP-019 (device), GAP-020 (device), the 219 emulator declarations and 803 Android
-tests — **none of which I can run here** (`java: command not found`).
+The current sandbox has no Java/JDK, Android SDK, Firebase CLI, or local Firestore emulator, so local Android/emulator execution is blocked. Hosted paths exist in `.github/workflows/android.yml` and `.github/workflows/ci.yml`; only results for the exact pushed commit count. GAP-019/GAP-020 still require physical-device verification.
 
 ### 7. Must be complete before accepting real payments
 GAP-022 (legal) → GAP-021 (MTN sandbox) → INT-006 (versioned commission) → GAP-004 (audited refunds) →
@@ -128,8 +127,9 @@ GAP-011 (receipts) → GAP-001 (deployment).
 - **Evidence:** the plumber's uid in no `dispatch_attempts` document.
 
 ### Phase 3 — Safety and admin integrity
-- **Build:** GAP-006, GAP-007, INT-013, INT-014, INT-016, GAP-015.
-- **Why:** every admin is currently omnipotent and unlogged; users cannot block anyone.
+- **Build:** GAP-006, GAP-007, INT-013, INT-014, INT-016.
+- **Why:** role boundaries, auditability, and user blocking still need their own completion work.
+- **Verification:** exact-head hosted CI run 51978318999 and Android run 51978318988 passed for 924cc54993ee83081ef4169ff09424846cb56134 after rerunning the failed handler job; same-SHA push runs 51978313712/51978313731 also passed. The first handler attempt failed in a concurrent collection-receipt test (`INVALID_ARGUMENT: Transaction is invalid or closed`); the cause is unconfirmed. No dedicated authenticated Android customer-flow/device test verifies submission plus server read-back, so keep VERIFICATION_PENDING until that check is recorded. Appeal itself moves no money.
 - **Test:** a KYC-only operator is refused a refund; a denial appears in the audit chain.
 
 ### Phase 4 — Money correctness (gated on law)
@@ -140,7 +140,7 @@ GAP-011 (receipts) → GAP-001 (deployment).
 
 ### Phase 5 — Agreements, disputes, reviews
 - **Build:** INT-007, INT-008, GAP-012, GAP-014.
-- **Test:** INT-008 additive-write, legacy-shaped resolver, duplicate-filing status, and retention-hold assertions passed in PR #280's Firestore emulator CI; pure adapter/retention tests cover `ESCALATED → APPEALED` and other legacy active spellings. The migration story is closed; this is not evidence that the full appeals workflow is complete.
+- **Test:** INT-008 additive-write, legacy-shaped resolver, duplicate-filing status, and retention-hold assertions passed in PR #280's Firestore emulator CI. GAP-015's callable, transactional audit, independent-decider and preserved-history paths passed exact-head hosted CI (run 51978318999) and Android compile/Robolectric checks (run 51978318988) at 924cc54993ee83081ef4169ff09424846cb56134 after rerunning a failed handler job; independent same-SHA push runs 51978313712/51978313731 also passed. The initial handler failure was in a concurrent collection-receipt test (`INVALID_ARGUMENT: Transaction is invalid or closed`) and remains unexplained. A dedicated authenticated Android customer-flow/device test remains unrecorded; no device end-to-end or money movement is claimed.
 
 ### Phase 6 — Legal surface and pilot
 - **Build:** GAP-008, GAP-024, GAP-023.
@@ -150,9 +150,7 @@ GAP-011 (receipts) → GAP-001 (deployment).
 
 # 4. PRD CHANGES MADE BY THIS AUDIT
 
-New stories only; **no existing story's status was changed, none promoted, none deleted**:
-
-`GAP-001` … `GAP-026` — 26 stories, all `NOT_STARTED`, with dependencies and acceptance criteria.
+Historical record of the original planning audit: it added `GAP-001` … `GAP-026` (26 stories) without promoting or deleting existing stories. Subsequent source review corrected GAP-011 and GAP-015 from their stale initial `NOT_STARTED` claims; the current statuses and evidence are in `prd.json` and the table above.
 
 > **Note on honesty:** several of these describe work that a reader might assume is done because a
 > module or callable exists (e.g. review moderation, enforcement, sensitive-access audit). They are

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { hasVerifiedCollectionSuccess } from "./collectionEvidence";
+import { hasRecordedEscrowApplication, hasVerifiedCollectionSuccess } from "./collectionEvidence";
 import { isSafeIdentifier } from "./paymentContract";
 
 export interface CollectionReceiptPricingSnapshot {
@@ -42,7 +42,11 @@ export interface CollectionPaymentReceipt {
   successEvidenceVersion: 1;
   jobReferenceEvidenceVersion: 1;
   amountUgx: number;
+  /** The provider-confirmed amount, independently named for the customer receipt. */
+  providerAmountUgx: number;
   currency: "UGX";
+  /** Present only when the immutable pricing snapshot passes the current exact-sum checks. */
+  platformFeeUgx: number | null;
   pricingSnapshot: CollectionReceiptPricingSnapshot;
   pricingStatus: "VERIFIED" | "REQUIRES_RECONCILIATION";
   provider: "MTN_MOMO";
@@ -244,7 +248,11 @@ export function buildCollectionPaymentReceipt(
     successEvidenceVersion: 1,
     jobReferenceEvidenceVersion: 1,
     amountUgx: payment.amount,
+    // The success marker is only written by `decideConfirmation` after the authenticated provider's
+    // exact amount and currency match this server-reserved amount; no second amount is guessed here.
+    providerAmountUgx: payment.amount,
     currency: "UGX",
+    platformFeeUgx: pricingStatus === "VERIFIED" ? pricingSnapshot.platformFeeUgx : null,
     pricingSnapshot,
     pricingStatus,
     provider: "MTN_MOMO",
@@ -316,7 +324,12 @@ export interface RefundPaymentReceipt {
   refundId: string;
   reference: string;
   amountUgx: number;
+  /** Exact amount from refund-specific provider evidence, not the stored refund label. */
+  providerAmountUgx: number;
   currency: "UGX";
+  /** Original collection fee is shown only when that pricing snapshot is independently valid. */
+  platformFeeUgx: number | null;
+  pricingStatus: "VERIFIED" | "REQUIRES_RECONCILIATION";
   provider: "MTN_MOMO";
   method: "MTN_MOMO";
   status: "PROVIDER_CONFIRMED";
@@ -345,6 +358,8 @@ export function buildRefundPaymentReceipt(
       !safeUgx(refund.amount, false) || refund.currency !== "UGX" ||
       collection.transactionId !== refund.collectionTransactionId || collection.jobId !== refund.jobId ||
       collection.clientUid !== refund.payerUid || collection.provider !== "MTN_MOMO" ||
+      collection.providerReferenceId !== refund.providerReferenceId ||
+      !hasRecordedEscrowApplication(collection) ||
       collection.currency !== "UGX" || !safeUgx(collection.amount, false) ||
       evidence.operationReference !== refund.refundRef || evidence.jobId !== refund.jobId ||
       evidence.amountUgx !== refund.amount || evidence.verifiedAtMillis <= 0) {
@@ -352,6 +367,10 @@ export function buildRefundPaymentReceipt(
   }
   const rawContext = collection.receiptContext;
   const context = receiptContextMatches(rawContext, collection) ? rawContext : null;
+  const pricingStatus = context?.pricingStatus === "VERIFIED" &&
+      isVerifiedPricingSnapshot(context.pricingSnapshot, collection.amount)
+    ? "VERIFIED"
+    : "REQUIRES_RECONCILIATION";
   return {
     schemaVersion: 1,
     receiptType: "REFUND",
@@ -359,9 +378,12 @@ export function buildRefundPaymentReceipt(
     jobId: refund.jobId,
     collectionTransactionId: refund.collectionTransactionId,
     refundId: refund.refundRef,
-    reference: refund.providerReferenceId,
+    reference: evidence.operationReference,
     amountUgx: refund.amount,
+    providerAmountUgx: evidence.amountUgx,
     currency: "UGX",
+    platformFeeUgx: pricingStatus === "VERIFIED" ? context!.pricingSnapshot.platformFeeUgx : null,
+    pricingStatus,
     provider: "MTN_MOMO",
     method: "MTN_MOMO",
     status: "PROVIDER_CONFIRMED",
@@ -377,4 +399,25 @@ export function sameCollectionReceiptBinding(
   candidate: CollectionPaymentReceipt,
 ): boolean {
   return deepEqual(existing, candidate);
+}
+
+/**
+ * A refund receipt may be replayed only for the same provider operation and money bindings.
+ * `occurredAtMillis`/`historyAtMillis` are local verification times (not provider event times), so
+ * concurrent status polls can differ there without making the deterministic receipt id collide.
+ */
+export function sameRefundReceiptBinding(
+  existing: Record<string, unknown>,
+  candidate: RefundPaymentReceipt,
+): boolean {
+  if (!safeUgx(existing.occurredAtMillis, false) ||
+      existing.occurredAtMillis !== existing.historyAtMillis) return false;
+  const withoutVerificationTime = (value: Record<string, unknown>) => {
+    const { occurredAtMillis: _occurredAt, historyAtMillis: _historyAt, ...binding } = value;
+    return binding;
+  };
+  return deepEqual(
+    withoutVerificationTime(existing),
+    withoutVerificationTime(candidate as unknown as Record<string, unknown>),
+  );
 }

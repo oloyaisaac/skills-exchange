@@ -3180,6 +3180,11 @@ class SkillsExchangeRepository(
 
     suspend fun getDisputeForJob(jobId: String): DisputeEntity? = db.disputeDao().getDisputeForJob(jobId)
 
+    suspend fun getMyDisputePage(
+        cursor: com.example.data.remote.DisputePageCursor?,
+        limit: Int = 25
+    ): Result<com.example.data.remote.PartyDisputePage> = firebaseService.getMyDisputePage(cursor, limit)
+
     suspend fun getMyDisputeAppealStatus(disputeId: String): Result<com.example.data.remote.DisputeAppealSnapshot> =
         firebaseService.getMyDisputeAppealStatus(disputeId)
 

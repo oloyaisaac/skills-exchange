@@ -24,11 +24,17 @@
     <string name="receipt_detail_type">Aina ya risiti</string>
     <string name="receipt_detail_status">Hali iliyorekodiwa</string>
     <string name="receipt_detail_amount">Kiasi kilichorekodiwa</string>
+    <string name="receipt_detail_provider_amount">Kiasi kilichothibitishwa na mtoa huduma</string>
+    <string name="receipt_detail_platform_fee">Ada ya mfumo kutoka kwenye bei ya ukusanyaji</string>
+    <string name="receipt_detail_value_unavailable">Haijaandikwa au haijathibitishwa</string>
     <string name="receipt_detail_currency">Sarafu</string>
     <string name="receipt_detail_provider">Mtoa huduma</string>
+    <string name="receipt_detail_method">Njia ya malipo</string>
     <string name="receipt_detail_reference">Kumbukumbu ya mtoa huduma</string>
     <string name="receipt_detail_job_id">Kitambulisho cha kazi</string>
     <string name="receipt_detail_transaction_id">Kitambulisho cha muamala wa ukusanyaji</string>
+    <string name="receipt_detail_payer">Kitambulisho cha akaunti ya mlipaji</string>
+    <string name="receipt_detail_worker">Kitambulisho cha akaunti ya mfanyakazi</string>
     <string name="receipt_detail_date">Tarehe ya risiti</string>
     <string name="receipt_detail_pricing">Ushahidi wa bei</string>
     <string name="receipt_detail_escrow">Hali ya escrow</string>

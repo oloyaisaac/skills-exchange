@@ -35,7 +35,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.rememberAsyncImagePainter
 import androidx.compose.ui.res.stringResource
 import com.example.R
-import com.example.data.db.DisputeEntity
 import com.example.data.db.JobPostEntity
 import com.example.data.db.UserProfileEntity
 import com.example.data.db.WorkerKycEntity
@@ -43,6 +42,7 @@ import com.example.data.remote.PaymentReceipt
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.SkillsExchangeViewModel
 import com.example.ui.viewmodel.DisputeAppealUiState
+import com.example.ui.viewmodel.DisputeDiscoveryUiState
 import com.example.util.CurrencyRegion
 import java.text.DateFormat
 import java.util.Date
@@ -399,11 +399,27 @@ private fun ReceiptDetailPanel(
                         R.string.receipt_detail_amount,
                         CurrencyRegion.format(receipt.amountUgx.toDouble(), CurrencyRegion.UGANDA)
                     )
+                    ReceiptDetailLine(
+                        R.string.receipt_detail_provider_amount,
+                        receipt.providerAmountUgx?.let { CurrencyRegion.format(it.toDouble(), CurrencyRegion.UGANDA) }
+                            ?: stringResource(R.string.receipt_detail_value_unavailable)
+                    )
+                    ReceiptDetailLine(
+                        R.string.receipt_detail_platform_fee,
+                        receipt.platformFeeUgx?.let { CurrencyRegion.format(it.toDouble(), CurrencyRegion.UGANDA) }
+                            ?: stringResource(R.string.receipt_detail_value_unavailable)
+                    )
                     ReceiptDetailLine(R.string.receipt_detail_currency, receipt.currency)
                     ReceiptDetailLine(R.string.receipt_detail_provider, receipt.provider.replace('_', ' '))
+                    ReceiptDetailLine(R.string.receipt_detail_method, receipt.method.replace('_', ' '))
                     ReceiptDetailLine(R.string.receipt_detail_reference, receipt.reference)
                     ReceiptDetailLine(R.string.receipt_detail_job_id, receipt.jobId)
                     ReceiptDetailLine(R.string.receipt_detail_transaction_id, receipt.collectionTransactionId)
+                    ReceiptDetailLine(R.string.receipt_detail_payer, receipt.payerUid)
+                    ReceiptDetailLine(
+                        R.string.receipt_detail_worker,
+                        receipt.workerUid ?: stringResource(R.string.receipt_detail_value_unavailable)
+                    )
                     ReceiptDetailLine(
                         R.string.receipt_detail_date,
                         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(receipt.historyAtMillis))
@@ -434,20 +450,28 @@ private fun ReceiptDetailLine(labelResource: Int, value: String) {
 fun TrustSafetySheet(
     isOpen: Boolean,
     jobs: List<JobPostEntity>,
-    disputes: List<DisputeEntity>,
+    isAuthenticated: Boolean = true,
+    accountUid: String? = null,
+    discoveryState: DisputeDiscoveryUiState = DisputeDiscoveryUiState(),
     appealStates: Map<String, DisputeAppealUiState> = emptyMap(),
-    onRefreshAppeals: () -> Unit = {},
+    onRefreshDisputes: () -> Unit = {},
+    onLoadMoreDisputes: () -> Unit = {},
+    onTriggerAuth: () -> Unit = {},
     onRefreshAppeal: (String) -> Unit = {},
     onSubmitAppeal: (String, String) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
     if (!isOpen) return
-    LaunchedEffect(isOpen) {
-        if (isOpen) onRefreshAppeals()
+    LaunchedEffect(isOpen, isAuthenticated, accountUid) {
+        if (isOpen && isAuthenticated && !accountUid.isNullOrBlank()) onRefreshDisputes()
     }
 
     val sosJobs = jobs.filter { it.isSosTriggered }
-    val openDisputes = disputes.filter { it.status.uppercase() != "RESOLVED" }
+    val hasVerifiedPartyListScope = isAuthenticated && !accountUid.isNullOrBlank() &&
+        discoveryState.accountUid == accountUid
+    val visibleRecords = if (hasVerifiedPartyListScope) discoveryState.records else emptyList()
+    val openDisputes = visibleRecords.map { it.dispute }
+        .filter { it.status.uppercase() != "RESOLVED" }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -500,61 +524,159 @@ fun TrustSafetySheet(
 
             SheetSectionLabel("DISPUTES")
 
-            if (disputes.isEmpty()) {
-                SheetInfoBox("You have no disputes on record.")
-            } else {
-                disputes.forEach { dispute ->
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, Slate200)
+            if (!isAuthenticated) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, Slate200)
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = dispute.disputeReason.replace('_', ' '),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Slate900
-                                )
-                                Text(
-                                    text = dispute.status.uppercase(),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (dispute.status.uppercase() == "RESOLVED") IndustrialEmerald else AmberUrgent
-                                )
-                            }
-                            if (dispute.description.isNotBlank()) {
-                                Text(dispute.description, fontSize = 10.5.sp, color = Slate600, lineHeight = 14.sp)
-                            }
-                            val amountMinor = dispute.resolutionAmountMinor
-                            if (dispute.resolutionType.isNotBlank() || com.example.util.DisputeMoney.toFirestoreUgx(amountMinor) == null) {
-                                val amountText = when {
-                                    com.example.util.DisputeMoney.toFirestoreUgx(amountMinor) == null -> " • Amount needs review"
-                                    amountMinor != null && amountMinor > 0 -> " • " + CurrencyRegion.formatMinor(amountMinor)
-                                    else -> ""
-                                }
-                                val resolutionLabel = if (dispute.resolutionType.isBlank()) "Resolution" else
-                                    "Resolution: ${dispute.resolutionType.replace('_', ' ')}"
-                                Text(
-                                    text = resolutionLabel + amountText,
-                                    fontSize = 10.sp,
-                                    color = Slate500
-                                )
-                            }
-                            DisputeAppealCard(
-                                disputeId = dispute.id,
-                                state = appealStates[dispute.id] ?: DisputeAppealUiState(isLoading = false),
-                                onRefresh = { onRefreshAppeal(dispute.id) },
-                                onSubmit = { grounds -> onSubmitAppeal(dispute.id, grounds) }
-                            )
+                        Text(stringResource(R.string.trust_safety_sign_in_body), fontSize = 12.sp, color = Slate700)
+                        Button(onClick = onTriggerAuth, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.trust_safety_sign_in_action))
                         }
+                    }
+                }
+            } else if (accountUid.isNullOrBlank()) {
+                SheetInfoBox(stringResource(R.string.trust_safety_disputes_unavailable))
+                OutlinedButton(onClick = onRefreshDisputes, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.trust_safety_disputes_retry))
+                }
+            } else if (discoveryState.accountUid != accountUid) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text(stringResource(R.string.trust_safety_loading_disputes), fontSize = 11.sp, color = Slate600)
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onRefreshDisputes,
+                    enabled = !discoveryState.isLoading && !discoveryState.isLoadingMore,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(stringResource(R.string.trust_safety_refresh))
+                }
+                when {
+                    discoveryState.isLoading -> Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(stringResource(R.string.trust_safety_loading_disputes), fontSize = 11.sp, color = Slate600)
+                    }
+                    discoveryState.errorCode != null && visibleRecords.isEmpty() -> Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SheetInfoBox(stringResource(R.string.trust_safety_disputes_unavailable))
+                        OutlinedButton(onClick = onRefreshDisputes, modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.trust_safety_disputes_retry))
+                        }
+                    }
+                    visibleRecords.isEmpty() && discoveryState.skippedMalformed > 0 -> SheetInfoBox(
+                        stringResource(R.string.trust_safety_malformed_disputes)
+                    )
+                    visibleRecords.isEmpty() && discoveryState.hasMore -> SheetInfoBox(
+                        stringResource(R.string.trust_safety_empty_page)
+                    )
+                    visibleRecords.isEmpty() -> SheetInfoBox(stringResource(R.string.trust_safety_no_disputes))
+                    else -> visibleRecords.forEach { record ->
+                        val dispute = record.dispute
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, Slate200)
+                        ) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = dispute.disputeReason.replace('_', ' '),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Slate900
+                                    )
+                                    Text(
+                                        text = dispute.status.uppercase(),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (dispute.status.uppercase() == "RESOLVED") IndustrialEmerald else AmberUrgent
+                                    )
+                                }
+                                record.reference?.takeIf { it.isNotBlank() }?.let { reference ->
+                                    Text(
+                                        stringResource(R.string.trust_safety_case_reference, reference),
+                                        fontSize = 10.sp,
+                                        color = Slate500
+                                    )
+                                }
+                                if (dispute.description.isNotBlank()) {
+                                    Text(dispute.description, fontSize = 10.5.sp, color = Slate600, lineHeight = 14.sp)
+                                }
+                                val amountMinor = dispute.resolutionAmountMinor
+                                if (dispute.resolutionType.isNotBlank() || com.example.util.DisputeMoney.toFirestoreUgx(amountMinor) == null) {
+                                    val amountText = when {
+                                        com.example.util.DisputeMoney.toFirestoreUgx(amountMinor) == null -> " • Amount needs review"
+                                        amountMinor != null && amountMinor > 0 -> " • " + CurrencyRegion.formatMinor(amountMinor)
+                                        else -> ""
+                                    }
+                                    val resolutionLabel = if (dispute.resolutionType.isBlank()) "Resolution" else
+                                        "Resolution: ${dispute.resolutionType.replace('_', ' ')}"
+                                    Text(
+                                        text = resolutionLabel + amountText,
+                                        fontSize = 10.sp,
+                                        color = Slate500
+                                    )
+                                }
+                                DisputeAppealCard(
+                                    disputeId = dispute.id,
+                                    state = appealStates[dispute.id]
+                                        ?.takeIf { it.accountUid == accountUid }
+                                        ?: DisputeAppealUiState(
+                                            accountUid = accountUid,
+                                            isLoading = false,
+                                            snapshot = record.appeal
+                                        ),
+                                    onRefresh = { onRefreshAppeal(dispute.id) },
+                                    onSubmit = { grounds -> onSubmitAppeal(dispute.id, grounds) }
+                                )
+                            }
+                        }
+                    }
+                }
+                if (discoveryState.errorCode != null && visibleRecords.isNotEmpty()) {
+                    SheetInfoBox(stringResource(R.string.trust_safety_disputes_unavailable))
+                    OutlinedButton(
+                        onClick = { if (discoveryState.hasMore) onLoadMoreDisputes() else onRefreshDisputes() },
+                        enabled = !discoveryState.isLoadingMore,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(stringResource(R.string.trust_safety_disputes_retry)) }
+                }
+                if (discoveryState.skippedMalformed > 0 && visibleRecords.isNotEmpty()) {
+                    SheetInfoBox(stringResource(R.string.trust_safety_malformed_disputes))
+                }
+                if (discoveryState.hasMore) {
+                    OutlinedButton(
+                        onClick = onLoadMoreDisputes,
+                        enabled = !discoveryState.isLoadingMore && !discoveryState.isLoading,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (discoveryState.isLoadingMore) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(stringResource(R.string.trust_safety_load_more))
                     }
                 }
             }

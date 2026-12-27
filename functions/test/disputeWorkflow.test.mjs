@@ -69,6 +69,8 @@ test("REM-144: every registered case kind has a reference rule with the shared d
   assert.equal(normalizeCaseReference(first.toLowerCase(), "DSP"), first);
   assert.equal(normalizeCaseReference("DSP-260301-I00", "DSP"), null);
   assert.equal(normalizeCaseReference("DSP-260301-200", "DSP"), null);
+  assert.equal(normalizeCaseReference(`DSP-260301-${"2".repeat(12)}`, "DSP"), null);
+  assert.match(makeCaseReference("DSP", T0, Number.MAX_SAFE_INTEGER), /^DSP-260301-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{11}$/);
   assert.doesNotMatch(CASE_REFERENCE_ALPHABET, /[01ILO]/);
   assert.throws(() => makeCaseReference("DSP", T0, -1), /non-negative safe integer/);
   assert.throws(() => makeCaseReferenceFor("BUG_REPORT", T0, 0), /requires a category/);

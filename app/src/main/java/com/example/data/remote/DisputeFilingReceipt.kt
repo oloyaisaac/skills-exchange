@@ -4,14 +4,14 @@ package com.example.data.remote
 object DisputeFilingReceipt {
     const val UNCONFIRMED = "Filing could not be confirmed. Check existing disputes before retrying."
 
-    private val referencePattern = Regex("^DSP-\\d{6}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{3,}$")
+    private val referencePattern = Regex("^DSP-\\d{6}-[23456789ABCDEFGHJKMNPQRSTUVWXYZ]{3,11}$")
 
     private fun validId(value: Any?): String? = (value as? String)?.takeIf { id ->
         id.isNotEmpty() && id.length <= 128 && id != "." && id != ".." &&
             id.none { it.isWhitespace() || it == '/' || it.code < 32 || it.code == 127 }
     }
 
-    private fun validReference(value: Any?): String? = (value as? String)?.takeIf { reference ->
+    fun validReference(value: Any?): String? = (value as? String)?.takeIf { reference ->
         referencePattern.matches(reference)
     }
 

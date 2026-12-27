@@ -8,11 +8,11 @@
  *
  * The rules, all enforced here:
  *
- *   - the status of a story is exactly one of DONE, IN_PROGRESS, VERIFICATION_PENDING, NOT_STARTED,
- *     UNVERIFIED — no legacy spelling survives;
+ *   - the status of a story is exactly one of DONE, IMPLEMENTING, IN_PROGRESS, VERIFICATION_PENDING,
+ *     NOT_STARTED, UNVERIFIED; `IN_PROGRESS` remains accepted for existing records;
  *   - DONE requires a `verification_note` that starts with `evidence:` and is long enough to be a record
  *     rather than a tick;
- *   - IN_PROGRESS requires a `verification_note` recording what is done and what is NOT;
+ *   - IMPLEMENTING and legacy IN_PROGRESS require a `verification_note` recording what is done and what is NOT;
  *   - a DONE note may not contain a disqualifying phrase (PARTIAL, "does not exist", ...), because a
  *     paragraph saying a thing is partial and a status saying it is done cannot both be true;
  *   - UNVERIFIED requires a `verification_note` saying why it is not claimed;
@@ -42,7 +42,7 @@ import { auditCompletionStory, COMPLETION_STATUSES } from "./lib/completion_stor
 export const DISQUALIFYING =
   /^\s*(?:evidence:\s*)?PARTIAL\b|\bNOT IMPLEMENTED\b|no implementation|deliverable is ABSENT|the (?:entity|feature|screen|module|spec) is absent|is not implemented|no such (?:screen|module|entity)/i;
 
-export const STATUSES = ["DONE", "IN_PROGRESS", "VERIFICATION_PENDING", "NOT_STARTED", "UNVERIFIED"];
+export const STATUSES = ["DONE", "IMPLEMENTING", "IN_PROGRESS", "VERIFICATION_PENDING", "NOT_STARTED", "UNVERIFIED"];
 const MIN_EVIDENCE = 40;
 
 export function auditStories(stories) {
@@ -88,8 +88,8 @@ export function auditStories(stories) {
     // 25 of 26 IN_PROGRESS stories were in exactly that state, their real state recoverable only by
     // re-deriving it from the code. The note is not ceremony: it is the difference between a handoff
     // and a rumour.
-    if (story.status === "IN_PROGRESS" && note.length === 0) {
-      problems.push(`${id}: IN_PROGRESS without a verification_note recording what is done and what is not`);
+    if ((story.status === "IMPLEMENTING" || story.status === "IN_PROGRESS") && note.length === 0) {
+      problems.push(`${id}: ${story.status} without a verification_note recording what is done and what is not`);
     }
 
     // R15c: the inverse of the DISQUALIFYING rule. A note that OPENS with "evidence:" is asserting a
@@ -167,7 +167,8 @@ function selftest() {
   const ok = [
     { id: "A-1", status: "DONE", verification_note: "evidence: CI run 44807529394, backend 318/318 green on 5247699" },
     { id: "A-2", status: "UNVERIFIED", verification_note: "marked complete by an earlier agent; not re-verified" },
-    { id: "A-3", status: "IN_PROGRESS", verification_note: "half: the module is extracted and tested; the UI half is not started" },
+    { id: "A-3", status: "IMPLEMENTING", verification_note: "half: the module is extracted and tested; the UI half is not started" },
+    { id: "A-5", status: "IN_PROGRESS", verification_note: "legacy spelling remains valid with an implementation note" },
     { id: "A-4", status: "NOT_STARTED" },
   ];
   if (auditStories(ok).length !== 0) throw new Error(`selftest: a valid set was rejected: ${auditStories(ok)}`);
@@ -179,6 +180,7 @@ function selftest() {
     [{ id: "B-4", status: "DONE", verification_note: "evidence: done" }, "not a record"],
     [{ id: "B-5", status: "UNVERIFIED" }, "without a verification_note"],
     [{ id: "B-8", status: "IN_PROGRESS" }, "IN_PROGRESS without a verification_note"],
+    [{ id: "B-11", status: "IMPLEMENTING" }, "IMPLEMENTING without a verification_note"],
     [
       { id: "B-10", status: "UNVERIFIED", verification_note: "evidence: " + "x".repeat(60) },
       "UNVERIFIED but the note opens with 'evidence:'",

@@ -16,6 +16,7 @@ import com.example.util.CrashReporting
 import com.example.util.Breadcrumb
 import com.example.util.JobStatusVocabulary
 import com.example.util.Money
+import com.example.util.DisputeMoney
 import com.example.util.ResolvedOpportunityLink
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseNetworkException
@@ -104,11 +105,28 @@ data class DisputeAppealSnapshot(
     val eligibilityReason: String?,
     val deadlineAtMillis: Long?,
     val appealStatus: String,
+    /** Server-stored idempotency key, exposed only by the party-scoped status callable. */
+    val requestId: String?,
     val submittedByMe: Boolean,
     val grounds: String?,
     val submittedAtMillis: Long?,
     val outcome: String?,
     val decidedAtMillis: Long?
+)
+
+data class DisputePageCursor(val disputeId: String)
+
+data class PartyDisputeRecord(
+    val dispute: DisputeEntity,
+    val appeal: DisputeAppealSnapshot,
+    val reference: String?
+)
+
+data class PartyDisputePage(
+    val records: List<PartyDisputeRecord>,
+    val hasMore: Boolean,
+    val nextCursor: DisputePageCursor?,
+    val skippedMalformed: Int
 )
 
 data class PaymentReceiptCursor(val historyAtMillis: Long, val receiptId: String)
@@ -120,14 +138,18 @@ data class PaymentReceipt(
     val jobId: String,
     val collectionTransactionId: String,
     val amountUgx: Long,
+    val providerAmountUgx: Long?,
+    val platformFeeUgx: Long?,
     val currency: String,
     val status: String,
     val reference: String,
     val provider: String,
+    val method: String,
     val historyAtMillis: Long,
     val pricingStatus: String?,
     val escrowStatus: String?,
-    val refundId: String?
+    val refundId: String?,
+    val workerUid: String?
 )
 
 data class PaymentReceiptPage(
@@ -144,7 +166,15 @@ private fun safeEpochMillis(value: Any?): Long? {
 
 private fun safeReceiptAmount(value: Any?): Long? = safeEpochMillis(value)?.takeIf { it > 0L }
 
-private fun parseDisputeAppealSnapshot(value: Any?): DisputeAppealSnapshot? {
+private fun safeReceiptMoney(value: Any?): Long? {
+    val raw = (value as? Number)?.toDouble() ?: return null
+    if (!raw.isFinite() || raw < 0.0 || raw > 9_007_199_254_740_991.0 || raw % 1.0 != 0.0) return null
+    return raw.toLong()
+}
+
+private val DISPUTE_APPEAL_REQUEST_ID_PATTERN = Regex("^[A-Za-z0-9_-]{8,128}$")
+
+internal fun parseDisputeAppealSnapshot(value: Any?): DisputeAppealSnapshot? {
     val row = value as? Map<*, *> ?: return null
     val status = row["status"] as? String ?: return null
     val eligible = row["eligible"] as? Boolean ?: return null
@@ -155,6 +185,7 @@ private fun parseDisputeAppealSnapshot(value: Any?): DisputeAppealSnapshot? {
         eligibilityReason = row["eligibilityReason"] as? String,
         deadlineAtMillis = safeEpochMillis(row["deadlineAtMillis"]),
         appealStatus = appealStatus,
+        requestId = (row["requestId"] as? String)?.takeIf(DISPUTE_APPEAL_REQUEST_ID_PATTERN::matches),
         submittedByMe = row["submittedByMe"] as? Boolean ?: false,
         grounds = row["grounds"] as? String,
         submittedAtMillis = safeEpochMillis(row["submittedAtMillis"]),
@@ -163,7 +194,59 @@ private fun parseDisputeAppealSnapshot(value: Any?): DisputeAppealSnapshot? {
     )
 }
 
-private fun parsePaymentReceipt(value: Any?): PaymentReceipt? {
+private fun safeDisputeIdentifier(value: Any?): String? = (value as? String)?.takeIf { id ->
+    id.isNotBlank() && id.length <= 1_500 && id == id.trim() && id != "." && id != ".." &&
+        id.none { it == '/' || it.code < 32 || it.code == 127 }
+}
+
+internal fun parsePartyDisputeRecord(value: Any?): PartyDisputeRecord? {
+    val row = value as? Map<*, *> ?: return null
+    val disputeId = safeDisputeIdentifier(row["disputeId"]) ?: return null
+    val jobId = safeDisputeIdentifier(row["jobId"]) ?: return null
+    val reportedBy = safeDisputeIdentifier(row["reportedBy"]) ?: return null
+    val reportedUserId = safeDisputeIdentifier(row["reportedUserId"]) ?: return null
+    val reason = (row["disputeReason"] as? String)?.takeIf { it.isNotBlank() && it.length <= 120 } ?: return null
+    val status = (row["status"] as? String)?.takeIf { it.isNotBlank() && it.length <= 80 } ?: return null
+    val description = row["description"] as? String ?: return null
+    if (reportedBy == reportedUserId || description.length > 4_000) return null
+    val appeal = parseDisputeAppealSnapshot(row) ?: return null
+    val resolutionType = (row["resolutionType"] as? String)?.takeIf { it.length <= 80 }.orEmpty()
+    val resolutionAmountMinor = when (val raw = row["resolutionAmount"]) {
+        null -> if (resolutionType.isBlank()) 0L else null
+        is Number -> DisputeMoney.fromUgx(raw.toDouble())
+        else -> null
+    }
+    val evidenceUrls = (row["evidenceUrls"] as? List<*>)
+        .orEmpty()
+        .mapNotNull { it as? String }
+        .filter { it.isNotBlank() && it.length <= 2_000 }
+        .take(20)
+    val createdAt = safeEpochMillis(row["createdAtMillis"]) ?: 0L
+    val updatedAt = safeEpochMillis(row["updatedAtMillis"]) ?: createdAt
+    val resolvedAt = safeEpochMillis(row["resolvedAtMillis"]) ?: 0L
+    val dispute = DisputeEntity(
+        id = disputeId,
+        jobId = jobId,
+        reportedBy = reportedBy,
+        reportedUserId = reportedUserId,
+        disputeReason = reason,
+        description = description,
+        evidenceUrlsCsv = evidenceUrls.joinToString(","),
+        status = status,
+        adminNotes = "",
+        resolutionType = resolutionType,
+        resolutionAmountMinor = resolutionAmountMinor,
+        createdAt = createdAt,
+        updatedAt = updatedAt,
+        resolvedAt = resolvedAt,
+        resolvedBy = ""
+    )
+    // A reference is optional metadata, not a fallback identifier. Ignore malformed server values.
+    val reference = DisputeFilingReceipt.validReference(row["reference"])
+    return PartyDisputeRecord(dispute, appeal, reference)
+}
+
+internal fun parsePaymentReceipt(value: Any?): PaymentReceipt? {
     val row = value as? Map<*, *> ?: return null
     val receiptId = row["receiptId"] as? String ?: return null
     val receiptType = row["receiptType"] as? String ?: return null
@@ -171,13 +254,35 @@ private fun parsePaymentReceipt(value: Any?): PaymentReceipt? {
     val jobId = row["jobId"] as? String ?: return null
     val collectionTransactionId = row["collectionTransactionId"] as? String ?: return null
     val amountUgx = safeReceiptAmount(row["amountUgx"]) ?: return null
+    val providerAmountUgx = when (val raw = row["providerAmountUgx"]) {
+        null -> null // Older server receipts did not expose a separate provider-amount field.
+        else -> safeReceiptMoney(raw)?.takeIf { it > 0L } ?: return null
+    }
+    val pricingStatus = row["pricingStatus"] as? String
+    val platformFeeUgx = if (pricingStatus == "VERIFIED") {
+        val raw = if (row.containsKey("platformFeeUgx")) row["platformFeeUgx"]
+        else (row["pricingSnapshot"] as? Map<*, *>)?.get("platformFeeUgx")
+        if (raw == null) null else safeReceiptMoney(raw) ?: return null
+    } else {
+        // An unverified or absent pricing status never turns a stored number into a fee claim.
+        null
+    }
     val currency = row["currency"] as? String ?: return null
     val status = row["status"] as? String ?: return null
     val reference = row["reference"] as? String ?: return null
     val provider = row["provider"] as? String ?: return null
+    val method = row["method"] as? String ?: return null
+    val parties = row["parties"] as? Map<*, *> ?: return null
+    val partyPayerUid = parties["payerUid"] as? String ?: return null
+    val workerUid = when (val raw = parties["workerUid"]) {
+        null -> null
+        is String -> raw.takeIf { it.isNotBlank() } ?: return null
+        else -> return null
+    }
     val historyAtMillis = safeReceiptAmount(row["historyAtMillis"]) ?: return null
-    if (receiptId.isBlank() || payerUid.isBlank() || jobId.isBlank() || collectionTransactionId.isBlank() ||
-        reference.isBlank() || currency != "UGX" || receiptType !in setOf("COLLECTION", "REFUND")) return null
+    if (receiptId.isBlank() || payerUid.isBlank() || partyPayerUid != payerUid || jobId.isBlank() ||
+        collectionTransactionId.isBlank() || reference.isBlank() || provider.isBlank() || method.isBlank() ||
+        currency != "UGX" || receiptType !in setOf("COLLECTION", "REFUND")) return null
     return PaymentReceipt(
         receiptId = receiptId,
         receiptType = receiptType,
@@ -185,14 +290,18 @@ private fun parsePaymentReceipt(value: Any?): PaymentReceipt? {
         jobId = jobId,
         collectionTransactionId = collectionTransactionId,
         amountUgx = amountUgx,
+        providerAmountUgx = providerAmountUgx,
+        platformFeeUgx = platformFeeUgx,
         currency = currency,
         status = status,
         reference = reference,
         provider = provider,
+        method = method,
         historyAtMillis = historyAtMillis,
-        pricingStatus = row["pricingStatus"] as? String,
+        pricingStatus = pricingStatus,
         escrowStatus = row["escrowStatus"] as? String,
-        refundId = row["refundId"] as? String
+        refundId = row["refundId"] as? String,
+        workerUid = workerUid
     )
 }
 
@@ -4938,6 +5047,56 @@ class FirebaseService(private val context: Context? = null) {
         val data = result.data as? Map<*, *> ?: error("Appeal status response was unavailable.")
         val snapshot = parseDisputeAppealSnapshot(data) ?: error("Appeal status response was incomplete.")
         Result.success(snapshot)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        CrashReporting.recordNonFatal(error)
+        Result.failure(error)
+    }
+
+    /** Read one bounded, authenticated party-scoped dispute page with its current server appeal state. */
+    suspend fun getMyDisputePage(
+        cursor: DisputePageCursor? = null,
+        limit: Int = 25
+    ): Result<PartyDisputePage> = try {
+        require(limit in 1..50)
+        val cursorPayload = cursor?.let { mapOf("disputeId" to it.disputeId) }
+        val result = FirebaseFunctions.getInstance()
+            .getHttpsCallable("getMyDisputePage")
+            .call(CallableContracts.payload(
+                "getMyDisputePage",
+                "limit" to limit,
+                "cursor" to cursorPayload
+            ))
+            .await()
+        val data = result.data as? Map<*, *> ?: error("Dispute cases were unavailable.")
+        if (data["success"] != true) error("Dispute cases were incomplete.")
+        val rows = data["disputes"] as? List<*> ?: error("Dispute cases were malformed.")
+        val parsedById = linkedMapOf<String, PartyDisputeRecord>()
+        var malformedInResponse = 0
+        rows.forEach { raw ->
+            val record = parsePartyDisputeRecord(raw)
+            if (record == null) {
+                malformedInResponse++
+            } else {
+                parsedById.putIfAbsent(record.dispute.id, record)
+            }
+        }
+        val hasMore = data["hasMore"] as? Boolean ?: error("Dispute page completion state was missing.")
+        val nextCursor = when (val raw = data["nextCursor"]) {
+            null -> null
+            is Map<*, *> -> safeDisputeIdentifier(raw["disputeId"])?.let(::DisputePageCursor)
+                ?: error("Dispute page cursor was malformed.")
+            else -> error("Dispute page cursor was malformed.")
+        }
+        if (hasMore && nextCursor == null) error("Dispute page was incomplete without a continuation cursor.")
+        val serverSkipped = (data["skippedMalformed"] as? Number)?.toInt()?.coerceIn(0, 10_000) ?: 0
+        Result.success(PartyDisputePage(
+            records = parsedById.values.toList(),
+            hasMore = hasMore,
+            nextCursor = nextCursor,
+            skippedMalformed = (serverSkipped + malformedInResponse).coerceAtMost(10_000)
+        ))
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
     } catch (error: Exception) {

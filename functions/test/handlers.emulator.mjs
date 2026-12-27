@@ -126,6 +126,8 @@ const { claimRefund, releaseRefundClaim, refundClaimId, refundFailureId, reserve
 const { confirmationRevision, updateConfirmationIfUnchanged } = await import("../lib/confirmationUpdate.js");
 const { commitSuccessfulConfirmation } = await import("../lib/confirmationSuccess.js");
 const { commitFailedConfirmation } = await import("../lib/confirmationFailure.js");
+const { collectionReceiptDocumentId } = await import("../lib/paymentReceipt.js");
+const { commitConfirmedRefundReceipt } = await import("../lib/refundReceiptCommit.js");
 
 const ft = functionsTest({ projectId: PROJECT_ID });
 
@@ -285,6 +287,15 @@ const ADMIN = { auth: { uid: "admin_1", token: { admin: true } } };
 const RESIDENT = { auth: { uid: "resident_1", token: {} } };
 const WORKER = { auth: { uid: "worker_1", token: {} } };
 const STRANGER = { auth: { uid: "stranger_1", token: {} } };
+const APPEAL_ORIGINAL_DECIDER = { auth: { uid: "original_decider", token: {
+  admin: true, uid: "original_decider", adminRoles: ["dispute_investigator"],
+} } };
+const APPEAL_REVIEWER = { auth: { uid: "appeal_reviewer", token: {
+  admin: true, uid: "appeal_reviewer", adminRoles: ["dispute_investigator"],
+} } };
+const APPEAL_REVIEWER_2 = { auth: { uid: "appeal_reviewer_2", token: {
+  admin: true, uid: "appeal_reviewer_2", adminRoles: ["dispute_investigator"],
+} } };
 
 const db = admin.firestore();
 
@@ -329,6 +340,8 @@ const RESET_COLLECTIONS = [
   "users",
   "momo_payouts",
   "momo_transactions",
+  // GAP-011: durable immutable receipt rows are written by confirmation/refund commits and must not leak between cases.
+  "payment_receipts",
   // FULL-003: reservation tests create global document-ID/provider-alias claims; reset them or later
   // tests using the same deterministic aliases can be refused for a prior test's state.
   "momo_transaction_reference_registry",
@@ -446,12 +459,12 @@ async function seedConfirmablePayment(id = "atomic-success", jobOverrides = {}, 
     momoPhoneNumber: "+256700000000", activeCollectionId: id, currency: "UGX", ...jobOverrides });
   const ref = db.collection("momo_transactions").doc(id);
   await ref.set({ status: "PENDING", jobId: "job_1", clientUid: "owner_1", provider: "MTN_MOMO", amount: 50000,
-    currency: "UGX", providerReferenceId: "provider-1", ...paymentOverrides });
+    currency: "UGX", providerReferenceId: "provider-1", createdAt: 1_700_000_000_000, ...paymentOverrides });
   const snap = await ref.get();
   return { ref, record: { transactionId: id, ...snap.data(), revision: confirmationRevision(snap.updateTime) } };
 }
 
-test("provider success and escrow lock commit together with one winner", async () => {
+test("GAP-011 provider success, escrow lock, and immutable receipt commit together with one winner", async () => {
   await reset();
   const { ref, record } = await seedConfirmablePayment();
   const results = await Promise.all(Array.from({ length: 6 }, () =>
@@ -466,6 +479,16 @@ test("provider success and escrow lock commit together with one winner", async (
   assert.ok(payment.get("escrowLockedAt"));
   assert.equal(job.get("escrowStatus"), "FUNDS_LOCKED_IN_ESCROW");
   assert.equal(job.get("escrowLockedByTransactionId"), ref.id);
+  const receipt = await db.collection("payment_receipts").doc(collectionReceiptDocumentId(ref.id)).get();
+  assert.equal(receipt.exists, true, "the provider-confirmed collection gets one durable payer receipt");
+  assert.equal(receipt.get("payerUid"), "owner_1");
+  assert.equal(receipt.get("jobId"), "job_1");
+  assert.equal(receipt.get("amountUgx"), 50_000);
+  assert.equal(receipt.get("providerAmountUgx"), 50_000);
+  assert.equal(receipt.get("platformFeeUgx"), null, "no unverified price is inferred for this legacy fixture");
+  assert.equal(receipt.get("method"), "MTN_MOMO");
+  assert.equal(receipt.get("parties.payerUid"), "owner_1");
+  assert.equal(await db.collection("payment_receipts").get().then(snapshot => snapshot.size), 1);
 });
 
 test("verified canonical collection failure appends audit evidence without changing escrow", async () => {
@@ -510,8 +533,69 @@ test("verified canonical collection failure appends audit evidence without chang
   assert.equal((await jobRef.get()).get("escrowStatus"), "QUOTE_PENDING");
   assert.equal((await jobRef.get()).get("escrowLockedByTransactionId"), undefined);
   assert.equal((await jobRef.get()).get("escrowLockedAt"), undefined);
+  assert.equal((await db.collection("payment_receipts").get()).size, 0, "a failed payment never gets a receipt");
   assert.deepEqual(await commitFailedConfirmation(db, stored, failurePatch), { applied: false },
     "the original snapshot cannot re-apply the terminal outcome");
+});
+
+test("GAP-011 refund receipt transaction commits an internal test-evidence fixture on Firestore", async () => {
+  // This bypasses provider I/O to exercise Firestore transaction/replay semantics only. The evidence
+  // object below is a test fixture, not an MTN response, not a confirmation simulation, and not proof
+  // that the missing refund-specific provider adapter exists.
+  await reset();
+  const jobId = "refund_job_01";
+  const payerUid = "resident_1";
+  const collectionTransactionId = "refund_collection_01";
+  const refundRef = "refund_emu_0001";
+  const collection = verifiedCollectionPayment(collectionTransactionId, jobId, payerUid, 50_000, "collection_provider_ref");
+  await db.collection("momo_transactions").doc(collectionTransactionId).set(collection);
+  await db.collection("refunds").doc(refundRef).set({
+    refundRef,
+    status: "PENDING",
+    jobId,
+    payerUid,
+    collectionTransactionId,
+    providerReferenceId: "collection_provider_ref",
+    amount: 12_500,
+    currency: "UGX",
+  });
+  const evidence = {
+    evidenceVersion: 1,
+    provider: "MTN_MOMO",
+    operation: "REFUND_STATUS",
+    operationReference: refundRef,
+    jobId,
+    amountUgx: 12_500,
+    currency: "UGX",
+    providerStatus: "SUCCESSFUL",
+    verifiedAtMillis: Date.now(),
+  };
+  const first = await commitConfirmedRefundReceipt(db, refundRef, evidence,
+    () => admin.firestore.FieldValue.serverTimestamp());
+  assert.equal(first.ok, true);
+  assert.equal(first.created, true);
+  const receipt = await db.collection("payment_receipts").doc(first.receiptId).get();
+  assert.equal(receipt.exists, true);
+  assert.equal(receipt.get("receiptType"), "REFUND");
+  assert.equal(receipt.get("payerUid"), payerUid);
+  assert.equal(receipt.get("jobId"), jobId);
+  assert.equal(receipt.get("collectionTransactionId"), collectionTransactionId);
+  assert.equal(receipt.get("refundId"), refundRef);
+  assert.equal(receipt.get("reference"), refundRef);
+  assert.equal(receipt.get("amountUgx"), 12_500);
+  assert.equal(receipt.get("providerAmountUgx"), 12_500);
+  assert.equal(receipt.get("platformFeeUgx"), null);
+  assert.equal(receipt.get("pricingStatus"), "REQUIRES_RECONCILIATION");
+  assert.equal(receipt.get("method"), "MTN_MOMO");
+  assert.equal(receipt.get("parties.payerUid"), payerUid);
+  assert.equal(receipt.get("parties.workerUid"), null);
+  assert.equal((await db.collection("refunds").doc(refundRef).get()).get("status"), "SUCCESS");
+
+  const replay = await commitConfirmedRefundReceipt(db, refundRef, evidence,
+    () => admin.firestore.FieldValue.serverTimestamp());
+  assert.equal(replay.ok, true);
+  assert.equal(replay.created, false);
+  assert.equal((await db.collection("payment_receipts").get()).size, 1);
 });
 
 test("invalid or legacy jobs retain provider success without locking escrow", async () => {
@@ -1178,6 +1262,8 @@ test("unlike concurrent refund amounts serialize and never over-reserve a collec
   const rows = await db.collection("refunds").where("jobId", "==", "refund-job").get();
   assert.equal(rows.size, 1);
   assert.ok(rows.docs[0].get("amount") <= 100000);
+  assert.equal(rows.docs[0].get("payerUid"), "owner");
+  assert.equal(rows.docs[0].get("collectionTransactionId"), "payment");
   // An unresolved claim blocks a retry even for the same amount.
   assert.equal((await attempt(rows.docs[0].get("amount"))).ok, false);
 });
@@ -3113,6 +3199,145 @@ test("filing recognizes investigated and appealed disputes and allows a resolved
     );
     assert.equal((await db.collection("disputes").get()).size, 1, `${status} row remains intact`);
   }
+});
+
+test("GAP-015 real appeal callable permits one party appeal and an independent overturn on Firestore", async () => {
+  await reset();
+  const disputeId = "dispute_appeal_emulator";
+  const resolvedAt = Date.now() - 1_000;
+  await db.collection("disputes").doc(disputeId).set({
+    jobId: "job_d1",
+    jobRef: "job_d1",
+    reportedBy: "resident_1",
+    raisedBy: "resident_1",
+    reportedUserId: "worker_1",
+    respondentUid: "worker_1",
+    status: "RESOLVED",
+    workflowStatus: "RESOLVED",
+    resolutionType: "NO_ACTION",
+    resolutionAmount: 0,
+    resolvedAt,
+    resolvedBy: "original_decider",
+    decisionRecord: {
+      version: 1,
+      actorUid: "original_decider",
+      status: "RESOLVED",
+      resolutionType: "NO_ACTION",
+      resolutionAmount: 0,
+      resolvedAt,
+      recordedAtMillis: resolvedAt,
+    },
+  });
+
+  const raise = {
+    disputeId,
+    action: "raise",
+    grounds: "The decision did not consider the submitted completion timestamps.",
+    requestId: "appeal_raise_emulator_01",
+  };
+  await assert.rejects(callable.appealDispute(raise, STRANGER), error => error.code === "permission-denied");
+  assert.equal((await db.collection("admin_audit").get()).size, 0, "a stranger cannot create an appeal audit");
+
+  const first = await callable.appealDispute(raise, RESIDENT);
+  assert.equal(first.status, "ESCALATED");
+  assert.equal(first.idempotent, false);
+  assert.equal((await callable.appealDispute(raise, RESIDENT)).idempotent, true);
+  await assert.rejects(
+    callable.appealDispute({ ...raise, requestId: "appeal_raise_emulator_02" }, RESIDENT),
+    error => error.code === "already-exists",
+  );
+
+  const decide = {
+    disputeId,
+    action: "decide",
+    outcome: "OVERTURNED",
+    requestId: "appeal_decide_emulator_01",
+  };
+  await assert.rejects(
+    callable.appealDispute(decide, APPEAL_ORIGINAL_DECIDER),
+    error => error.code === "permission-denied",
+    "the original decider cannot review their own decision",
+  );
+  const result = await callable.appealDispute(decide, APPEAL_REVIEWER);
+  assert.equal(result.status, "UNDER_REVIEW");
+  assert.equal(result.outcome, "OVERTURNED");
+  const dispute = (await db.collection("disputes").doc(disputeId).get()).data();
+  assert.equal(dispute.status, "UNDER_REVIEW");
+  assert.equal(dispute.workflowStatus, "UNDER_INVESTIGATION");
+  assert.equal(dispute.resolutionType, undefined);
+  assert.equal(dispute.resolutionAmount, undefined);
+  assert.equal(dispute.resolvedBy, undefined);
+  assert.equal(dispute.appeal.originalDecision.resolverUid, "original_decider");
+  assert.equal(dispute.appeal.originalDecision.resolutionType, "NO_ACTION");
+  assert.equal(dispute.appeal.originalDecision.resolutionAmount, 0);
+  assert.equal(dispute.appeal.decidedBy, "appeal_reviewer");
+  assert.deepEqual(dispute.recusedAdministrators.map(row => row.administratorUid), ["original_decider"]);
+  assert.equal((await db.collection("admin_audit").where("action", "==", "DISPUTE_APPEAL_RAISE").get()).size, 1);
+  assert.equal((await db.collection("admin_audit").where("action", "==", "DISPUTE_APPEAL_DECIDE").get()).size, 1);
+  assert.equal((await db.collection("refunds").get()).size, 0, "overturning does not trigger a refund");
+  assert.equal((await db.collection("payouts").get()).size, 0, "overturning does not trigger a payout");
+});
+
+test("GAP-015 Firestore appeal transactions serialize concurrent raises and decisions with one audit each", async () => {
+  await reset();
+  const disputeId = "dispute_appeal_race_emulator";
+  const resolvedAt = Date.now() - 1_000;
+  await db.collection("disputes").doc(disputeId).set({
+    jobId: "job_d1",
+    jobRef: "job_d1",
+    reportedBy: "resident_1",
+    raisedBy: "resident_1",
+    reportedUserId: "worker_1",
+    respondentUid: "worker_1",
+    status: "RESOLVED",
+    workflowStatus: "RESOLVED",
+    resolutionType: "NO_ACTION",
+    resolutionAmount: 0,
+    resolvedAt,
+    resolvedBy: "original_decider",
+    decisionRecord: {
+      version: 1,
+      actorUid: "original_decider",
+      status: "RESOLVED",
+      resolutionType: "NO_ACTION",
+      resolutionAmount: 0,
+      resolvedAt,
+      recordedAtMillis: resolvedAt,
+    },
+  });
+
+  const raises = await Promise.allSettled([
+    callable.appealDispute({
+      disputeId, action: "raise",
+      grounds: "The decision did not consider the submitted completion timestamps.",
+      requestId: "appeal_raise_race_emu_001",
+    }, RESIDENT),
+    callable.appealDispute({
+      disputeId, action: "raise",
+      grounds: "The resolution overlooked the evidence uploaded before the deadline.",
+      requestId: "appeal_raise_race_emu_002",
+    }, WORKER),
+  ]);
+  assert.equal(raises.filter(result => result.status === "fulfilled").length, 1, JSON.stringify(raises));
+  assert.equal(raises.filter(result => result.status === "rejected").length, 1, JSON.stringify(raises));
+  assert.equal((await db.collection("admin_audit").where("action", "==", "DISPUTE_APPEAL_RAISE").get()).size, 1);
+  assert.equal((await db.collection("disputes").doc(disputeId).get()).get("status"), "ESCALATED");
+
+  const decisions = await Promise.allSettled([
+    callable.appealDispute({
+      disputeId, action: "decide", outcome: "UPHELD", requestId: "appeal_decide_race_emu_001",
+    }, APPEAL_REVIEWER),
+    callable.appealDispute({
+      disputeId, action: "decide", outcome: "OVERTURNED", requestId: "appeal_decide_race_emu_002",
+    }, APPEAL_REVIEWER_2),
+  ]);
+  assert.equal(decisions.filter(result => result.status === "fulfilled").length, 1, JSON.stringify(decisions));
+  assert.equal(decisions.filter(result => result.status === "rejected").length, 1, JSON.stringify(decisions));
+  const finalDispute = (await db.collection("disputes").doc(disputeId).get()).data();
+  assert.ok(["RESOLVED", "UNDER_REVIEW"].includes(finalDispute.status));
+  assert.equal((await db.collection("admin_audit").where("action", "==", "DISPUTE_APPEAL_DECIDE").get()).size, 1);
+  assert.equal((await db.collection("admin_audit").get()).size, 2,
+    "only the winning raise and decision may commit audit rows");
 });
 
 test("an unauthenticated caller cannot file a dispute", async () => {

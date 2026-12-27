@@ -49,6 +49,9 @@ import com.example.data.remote.DeletionStep
 import com.example.data.remote.CollectionSettlementBus
 import com.example.data.remote.FirebaseService
 import com.example.data.remote.DisputeAppealSnapshot
+import com.example.data.remote.DisputePageCursor
+import com.example.data.remote.PartyDisputeRecord
+import com.example.data.remote.confirmsSubmission
 import com.example.data.remote.PaymentReceipt
 import com.example.data.remote.PaymentReceiptCursor
 import com.example.data.remote.WorkerAvailabilitySnapshot
@@ -136,6 +139,17 @@ data class DisputeAppealUiState(
     val snapshot: DisputeAppealSnapshot? = null,
     val isSubmitting: Boolean = false,
     val submissionConfirmed: Boolean = false,
+    val errorCode: String? = null
+)
+
+data class DisputeDiscoveryUiState(
+    val accountUid: String? = null,
+    val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val records: List<PartyDisputeRecord> = emptyList(),
+    val hasMore: Boolean = false,
+    val nextCursor: DisputePageCursor? = null,
+    val skippedMalformed: Int = 0,
     val errorCode: String? = null
 )
 
@@ -4845,13 +4859,14 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     val disputes = MutableStateFlow<List<DisputeEntity>>(emptyList())
     val disputeSubmissionState = MutableStateFlow<DisputeSubmissionState>(DisputeSubmissionState.Idle)
     val disputeAppealStates = MutableStateFlow<Map<String, DisputeAppealUiState>>(emptyMap())
+    val disputeDiscoveryState = MutableStateFlow(DisputeDiscoveryUiState())
     private val pendingAppealRequests = mutableMapOf<String, Triple<String, String, String>>()
     private var appealRequestOwnerUid: String? = null
     val paymentReceiptHistoryState = MutableStateFlow(PaymentReceiptHistoryUiState())
     val paymentReceiptDetailState = MutableStateFlow(PaymentReceiptDetailUiState())
     private var paymentReceiptHistoryGeneration = 0L
     private var paymentReceiptDetailGeneration = 0L
-    private var disputeAppealBulkGeneration = 0L
+    private var disputeDiscoveryGeneration = 0L
     private var accountScopedEvidenceUid: String? = null
     private var accountScopedEvidenceInitialized = false
     private var disputeSubmissionGeneration = 0L
@@ -5100,7 +5115,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         accountScopedEvidenceUid = accountUid
         paymentReceiptHistoryGeneration++
         paymentReceiptDetailGeneration++
-        disputeAppealBulkGeneration++
+        disputeDiscoveryGeneration++
         paymentReceiptHistoryState.value = if (accountUid == null) {
             PaymentReceiptHistoryUiState(errorCode = "NO_AUTH")
         } else {
@@ -5109,13 +5124,12 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         paymentReceiptDetailState.value = PaymentReceiptDetailUiState()
         pendingAppealRequests.clear()
         appealRequestOwnerUid = accountUid
-        disputeAppealStates.value = if (accountUid == null) {
-            myDisputes.value.associate { dispute ->
-                dispute.id to DisputeAppealUiState(isLoading = false, errorCode = "NO_AUTH")
-            }
+        disputeDiscoveryState.value = if (accountUid == null) {
+            DisputeDiscoveryUiState(errorCode = "NO_AUTH")
         } else {
-            emptyMap()
+            DisputeDiscoveryUiState(accountUid = accountUid)
         }
+        disputeAppealStates.value = emptyMap()
     }
 
     private fun clearAppealStateIfOwnedBy(accountUid: String) {
@@ -5177,66 +5191,100 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    /** Load all of this account's bounded appeal projections in one server-authoritative request. */
-    fun loadMyDisputeAppealStatuses() {
+    /** Start a new party-scoped server page; no Room list is used as a customer-facing fallback. */
+    fun refreshMyDisputes() = loadMyDisputePage(refresh = true)
+
+    /** Continue the bounded page using only the cursor returned by the server. */
+    fun loadMoreMyDisputes() = loadMyDisputePage(refresh = false)
+
+    private fun loadMyDisputePage(refresh: Boolean) {
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            disputeDiscoveryGeneration++
+            disputeDiscoveryState.value = DisputeDiscoveryUiState(errorCode = "NO_AUTH")
+            disputeAppealStates.value = emptyMap()
+            return
+        }
+
+        var current = disputeDiscoveryState.value
+        if (current.accountUid != actorUid) {
+            disputeDiscoveryGeneration++
+            disputeDiscoveryState.value = DisputeDiscoveryUiState(accountUid = actorUid)
+            disputeAppealStates.value = emptyMap()
+            current = disputeDiscoveryState.value
+        }
+        if (refresh && (current.isLoading || current.isLoadingMore)) return
+        if (!refresh && (current.isLoading || current.isLoadingMore || !current.hasMore || current.nextCursor == null)) return
+
+        val cursor = if (refresh) null else current.nextCursor
+        val generation = if (refresh) ++disputeDiscoveryGeneration else disputeDiscoveryGeneration
+        val priorRecords = if (refresh) emptyList() else current.records
+        if (refresh) {
+            disputeDiscoveryState.value = DisputeDiscoveryUiState(accountUid = actorUid, isLoading = true)
+            disputeAppealStates.value = emptyMap()
+        } else {
+            disputeDiscoveryState.value = current.copy(isLoadingMore = true, errorCode = null)
+        }
+
         viewModelScope.launch {
-            val localIds = myDisputes.value.map { it.id }
-            val actorUid = currentAuthenticatedUid()
-            if (actorUid == null) {
-                disputeAppealBulkGeneration++
-                pendingAppealRequests.clear()
-                appealRequestOwnerUid = null
-                disputeAppealStates.value = localIds.associateWith { id ->
-                    DisputeAppealUiState(isLoading = false, errorCode = "NO_AUTH")
-                }
-                return@launch
-            }
-            if (appealRequestOwnerUid != actorUid) {
-                pendingAppealRequests.clear()
-                appealRequestOwnerUid = actorUid
-            }
-            val generation = ++disputeAppealBulkGeneration
-            disputeAppealStates.value = localIds.associateWith { id ->
-                DisputeAppealUiState(accountUid = actorUid, isLoading = true)
-            }
             try {
-                val result = repository.getMyDisputeAppealStatuses()
-                if (generation != disputeAppealBulkGeneration) return@launch
+                val result = repository.getMyDisputePage(cursor)
+                if (generation != disputeDiscoveryGeneration) return@launch
                 if (currentAuthenticatedUid() != actorUid) {
+                    if (disputeDiscoveryState.value.accountUid == actorUid) {
+                        disputeDiscoveryState.value = DisputeDiscoveryUiState(errorCode = "ACCOUNT_CHANGED")
+                    }
                     clearAppealStateIfOwnedBy(actorUid)
                     return@launch
                 }
-                result.fold(
-                    onSuccess = { snapshots ->
-                        val loaded = snapshots.mapValues { (_, snapshot) ->
-                            DisputeAppealUiState(
-                                accountUid = actorUid,
-                                isLoading = false,
-                                snapshot = snapshot,
-                                submissionConfirmed = snapshot.submittedByMe && snapshot.appealStatus == "PENDING"
-                            )
-                        }
-                        val missingLocalRows = localIds.filterNot(snapshots::containsKey).associateWith {
-                            DisputeAppealUiState(accountUid = actorUid, isLoading = false, errorCode = "STATUS_UNAVAILABLE")
-                        }
-                        disputeAppealStates.value = loaded + missingLocalRows
-                    },
-                    onFailure = {
-                        disputeAppealStates.value = localIds.associateWith { id ->
-                            DisputeAppealUiState(accountUid = actorUid, isLoading = false, errorCode = "STATUS_UNAVAILABLE")
-                        }
+                val page = result.getOrElse {
+                    val latest = disputeDiscoveryState.value
+                    if (latest.accountUid == actorUid) {
+                        disputeDiscoveryState.value = latest.copy(
+                            isLoading = false,
+                            isLoadingMore = false,
+                            errorCode = "LIST_UNAVAILABLE"
+                        )
                     }
+                    return@launch
+                }
+                val latest = disputeDiscoveryState.value
+                if (latest.accountUid != actorUid) return@launch
+                val mergedById = linkedMapOf<String, PartyDisputeRecord>()
+                priorRecords.forEach { mergedById[it.dispute.id] = it }
+                page.records.forEach { mergedById[it.dispute.id] = it }
+                val existingAppeals = if (refresh) emptyMap() else
+                    disputeAppealStates.value.filterValues { it.accountUid == actorUid }
+                val pageAppeals = page.records.associate { record ->
+                    record.dispute.id to DisputeAppealUiState(
+                        accountUid = actorUid,
+                        isLoading = false,
+                        snapshot = record.appeal,
+                        submissionConfirmed = record.appeal.submittedByMe && record.appeal.appealStatus == "PENDING"
+                    )
+                }
+                disputeAppealStates.value = existingAppeals + pageAppeals
+                disputeDiscoveryState.value = DisputeDiscoveryUiState(
+                    accountUid = actorUid,
+                    records = mergedById.values.toList(),
+                    hasMore = page.hasMore,
+                    nextCursor = page.nextCursor,
+                    skippedMalformed = (if (refresh) 0 else latest.skippedMalformed) + page.skippedMalformed
                 )
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (generation != disputeAppealBulkGeneration) return@launch
+                if (generation != disputeDiscoveryGeneration) return@launch
+                val latest = disputeDiscoveryState.value
                 if (currentAuthenticatedUid() != actorUid) {
+                    disputeDiscoveryState.value = DisputeDiscoveryUiState(errorCode = "ACCOUNT_CHANGED")
                     clearAppealStateIfOwnedBy(actorUid)
-                } else {
-                    disputeAppealStates.value = localIds.associateWith { id ->
-                        DisputeAppealUiState(accountUid = actorUid, isLoading = false, errorCode = "STATUS_UNAVAILABLE")
-                    }
+                } else if (latest.accountUid == actorUid) {
+                    disputeDiscoveryState.value = latest.copy(
+                        isLoading = false,
+                        isLoadingMore = false,
+                        errorCode = "LIST_UNAVAILABLE"
+                    )
                 }
             }
         }
@@ -5434,8 +5482,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     return@launch
                 }
                 val snapshot = statusResult.getOrNull()
-                val confirmed = snapshot?.submittedByMe == true && snapshot.grounds == normalizedGrounds &&
-                    snapshot.appealStatus == "PENDING"
+                val confirmed = snapshot?.confirmsSubmission(requestId, normalizedGrounds) == true
                 val state = disputeAppealStates.value[disputeId]
                     ?.takeIf { it.accountUid == actorUid }
                     ?: current

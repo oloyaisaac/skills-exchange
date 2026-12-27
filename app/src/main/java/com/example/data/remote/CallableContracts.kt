@@ -848,6 +848,11 @@ object CallableContracts {
             required = mapOf("disputeId" to CallableValueType.STRING)
         ),
         CallableContract(name = "getMyDisputeAppealStatuses"),
+        // GAP-015: bounded authenticated party-scoped dispute discovery with a stable document-id cursor.
+        CallableContract(
+            name = "getMyDisputePage",
+            optional = mapOf("limit" to CallableValueType.NUMBER, "cursor" to CallableValueType.MAP)
+        ),
         // GAP-011: payer-owned, server-paginated immutable receipt history and receipt detail.
         CallableContract(
             name = "getMyPaymentReceiptHistory",
