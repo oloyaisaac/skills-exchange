@@ -10,7 +10,7 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 ## 1. What runs, and where
 
 Configured test counts are discovery pins, not a claim that every external path has been accepted.
-The current tree contains 3,051 Functions tests (2,380 pure-core + 671 callables); CI pins and the
+The current tree contains 3,052 Functions tests (2,381 pure-core + 671 callables); CI pins and the
 suite-count guard must match those totals. Coverage figures in §3 are measured from the compiled tree;
 line percentages allow the documented ±0.1-point runner variance, while every count remains exact. The reference-registry reservation code claims deterministic
 keys for both the collection document ID
@@ -24,15 +24,15 @@ production money movement is not authorized by this test evidence.
 
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
-| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:coverage` / part of `npm test` | **2380** | local + CI; the `npm test` suite pins 3051 (2380 pure-core + 671 callables) | yes |
-| Backend coverage floor | same `test/*.test.mjs` pure-core suite | `npm run test:coverage` | **2380** | CI, same job; thresholds 90/80/90 | yes |
+| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:coverage` / part of `npm test` | **2381** | local + CI; the `npm test` suite pins 3052 (2381 pure-core + 671 callables) | yes |
+| Backend coverage floor | same `test/*.test.mjs` pure-core suite | `npm run test:coverage` | **2381** | CI, same job; thresholds 90/80/90 | yes |
 | Backend callables (worker training review, guarantor reuse, review queue, safety metrics, retention sweep, receipts, dispute appeals) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **671** | local + CI; count pinned to 671 | yes |
 | Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **311** | CI (`Backend handler tests`), count pinned to 311; includes a cross-job provider-reference claim contention regression; local emulator unavailable (no Java); prior288-handler PR suite passed at74d6ae0; duplicate push had a documented incapacity-contention failure before unchanged rerun passed | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **238** (225 executable + 13 gated Storage; FULL-001 adds payer-read and ledger restrictions; FULL-003 adds private registry denial coverage) | CI (`Firestore rules tests (emulator)`); exact `# tests 238`, `# pass 225` and `# fail 0` pins. The 13 Storage cases remain gated because the emulator rejects uploads before rules are evaluated. | **YES** |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
 | Storage rules — structure | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
 | Storage rules — **execution** | `rules-test/storage.rules.test.mjs` | gated behind `SKIP_STORAGE_RULES_TESTS=0` | **13** | **NO — 13/13 fail with `storage/unknown`.** Re-measured this milestone (run 48860487842): uploads are refused by the emulator before any rule is consulted, so REM-014's two acceptance criteria remain unverified. | **NO** |
-| Android JVM + Robolectric + Compose | `app/src/test` (138 files) | `./gradlew :app:testDebugUnitTest` | measured per run (no pinned count) | CI (`Compile and unit tests`) | yes — **but not for the GAP-006 Kotlin**, see below |
+| Android JVM + Robolectric + Compose | `app/src/test` (139 files) | `./gradlew :app:testDebugUnitTest` | measured per run (no pinned count) | CI (`Compile and unit tests`) | yes — **but not for the GAP-006 Kotlin**, see below |
 | Android coverage | `:app:jacocoTestReport` / `:app:jacocoTestCoverageVerification` | `./gradlew :app:jacocoTestReport :app:jacocoTestCoverageVerification` | measured per run | CI, uploaded as `android-coverage` | yes (floor) |
 | Accessibility semantics | `app/src/test/java/com/example/ui/AccessibilitySemanticsTest.kt` | part of the Android unit suite | **8** | CI (`Compile and unit tests`) | yes |
 | Colour contrast (WCAG maths, no rendering) | `app/src/test/java/com/example/ui/theme/ContrastTest.kt` | part of the Android unit suite | **4** | CI, same job | yes |
@@ -42,10 +42,10 @@ production money movement is not authorized by this test evidence.
 | Android Lint | `./gradlew :app:lintDebug` | `node scripts/check_lint_report.mjs` reads the XML | 120 issues, 1 allowlisted rule | CI (`Compile and unit tests`); first run found 54 `NewApi` errors | yes (Error/Fatal) |
 | Dependency advisories | `npm audit --audit-level=high` | in `functions` and `supply-chain` jobs | 0 high / 0 critical (28 moderate recorded) | CI | yes |
 | Release build (R8 + shrink) | `.github/workflows/android.yml` `release-build` | `./gradlew :app:assembleRelease` | not a test — a gate | CI, run 44799912835: APK 6.3 MB, mapping 679,290 lines | yes |
-| Story status and coverage | `scripts/check_story_status.mjs`, `scripts/check_story_coverage.mjs` | part of the documentation job | 185 stories, one vocabulary, 27 areas | CI (`Documentation checks`) | yes |
+| Story status and coverage | `scripts/check_story_status.mjs`, `scripts/check_story_coverage.mjs` | part of the documentation job | 403 stories, one vocabulary, 34 areas | CI (`Documentation checks`) | yes |
 | Money representation | `scripts/check_money_representation.mjs` | part of the documentation job | newest exported Room schema | CI (`Documentation checks`) | yes |
 | Onboarding docs | `scripts/check_onboarding_docs.mjs` | part of the documentation job | 3 documents | CI | yes |
-| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 150 guards (115 with `--selftest`) | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
+| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 150 guards; every shipped guard self-test is workflow-run | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
 | Instrumented (device) tests | `app/src/androidTest` | — | 1 template | nowhere | **no** — see §7 |
 
 The supply-chain count reads **238** from a clean `functions/` install (MIT 177, Apache-2.0 35,
@@ -55,18 +55,19 @@ had drifted from the lockfile rather than from any code change. Note that a sand
 `firebase-tools` reports 640 components and fails on an unlicensed `fuzzy@0.1.3` — the count is only
 meaningful from a clean install.
 
-The backend suite count is asserted nowhere by hand: `npm test` discovers `test/*.test.mjs`, and
-`scripts/check_test_registration.mjs` fails the build if a file in `functions/test/` is run by no
-script, if `test:coverage` covers a different set from `test`, or if CI stops invoking any of the
-three commands. Its `--selftest` proves the guard can fail.
+`npm test` discovers the backend tests, while CI pins exact pass counts so a reduced or empty run cannot
+look green. `scripts/check_suite_counts.mjs` cross-checks the blocking 3,052-test and 2,381-test pins
+against test declarations and this document. `scripts/check_test_registration.mjs` also fails if a file
+in `functions/test/` is run by no script, if `test:coverage` covers a different set from `test`, or if CI
+stops invoking any of the three commands; its `--selftest` proves the guard can fail.
 
 ## 2. Release gates
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (3051 = 2380 pure-core + 671 callable), the same suite
+1. `functions`: install, `tsc` build, `npm test` (3052 = 2381 pure-core + 671 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
-   (2380 pure-core tests only), and `npm run test:callables` (671, pinned) as its own gate.
+   (2381 pure-core tests only), and `npm run test:callables` (671, pinned) as its own gate.
 2. `functions-handlers`: the 311 handler tests on the Firestore emulator; the step asserts
    `# pass 311` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
 3. `rules`: configured target is 238 emulator tests (225 executed when this gate runs, 13 gated; FULL-001 adds payer-read and audit-event denial coverage and FULL-003 adds private registry denials; unrun locally because Java/Firebase CLI are unavailable) asserted `# tests 238`, `# pass 225` and
@@ -107,10 +108,10 @@ with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-11-24 (No
 
 | | Measurement | Tests | Line | Branch | Function | Enforced? |
 |---|---|---|---|---|---|---|
-| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2380 | **95.39 %** | 90.56 % | 95.04 % | **yes, 90/80/90** |
+| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2381 | **95.39 %** | 90.56 % | 95.04 % | **yes, 90/80/90** |
 | **B** | **Callable suite** — `test/callables/*.test.mjs` | 671 | `index.js` alone: 60.57 % | 68.59 % | 66.74 % | count-pinned, not coverage-gated |
 | **C** | **Emulator integration** — handler + SOS tests | 311 + 7 | **not collected** | — | — | count-pinned |
-| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 3051 | **83.11 %** | 85.65 % | 89.21 % | **no floor; reported only** |
+| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 3052 | **83.11 %** | 85.65 % | 89.21 % | **no floor; reported only** |
 
 **A is the gate**, and it describes the pure cores, not the backend. At measurement it covers 135 of
 143 compiled modules. Those numbers count instrumented JavaScript modules, not test files; the

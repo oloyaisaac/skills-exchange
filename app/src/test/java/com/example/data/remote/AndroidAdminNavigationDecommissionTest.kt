@@ -83,8 +83,8 @@ class AndroidAdminNavigationDecommissionTest {
         }
         assertTrue(screen.contains("onOpenImpersonationCheck = { isImpersonationOpen = true }"))
         assertTrue(
-            drawer.contains("if (!isAuthenticated) onTriggerAuth() else onOpenAnnouncements()"),
             "the signed-in announcement callable must not be opened as a guest",
+            drawer.contains("if (!isAuthenticated) onTriggerAuth() else onOpenAnnouncements()"),
         )
     }
 
