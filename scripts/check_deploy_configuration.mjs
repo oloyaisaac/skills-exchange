@@ -89,7 +89,21 @@ function inspect(indexSource, workflowSource) {
   // Existence alone is insufficient: an early cleanup passed the old guard while deleting the
   // parameters before Firebase could read them. Inspect actual steps, not their textual mentions.
   try {
-    const steps = YAML.parse(workflowSource)?.jobs?.deploy?.steps ?? [];
+    const workflowDefinition = YAML.parse(workflowSource);
+    const steps = workflowDefinition?.jobs?.deploy?.steps ?? [];
+    const preflightSteps = workflowDefinition?.jobs?.preflight?.steps ?? [];
+    const preflightCheck = preflightSteps.find(step => step.id === "check");
+    if (!preflightCheck?.run?.includes("SENDER_VALID=true") ||
+        !/if \[ "\$SA" = "true" \] && \[ "\$SENDER_VALID" = "true" \]/.test(preflightCheck?.run ?? "")) {
+      problems.push(`${WORKFLOW}: preflight.ready must require a shape-valid sender ID, not mere presence`);
+    }
+    const summaryIndex = preflightSteps.findIndex(step => step.name === "Summarise configuration state");
+    const partialPairIndex = preflightSteps.findIndex(step => step.name === "Fail preflight for a partial UgaText credential pair");
+    if (partialPairIndex <= summaryIndex ||
+        preflightSteps[partialPairIndex]?.if !== "steps.check.outputs.credentials == 'partial'" ||
+        !/exit 1/.test(preflightSteps[partialPairIndex]?.run ?? "")) {
+      problems.push(`${WORKFLOW}: a half-configured UgaText credential pair must fail preflight before Firebase commands`);
+    }
     const writer = steps.findIndex(step => /printf 'UGATEXT_SENDER_ID=%s/.test(step.run ?? ""));
     const deploy = steps.findIndex(step => /firebase deploy --only functions/.test(step.run ?? ""));
     if (steps[deploy]?.id !== "deploy") problems.push(`${WORKFLOW}: deployment outcome outputs reference a step without id: deploy`);
@@ -125,17 +139,17 @@ function inspect(indexSource, workflowSource) {
     );
   }
 
-  // 3b. The deploy must be gated on the CREDENTIAL, not on `preflight.ready`.
+  // 3b. The deploy is gated on the service-account credential, not on `preflight.ready`.
   //
-  // This is a deliberate design choice worth pinning. `ready` requires the sender ID and both UgaText
-  // credentials as well as the service account. Gating the deploy on it would mean a deployment with a
-  // service account but no SMS credentials deploys *nothing at all* -- including the security rules,
-  // which do not depend on UgaText and which finding S-3 is about. The rules must be able to go live
-  // even while messaging is unconfigured; the configuration fault is then reported by the deployed
-  // function itself, in `sms_admin_alerts`, where the operator will see it.
+  // `ready` is an informational completeness signal: service account, shape-valid sender ID, and both
+  // optional UgaText API secrets. A missing sender ID still fails the parameter-writing step before
+  // any Firebase command; a partial API-secret pair fails preflight. If both API secrets are absent,
+  // the workflow still attempts Firebase commands rules-first; Firebase may reject the functions
+  // deploy if its required secret values are not provisioned. Gating on `ready` would also block the
+  // security-rule deploy in that all-API-secrets-absent case.
   if (/if:\s*needs\.preflight\.outputs\.ready/.test(workflowSource)) {
     problems.push(
-      `${WORKFLOW} gates the deploy on preflight.ready, which would also block the security rules from being deployed when only the SMS configuration is missing`
+      `${WORKFLOW} gates the deploy on preflight.ready, which would block security rules when both optional UgaText API secrets are absent`
     );
   }
 
@@ -184,8 +198,28 @@ function selftest() {
       workflow,
       null,
       workflow.replace(
-        /if: steps\.credential\.outputs\.present == 'true'\n        run: \|\n          set -euo pipefail\n          npm ci --prefix functions/,
+        /if: needs\.preflight\.outputs\.service_account_present == 'true' && steps\.credential\.outputs\.present == 'true'\n        run: \|\n          set -euo pipefail\n          npm ci --prefix functions/,
         "if: needs.preflight.outputs.ready == 'true'\n        run: |\n          set -euo pipefail\n          npm ci --prefix functions"
+      ),
+    ],
+    [
+      "preflight ready accepts a malformed sender ID",
+      index,
+      workflow,
+      null,
+      workflow.replace(
+        '[ "$SA" = "true" ] && [ "$SENDER_VALID" = "true" ]',
+        '[ "$SA" = "true" ] && [ "$SENDER" = "true" ]'
+      ),
+    ],
+    [
+      "partial UgaText credentials no longer fail preflight",
+      index,
+      workflow,
+      null,
+      workflow.replace(
+        "      - name: Fail preflight for a partial UgaText credential pair",
+        "      - name: Partial credential guard removed"
       ),
     ],
   ];

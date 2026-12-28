@@ -1,8 +1,10 @@
 # Production Configuration Inventory
 
-**Status: nothing below is configured in production.** The Deploy workflow on `main` (`f480...`,
-run `48047251948`) skipped steps 6–8 because `FIREBASE_SERVICE_ACCOUNT` is absent. Every row marked
-*not configured* is therefore unverified at best and absent at worst.
+**Current account state is not verified in this session.** A historical Deploy run (`48047251948`)
+skipped steps 6–8 and reported `FIREBASE_SERVICE_ACCOUNT` absent at that time. The GitHub Actions-secrets
+API returned HTTP 403 during this review, so the current secret state is unknown. The Deploy workflow is
+now manual-dispatch only: a push or merge to `main` cannot deploy; production requires an explicit
+`confirm_production` input. No deployment was initiated here.
 
 This document never contains a value. It contains names, purposes, owners and verification commands,
 because a value in a document is a leaked value. To check a value, use the verify command — each one
@@ -99,7 +101,7 @@ A JSON service-account key, stored as a **GitHub Actions secret**, used only by 
 | Where it must be configured | GitHub → Settings → Secrets and variables → Actions → **Secrets** → `FIREBASE_SERVICE_ACCOUNT` |
 | Project | `skills-exchange-f9189` (from `.firebaserc`) |
 | Roles required | Firebase Rules Admin, Cloud Functions Admin, Service Account User, Cloud Datastore Index Admin |
-| Configured? | **NO** — proven by run `48047251948`, where steps 6–8 were `skipped` |
+| Current state | **Unknown** — the historical run `48047251948` found it absent then; current secret listing returned HTTP 403 in this review |
 | Verify presence without exposing the value | `gh secret list --repo oloyaisaac/skills-exchange` — prints names and update times, never values |
 
 Create it from a dedicated service account, **not** from your personal credentials, and download the key
@@ -144,9 +146,10 @@ gh run list --workflow=deploy.yml --limit 1
 gh run view <run-id>
 ```
 
-The `preflight` job added in MSG-030 runs steps 3 and 7 automatically on every push to `main` and
-prints the result as a table. Its `ready` output is `true` only when the service account, the sender ID
-and both UgaText credentials are all present.
+The `preflight` job added in MSG-030 runs only after an owner manually dispatches `deploy.yml` and
+prints the configuration state as a table. Pushes and merges to `main` do not invoke it or deploy.
+Its `ready` output is `true` only when the service account, a shape-valid sender ID and both UgaText
+credentials are present; that output alone is not deployment approval or live-service evidence.
 
 ---
 

@@ -312,7 +312,7 @@ percentage that does not follow from the pair beside it, or the claim removed en
 documents were corrected it failed on all five; after, it passes:
 
 ```
-report_coverage_transparency --check-docs: OK (5 documents quote lib/index.js as {INDEX} of {TOTAL} compiled lines, 36.1 %)
+report_coverage_transparency --check-docs: OK (5 documents quote lib/index.js as {INDEX} of {TOTAL} compiled lines, {PERCENT} %)
 # ^ AS OF 2026-11-24. The output originally captured here used the earlier figures (7577 / 20888 /
 # 36.3 %); the compiled tree has since grown and the numbers above are the current ones. The historical figures are kept
 # in the note below this block rather than in a form that reads as a live claim.

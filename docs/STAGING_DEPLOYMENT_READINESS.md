@@ -9,6 +9,13 @@ changed, no settings touched.**
 > service-account key exists here), so I **could not query the Firebase project itself**. Where a
 > statement depends on the live cloud state, it is labelled **UNVERIFIED — needs console access**.
 > Nothing in this report asserts what the live project contains.
+>
+> **Deployment-trigger update (2026-11-24):** this read-only snapshot predates the safety change in this
+> PR. `.github/workflows/deploy.yml` is now manual-dispatch only: pushes and merges to `main` do not
+> deploy, the target defaults to staging, and production requires a separate confirmation input. The
+> `production` environment has no GitHub protection rules or wait timer; this session could not verify
+> whether the Firebase service-account secret exists. See
+> `docs/ops/DEPLOY_AND_ROLLBACK.md` and `docs/ops/DEPLOYMENT_CHECKLIST.md` for the current procedure.
 
 ---
 

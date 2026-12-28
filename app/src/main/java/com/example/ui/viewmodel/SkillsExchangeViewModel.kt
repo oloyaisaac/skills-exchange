@@ -1555,20 +1555,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * One fix, published. A finite-pause refusal is distinct from a device/GPS failure and must not
      * call `reportWorkerLocationFailure`, which would turn the pause into a permanent opt-out.
      */
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private suspend fun requestAndPublishFix(): AvailabilityPublishOutcome {
-        // The repo's own pattern (FirebaseService.kt): resume only while active. Without the guard a
-        // callback landing after cancellation throws, which on a background dispatcher surfaces as an
-        // uncaught coroutine exception rather than a dropped frame.
         // LocationHelper reports one fresh provider fix or a bounded failure/timeout and removes
-        // its listener, but `once` makes that an invariant here rather than an assumption about
-        // another file: a second resume on a completed continuation throws.
+        // its listener. A callback that races cancellation is safely dropped by CancellableContinuation;
+        // `once` additionally protects against a broken provider invoking both callbacks.
         val fix = kotlinx.coroutines.suspendCancellableCoroutine<DeviceLocationResult?> { continuation ->
             val once = java.util.concurrent.atomic.AtomicBoolean(false)
             fun finish(result: DeviceLocationResult?) {
                 if (!once.compareAndSet(false, true)) return
-                val token = continuation.tryResume(result) ?: return
-                continuation.completeResume(token)
+                continuation.resume(result)
             }
             val handle = LocationHelper.getCurrentLocation(
                 appContext,

@@ -17,7 +17,7 @@ for one, so every command here is a procedure to be run by an operator, not a re
 | Storage rules | `storage.rules` | static-checked in CI (`rules-test/storage.rules.check.mjs`), never executed against the emulator |
 | Cloud Functions | `functions/` | `predeploy` runs `npm --prefix "$RESOURCE_DIR" run build`, so a stale `lib/` cannot ship |
 | Emulators | `emulators` block in `firebase.json` | Firestore 8080, Storage 9199, UI disabled, single-project mode |
-| Project selection | `.firebaserc` | one `default` project. **No staging alias exists** |
+| Project selection | `.firebaserc` | `production` and `staging` aliases are declared; staging project provisioning remains unverified |
 
 ## 2. One-command deploy
 
@@ -40,28 +40,20 @@ Before running it:
 
 ## 2a. The CI deploy path, and the one credential it needs
 
-`## 2` above describes a **local** `firebase deploy` run by an operator at a terminal. That is not how
-this repository deploys any more, and the difference matters: `.github/workflows/deploy.yml` deploys
-`firestore:rules`, `firestore:indexes`, `storage` and `functions` on every push to `main`, after
-re-running the rules suite, the storage structural check and the function tests **in the deploying
-job** — it does not trust an earlier green run.
+`## 2` above describes a **local** `firebase deploy` run by an operator at a terminal. The repository
+also has `.github/workflows/deploy.yml`, but it is now **manual-dispatch only**: pushes and merges to
+`main` do not deploy. Dispatch from the workflow definition on `main`; the deployment input must target
+a commit reachable from `main`. The target defaults to the `staging` alias. Production requires selecting `production` and setting the separate
+`confirm_production` boolean to true. The workflow re-runs catalogue, rules, Storage-structure and
+Functions checks before attempting any deployment.
 
-That workflow has never deployed anything, because it has no credential. Every run since it was
-written has taken the same branch:
-
-```
-Deploy rules, indexes and functions      success      <- the JOB
-  Install firebase-tools                 skipped
-  Prepare functions and secrets          skipped
-  Deploy                                 skipped      <- the STEP
-  Report that nothing was deployed       success
-```
-
-The job is green and the step is skipped. Two `::warning::` annotations say so on the commit, and the
-workflow summary page says so, but **the check mark is green** and that is what a person skims. So:
-
-> **No rule in `firestore.rules` has ever been applied to `skills-exchange-f9189`.** The file is
-> tested against the emulator and nothing more. Treat every rule as unenforced until §2b is done.
+This review did not initiate a deployment or verify the live Firebase project. GitHub reported no
+protection rules or wait timer on the `production` environment, and its Actions-secrets API denied this
+session access (HTTP 403), so current `FIREBASE_SERVICE_ACCOUNT` presence is **unknown**. No deploy
+was initiated during this review, and the actual Firebase live state is unknown from this session.
+A green workflow run with that credential missing is explicitly named `NOT DEPLOYED`; do not infer that
+the rules or functions are live from CI or from a skipped deploy step. Verify the live state through an
+owner-authorized run and the checks in §2b.
 
 ### 2b. One-time setup (an owner, ~10 minutes)
 
@@ -84,18 +76,18 @@ this order.
 4. **Add it as a repository secret** named exactly `FIREBASE_SERVICE_ACCOUNT`
    (Settings → Secrets and variables → Actions → *New repository secret*), pasting the **whole JSON
    document**, not a path.
-5. **Verify** by pushing to `main` and opening the run. Success looks like this — the *Deploy* step
-   actually running, not skipped:
+5. **Dispatch manually** only after the intended project is provisioned and the owner authorizes the
+   deployment. Start with staging where available; for production, select `production` and explicitly
+   set `confirm_production=true`. The deploy input must name a commit already reachable from `main`.
+   A push or merge to `main` never dispatches this workflow.
 
-   ```
-   Deploy rules, indexes and functions      success
-     Install firebase-tools                 success
-     Prepare functions and secrets          success
-     Deploy                                 success      <- this is the line that matters
+   ```bash
+   TARGET_SHA="$(git rev-parse main)"
+   gh workflow run deploy.yml --ref main -f ref="$TARGET_SHA" -f environment=staging -f confirm_production=false
    ```
 
-   Then press `Ctrl`-click the *deploy* job's log and confirm the last line names the rules version
-   that went out.
+   Check the exact run and read its job summary; confirm the *Deploy* step actually ran (not skipped),
+   then verify the deployed rules version and behavior using step 6 below.
 
 6. **Prove the rules are live**, because a green deploy step is a claim about a command, not about
    behaviour. From a device or the console, signed in as a resident, attempt to read another user's
@@ -109,16 +101,12 @@ this order.
 | `GEMINI_API_KEY` | voice transcription | transcription fails closed at the call site |
 | `AFRICASTALKING_API_KEY` / `AFRICASTALKING_USERNAME` | SMS dispatch, SOS paging | SMS legs fail; SOS still pushes FCM to `sos_dispatch` |
 
-### 2c. Why this was not simply made a hard failure
+### 2c. A green manual run is not proof of deployment
 
-`deploy.yml` deliberately does **not** fail when the secret is missing. It did at first, and the cost
-was measured: `main` went red on every single push, so a genuine deploy failure — the only thing the
-workflow exists to catch — would have been indistinguishable from the known gap. A permanently red
-default branch trains people to ignore red.
-
-The trade-off is stated rather than hidden: **a green Deploy check does not mean anything was
-deployed.** Read the step list, not the tick. `audit/REVIEWER_30.md` records this as the single hard
-blocker on release.
+If `FIREBASE_SERVICE_ACCOUNT` is missing, the workflow reports that nothing was deployed and skips the
+actual Firebase commands. This does not affect pushes to `main` because they do not trigger the workflow,
+but a manually dispatched run can still have a green overall conclusion. Read the job name, step list
+and summary; only an executed Deploy step followed by live verification establishes a deployment.
 
 ## 3. Promotion and staging — configured, not provisioned
 
@@ -140,10 +128,11 @@ The guard states this distinction itself in its output: it proves the configurat
 target production, and it does **not** prove a staging deploy has ever succeeded. Nothing in this
 document should be read as claiming the second thing.
 
-Note the deliberate asymmetry in `deploy.yml`: an empty `environment` input resolves to `production`,
-because every existing push-to-`main` deploy is a production deploy and silently redirecting those to
-staging would be its own outage. The protection runs the other way — **staging can never resolve to
-production**, and that is the direction where a mistake is unrecoverable.
+The manual `environment` input defaults to `staging`; the workflow resolves it through the matching
+`.firebaserc` alias and refuses if `staging` resolves to the production project. A production dispatch
+must separately set `confirm_production=true`. The `production` environment currently has no GitHub
+protection rule or wait timer, so this input is a workflow-level confirmation—not a substitute for
+owner review or organization-level deployment controls.
 
 To provision the project, in this order:
 
@@ -159,9 +148,9 @@ firebase firestore:databases:create '(default)' --project skills-exchange-stagin
 firebase deploy --only functions,firestore:rules,firestore:indexes,storage --project staging
 ```
 
-Until the project exists, a change reaches production by merging to `main` and deploying from it. That
-is a single environment with no rehearsal, and it stays recorded here as a risk rather than dressed up
-as a pipeline. The configuration being ready is not the same as the environment existing.
+Merging to `main` does not deploy to either project. Once the target project is provisioned, an owner
+must explicitly dispatch the workflow with the intended target and an on-main commit. The configuration
+being ready is not the same as the environment existing or having been exercised.
 
 ## 4. Rollback
 
