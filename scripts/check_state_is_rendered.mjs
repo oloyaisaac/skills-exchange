@@ -35,6 +35,9 @@ const VM = path.join(APP, "com/example/ui/viewmodel/SkillsExchangeViewModel.kt")
  * Every entry is a claim about WHY no screen reads it. If a screen starts reading it, the guard
  * fails and the entry must be deleted — that is the point.
  */
+const DORMANT_OPERATOR_STATE_REASON =
+  "State used only by legacy operator-only Android adapters. The customer/worker-only app no longer composes an operator surface; product/platform choice, approved specification/access, and named operator authorization remain pending. This state is not evidence of a current console or permission. Server-side authorization and audit paths remain authoritative.";
+
 export const OWN_STATE_ONLY = new Map([
   [
     "pendingActions",
@@ -43,6 +46,16 @@ export const OWN_STATE_ONLY = new Map([
       "banner would be better than silence, and is a real remaining gap -- but the queue is " +
       "functional without it, so it is not the same defect as a button that opens nothing.",
   ],
+  ["adminVerificationQueue", DORMANT_OPERATOR_STATE_REASON],
+  ["isAdminQueueLoading", DORMANT_OPERATOR_STATE_REASON],
+  ["adminDisputeQueue", DORMANT_OPERATOR_STATE_REASON],
+  ["isAdminDisputeLoading", DORMANT_OPERATOR_STATE_REASON],
+  ["adminDisputeError", DORMANT_OPERATOR_STATE_REASON],
+  ["adminReportsQueue", DORMANT_OPERATOR_STATE_REASON],
+  ["isAdminReportsLoading", DORMANT_OPERATOR_STATE_REASON],
+  ["adminSafetyMetrics", DORMANT_OPERATOR_STATE_REASON],
+  ["reportResolutionMessage", DORMANT_OPERATOR_STATE_REASON],
+  ["adminAccess", DORMANT_OPERATOR_STATE_REASON],
 ]);
 
 /** `val name = MutableStateFlow(...)` / `val name: StateFlow<...> = ...` at member indent. */
