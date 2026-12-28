@@ -1,3 +1,13 @@
+## Active Arena branch handoff (2026-11-24)
+
+Current checkout: `/home/user/skills-exchange`, branch `arena/15535ed2-skills-exchange`, HEAD `6eb585e2`; Arena branch status is `pr_open`. This handoff governs the active continuation; later-dated entries in this file describe other snapshots and are not current checkout evidence.
+
+Current work removes native operator destinations and MainScreen operator-sheet compositions to keep Android customer/worker-only. Customer/worker self-service and the read-only maintenance-status sheet remain. Server callable capability gates and auditing are preserved; Firestore/Storage role-list validation now matches server exact-set behavior while retaining absent/empty legacy semantics. The maintenance parser fails closed on malformed status data.
+
+Dashboard reconciliation is intentionally unresolved, not a product selection: PRD `ADMIN-001` is `UNVERIFIED`; requirement_file.md §10 describes a proposed web target, §14 Q10 remains open, `D-2026-10-15-2` records historical in-app direction, and `D-2026-10-15-1` is a roadmap. `AUDIT-ADMIN-WEB` and current operator-console work are blocked pending an explicit platform decision, approved architecture/spec and access, and named operator provisioning authorization. No dashboard project/deployment/roster was established and no `OPERATIONS_MANAGER` alias was created.
+
+Verification: Functions TypeScript build/lint and full Node suite passed (3,052/3,052). Current capability/sheet, structural Rules, story-status, docs, XML and whitespace checks passed. Android compile/JUnit and actual Firestore/Storage Rules emulator behavior remain unverified because JDK/Android SDK and Firebase emulator tooling are unavailable. No dashboard deployment or provisioning occurred.
+
 ## 2026-12-26 continuation — accumulated-work audit, current inventory and verification limits
 
 At audit start, GitHub showed PR #285 as merged and no open PR for the branch. The stale local base was

@@ -17,9 +17,11 @@
  * helpers use. Both limits are asserted at the bottom of this file so a reader cannot mistake its reach.
  *
  * The translator supports exactly the vocabulary these helpers use -- `isAdmin()`, `hasAnyRole([...])`,
- * `hasRole('x')`, `hasMalformedRoles()`, `request.auth.token.keys().hasAny([...])`,
- * `request.auth.token.adminRoles is list`, `.size()`, `.hasAny([...])`, `.hasAll([...])`, `!`, `&&`, `||`
- * and parentheses. Anything outside that vocabulary FAILS the test rather than being silently skipped,
+ * `hasRole('x')`, `hasMalformedRoles()`, `hasValidAdminRoles()`,
+ * `knownAdminRoleCount(request.auth.token.adminRoles)`, `request.auth.token.keys().hasAny([...])`,
+ * `request.auth.token.adminRoles is list`, `.size()`, `.hasAny([...])`, `.hasAll([...])`, `==`, `!`, `&&`, `||`
+ * and parentheses. The known-role count is evaluated against the same seven literals from this file. Anything
+ * outside that vocabulary FAILS the test rather than being silently skipped,
  * so the day a helper grows a construct this cannot model, this file says so instead of lying.
  */
 import test from "node:test";
@@ -107,6 +109,10 @@ function translate(expression) {
   out = out.replace(/request\.auth\.token\.keys\(\)\.hasAny\(([^)]*)\)/g, (_, arg) => `__hasKey(${arg})`);
   out = out.replace(/request\.auth\.token\.adminRoles\.hasAny\(([^)]*)\)/g, (_, arg) => `__hasAnyRole(${arg})`);
   out = out.replace(/request\.auth\.token\.adminRoles\.hasAll\(([^)]*)\)/g, (_, arg) => `__hasAllRole(${arg})`);
+  out = out.replace(
+    /knownAdminRoleCount\(request\.auth\.token\.adminRoles\)/g,
+    "__knownAdminRoleCount()"
+  );
   out = out.replace(/request\.auth\.token\.adminRoles\.size\(\)/g, "__rolesLength()");
   out = out.replace(/request\.auth\.token\.adminRoles is list/g, "__isList()");
   out = out.replace(/request\.auth\.token\.get\('admin',\s*false\)\s*==\s*true/g, "__adminClaim()");
@@ -143,6 +149,10 @@ function evaluate(name, claims, incoming = {}) {
     __hasKey: () => claims !== null && Object.prototype.hasOwnProperty.call(claims, "adminRoles"),
     __isList: () => Array.isArray(claims?.adminRoles),
     __rolesLength: () => (Array.isArray(claims?.adminRoles) ? claims.adminRoles.length : 0),
+    __knownAdminRoleCount: () => {
+      const mine = Array.isArray(claims?.adminRoles) ? claims.adminRoles : [];
+      return ROLES.filter((role) => mine.includes(role)).length;
+    },
     __hasAnyRole: (list) => {
       const mine = Array.isArray(claims?.adminRoles) ? claims.adminRoles : [];
       return list.some((role) => mine.includes(role));
@@ -157,6 +167,7 @@ function evaluate(name, claims, incoming = {}) {
     isAdmin: () => evaluate("isAdmin", claims),
     hasRole: (role) => evaluate("hasRole", claims, { role }),
     hasAnyRole: (roles) => evaluate("hasAnyRole", claims, { roles }),
+    hasValidAdminRoles: () => evaluate("hasValidAdminRoles", claims),
     hasMalformedRoles: () => evaluate("hasMalformedRoles", claims),
     isAnyAdminRole: () => evaluate("isAnyAdminRole", claims),
     canReadKyc: () => evaluate("canReadKyc", claims),
@@ -201,6 +212,9 @@ const SHAPES = {
   "malformed: string claim": token({ admin: true, adminRoles: "support_officer" }),
   "malformed: numeric list": token({ admin: true, adminRoles: [1, 2] }),
   "malformed: unknown role": token({ admin: true, adminRoles: ["wizard"] }),
+  "malformed: mixed known and unknown roles": token({ admin: true, adminRoles: ["verification_officer", "wizard"] }),
+  "malformed: duplicate role": token({ admin: true, adminRoles: ["verification_officer", "verification_officer"] }),
+  "malformed: mixed string and number roles": token({ admin: true, adminRoles: ["verification_officer", 7] }),
   "roles without admin claim": token({ adminRoles: ["super_admin"] }),
 };
 
@@ -297,6 +311,7 @@ test("an EMPTY role list is the LEGACY state, exactly as the server reads it", (
   // match the server; this test now pins the matching behaviour.
   const empty = SHAPES["EMPTY role list"].auth.token;
   assert.equal(evaluate("isAdmin", empty), true, "the fixture is `admin: true` with an empty list");
+  assert.equal(evaluate("hasValidAdminRoles", empty), true, "the empty list remains the valid legacy shape");
   for (const helper of [
     "canReadKyc", "canReadDisputes", "canReadPayments", "canReadAudit", "isAnyAdminRole",
   ]) {
@@ -317,37 +332,43 @@ test("a NON-LIST claim is refused everywhere and flagged as malformed", () => {
   // Screens use `hasMalformedRoles()` to explain the console rather than render a grid of controls that
   // each fail. A string claim is the shape a buggy writer produces, and it must read as malformed.
   const claims = SHAPES["malformed: string claim"].auth.token;
+  assert.equal(evaluate("hasValidAdminRoles", claims), false);
   assert.equal(evaluate("hasMalformedRoles", claims), true, "a string claim must be flagged malformed");
   assert.equal(evaluate("canReadKyc", claims), false);
   assert.equal(evaluate("canReadPayments", claims), false);
   assert.equal(evaluate("isAnyAdminRole", claims), false);
 });
 
-test("a list of WRONG-typed elements is inert in the rules, and the server calls it malformed", () => {
-  // A REAL asymmetry between the two enforcement layers, recorded rather than papered over.
-  //
-  // The rules language's `is list` cannot see element TYPES, so `[1,2]` passes it. What happens next is
-  // still safe: `hasAny(roles)` over a literal list of known role NAMES is false, so the claim holds no
-  // capability anywhere in this file. Verified: every predicate below denies.
-  //
-  // The SERVER is stricter -- `readAdminRolesClaim` rejects a non-string entry as MALFORMED and refuses
-  // every capability. So the worst case is a client believing it holds nothing while the server also
-  // grants nothing; there is no direction in which the rules are more permissive.
+test("a list with WRONG-typed elements is rejected and flagged as malformed", () => {
+  // The exact-set validator counts recognized role literals and compares that count with the full list
+  // length. `[1,2]` is a list, but its recognized-role count is zero, so it is now malformed in Rules as
+  // well as on the server.
   const numeric = SHAPES["malformed: numeric list"].auth.token;
-  assert.equal(evaluate("hasMalformedRoles", numeric), false, "the rules cannot detect element types");
+  assert.equal(evaluate("hasValidAdminRoles", numeric), false);
+  assert.equal(evaluate("hasMalformedRoles", numeric), true);
   for (const helper of ["canReadKyc", "canReadDisputes", "canReadPayments", "canReadAudit", "isAnyAdminRole"]) {
-    assert.equal(evaluate(helper, numeric), false, `a numeric list must grant nothing in the rules (${helper})`);
+    assert.equal(evaluate(helper, numeric), false, `a numeric list must grant nothing (${helper})`);
   }
 });
 
-test("an UNKNOWN role grants nothing, and is not treated as malformed", () => {
-  // `["wizard"]` is a well-formed list of a name this file does not recognise. It must hold no
-  // capability -- `hasAny` over a literal list of known names guarantees that -- but it IS a valid list,
-  // so a screen showing "malformed claim" for it would be wrong.
-  const wizard = SHAPES["malformed: unknown role"].auth.token;
-  assert.equal(evaluate("hasMalformedRoles", wizard), false, "a list of an unknown name is well-formed");
-  for (const helper of ["canReadKyc", "canReadDisputes", "canReadSafety", "canReadRecovery", "canReadPayments", "canReadAudit", "isAnyAdminRole"]) {
-    assert.equal(evaluate(helper, wizard), false, `an unknown role must not satisfy ${helper}`);
+test("unknown, mixed and duplicate role lists are rejected as malformed", () => {
+  const malformed = [
+    "malformed: unknown role",
+    "malformed: mixed known and unknown roles",
+    "malformed: duplicate role",
+    "malformed: mixed string and number roles",
+  ];
+  const capabilityHelpers = [
+    "canReadKyc", "canReadDisputes", "canReadSafety", "canReadRecovery",
+    "canReadPayments", "canReadAudit", "isAnyAdminRole",
+  ];
+  for (const label of malformed) {
+    const claims = SHAPES[label].auth.token;
+    assert.equal(evaluate("hasValidAdminRoles", claims), false, `${label} must fail whole-claim validation`);
+    assert.equal(evaluate("hasMalformedRoles", claims), true, `${label} must be flagged malformed`);
+    for (const helper of capabilityHelpers) {
+      assert.equal(evaluate(helper, claims), false, `${label} must not satisfy ${helper}`);
+    }
   }
 });
 

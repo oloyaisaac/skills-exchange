@@ -4243,13 +4243,17 @@ test("SEC-010: the legacy administrator still reads KYC (absent adminRoles)", as
   await assertSucceeds(getDoc(doc(as(ADMIN, roleAuth()), "worker_kyc", OWNER)));
 });
 
-test("SEC-010: a malformed adminRoles claim is refused, not widened", async () => {
-  // `readAdminRolesClaim` refuses these shapes. If the rules treated them as legacy they would be a
-  // superuser in the console while the API refused them -- the two layers disagreeing about who exists.
+test("SEC-010: malformed, mixed, duplicate and non-string adminRoles are refused in full", async () => {
+  // `readAdminRolesClaim` rejects every listed shape. The Rules layer must also reject the WHOLE claim:
+  // before the strict validator, a known role beside an unknown, duplicate or non-string item still
+  // passed `hasRole`/`hasAnyRole` and could read KYC while the server refused the same token.
   const malformed = [
     { admin: true, adminRoles: "verification_officer", auth_time: nowSeconds() },
     { admin: true, adminRoles: 5, auth_time: nowSeconds() },
     { admin: true, adminRoles: { role: "super_admin" }, auth_time: nowSeconds() },
+    { admin: true, adminRoles: ["verification_officer", "not_a_real_role"], auth_time: nowSeconds() },
+    { admin: true, adminRoles: ["verification_officer", "verification_officer"], auth_time: nowSeconds() },
+    { admin: true, adminRoles: ["verification_officer", 7], auth_time: nowSeconds() },
   ];
   for (const [index, token] of malformed.entries()) {
     await assertFails(getDoc(doc(as(`malformed_${index}`, token), "worker_kyc", OWNER)));

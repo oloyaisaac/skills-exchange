@@ -50,7 +50,6 @@ import com.example.util.JobStatusVocabulary
 import com.example.util.MobileTab
 import com.example.util.SystemNotificationHelper
 import androidx.compose.material3.MaterialTheme
-import com.example.data.remote.has
 
 /** MAP-001: the destinations that own the map pane, so the answer cannot drift from the `when`s. */
 private val MAP_TABS = setOf(MobileTab.Providers, MobileTab.Map)
@@ -269,7 +268,6 @@ fun MainScreen(
     // why an unwired backend is worse than a missing one (it looks implemented on a dashboard).
     var isBugReportOpen by remember { mutableStateOf(false) }
     var isSupportTicketCenterOpen by remember { mutableStateOf(false) }
-    var isSupportTicketQueueOpen by remember { mutableStateOf(false) }
     // GAP-007 AC4: the user's own report history. Its own flag rather than a mode of the bug-report
     // sheet: they answer different questions ("what did I report?" vs "something broke").
     var isReportHistoryOpen by remember { mutableStateOf(false) }
@@ -279,11 +277,9 @@ fun MainScreen(
     // rather than a boolean is what lets the sheet pass a real jobId to the server -- a sheet opened without
     // one would submit against nothing.
     var incapacityJob by remember { mutableStateOf<JobPostEntity?>(null) }
-    var isIncapacityDeskOpen by remember { mutableStateOf(false) }
     // Scenario 8: the "was that really you?" screen. Reachable from Help and Support, and from the report
     // button on a channel a person is already looking at.
     var isImpersonationOpen by remember { mutableStateOf(false) }
-    var isImpersonationDeskOpen by remember { mutableStateOf(false) }
     var isInviteFriendsOpen by remember { mutableStateOf(false) }
     // Which screen the person was on when they hit the bug. Passed to the sheet so the operator does not
     // have to ask the first question of every report.
@@ -320,141 +316,15 @@ fun MainScreen(
     var isIdentitySheetOpen by remember { mutableStateOf(false) }
     // REG-003 / REG-004: worker profile photo + backup contact sheet.
     var isProfileSettingsSheetOpen by remember { mutableStateOf(false) }
-    // AUDIT-A-CONSOLE: first operator surface for the admin verification queue.
-    var isAdminQueueOpen by remember { mutableStateOf(false) }
-    // GAP-010: the licence review desk.
-    var isLicenceQueueOpen by remember { mutableStateOf(false) }
-    // R10-P2-02: safety-desk (report triage) entry.
-    var isSafetyDeskOpen by remember { mutableStateOf(false) }
-    // Requirement 48: the operator's appeal queue. This is the screen that makes `decideSafetyAppeal`
-    // reachable at all -- without it the decision existed and no human could find the appeals to make it on.
-    var isAppealQueueOpen by remember { mutableStateOf(false) }
-    val appealQueue by viewModel.safetyAppealQueue.collectAsStateWithLifecycle()
-    // Requirement 50: the operator's personal-data access queue. The other half of the same defect the
-    // appeal queue had -- `decideDataAccessRequest` takes a requestId and nothing produced one, so a
-    // statutory deadline was being tracked in someone's memory.
-    var isAccessQueueOpen by remember { mutableStateOf(false) }
-    val accessQueue by viewModel.dataAccessQueue.collectAsStateWithLifecycle()
-    // Requirement 49: announcements. The banner is the reader's half; the composer is the publisher's.
+    // The announcement reader and service-status view are customer features; publishing and maintenance
+    // controls are not part of the native app.
     var isAnnouncementsOpen by remember { mutableStateOf(false) }
-    var isAnnouncementComposerOpen by remember { mutableStateOf(false) }
     val announcements by viewModel.announcements.collectAsStateWithLifecycle()
-    val announcementComposer by viewModel.announcementComposer.collectAsStateWithLifecycle()
-    // Item C: the maintenance switch. A control an operator cannot reach is not a control.
-    var isMaintenanceOpen by remember { mutableStateOf(false) }
-    val maintenance by viewModel.maintenance.collectAsStateWithLifecycle()
-    // REM-040: the admin SOS desk. Before this, the ViewModel's acknowledge/resolve functions had
-    // zero call sites and no composable referenced an incident at all — the server could page an
-    // operator who then had no screen on which to act.
-    var isAdminSosDeskOpen by remember { mutableStateOf(false) }
-    // REM-023: no local unlock; the server decides whether this account is an operator.
-    val isAdminUnlocked by viewModel.isAdminVerified.collectAsStateWithLifecycle()
-    // GAP-006: the console gate and the capability gates are separate. `isAdminUnlocked` answers "is this
-    // an operator at all"; these answer "may this operator perform THIS act". The server is still the
-    // boundary -- each is rendered from the capability list `getAdminAccess` returned, which is computed
-    // with the same table `requireCapability` consults.
-    val adminAccess by viewModel.adminAccess.collectAsStateWithLifecycle()
-    val canManageSupportTickets = adminAccess.has(com.example.data.remote.AdminCapability.SUPPORT_TICKET_MANAGE)
-    var isSmsOperationsOpen by remember(currentUserProfile?.id) { mutableStateOf(false) }
-    AdminSmsMessagingSheet(
-        isOpen = isSmsOperationsOpen,
-        accountUid = currentUserProfile?.id,
-        canReadAudit = isAdminUnlocked && adminAccess.has(com.example.data.remote.AdminCapability.AUDIT_READ),
-        onDismiss = { isSmsOperationsOpen = false }
-    )
+    var isMaintenanceStatusOpen by remember { mutableStateOf(false) }
+    val maintenanceStatus by viewModel.maintenance.collectAsStateWithLifecycle()
 
-    // `dispute.read` and `dispute.decide` are separate capabilities held by different roles on purpose:
-    // a support officer investigates, a dispute investigator decides. Collapsing them into one flag would
-    // hand the investigator's power to whoever can read the file.
-    val canReadDisputes = adminAccess.has(com.example.data.remote.AdminCapability.DISPUTE_READ)
-    val canDecideDisputes = adminAccess.has(com.example.data.remote.AdminCapability.DISPUTE_DECIDE)
-    val canReviewVerification = adminAccess.let {
-        it is com.example.data.remote.AdminAccess.Granted &&
-            it.has(com.example.data.remote.AdminCapability.VERIFICATION_REVIEW)
-    }
-    val canSuspendUser = adminAccess.let {
-        it is com.example.data.remote.AdminAccess.Granted &&
-            it.has(com.example.data.remote.AdminCapability.USER_SUSPEND)
-    }
-    val canReadSafetyIncidents = adminAccess.let {
-        it is com.example.data.remote.AdminAccess.Granted &&
-            it.has(com.example.data.remote.AdminCapability.INCIDENT_READ)
-    }
-    val canInvestigateIncidents = adminAccess.let {
-        it is com.example.data.remote.AdminAccess.Granted &&
-            it.has(com.example.data.remote.AdminCapability.INCIDENT_INVESTIGATE)
-    }
-    // GAP-006: ACKNOWLEDGING an incident is `incident.investigate`, not `incident.read`.
-    //
-    // The server enforces `incident.investigate` on BOTH `acknowledgeSos` and `resolveSosIncident`.
-    // This screen passed `canReadSafetyIncidents` for the acknowledge flag, so a `safety_officer` --
-    // who holds `incident.read` and not `incident.investigate` -- was offered a working Acknowledge
-    // button that the server refuses. That is the exact defect the dispute sheet had, in the sheet
-    // next door, and it survived the first pass because the two capability names differ by one word.
-    //
-    // On an emergency desk the failure is worse than a dead button: the operator believes the raiser
-    // has been told, and nobody is coming. Queue visibility is separately gated by incident.read.
-    // Acknowledgement and resolution currently share the same incident.investigate grant.
-    val canAcknowledgeIncidents = canInvestigateIncidents
-    // The malformed-claim state: the server refuses EVERY capability check for such a token, so the
-    // console must say so rather than render a grid of controls that each fail in turn.
-    val adminAccessMalformed = adminAccess.let {
-        it is com.example.data.remote.AdminAccess.Granted && it.malformed
-    }
-    val adminAccessUnavailableReason = adminAccess.let {
-        (it as? com.example.data.remote.AdminAccess.Unavailable)?.reason
-    }
-    // GAP-006: "we have not asked yet" is NOT "your role lacks it".
-    //
-    // `AdminAccess.Loading` is the state before `refreshAdminAccessOnDrawerOpen` answers, and a failed check
-    // is `Unavailable`. Every capability flag reads false in both, which is correct -- nothing may be
-    // offered on an unanswered question -- but a sheet that renders "your role needs dispute.read" while the
-    // check is still in flight tells an operator their permissions are wrong when the truth is that we have
-    // not looked. On the SOS desk that message is the worst possible thing to show during an emergency.
-    val adminAccessPending = adminAccess is com.example.data.remote.AdminAccess.Loading
-    val adminAccessLegacy = adminAccess.let {
-        it is com.example.data.remote.AdminAccess.Granted && !it.provisioned && !it.malformed
-    }
-    val incapacityQueue by viewModel.incapacityQueue.collectAsStateWithLifecycle()
-    val impersonationQueue by viewModel.impersonationQueue.collectAsStateWithLifecycle()
-    val impersonationQueueLoading by viewModel.impersonationQueueLoading.collectAsStateWithLifecycle()
-    val impersonationQueueError by viewModel.impersonationQueueError.collectAsStateWithLifecycle()
-    val incapacityQueueLoading by viewModel.incapacityQueueLoading.collectAsStateWithLifecycle()
-    val incapacityQueueError by viewModel.incapacityQueueError.collectAsStateWithLifecycle()
-    val adminQueue by viewModel.adminVerificationQueue.collectAsStateWithLifecycle()
-    // GAP-010: the reviewer's licence worklist, from the server.
-    val licenceQueue by viewModel.licenceQueue.collectAsStateWithLifecycle()
-    val isAdminQueueLoading by viewModel.isAdminQueueLoading.collectAsStateWithLifecycle()
-    val adminSosQueue by viewModel.adminSosQueue.collectAsStateWithLifecycle()
-    val adminSosLoading by viewModel.adminSosLoading.collectAsStateWithLifecycle()
-    val adminSosQueueWarning by viewModel.adminSosQueueWarning.collectAsStateWithLifecycle()
-    val adminSosError by viewModel.adminSosError.collectAsStateWithLifecycle()
-    // R10-P2-02: the reporter's own outcome, and the safety desk's rows / metrics / last decision.
-    // R10-P2-06: real reputation per worker, read from `worker_stats`. The cards used to show
-    // `provider.rating`, which is seed catalogue data.
     val workerStats by viewModel.workerStats.collectAsStateWithLifecycle()
     val reportState by viewModel.reportState.collectAsStateWithLifecycle()
-    val adminReportsQueue by viewModel.adminReportsQueue.collectAsStateWithLifecycle()
-    val adminSafetyMetrics by viewModel.adminSafetyMetrics.collectAsStateWithLifecycle()
-    val isAdminReportsLoading by viewModel.isAdminReportsLoading.collectAsStateWithLifecycle()
-    val reportResolutionMessage by viewModel.reportResolutionMessage.collectAsStateWithLifecycle()
-
-    // R10-P2-02 / P2-07: the safety desk. Rows and the metrics line come only from the
-    // admin-gated callables; the sentence after a decision is the server's.
-    SafetyReportQueueSheet(
-        isOpen = isSafetyDeskOpen,
-        queue = adminReportsQueue,
-        metricsLine = adminSafetyMetrics,
-        isLoading = isAdminReportsLoading,
-        decisionMessage = reportResolutionMessage,
-        onRefresh = { viewModel.loadAdminReportsQueue() },
-        onResolve = { reportId, status, outcome ->
-            viewModel.submitReportResolution(reportId, status, outcome)
-        },
-        onDismissDecisionMessage = { viewModel.clearReportResolutionMessage() },
-        onDismiss = { isSafetyDeskOpen = false }
-    )
-
     // INCIDENT-01: report that someone is unsafe. Kept separate from the report-a-user dialog above,
     // because the two calls have different consequences on the server: an incident freezes a named
     // account at intake for a HIGH severity, a report is only queued for an operator.
@@ -513,32 +383,6 @@ fun MainScreen(
         onDismiss = { viewModel.closeSafetyAppeal() }
     )
 
-    SafetyAppealQueueSheet(
-        isOpen = isAppealQueueOpen,
-        state = appealQueue,
-        onRefresh = { viewModel.loadSafetyAppealQueue() },
-        onSelect = { viewModel.selectAppealForDecision(it) },
-        onOutcomeChange = { viewModel.setAppealOutcome(it) },
-        onRationaleChange = { viewModel.setAppealRationale(it) },
-        onDecide = { viewModel.decideSelectedAppeal() },
-        onDismiss = {
-            viewModel.selectAppealForDecision(null)
-            isAppealQueueOpen = false
-        }
-    )
-
-    MaintenanceModeSheet(
-        isOpen = isMaintenanceOpen,
-        state = maintenance,
-        onCapabilityChange = { viewModel.setMaintenanceCapability(it) },
-        onReasonChange = { viewModel.setMaintenanceReason(it) },
-        onEndsInHoursChange = { viewModel.setMaintenanceEndsInHours(it) },
-        onEnter = { viewModel.enterMaintenanceMode() },
-        onExit = { viewModel.exitMaintenanceMode(it) },
-        onRefresh = { viewModel.loadMaintenanceStatus() },
-        onDismiss = { isMaintenanceOpen = false }
-    )
-
     AnnouncementsSheet(
         isOpen = isAnnouncementsOpen,
         state = announcements,
@@ -550,41 +394,12 @@ fun MainScreen(
         }
     )
 
-    AnnouncementComposerSheet(
-        isOpen = isAnnouncementComposerOpen,
-        state = announcementComposer,
-        onTitleChange = { viewModel.setAnnouncementTitle(it) },
-        onBodyChange = { viewModel.setAnnouncementBody(it) },
-        onPriorityChange = { viewModel.setAnnouncementPriority(it) },
-        onAudienceChange = { viewModel.setAnnouncementAudience(it) },
-        onDistrictChange = { viewModel.setAnnouncementDistrict(it) },
-        onStartDaysChange = { viewModel.setAnnouncementStartInDays(it) },
-        onRunDaysChange = { viewModel.setAnnouncementRunForDays(it) },
-        onPublish = { viewModel.publishAnnouncement() },
-        onRefreshHistory = { viewModel.loadAnnouncementHistory() },
-        onWithdraw = { id, reason -> viewModel.withdrawAnnouncement(id, reason) },
-        onDismiss = { isAnnouncementComposerOpen = false }
+    MaintenanceStatusSheet(
+        isOpen = isMaintenanceStatusOpen,
+        state = maintenanceStatus,
+        onRefresh = { viewModel.loadMaintenanceStatus() },
+        onDismiss = { isMaintenanceStatusOpen = false }
     )
-
-    DataAccessQueueSheet(
-        isOpen = isAccessQueueOpen,
-        state = accessQueue,
-        onRefresh = { viewModel.loadDataAccessQueue() },
-        onSelect = { viewModel.selectAccessRequest(it) },
-        onVerify = { viewModel.verifySelectedAccessRequest(it) },
-        onDismiss = {
-            viewModel.selectAccessRequest(null)
-            isAccessQueueOpen = false
-        }
-    )
-
-    // AUDIT-A-ARBITRATE: admin dispute arbitration console.
-    var isAdminArbitrationOpen by remember { mutableStateOf(false) }
-    val adminDisputeQueue by viewModel.adminDisputeQueue.collectAsStateWithLifecycle()
-    val isAdminDisputeLoading by viewModel.isAdminDisputeLoading.collectAsStateWithLifecycle()
-    val adminDisputeError by viewModel.adminDisputeError.collectAsStateWithLifecycle()
-    val arbitrationResult by viewModel.arbitrationResult.collectAsStateWithLifecycle()
-    val selectedArbitrationDispute by viewModel.selectedDispute.collectAsStateWithLifecycle()
 
     val notifications by viewModel.notifications.collectAsStateWithLifecycle(initialValue = emptyList())
     val unreadNotificationCount by viewModel.unreadNotificationCount.collectAsStateWithLifecycle(initialValue = 0)
@@ -1256,7 +1071,7 @@ fun MainScreen(
                 // H7: never file a synthetic sentinel as the reported worker. A dispute
                 // without an assigned provider has no counterparty on file — fail closed
                 // to a visible error rather than writing "unknown_worker" as a
-                // reportedUserId no admin queue can ever resolve.
+                // reportedUserId no reviewer can reliably action.
                 val workerId = liveJob.assignedProviderId
                 if (workerId.isNullOrBlank()) {
                     viewModel.setDisputeError("No worker is assigned to this job yet")
@@ -1514,17 +1329,12 @@ fun MainScreen(
         )
     }
 
-    // REM-145: revalidate on every drawer opening. The cached grant is cleared before the drawer becomes
-    // visible, and the ViewModel refreshes the ID token before asking the server for the capability set.
+    // Account-scoped private data is reset when the signed-in identity changes; refresh receipt history
+    // only when its customer-facing sheet is already open.
     LaunchedEffect(viewerUid, isAuthenticated) {
         val accountUid = viewerUid.takeIf { isAuthenticated }
         viewModel.resetAccountScopedEvidenceUiState(accountUid)
-        viewModel.resetDisputeArbitrationForAccount(accountUid)
         if (accountUid != null && isJobHistorySheetOpen) viewModel.loadPaymentReceiptHistory()
-    }
-
-    LaunchedEffect(isNavigationDrawerOpen) {
-        if (isNavigationDrawerOpen) viewModel.refreshAdminAccessOnDrawerOpen()
     }
 
     AppNavigationDrawer(
@@ -1571,67 +1381,25 @@ fun MainScreen(
             isIdentitySheetOpen = true
             viewModel.refreshGuarantorVerificationStatus()
         },
-        // REM-145: operator destinations render only when `adminAccess` contains their server capability.
-        adminAccess = adminAccess,
-        adminPendingCount = adminQueue.size,
-        onOpenAdminQueue = { isAdminQueueOpen = true },
-        onOpenSmsOperations = { isSmsOperationsOpen = true },
-        onOpenSupportTicketQueue = { isSupportTicketQueueOpen = true },
-        onOpenLicenceQueue = {
-            isLicenceQueueOpen = true
-            viewModel.loadLicenceQueue()
-        },
-        licenceQueueCount = licenceQueue.rows.size,
-        // REM-040: SOS desk entry, action count included so a page is visible from the drawer.
-        onOpenAdminSosDesk = { isAdminSosDeskOpen = true },
-        adminActiveSosCount = adminSosQueue.size,
-        // Scenario 3: the incapacity desk. Counted from the SERVER queue, which is only populated once an
-        // operator opens it -- so the drawer badge is a "there is a desk here", not a live emergency count.
-        onOpenIncapacityDesk = {
-            isIncapacityDeskOpen = true
-            viewModel.loadIncapacityQueue()
-        },
-        incapacityOpenCount = incapacityQueue.size,
-        // Scenario 8: anyone can ask whether a number is ours, signed in or not once past authentication.
         onOpenImpersonationCheck = { isImpersonationOpen = true },
-        onOpenImpersonationDesk = {
-            isImpersonationDeskOpen = true
-            viewModel.loadImpersonationQueue()
-        },
-        // AUDIT-A-ARBITRATE: dispute arbitration console entry.
-        onOpenAdminArbitration = { isAdminArbitrationOpen = true },
-        // R10-P2-02: the safety desk.
-        onOpenSafetyDesk = { isSafetyDeskOpen = true },
         onOpenSafetyIncident = { isIncidentSheetOpen = true },
         onOpenInviteFriends = {
             viewModel.loadReferrals()
             isInviteFriendsOpen = true
         },
         onOpenSafetyAppeal = { viewModel.openSafetyAppeal("") },
-        onOpenAppealQueue = {
-            viewModel.loadSafetyAppealQueue()
-            isAppealQueueOpen = true
-        },
-        onOpenDataAccessQueue = {
-            viewModel.loadDataAccessQueue()
-            isAccessQueueOpen = true
-        },
         onOpenAnnouncements = {
             viewModel.loadAnnouncements()
             viewModel.openAnnouncements()
             isAnnouncementsOpen = true
         },
+        onOpenMaintenanceStatus = {
+            viewModel.loadMaintenanceStatus()
+            isMaintenanceStatusOpen = true
+        },
         // Derived from the collected state, not stored: the badge is a view of the list, and a separate
         // counter would be a second thing that can disagree with what the sheet shows.
         unreadAnnouncements = announcements.items.count { !it.acknowledged },
-        onOpenMaintenanceMode = {
-            viewModel.loadMaintenanceStatus()
-            isMaintenanceOpen = true
-        },
-        onOpenAnnouncementComposer = {
-            viewModel.loadAnnouncementHistory()
-            isAnnouncementComposerOpen = true
-        },
         onOpenSavedWorkers = {
             viewModel.loadSavedWorkers()
             isSavedWorkersOpen = true
@@ -1661,150 +1429,11 @@ fun MainScreen(
         onDismiss = { isWalletSheetOpen = false }
     )
 
-    // AUDIT-A-CONSOLE: first operator surface — renders the existing admin queue flow.
-    // Locked by default; the backend `admin` custom claim remains the authorizer and the
-    // callable returns no rows without it. Long-press-free explicit unlock lives here so a
-    // field operator can enable it on a provisioned device without a client-side role flag.
-    AdminVerificationQueueSheet(
-        isOpen = isAdminQueueOpen,
-        queue = adminQueue,
-        isLoading = isAdminQueueLoading,
-        isAdminUnlocked = isAdminUnlocked,
-        canReviewVerification = canReviewVerification,
-        canSuspendUser = canSuspendUser,
-        onUnlockOperator = { viewModel.refreshAdminAccess() },
-        onRefresh = { viewModel.loadAdminVerificationQueue() },
-        onSubmitDecision = { userId, decision, feedback, onResult ->
-            viewModel.submitAdminDecision(userId, decision, feedback, onResult)
-        },
-        onSetActivation = { userId, activate, reason, onResult ->
-            viewModel.setWorkerActivation(userId, activate, reason, onResult)
-        },
-        onDismiss = { isAdminQueueOpen = false }
-    )
-
-    // GAP-010: the licence desk. Every action here goes through `reviewTradeLicence`, which enforces
-    // `verification.licence` and writes a TRADE_LICENCE_DECIDE audit row; the sheet is a viewer.
-    TradeLicenceQueueSheet(
-        isOpen = isLicenceQueueOpen,
-        rows = licenceQueue.rows,
-        isLoading = licenceQueue.isLoading,
-        errorMessage = licenceQueue.errorMessage,
-        selected = licenceQueue.selected,
-        note = licenceQueue.note,
-        expiresAtInput = licenceQueue.expiresAtInput,
-        isDeciding = licenceQueue.isDeciding,
-        decisionMessage = licenceQueue.decisionMessage,
-        onRefresh = { viewModel.loadLicenceQueue() },
-        onSelect = { viewModel.selectLicenceForDecision(it) },
-        onNoteChange = { viewModel.setLicenceDecisionNote(it) },
-        onExpiryChange = { viewModel.setLicenceExpiryInput(it) },
-        onDecide = { viewModel.decideSelectedLicence(it) },
-        onDismiss = {
-            viewModel.selectLicenceForDecision(null)
-            isLicenceQueueOpen = false
-        }
-    )
-
     // Scenario 8: the impersonation sheet. Deliberately reachable WITHOUT an operator: a targeted person
     // needs the answer immediately, and that is the one thing this screen can give them.
     SupportImpersonationSheet(
         isOpen = isImpersonationOpen,
         onDismiss = { isImpersonationOpen = false }
-    )
-
-    // Scenario 8: the operator's impersonation queue.
-    ImpersonationDeskSheet(
-        isOpen = isImpersonationDeskOpen,
-        rows = impersonationQueue,
-        isLoading = impersonationQueueLoading,
-        error = impersonationQueueError,
-        onRefresh = { viewModel.loadImpersonationQueue() },
-        onDismiss = { isImpersonationDeskOpen = false }
-    )
-
-    // Scenario 3: the incapacity desk, beside the SOS desk it complements.
-    IncapacityDeskSheet(
-        isOpen = isIncapacityDeskOpen,
-        rows = incapacityQueue,
-        isLoading = incapacityQueueLoading,
-        error = incapacityQueueError,
-        onRefresh = { viewModel.loadIncapacityQueue() },
-        onDismiss = { isIncapacityDeskOpen = false }
-    )
-
-    // REM-040: the first surface on which an operator can ACKNOWLEDGE an emergency. Authorization
-    // stays in the callables; this sheet only makes an authorized response possible.
-    AdminSosDeskSheet(
-        isOpen = isAdminSosDeskOpen,
-        queue = adminSosQueue,
-        isLoading = adminSosLoading,
-        queueWarning = adminSosQueueWarning,
-        isAdminUnlocked = isAdminUnlocked,
-        accessPending = adminAccessPending,
-        canReadIncidents = canReadSafetyIncidents,
-        canInvestigateIncidents = canAcknowledgeIncidents,
-        error = adminSosError,
-        onUnlockOperator = { viewModel.refreshAdminAccess() },
-        onRefresh = { viewModel.loadAdminSosQueue() },
-        onAcknowledge = { incidentId, onResult ->
-            viewModel.acknowledgeSosIncident(incidentId, onResult)
-        },
-        onResolve = { incidentId, onResult ->
-            viewModel.resolveSosIncident(incidentId, onResult)
-        },
-        onDismiss = { isAdminSosDeskOpen = false }
-    )
-
-    // AUDIT-A-ARBITRATE: admin dispute arbitration console.
-    AdminDisputeArbitrationSheet(
-        isOpen = isAdminArbitrationOpen,
-        disputes = adminDisputeQueue,
-        isLoading = isAdminDisputeLoading,
-        arbitrationResult = arbitrationResult,
-        selectedDispute = selectedArbitrationDispute,
-        onRefresh = { purpose, reference -> viewModel.loadDisputesQueue(purpose, reference = reference) },
-        // GAP-006: `dispute.read` to open the file, `dispute.decide` to resolve it. The sheet had no gate
-        // at all before this, so a support officer was offered a decision form the server refuses.
-        canReadDisputes = canReadDisputes,
-        canDecideDisputes = canDecideDisputes,
-        actorUid = viewerUid,
-        errorMessage = adminDisputeError,
-        onSelectDispute = { viewModel.selectDispute(it) },
-        onClearSelection = { viewModel.clearSelectedDispute() },
-        onSubmitResolution = { disputeId: String,
-            resolution: String,
-            resolutionType: String?,
-            resolutionAmount: Double?,
-            adminNotes: String?,
-            status: String? ->
-            viewModel.submitDisputeResolution(
-                disputeId = disputeId,
-                resolution = resolution,
-                resolutionType = resolutionType,
-                resolutionAmount = resolutionAmount,
-                adminNotes = adminNotes,
-                status = status,
-                onResult = { result ->
-                    when (result) {
-                        is SkillsExchangeViewModel.ArbitrationResult.Success -> { /* success already reflected in UI state */ }
-                        is SkillsExchangeViewModel.ArbitrationResult.Error -> {
-                            // Error already surfaced via arbitrationResult state
-                        }
-                        is SkillsExchangeViewModel.ArbitrationResult.NotAuthenticated -> {
-                            // Should not happen — callable handles auth server-side
-                        }
-                        is SkillsExchangeViewModel.ArbitrationResult.NotAuthorized -> {
-                            // Should not happen — callable handles authorization server-side
-                        }
-                    }
-                }
-            )
-        },
-        onDecideAppeal = { disputeId, outcome ->
-            viewModel.submitDisputeAppealDecision(disputeId, outcome) { /* state is rendered inline */ }
-        },
-        onDismiss = { isAdminArbitrationOpen = false }
     )
 
     // REG-003 / REG-004: profile photo upload & backup contact management.
@@ -1960,17 +1589,6 @@ fun MainScreen(
         },
         replyToTicket = { reference, requestId, message ->
             viewModel.replyToSupportTicket(reference, requestId, message)
-        },
-    )
-
-    AdminSupportTicketSheet(
-        isOpen = isSupportTicketQueueOpen,
-        canManageSupportTickets = canManageSupportTickets,
-        onDismiss = { isSupportTicketQueueOpen = false },
-        loadQueue = { viewModel.getSupportTicketQueue() },
-        loadThread = { reference -> viewModel.getSupportTicketDetails(reference) },
-        updateTicket = { reference, requestId, action, status, message ->
-            viewModel.updateSupportTicket(reference, requestId, action, status, message)
         },
     )
 

@@ -339,25 +339,35 @@ test("a read_only_auditor cannot read a National ID, and an identity role can", 
   }
 });
 
-test("a legacy administrator (admin claim, no adminRoles) still reviews documents", { skip }, async () => {
-  // The pre-migration account. `hasAnyRole` returns true when `adminRoles` is ABSENT, which is what keeps
-  // the only real operators working during a rolling deploy. Pinned because it is the clause most likely
-  // to be "tidied away" by someone reading `hasAnyRole` without its comment -- and removing it would lock
-  // every existing administrator out of the review console on the day it deployed.
+test("legacy administrators with absent or empty adminRoles still review documents", { skip }, async () => {
+  // The pre-migration account. The server absorbs an empty list into the same legacy state as an absent
+  // claim, so Storage must preserve both shapes while rejecting malformed non-empty lists.
   const path = `users/${OWNER_UID}/kyc/national_id_legacy.jpg`;
   await uploadString(ref(as("owner"), path), BYTES, IMAGE);
-  const legacy = clientFor(ADMIN_UID, { admin: true });
-  const bytes = await getBytes(ref(legacy.storage, path));
-  assert.ok(bytes.byteLength > 0, "a pre-migration administrator must still be able to review");
+  for (const [uid, claims] of [
+    [ADMIN_UID, { admin: true }],
+    ["empty_roles_admin_uid", { admin: true, adminRoles: [] }],
+  ]) {
+    const legacy = clientFor(uid, claims);
+    const bytes = await getBytes(ref(legacy.storage, path));
+    assert.ok(bytes.byteLength > 0, `a legacy administrator (${uid}) must still be able to review`);
+  }
 });
 
 test("a MALFORMED adminRoles claim cannot read a National ID", { skip }, async () => {
   // A claim that is present but not a usable role list must not be read as the legacy all-roles grant.
-  // `adminRoles: "super_admin"` is the shape a buggy writer produces, and it must fail closed.
+  // Mixed lists matter too: a known KYC role beside an unknown, duplicate or non-string member must
+  // not pass merely because `hasAnyRole` finds one authorized value.
   const path = `users/${OWNER_UID}/kyc/national_id_malformed.jpg`;
   await uploadString(ref(as("owner"), path), BYTES, IMAGE);
-  for (const claim of ["super_admin", [1, 2], ["wizard"], {}]) {
-    const broken = clientFor(`broken_${JSON.stringify(claim).slice(0, 8)}_uid`, {
+  const malformedClaims = [
+    "super_admin", [1, 2], ["wizard"], {},
+    ["verification_officer", "wizard"],
+    ["verification_officer", "verification_officer"],
+    ["verification_officer", 7],
+  ];
+  for (const [index, claim] of malformedClaims.entries()) {
+    const broken = clientFor(`broken_${index}_uid`, {
       admin: true,
       adminRoles: claim,
     });

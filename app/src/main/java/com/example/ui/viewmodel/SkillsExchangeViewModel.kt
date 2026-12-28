@@ -3375,15 +3375,16 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     // ================== Item C: maintenance mode ==================
 
     /**
-     * What is paused, and the operator's draft for pausing something else.
+     * Current customer-visible service status plus the legacy operator draft state.
      *
-     * One state, because an operator does both in one place: they see what is off and they switch things
-     * off from the same screen. `canManage` comes from the server -- the phone must not decide whether
-     * this account may take the platform down.
+     * The Android customer surface reads the status only; the server remains the authority for every
+     * maintenance mutation. `statusAvailable` prevents a failed read from being presented as "all clear".
      */
     data class MaintenanceState(
         val pauses: List<FirebaseService.MaintenancePause> = emptyList(),
         val isLoading: Boolean = false,
+        val statusAvailable: Boolean = false,
+        val statusRefreshFailed: Boolean = false,
         val canManage: Boolean = false,
         val capability: String = "PAYMENTS",
         val reason: String = "",
@@ -3397,7 +3398,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
     fun loadMaintenanceStatus() {
         if (_maintenance.value.isLoading) return
-        _maintenance.value = _maintenance.value.copy(isLoading = true)
+        _maintenance.value = _maintenance.value.copy(isLoading = true, statusRefreshFailed = false)
         viewModelScope.launch {
             try {
                 firebaseService.getMaintenanceStatus().fold(
@@ -3405,12 +3406,17 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                         _maintenance.value = _maintenance.value.copy(
                             pauses = view.pauses,
                             isLoading = false,
+                            statusAvailable = true,
+                            statusRefreshFailed = false,
                             // The server's answer, not an inference from the payload's shape.
                             canManage = view.canManage
                         )
                     },
                     onFailure = {
-                        _maintenance.value = _maintenance.value.copy(isLoading = false)
+                        _maintenance.value = _maintenance.value.copy(
+                            isLoading = false,
+                            statusRefreshFailed = true
+                        )
                     }
                 )
             } finally {

@@ -20,6 +20,24 @@ service firebase.storage {
       return isAuthenticated() && request.auth.token.get('admin', false) == true;
     }
 
+    // Keep this validator byte-for-byte aligned with `firestore.rules`: the sum of recognized
+    // role-presence checks equals the list size only for a duplicate-free list containing known roles.
+    function knownAdminRoleCount(roles) {
+      return
+        (roles.hasAny(['super_admin']) ? 1 : 0) +
+        (roles.hasAny(['verification_officer']) ? 1 : 0) +
+        (roles.hasAny(['dispute_investigator']) ? 1 : 0) +
+        (roles.hasAny(['payment_administrator']) ? 1 : 0) +
+        (roles.hasAny(['safety_officer']) ? 1 : 0) +
+        (roles.hasAny(['support_officer']) ? 1 : 0) +
+        (roles.hasAny(['read_only_auditor']) ? 1 : 0);
+    }
+
+    function hasValidAdminRoles() {
+      return request.auth.token.adminRoles is list &&
+        request.auth.token.adminRoles.size() == knownAdminRoleCount(request.auth.token.adminRoles);
+    }
+
     // --- SEC-010, Storage half: identity documents are ROLE-scoped, not admin-scoped ---
     //
     // `isAdmin()` answers "is this person an administrator at all". `firestore.rules` was narrowed by
@@ -40,22 +58,14 @@ service firebase.storage {
     //     only real operators out of their own review console during a rolling deploy, and the migration
     //     is what removes the clause -- not this file.
     //
-    // A PRESENT but non-list claim (`adminRoles: "support_officer"`, `[1,2]`) fails `is list` and is
-    // therefore denied: a malformed claim must never be read as the legacy all-roles grant.
-    //
-    // Written out rather than shared because Storage rules cannot import from Firestore rules. The two are
-    // kept in step by `rules-test/storage.rules.check.mjs`, which asserts the identity roles are exactly
-    // the two `canReadKyc()` names in `firestore.rules`.
+    // A PRESENT malformed claim is denied in full, including a mixed list that contains both a known
+    // role and an unknown value or duplicate. The empty array remains the legacy all-roles state.
+    // Written out rather than shared because Storage rules cannot import from Firestore rules. The two
+    // are kept in step by `rules-test/storage.rules.check.mjs`.
     function hasAnyRole(roles) {
       return isAdmin() && (
         !request.auth.token.keys().hasAny(['adminRoles']) ||
-        (request.auth.token.adminRoles is list &&
-          // `[]` is the legacy state here for the same reason as in `firestore.rules`: the SERVER
-          // absorbs an empty role list into the absent branch (`readAdminRolesClaim` returns
-          // `{ kind: "absent" }`), so the rules must not deny what the API allows. Omitting this
-          // clause made a pre-migration administrator able to open a worker's KYC DOCUMENT but not
-          // the photograph behind it -- narrower than the API, which is still the two rule sets
-          // answering "who may read identity documents" differently.
+        (hasValidAdminRoles() &&
           (request.auth.token.adminRoles.size() == 0 ||
             request.auth.token.adminRoles.hasAny(roles)))
       );

@@ -22,7 +22,7 @@ Messages are bounded, cleaned, and redacted server-side. The Android input limit
 
 ## Operator access and audit
 
-The operator queue, detail, and update callables each require `support.ticket.manage`. `AdminOperatorDrawerEntry.SUPPORT_TICKETS` maps to that exact capability, and the Android ViewModel checks it before operator calls. These client checks only control presentation; callable authorization is the security boundary. The `support_officer` role receives the ticket capability without acquiring payment, KYC-document, or private-message access.
+The operator queue, detail, and update callables each require `support.ticket.manage`; server-side callable authorization is the security boundary. The native Android app no longer exposes operator destinations: customer support submission, list, thread, and reply routes remain, while operator queues were removed from native navigation. Any future separate admin web dashboard must use these server callables rather than direct browser reads or client-written claims, and must retain audited sensitive reads and actions. The `support_officer` role receives the ticket capability without acquiring payment, KYC-document, or private-message access.
 
 Sensitive operator queue/detail reads are recorded in the sensitive-access ledger. Each operator reply or status change writes its `SUPPORT_TICKET_ACTION` audit row in the same Firestore transaction as the ticket update. Audit metadata identifies the actor, owner, reference, and action; it does not copy the private message text. A failed audit write aborts the mutation.
 
@@ -38,7 +38,7 @@ Client request IDs are validated and converted to actor-scoped hashes before sto
 - Callable handlers: `functions/src/index.ts` (`createSupportTicket`, `getMySupportTickets`, `getMySupportTicket`, `replyToSupportTicket`, `getSupportTicketQueue`, `getSupportTicketDetails`, `updateSupportTicket`).
 - Android payload model and parser: `app/src/main/java/com/example/data/remote/SupportTicketModels.kt`.
 - Android typed callable contracts/wrappers: `CallableContracts.kt` and `FirebaseService.kt`.
-- Customer and operator UI: `SupportTicketCenterSheet.kt`, `AdminSupportTicketSheet.kt`, `NavigationDrawer.kt`, and `MainScreen.kt`.
+- Customer UI: `SupportTicketCenterSheet.kt`, `NavigationDrawer.kt`, and `MainScreen.kt`. The former native operator queue route is decommissioned; no separate web-dashboard project or deployment is established.
 - Rules and indexes: `firestore.rules` and `firestore.indexes.json`.
 
 ## Verification state

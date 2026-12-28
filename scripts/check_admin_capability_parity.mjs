@@ -1,38 +1,28 @@
 /**
- * GAP-006: the capability the Android console gates an action on must be the capability the SERVER
- * enforces for the callable that action invokes.
+ * REM-145: keep operator desks out of the Android customer app without weakening server authorization.
  *
- * Two live defects came from this exact mismatch, both found by reading the code rather than by any test:
+ * Administrative callable clients and Compose sheets remain in the repository for existing callers/tests,
+ * but MainScreen and NavigationDrawer must not expose an operator destination. If a native operator UI is
+ * reintroduced later, it needs a separately approved product surface and must be reviewed against the
+ * dashboard role contract; this guard deliberately fails until then.
  *
- *   1. `AdminDisputeArbitrationSheet` gated on nothing at all, so a `support_officer` was offered a
- *      decision form for `dispute.decide`.
- *   2. `MainScreen` passed `canReadSafetyIncidents` (`incident.read`) for the SOS **acknowledge** flag,
- *      while `acknowledgeSos` enforces `incident.investigate`. A `safety_officer` holds the former and
- *      not the latter, so the desk offered a working Acknowledge button the server refuses -- on an
- *      emergency screen, where the operator then believes the raiser has been told and nobody is coming.
- *
- * The two names differ by one word, which is why reading the sheet was not enough. This check reads BOTH
- * sides: the callable's `requireCapability` argument out of `functions/src/index.ts`, and the capability
- * the screen passes for that action out of `MainScreen.kt`.
- *
- * It is a source-shape check. It cannot prove the UI branch is correct at runtime; it CAN prove the two
- * halves name the same capability, which is the thing that was wrong twice.
+ * The second half pins the server boundary: each sensitive operator callable still requires its exact
+ * capability in Cloud Functions. Hiding a button is not authorization, and removing Android navigation
+ * must not remove or broaden the callable's capability check.
  */
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 
-const ROOT = new URL("..", import.meta.url).pathname;
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const backend = readFileSync(join(ROOT, "functions/src/index.ts"), "utf8");
 const screen = readFileSync(join(ROOT, "app/src/main/java/com/example/ui/screens/MainScreen.kt"), "utf8");
-const drawerAccess = readFileSync(join(ROOT, "app/src/main/java/com/example/data/remote/AdminOperatorDrawerAccess.kt"), "utf8");
 const drawer = readFileSync(join(ROOT, "app/src/main/java/com/example/ui/components/NavigationDrawer.kt"), "utf8");
-const viewModel = readFileSync(join(ROOT, "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt"), "utf8");
-const firebaseService = readFileSync(join(ROOT, "app/src/main/java/com/example/data/remote/FirebaseService.kt"), "utf8");
 const customerTicketSheet = readFileSync(join(ROOT, "app/src/main/java/com/example/ui/components/SupportTicketCenterSheet.kt"), "utf8");
-const operatorTicketSheet = readFileSync(join(ROOT, "app/src/main/java/com/example/ui/components/AdminSupportTicketSheet.kt"), "utf8");
+const maintenanceStatusSheet = readFileSync(join(ROOT, "app/src/main/java/com/example/ui/components/MaintenanceStatusSheet.kt"), "utf8");
 const ticketContracts = readFileSync(join(ROOT, "app/src/main/java/com/example/data/remote/CallableContracts.kt"), "utf8");
 
-/** Every capability `fn` enforces, read from its body with brace matching. */
+/** Capabilities `fn` enforces, read from the exported callable's handler body. */
 function capabilitiesOf(fn) {
   const head = new RegExp(`export const ${fn} = functions`);
   const match = head.exec(backend);
@@ -58,256 +48,144 @@ function capabilitiesOf(fn) {
   return [...body.matchAll(/requireCapability\(context,\s*"([\w.]+)"\)/g)].map((m) => m[1]);
 }
 
-/**
- * The wire name of the capability the screen passes for `flagName`.
- *
- * `canAcknowledgeIncidents = canInvestigateIncidents` and
- * `canReviewVerification = adminAccess.let { ... INCIDENT_READ) }` are both forms, so this resolves a
- * flag through a chain of aliases down to an `AdminCapability.<NAME>` reference.
- */
-const KOTLIN_TO_WIRE = {
-  USER_READ: "user.read",
-  USER_SUSPEND: "user.suspend",
-  VERIFICATION_REVIEW: "verification.review",
-  VERIFICATION_LICENCE: "verification.licence",
-  KYC_DOCUMENT_READ: "kyc.document.read",
-  JOB_MONITOR: "job.monitor",
-  DISPUTE_READ: "dispute.read",
-  DISPUTE_DECIDE: "dispute.decide",
-  PAYMENT_READ: "payment.read",
-  PAYMENT_REFUND: "payment.refund",
-  COMMISSION_MANAGE: "commission.manage",
-  INCIDENT_READ: "incident.read",
-  INCIDENT_INVESTIGATE: "incident.investigate",
-  EVIDENCE_READ: "evidence.read",
-  MESSAGE_READ: "message.read",
-  REVIEW_MODERATE: "review.moderate",
-  APPEAL_DECIDE: "appeal.decide",
-  PRIVACY_REQUEST_READ: "privacy.request.read",
-  RETENTION_MANAGE: "retention.manage",
-  AUDIT_READ: "audit.read",
-  AUDIT_RECONCILE: "audit.reconcile",
-  ROLE_ASSIGN: "role.assign",
-  RECOVERY_REVIEW: "recovery.review",
-  RECOVERY_DECIDE: "recovery.decide",
-  BUG_TRIAGE: "bug.triage",
-  SUPPORT_TICKET_MANAGE: "support.ticket.manage",
-  ANNOUNCEMENT_PUBLISH: "announcement.publish",
-  PLATFORM_MAINTENANCE: "platform.maintenance",
-};
-
-function wireForFlag(flag, seen = new Set()) {
-  if (seen.has(flag)) return null;
-  seen.add(flag);
-  const literal = new RegExp(`val ${flag} = ([A-Za-z_]+)\\s*$`, "m").exec(screen);
-  if (literal) return wireForFlag(literal[1], seen);
-  const expr = new RegExp(`val ${flag} =[\\s\\S]{0,240}?AdminCapability\\.([A-Z_]+)`, "m").exec(screen);
-  if (expr) return KOTLIN_TO_WIRE[expr[1]] ?? null;
-  const branch = new RegExp(`${flag} = ([A-Za-z_]+),`, "m").exec(screen);
-  if (branch) return wireForFlag(branch[1], seen);
-  return null;
-}
-
-/**
- * The pairs that matter: the sheet flag, and the callable it activates.
- *
- * Kept as an explicit list rather than inferred, because "which callable does this button call" is a
- * product decision that moves when a screen changes -- and a list that has to be edited deliberately is
- * how the reviewer notices a screen grew an action nobody mapped.
- */
-const PAIRS = [
-  ["canReviewVerification", "getPendingVerificationQueue"],
-  ["canReviewVerification", "reviewWorkerApplication"],
-  ["canInvestigateIncidents", "resolveSosIncident"],
-  ["canAcknowledgeIncidents", "acknowledgeSos"],
-  ["canReadDisputes", "getDisputesQueue"],
-  ["canDecideDisputes", "resolveDispute"],
+const OPERATOR_UI_REFERENCES = [
+  "AdminOperatorDrawerEntry",
+  "operatorEntries",
+  "drawer_section_operator",
+  "AdminVerificationQueueSheet(",
+  "TradeLicenceQueueSheet(",
+  "SafetyReportQueueSheet(",
+  "SafetyAppealQueueSheet(",
+  "DataAccessQueueSheet(",
+  "AdminSmsMessagingSheet(",
+  "AdminSupportTicketSheet(",
+  "AdminSosDeskSheet(",
+  "AdminDisputeArbitrationSheet(",
+  "ImpersonationDeskSheet(",
+  "IncapacityDeskSheet(",
+  "AnnouncementComposerSheet(",
+  "MaintenanceModeSheet(",
+  "onOpenAdminQueue",
+  "onOpenSmsOperations",
+  "onOpenSupportTicketQueue",
+  "onOpenAdminSosDesk",
+  "onOpenIncapacityDesk",
+  "onOpenImpersonationDesk",
+  "onOpenLicenceQueue",
+  "onOpenAdminArbitration",
+  "onOpenSafetyDesk",
+  "onOpenAppealQueue",
+  "onOpenDataAccessQueue",
+  "onOpenAnnouncementComposer",
+  "onOpenMaintenanceMode",
+  "refreshAdminAccessOnDrawerOpen()",
+  "isAdminUnlocked",
+  "adminAccess",
 ];
 
-/** Operator drawer destinations and the read-capability their opening callable requires. */
-const DRAWER_PAIRS = [
-  ["SMS_OPERATIONS", "getSmsMessagingOverview"],
-  ["SOS_DESK", "getSosQueue"],
-  ["INCAPACITY_DESK", "getIncapacityQueue"],
-  ["IMPERSONATION_DESK", "getImpersonationQueue"],
-  ["VERIFICATION_QUEUE", "getPendingVerificationQueue"],
-  ["LICENCE_QUEUE", "getTradeLicenceQueue"],
-  ["DISPUTE_ARBITRATION", "getDisputesQueue"],
-  ["SAFETY_REPORTS", "getReportsQueue"],
-  ["ANNOUNCEMENT_COMPOSER", "listAnnouncementHistory"],
-  ["DATA_ACCESS_QUEUE", "getDataAccessQueue"],
-  ["SAFETY_APPEAL_QUEUE", "getSafetyAppealQueue"],
-  ["SUPPORT_TICKETS", "getSupportTicketQueue"],
+const CUSTOMER_ROUTE_WIRING = [
+  [drawer, "onOpenSafetyIncident: () -> Unit", "the drawer keeps the customer safety-report route"],
+  [drawer, "onOpenSafetyAppeal: () -> Unit", "the drawer keeps the user's appeal route"],
+  [drawer, "onOpenImpersonationCheck: () -> Unit", "the drawer keeps the customer impersonation check"],
+  [drawer, "onOpenAnnouncements: () -> Unit", "the drawer keeps the customer announcement reader"],
+  [drawer, "onOpenMaintenanceStatus: () -> Unit", "the drawer keeps read-only service status"],
+  [drawer, "if (!isAuthenticated) onTriggerAuth() else onOpenMaintenanceStatus()", "service status remains available after sign-in"],
+  [screen, "MaintenanceStatusSheet(", "MainScreen still composes the read-only service-status sheet"],
+  [screen, "onOpenMaintenanceStatus = {", "the service-status drawer route remains connected"],
+  [screen, "viewModel.loadMaintenanceStatus()", "service status is fetched from the server"],
+  [drawer, "onOpenSupportTicketCenter: () -> Unit", "the drawer keeps the customer support centre"],
+  [drawer, "onOpenIdentity: () -> Unit", "the drawer keeps worker identity verification"],
+  [drawer, "onOpenProfileSettings: () -> Unit", "the drawer keeps worker profile settings"],
+  [drawer, "onOpenReportHistory: () -> Unit", "the drawer keeps the user's report history"],
+  [drawer, "onOpenSavedWorkers: () -> Unit", "the drawer keeps the user's saved workers"],
+  [screen, "SafetyIncidentSheet(", "MainScreen still composes the customer safety-report sheet"],
+  [screen, "SafetyAppealSheet(", "MainScreen still composes the user's appeal sheet"],
+  [screen, "SupportImpersonationSheet(", "MainScreen still composes the customer's number check"],
+  [screen, "onOpenImpersonationCheck = { isImpersonationOpen = true }", "the drawer is wired to the customer's number check"],
+  [screen, "AnnouncementsSheet(", "MainScreen still composes the announcement reader"],
+  [screen, "SupportTicketCenterSheet(", "MainScreen still composes the customer support centre"],
+  [screen, "IdentityVerificationSheet(", "MainScreen still composes worker identity verification"],
+  [screen, "ProfileSettingsSheet(", "MainScreen still composes worker profile settings"],
+  [screen, "ReportHistorySheet(", "MainScreen still composes the user's report history"],
+  [screen, "WorkerIncapacitySheet(", "MainScreen still composes the worker's own incapacity-report flow"],
+  [screen, "WorkerTrainingScreen(", "MainScreen still composes worker self-service training"],
+  [screen, "onRequestTrainingReview = { viewModel.requestTrainingReview() }", "the worker can request training review"],
+  [drawer, "if (!isAuthenticated) onTriggerAuth() else onOpenSupportTicketCenter()", "customer support remains behind sign-in"],
+  [screen, "loadTickets = { viewModel.getMySupportTickets() }", "customer support reads only the signed-in owner's tickets"],
+  [screen, "viewModel.createSupportTicket(requestId, subject, description)", "customer support can create a ticket"],
+  [screen, "viewModel.replyToSupportTicket(reference, requestId, message)", "customer support can reply to a ticket"],
+  [customerTicketSheet, "SupportTicketCenterMode.CREATE", "the customer sheet retains ticket creation"],
+  [customerTicketSheet, "replyToTicket(thread.ticket.reference, requestId, reply)", "the customer sheet retains ticket replies"],
 ];
-// Actions launched inside a drawer destination are checked separately from its opening/read callable.
-// Preserve the licence-review action check that previously resolved through MainScreen's flag.
-const DRAWER_ACTION_PAIRS = [["LICENCE_QUEUE", "reviewTradeLicence"]];
+
+// These are intentionally server-only checks. There is no Android flag to compare against while the
+// native operator surfaces are decommissioned; the expected policy lives in the capability contract.
+const SERVER_CAPABILITIES = [
+  ["getPendingVerificationQueue", "verification.review"],
+  ["reviewWorkerApplication", "verification.review"],
+  ["getTradeLicenceQueue", "verification.licence"],
+  ["reviewTradeLicence", "verification.licence"],
+  ["getDisputesQueue", "dispute.read"],
+  ["resolveDispute", "dispute.decide"],
+  ["getSosQueue", "incident.read"],
+  ["acknowledgeSos", "incident.investigate"],
+  ["resolveSosIncident", "incident.investigate"],
+  ["getIncapacityQueue", "incident.read"],
+  ["getImpersonationQueue", "incident.read"],
+  ["getSafetyAppealQueue", "incident.investigate"],
+  ["decideSafetyAppeal", "appeal.decide"],
+  ["getDataAccessQueue", "privacy.request.read"],
+  ["getMaintenanceStatus", "platform.maintenance"],
+  ["getSupportTicketQueue", "support.ticket.manage"],
+  ["getSupportTicketDetails", "support.ticket.manage"],
+  ["updateSupportTicket", "support.ticket.manage"],
+  ["enterMaintenanceMode", "platform.maintenance"],
+  ["exitMaintenanceMode", "platform.maintenance"],
+  ["publishAnnouncement", "announcement.publish"],
+  ["withdrawAnnouncement", "announcement.publish"],
+  ["listAnnouncementHistory", "announcement.publish"],
+  ["getSmsMessagingOverview", "audit.read"],
+];
 
 const problems = [];
-function section(source, startText, endText, label) {
-  const start = source.indexOf(startText);
-  const end = start < 0 ? -1 : source.indexOf(endText, start + startText.length);
-  if (start < 0 || end < 0) {
-    problems.push(`${label}: could not isolate the source section`);
-    return "";
+for (const [label, source] of [["NavigationDrawer", drawer], ["MainScreen", screen]]) {
+  for (const reference of OPERATOR_UI_REFERENCES) {
+    if (source.includes(reference)) {
+      problems.push(`${label} still references removed native operator surface \`${reference}\``);
+    }
   }
-  return source.slice(start, end);
 }
-
-for (const [flag, fn] of PAIRS) {
-  const serverCaps = capabilitiesOf(fn);
-  if (!serverCaps || serverCaps.length === 0) {
-    problems.push(`${fn}: no requireCapability found, so the pairing cannot be checked -- add it or remove the pair`);
-    continue;
-  }
-  const clientCap = wireForFlag(flag);
-  if (!clientCap) {
-    problems.push(`${flag}: could not resolve to a capability; the screen must gate on an AdminCapability`);
-    continue;
-  }
-  if (!serverCaps.includes(clientCap)) {
-    problems.push(
-      `${flag} gates on '${clientCap}' but ${fn} enforces ${serverCaps.map((c) => `'${c}'`).join(" + ")} -- ` +
-        `the console would offer a control the server refuses`
-    );
+for (const [source, expected, message] of CUSTOMER_ROUTE_WIRING) {
+  if (!source.includes(expected)) problems.push(`customer-route regression: ${message}`);
+}
+for (const control of ["onEnter", "onExit", "state.canManage", "enterMaintenanceMode", "exitMaintenanceMode"]) {
+  if (maintenanceStatusSheet.includes(control)) {
+    problems.push(`MaintenanceStatusSheet must be read-only; found operator control \`${control}\``);
   }
 }
 
-for (const [entry, fn] of DRAWER_PAIRS) {
-  const declaration = new RegExp(`${entry}\\(AdminCapability\\.([A-Z_]+)\\)`).exec(drawerAccess);
-  if (!declaration) {
-    problems.push(`${entry}: no AdminCapability mapping exists for the drawer destination`);
-    continue;
+for (const [fn, expectedCapability] of SERVER_CAPABILITIES) {
+  const serverCapabilities = capabilitiesOf(fn);
+  if (!serverCapabilities || serverCapabilities.length === 0) {
+    problems.push(`${fn}: no requireCapability found; operator authorization must remain server-enforced`);
+  } else if (!serverCapabilities.includes(expectedCapability)) {
+    problems.push(`${fn}: expected '${expectedCapability}', found ${serverCapabilities.map((cap) => `'${cap}'`).join(" + ")}`);
   }
-  const clientCap = KOTLIN_TO_WIRE[declaration[1]];
-  if (!clientCap) {
-    problems.push(`${entry}: unknown Kotlin capability ${declaration[1]}`);
-    continue;
-  }
-  if (!drawer.includes(`if (AdminOperatorDrawerEntry.${entry} in operatorEntries)`)) {
-    problems.push(`${entry}: the drawer does not guard its row with the mapped capability`);
-  }
-  const serverCaps = capabilitiesOf(fn);
-  if (!serverCaps || serverCaps.length === 0) {
-    problems.push(`${fn}: no requireCapability found for ${entry}`);
-  } else if (!serverCaps.includes(clientCap)) {
-    problems.push(
-      `${entry} gates on '${clientCap}' but ${fn} enforces ${serverCaps.map((c) => `'${c}'`).join(" + ")}`
-    );
-  }
-}
-for (const [entry, fn] of DRAWER_ACTION_PAIRS) {
-  const declaration = new RegExp(`${entry}\\(AdminCapability\\.([A-Z_]+)\\)`).exec(drawerAccess);
-  if (!declaration) {
-    problems.push(`${entry}: no AdminCapability mapping exists for drawer action ${fn}`);
-    continue;
-  }
-  const clientCap = KOTLIN_TO_WIRE[declaration[1]];
-  const serverCaps = capabilitiesOf(fn);
-  if (!clientCap) {
-    problems.push(`${entry}: unknown Kotlin capability ${declaration[1]} for ${fn}`);
-  } else if (!serverCaps || serverCaps.length === 0) {
-    problems.push(`${fn}: no requireCapability found for ${entry}`);
-  } else if (!serverCaps.includes(clientCap)) {
-    problems.push(
-      `${entry} action gates on '${clientCap}' but ${fn} enforces ${serverCaps.map((c) => `'${c}'`).join(" + ")}`
-    );
-  }
-}
-if (drawer.includes("isAdminUnlocked")) {
-  problems.push("NavigationDrawer still contains the host-supplied isAdminUnlocked override");
 }
 
-// A capability snapshot is only a presentation answer. Invalidate it before opening, refresh the ID token
-// (custom claims may have changed), and ignore any late result from an older request.
-const openDrawer = section(
-  viewModel,
-  "fun setNavigationDrawerOpen(open: Boolean)",
-  "\n    fun setThemeMode",
-  "setNavigationDrawerOpen",
-);
-const invalidation = openDrawer.indexOf("adminAccess.value = com.example.data.remote.AdminAccess.Loading");
-const publishOpen = openDrawer.indexOf("isNavigationDrawerOpen.value = open");
-if (invalidation < 0 || publishOpen < 0 || invalidation >= publishOpen || !openDrawer.includes("adminAccessRequestGeneration++")) {
-  problems.push("setNavigationDrawerOpen must invalidate stale capabilities and in-flight results before opening");
-}
-const refreshOnOpen = section(
-  viewModel,
-  "fun refreshAdminAccessOnDrawerOpen()",
-  "\n    /** Whether a signed-in account exists",
-  "refreshAdminAccessOnDrawerOpen",
-);
-if (!refreshOnOpen.includes("verifyAdminAccess(forceRefreshToken = true)")) {
-  problems.push("drawer open must re-check capabilities after forcing a fresh ID token");
-}
-const accessCheck = section(
-  viewModel,
-  "fun verifyAdminAccess(forceRefreshToken: Boolean = false)",
-  "\n    /**\n     * Re-check operator access",
-  "verifyAdminAccess",
-);
-if (!accessCheck.includes("if (requestGeneration != adminAccessRequestGeneration) return@launch")) {
-  problems.push("a late capabilities response may overwrite a newer fail-closed answer");
-}
-const serviceCheck = section(
-  firebaseService,
-  "suspend fun checkAdminAccess(forceRefreshToken: Boolean = false)",
-  "\n    /** The callable error code",
-  "FirebaseService.checkAdminAccess",
-);
-const tokenRefresh = serviceCheck.indexOf("currentUser.getIdToken(true).await()");
-const accessCallable = serviceCheck.indexOf("getHttpsCallable(\"getAdminAccess\")");
-if (tokenRefresh < 0 || accessCallable < 0 || tokenRefresh >= accessCallable) {
-  problems.push("getAdminAccess must not read potentially stale custom claims before the forced token refresh");
-}
-
-// REM-132 customer/operator client parity: the customer door is authenticated but capability-free; the
-// operator door and all detail/update calls are capability-gated, reachable, and connected to the typed
-// callable/UI path. This complements the server-vs-drawer read-capability checks above.
-const SUPPORT_TICKET_WIRING = [
-  [drawer, "onOpenSupportTicketCenter: () -> Unit", "NavigationDrawer must expose the customer support callback"],
-  [drawer, "if (!isAuthenticated) onTriggerAuth() else onOpenSupportTicketCenter()", "customer support must route through sign-in"],
-  [drawer, "if (AdminOperatorDrawerEntry.SUPPORT_TICKETS in operatorEntries)", "operator support row must be capability-filtered"],
-  [drawer, "onOpenSupportTicketQueue()", "operator support row must invoke its queue callback"],
-  [screen, "onOpenSupportTicketCenter = { isSupportTicketCenterOpen = true }", "MainScreen must connect the customer drawer callback"],
-  [screen, "onOpenSupportTicketQueue = { isSupportTicketQueueOpen = true }", "MainScreen must connect the operator drawer callback"],
-  [screen, "SupportTicketCenterSheet(", "MainScreen must render the customer support sheet"],
-  [screen, "AdminSupportTicketSheet(", "MainScreen must render the operator ticket sheet"],
-  [screen, "adminAccess.has(com.example.data.remote.AdminCapability.SUPPORT_TICKET_MANAGE)", "operator sheet visibility must use the exact support capability"],
-  [screen, "loadTickets = { viewModel.getMySupportTickets() }", "customer sheet must call the owner-only ticket list"],
-  [screen, "viewModel.getSupportTicketQueue()", "operator sheet must call the capability-gated queue"],
-  [screen, "viewModel.updateSupportTicket(reference, requestId, action, status, message)", "operator actions must reach the typed ViewModel update"],
-  [viewModel, "AdminCapability.SUPPORT_TICKET_MANAGE in access.capabilities", "operator ViewModel calls must recheck support capability"],
-  [customerTicketSheet, "SupportTicketCenterMode.CREATE", "customer UI must expose ticket creation"],
-  [customerTicketSheet, "replyToTicket(thread.ticket.reference, requestId, reply)", "customer UI must expose thread replies"],
-  [operatorTicketSheet, "updateTicket(thread.ticket.reference, UUID.randomUUID().toString(), \"SET_STATUS\"", "operator UI must change status explicitly"],
-];
-for (const [source, expected, message] of SUPPORT_TICKET_WIRING) {
-  if (!source.includes(expected)) problems.push(`REM-132 wiring: ${message}`);
-}
-for (const callable of [
-  "createSupportTicket", "getMySupportTickets", "getMySupportTicket", "replyToSupportTicket",
-  "getSupportTicketQueue", "getSupportTicketDetails", "updateSupportTicket",
-]) {
+for (const callable of ["createSupportTicket", "getMySupportTickets", "getMySupportTicket", "replyToSupportTicket"]) {
   if (!ticketContracts.includes(`name = \"${callable}\"`)) {
-    problems.push(`REM-132: ${callable} is missing from Android CallableContracts`);
-  }
-  if (!firebaseService.includes(`fun ${callable}(`) && !firebaseService.includes(`fun ${callable}():`)) {
-    problems.push(`REM-132: ${callable} has no typed FirebaseService wrapper`);
+    problems.push(`customer support: ${callable} is missing from Android CallableContracts`);
   }
 }
 
 if (problems.length > 0) {
   console.error("check_admin_capability_parity: FAILED");
   for (const problem of problems) console.error(`  - ${problem}`);
-  console.error(
-    "\nTwo live defects came from this: a dispute sheet with no gate, and an SOS Acknowledge button " +
-      "gated on incident.read while the server wants incident.investigate. On an emergency desk that " +
-      "means the operator believes the raiser has been told. The names differ by one word; read both sides."
-  );
   process.exit(1);
 }
 
 console.log(
-  `check_admin_capability_parity: OK (${PAIRS.length + DRAWER_ACTION_PAIRS.length} action gates and ${DRAWER_PAIRS.length} operator drawer entries match their server capabilities; REM-132 customer/operator routes are wired; no host boolean override)`
+  `check_admin_capability_parity: OK (no native operator destinations; ${SERVER_CAPABILITIES.length} ` +
+    `server capability gates retained; customer and worker self-service routes remain wired)`
 );

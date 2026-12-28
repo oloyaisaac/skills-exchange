@@ -1279,6 +1279,8 @@ compilation is still unverified in this environment, so R01 cannot be declared c
 
 **Consequences.** Non-admin devices see a locked console and an empty queue (backend returns no rows); a field operator can unlock the viewer on a provisioned device, but every decision still passes the backend claim check. Future admin work (`AUDIT-A-ARBITRATE`, `AUDIT-A-SOS`) should reuse this sheet pattern and the explicit-unlock posture.
 
+**Current-scope reconciliation (2026-11-24; not a new platform decision).** This entry records a historical in-app direction and must not be read as evidence that an operator console is currently present or approved. On the current branch, the explicit task scope is customer/worker-only Android, so native operator destinations and MainScreen operator-sheet compositions are removed. This does **not** select a separate web dashboard. `requirement_file.md` §10 describes that target while §14 Q10 remains unresolved; PRD `ADMIN-001` remains `UNVERIFIED`. `D-2026-10-15-1` is a Phase 1/Phase 2 prioritization roadmap, not a platform selection. No dashboard project, deployment, named operator roster, or provisioning approval is established. Do not claim, deploy, or provision a dashboard until the product owner resolves the platform and approves its specification, access, and named operator provisioning. Server-side capability authorization and auditing remain in force.
+
 ### D-2026-10-15-1 - Multi-Perspective Persona Gap Remediation Roadmap: Prioritizing Mobile Operational Loops (Phase 1) and Operations Console (Phase 2)
 
 **Context.** A direct source-code audit across Worker, Client, and Administrator user journeys revealed severe gaps between backend readiness and frontend execution:

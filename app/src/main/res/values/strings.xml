@@ -459,8 +459,17 @@
     <string name="maintenance_title">Pause part of the platform</string>
     <string name="maintenance_loading">Checking…</string>
     <string name="maintenance_explainer">Stop one thing at a time. What you write here is shown to whoever is refused.</string>
-    <string name="maintenance_none">Everything is running normally.</string>
+    <string name="maintenance_none">No active service interruptions are reported.</string>
     <string name="maintenance_overdue">Past the time it was meant to be back</string>
+    <string name="service_status_title">Service status</string>
+    <string name="service_status_intro">If a service is paused, see what is affected and when it is expected back.</string>
+    <string name="service_status_checking">Checking service status…</string>
+    <string name="service_status_unknown">Status is not available yet. Refresh to check again.</string>
+    <string name="service_status_unavailable">We could not confirm current service status. Check your connection and try again.</string>
+    <string name="service_status_refresh_failed">Could not refresh. The information shown may be out of date.</string>
+    <string name="service_status_expected_end">Expected back: %1$s</string>
+    <string name="service_status_time_unknown">Expected return time not available.</string>
+    <string name="service_status_other">Other platform service</string>
     <string name="maintenance_reopen">Switch it back on</string>
     <string name="maintenance_no_permission">Only a platform administrator can change this. You can see what is paused.</string>
     <string name="maintenance_pause_label">What should stop?</string>
@@ -476,8 +485,8 @@
     <string name="maintenance_hours">{0} hours</string>
     <string name="maintenance_saving">Saving…</string>
     <string name="maintenance_pause_now">Pause it now</string>
-    <string name="drawer_maintenance_title">Platform maintenance</string>
-    <string name="drawer_maintenance_sub">Pause one part of the platform while it is fixed</string>
+    <string name="drawer_service_status_title">Service status</string>
+    <string name="drawer_service_status_sub">See active service interruptions and expected return times</string>
 
     <string name="account_delete_purge_intro">In compliance with App Store &amp; Google Play privacy policies, account deletion will permanently purge:</string>
     <string name="account_delete_purge_jobs">• Active job postings &amp; quote bids</string>
@@ -947,7 +956,6 @@
          so no rule of punctuation here uses one. -->
     <string name="drawer_section_help">HELP &amp; SUPPORT</string>
     <string name="drawer_section_activity">MY ACTIVITY</string>
-    <string name="drawer_section_operator">OPERATOR TOOLS</string>
     <string name="drawer_section_settings">SETTINGS &amp; PRIVACY</string>
     <string name="drawer_bug_title">Report a Bug</string>
     <string name="drawer_reports_title">My Reports</string>
