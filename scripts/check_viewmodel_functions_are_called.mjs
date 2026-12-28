@@ -3,21 +3,20 @@
  * The same reachability question as `check_contracts_are_called.mjs`, asked one layer up.
  *
  * That guard asks "is every registered *callable* reachable from the app?". This one asks "is every
- * public *view-model function* reachable from a composable?". Both catch the same defect: code that is
- * written, reviewed and unit-tested, and that no user can run. Both layers had it. `reportIncident`
- * was correct end to end with no call site; `getUserRatings` has a view-model entry and no screen, and
- * the app renders no review at all as a result.
+ * public *view-model function* reachable from a composable?". Both catch code that is written and
+ * tested but no user can run.
  *
- * This is a REGISTER, not a sweep, and the distinction matters. Deleting a public function is a guess
- * about intent: a screen may be planned, or the function may be one half of a pair whose other half is
- * still landing. A sweep that fails on all 19 would be ignored within a week, and an ignored guard is
- * worse than none. So the 19 measured today are recorded here with what each one is, and the guard
- * fails on the 20th -- the function somebody adds and forgets to call. When a listed function gains a
- * caller, the guard fails again: a stale entry is how a register turns into a lie.
+ * The current native product scope is customer/worker-only. Native operator destinations and sheet
+ * compositions were removed while the product/platform choice, approved specification/access, and
+ * named operator authorization remain unresolved. The old operator-only ViewModel methods therefore
+ * have no Android caller. They are registered below as dormant client adapters, not as a current or
+ * available operator console. This register grants no capability; server-side authorization and audit
+ * paths remain the enforcement boundary.
  *
- * What the entries are not: a claim that these are fine. Several are real gaps (see the notes), and
- * two are the reason a whole feature is unreachable. The register exists so the gap is counted rather
- * than discovered later by accident, which is how all of them were found.
+ * This is a REGISTER, not a sweep. Each entry has an explicit reason; a new unreachable function fails
+ * until reviewed, and a listed function that gains a caller fails until the stale entry is removed.
+ * Do not blanket-add methods to bypass the check. Reassess these dormant entries only after an explicit
+ * platform decision and the required approved spec/access and named-operator authorization.
  *
  * Usage: node scripts/check_viewmodel_functions_are_called.mjs [--selftest]
  */
@@ -34,12 +33,50 @@ const APP_SRC = "app/src/main/java";
  * `reason` says what the function is and, where known, which feature its absence makes unreachable.
  * An entry whose function gains a caller must be deleted from this map -- that is checked.
  */
+const DORMANT_OPERATOR_REASON =
+  "Legacy operator-only Android ViewModel adapter. The customer/worker-only app no longer composes an operator surface; product/platform choice, approved specification/access, and named operator authorization are still pending. This is not a current console or capability grant. Server-side authorization and audit paths remain authoritative.";
+
 export const UNCALLED_VM_FUNCTIONS = new Map([
-  // EMPTY, and that is the point: every public view-model function is now reachable from a screen.
-  // The register held 19 entries when it was written. Sixteen were dead code or dead duplicates and
-  // were deleted; the last three gained the surface they were missing (worker reviews, the browse
-  // filter sheet). The guard still fails on the 20th -- a function somebody adds and forgets to call
-  // -- and it still fails if an entry here gains a caller, so this map cannot quietly go stale.
+  // Historical operator adapters retained out of the navigation tree while the platform/spec gates are
+  // unresolved. If a capability-backed operator surface is approved, select its platform first and
+  // implement against that approved contract; do not wire these dormant methods into customer/worker UI.
+  ["loadIncapacityQueue", DORMANT_OPERATOR_REASON],
+  ["loadImpersonationQueue", DORMANT_OPERATOR_REASON],
+  ["loadSafetyAppealQueue", DORMANT_OPERATOR_REASON],
+  ["selectAppealForDecision", DORMANT_OPERATOR_REASON],
+  ["setAppealOutcome", DORMANT_OPERATOR_REASON],
+  ["setAppealRationale", DORMANT_OPERATOR_REASON],
+  ["decideSelectedAppeal", DORMANT_OPERATOR_REASON],
+  ["loadDataAccessQueue", DORMANT_OPERATOR_REASON],
+  ["selectAccessRequest", DORMANT_OPERATOR_REASON],
+  ["verifySelectedAccessRequest", DORMANT_OPERATOR_REASON],
+  ["setMaintenanceCapability", DORMANT_OPERATOR_REASON],
+  ["setMaintenanceReason", DORMANT_OPERATOR_REASON],
+  ["setMaintenanceEndsInHours", DORMANT_OPERATOR_REASON],
+  ["setAnnouncementTitle", DORMANT_OPERATOR_REASON],
+  ["setAnnouncementBody", DORMANT_OPERATOR_REASON],
+  ["setAnnouncementPriority", DORMANT_OPERATOR_REASON],
+  ["setAnnouncementAudience", DORMANT_OPERATOR_REASON],
+  ["setAnnouncementDistrict", DORMANT_OPERATOR_REASON],
+  ["setAnnouncementStartInDays", DORMANT_OPERATOR_REASON],
+  ["setAnnouncementRunForDays", DORMANT_OPERATOR_REASON],
+  ["loadAdminReportsQueue", DORMANT_OPERATOR_REASON],
+  ["submitReportResolution", DORMANT_OPERATOR_REASON],
+  ["clearReportResolutionMessage", DORMANT_OPERATOR_REASON],
+  ["verifyAdminAccess", DORMANT_OPERATOR_REASON],
+  ["refreshAdminAccess", DORMANT_OPERATOR_REASON],
+  ["refreshAdminAccessOnDrawerOpen", DORMANT_OPERATOR_REASON],
+  ["resetDisputeArbitrationForAccount", DORMANT_OPERATOR_REASON],
+  ["loadDisputesQueue", DORMANT_OPERATOR_REASON],
+  ["selectDispute", DORMANT_OPERATOR_REASON],
+  ["clearSelectedDispute", DORMANT_OPERATOR_REASON],
+  ["submitDisputeResolution", DORMANT_OPERATOR_REASON],
+  ["submitDisputeAppealDecision", DORMANT_OPERATOR_REASON],
+  ["loadLicenceQueue", DORMANT_OPERATOR_REASON],
+  ["selectLicenceForDecision", DORMANT_OPERATOR_REASON],
+  ["setLicenceDecisionNote", DORMANT_OPERATOR_REASON],
+  ["setLicenceExpiryInput", DORMANT_OPERATOR_REASON],
+  ["decideSelectedLicence", DORMANT_OPERATOR_REASON],
 ]);
 
 /** `fun name(` at exactly four spaces of indentation -- a public member, not a nested local function. */
