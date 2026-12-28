@@ -4629,22 +4629,26 @@ test("D-2026-11-24-3: client updates cannot change server-owned dispatch fields"
   // A valid status edge is the positive control. Without it, the denial for every forged field could
   // be caused by the job state machine instead of serverOwnedJobFieldsTouched().
   const controlId = "job_dispatch_update_control";
-  await env.withSecurityRulesDisabled((context) => setDoc(doc(context.firestore(), "jobs", controlId), baseJob({
-    status: "REQUESTED",
-    escrowStatus: "QUOTE_PENDING",
-    assignedProviderUid: null,
-    assignedProviderId: null,
-  })));
-  await assertSucceeds(updateDoc(doc(owner, "jobs", controlId), { status: "QUOTED" }));
-
-  for (const [index, [field, value]] of fields.entries()) {
-    const jobId = `job_dispatch_update_${index}`;
-    await env.withSecurityRulesDisabled((context) => setDoc(doc(context.firestore(), "jobs", jobId), baseJob({
+  await env.withSecurityRulesDisabled((context) => {
+    return setDoc(doc(context.firestore(), "jobs", controlId), baseJob({
       status: "REQUESTED",
       escrowStatus: "QUOTE_PENDING",
       assignedProviderUid: null,
       assignedProviderId: null,
-    })));
+    }));
+  });
+  await assertSucceeds(updateDoc(doc(owner, "jobs", controlId), { status: "QUOTED" }));
+
+  for (const [index, [field, value]] of fields.entries()) {
+    const jobId = `job_dispatch_update_${index}`;
+    await env.withSecurityRulesDisabled((context) => {
+      return setDoc(doc(context.firestore(), "jobs", jobId), baseJob({
+        status: "REQUESTED",
+        escrowStatus: "QUOTE_PENDING",
+        assignedProviderUid: null,
+        assignedProviderId: null,
+      }));
+    });
     await assertFails(updateDoc(doc(owner, "jobs", jobId), { status: "QUOTED", [field]: value }));
   }
 });
