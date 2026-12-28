@@ -152,9 +152,16 @@ export function audit(read) {
       problems.push(`MatchingStateCard renders ${banned}: the backend sends no progress to render`);
     }
   }
-  // The ViewModel must re-read from Firestore rather than transitioning locally.
-  if (!/fun refreshMatchingState\(jobId: String\)[\s\S]{0,900}?loadJobMatchingSnapshot\(/.test(vm)) {
-    problems.push("refreshMatchingState never reads the job: the state could be cached or guessed");
+  // The public refresh entry point delegates to a helper that reads the job snapshot and derives
+  // the rendered state from that server response. Keep the chain explicit rather than requiring the
+  // Firestore call to sit in the public wrapper: the helper owns the suspend boundary and is reused by
+  // the consent outcome paths above.
+  const refreshDelegatesToServer =
+    /fun refreshMatchingState\(jobId: String\)[\s\S]{0,250}?refreshMatchingStateFromServer\(jobId\)/.test(vm);
+  const serverRefreshReadsAndStores =
+    /private suspend fun refreshMatchingStateFromServer\(jobId: String\): Boolean \{[\s\S]{0,900}?loadJobMatchingSnapshot\(jobId\)[\s\S]{0,900}?CustomerMatchingStateReader\.read\([\s\S]{0,900}?matchingStates\.value = matchingStates\.value \+ \(jobId to state\)/.test(vm);
+  if (!refreshDelegatesToServer || !serverRefreshReadsAndStores) {
+    problems.push("refreshMatchingState does not delegate to a Firestore read that stores the job-derived state");
   }
   if (!/collection\("jobs"\)/.test(firebase)) {
     problems.push("no job document is read for the matching screen");
