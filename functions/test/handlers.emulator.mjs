@@ -244,13 +244,13 @@ async function seedDispatchJob(overrides = {}) {
 
 /** An available, verified worker near the job. */
 async function seedAvailableWorker(uid, overrides = {}) {
+  await db.collection("worker_kyc").doc(uid).set({ status: "APPROVED" });
   await db.collection("providers").doc(uid).set({
     id: uid,
     name: `Worker ${uid}`,
     category: "Plumbing",
     skillsCsv: "plumbing",
     isActivated: true,
-    kycStatus: "APPROVED",
     isAvailable: true,
     latitude: 0.3477,
     longitude: 32.5826,

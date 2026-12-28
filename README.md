@@ -14,7 +14,7 @@ A hyperlocal peer-to-peer services marketplace Android app for East African urba
 - **Local Database**: Room
 - **Backend**: Firebase (Firestore, Auth, Storage, Cloud Messaging)
 - **Serverless**: Firebase Cloud Functions
-- **Payments**: MTN MoMo collection and escrow, server-side and sandbox-only. **Airtel Money and card are not offered in the app: neither has an integration** (removed in R05-REM-033).
+- **Payments**: The Kampala pilot defers provider APIs, escrow/fund holding, automated collection verification, refunds and payouts. Android MoMo initiation currently fails closed; no live collection or production escrow acceptance is established. Airtel Money and card are not offered in the app.
 - **Maps**: Google Maps Android SDK
 - **AI**: Gemini 2.0 Flash (audio transcription, search grounding)
 - **Build**: Gradle with Kotlin DSL
@@ -33,12 +33,12 @@ A hyperlocal peer-to-peer services marketplace Android app for East African urba
 - **Worker Training**: 2-3 day rule training with admin activation gating
 - **Dual Marketplace**: Nearby worker discovery and open job multi-quote bidding
 - **Job Types**: One-time and recurring contracts (Daily, Weekly, Bi-weekly, Monthly, Custom)
-- **Escrow Payments**: Mobile Money escrow lock, verified payouts, material advance disbursement
+- **Kampala pilot payment scope**: retain the existing 10% total worker deduction policy (5% commission + 5% maintenance on labour), but do not claim it is collected. Provider APIs, escrow/fund holding, automated collection verification, refunds and payouts are deferred. The cash option records an agreement only; it is not proof of payment or platform fee collection. Lawful manual handling of the fee for cash jobs remains unresolved pending an owner-approved process and disclosure.
 - **Doorstep Security**: Dynamic 4-digit PIN verification, ground proof photos, SOS alerts
 - **Real-time Chat**: Firestore chat with phone number masking
 - **Offline Support (narrow, and stated as narrow)**: three actions are queued when a Firestore write fails and replayed on reconnect — job mirror, dispute submission and SOS incident. Each drain pass runs in order, retries up to its own cap, and then **dead-letters** the row as `FAILED` rather than deleting it, so nothing is lost silently and nothing is claimed as sent when it was not. The queue is **not** a general offline mode: no screen works offline, reads are not cached for use without a connection, and any action outside those three types is dead-lettered without being executed. Only `job_posts`, `disputes` and `sos_incidents` are mirrored to Firestore at all.
 - **Ratings & Reviews**: Worker rating aggregation with district-level privacy
-- **Push Notifications**: FCM for job updates, quotes, payments, and verification status
+- **Push Notifications**: FCM for job updates, quotes, and verification status; a notification is not payment evidence.
 
 ## Prerequisites
 
@@ -47,7 +47,7 @@ A hyperlocal peer-to-peer services marketplace Android app for East African urba
 - Firebase project with Android app configured
 - Google Maps API key
 - Gemini API key
-- MTN MoMo sandbox credentials (no Airtel Money or card integration exists; those channels are not selectable)
+- No payment-provider credentials are required for the current no-money Kampala pilot. MTN MoMo collection is not authorized; Airtel Money and card are not integrated or selectable.
 
 ## Build & Run
 
@@ -59,7 +59,7 @@ A hyperlocal peer-to-peer services marketplace Android app for East African urba
    MAPS_API_KEY=your_google_maps_api_key
    ```
 4. Do **not** edit the manifest to add a Maps key. `MAPS_API_KEY` is injected at build time by the Secrets Gradle Plugin into the `${MAPS_API_KEY}` placeholder in `app/src/main/AndroidManifest.xml`. A missing/placeholder key renders the map fallback instead of crashing.
-5. Backend configuration belongs to Cloud Functions, not the APK. `functions/src/momoCollection.ts` requires `MOMO_ENVIRONMENT=sandbox`, `MOMO_BASE_URL=https://sandbox.momodeveloper.mtn.com`, `MTN_SUBSCRIPTION_KEY`, `MTN_API_USER` and `MTN_API_KEY`. (Earlier versions of this README listed `MOMO_API_KEY`/`MOMO_API_PASS`/`WEBHOOK_SECRET`; those names are not read by the current code, and the HMAC webhook secret was deliberately removed.) Never commit real keys.
+5. Payment-provider configuration is outside the current Kampala pilot. Do not provision provider secrets or enable collection, escrow, refund, or payout paths. The Android Mobile Money initiation path fails closed, and this audit did not run a provider request. Any future provider integration needs separate owner approval and its own sandbox/production acceptance plan; never commit credentials.
 6. Connect a physical device or start an emulator with Google Play Services
 7. Run the app using the **Run** button or `./gradlew installDebug`
 
@@ -95,7 +95,8 @@ An independent review programme (2026-11-19) defines 15 specialist reviewers cov
 | [`REVIEW_PLAN.md`](REVIEW_PLAN.md) | Execution waves, evidence protocol, report template |
 | [`PRODUCTION_READINESS.md`](PRODUCTION_READINESS.md) | Per-domain release gates and blockers |
 | [`reviewers/`](reviewers/) | One instruction file per reviewer + `reports/` output convention |
-| [Kampala pilot integrated audit](reviewers/reports/INTEGRATED_AUDIT_2026-11-24.md) | Supplemental NO-GO snapshot and current-checkout revalidation; outside the 15-reviewer count |
+| [Kampala 2027-03-22 pilot readiness audit](docs/triage/KAMPALA_PILOT_READINESS_2027-03-22.md) | Current dirty-checkout source review and local checks; NO-GO; no device, emulator, deployment, provider, legal or field acceptance |
+| [Historical integrated audit](reviewers/reports/INTEGRATED_AUDIT_2026-11-24.md) | Prior supplemental NO-GO snapshot; reviewed source SHA unavailable; not current-checkout validation |
 
 **Review cycle complete (2026-11-19):** all 15 reviews executed against baseline `6b39a10`; **0 PASS / 15 FAIL**. Readiness: 0 of 13 domains. See [`reviewers/reports/`](reviewers/reports/) and [`PRODUCTION_READINESS.md`](PRODUCTION_READINESS.md).
 
@@ -111,7 +112,7 @@ An independent review programme (2026-11-19) defines 15 specialist reviewers cov
 8. Worker Training Tracking & Activation Gating
 9. Admin verification queue and dispute arbitration console (Android, gated by a server-verified `admin` claim; there is no web dashboard)
 10. Core Marketplace, Quotes & Job Types
-11. Mobile Money Payments & Escrow Engine
+11. Future Mobile Money Payments & Escrow (deferred for the current Kampala pilot)
 12. Location Privacy, Google Maps & AI Services
 13. Communication, Safety & Doorstep Safeguards
 14. Offline Synchronization & Reliability

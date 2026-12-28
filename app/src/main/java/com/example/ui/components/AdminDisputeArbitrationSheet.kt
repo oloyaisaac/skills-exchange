@@ -87,6 +87,7 @@ fun AdminDisputeArbitrationSheet(
     // queue. The server is still the boundary; this only decides what the console offers.
     canReadDisputes: Boolean = true,
     canDecideDisputes: Boolean = true,
+    actorUid: String? = null,
     errorMessage: String? = null,
     onSelectDispute: (Map<String, Any>) -> Unit,
     onClearSelection: () -> Unit,
@@ -98,16 +99,17 @@ fun AdminDisputeArbitrationSheet(
         adminNotes: String?,
         status: String?
     ) -> Unit,
+    onDecideAppeal: (disputeId: String, outcome: String) -> Unit = { _, _ -> },
     onDismiss: () -> Unit
 ) {
     if (!isOpen) return
 
-    var inlineError by remember(isOpen) { mutableStateOf<String?>(null) }
-    var isSubmitting by remember(isOpen) { mutableStateOf(false) }
+    var inlineError by remember(isOpen, actorUid) { mutableStateOf<String?>(null) }
+    var isSubmitting by remember(isOpen, actorUid) { mutableStateOf(false) }
     // The server refuses this queue without a stated reason and records the refusal in the sensitive-read
     // ledger. The field is therefore part of loading the queue, not an optional annotation.
-    var purposeRef by remember(isOpen) { mutableStateOf("") }
-    var referenceSearch by remember(isOpen) { mutableStateOf("") }
+    var purposeRef by remember(isOpen, actorUid) { mutableStateOf("") }
+    var referenceSearch by remember(isOpen, actorUid) { mutableStateOf("") }
 
     // Say WHY the queue is unavailable, rather than showing an empty list. An operator whose role lacks
     // `dispute.read` would otherwise see "0 dispute(s) pending" and conclude there is no dispute to
@@ -129,15 +131,18 @@ fun AdminDisputeArbitrationSheet(
     // No automatic load on open: there is no reason to record until the operator types one, and the
     // previous auto-refresh is what made the missing purpose invisible -- it failed instantly and the
     // screen showed "0 dispute(s) pending".
-    LaunchedEffect(isOpen) {
+    LaunchedEffect(isOpen, actorUid) {
         if (isOpen) {
             inlineError = null
             isSubmitting = false
             purposeRef = ""
             referenceSearch = ""
+            onClearSelection()
         }
     }
 
+    val notAuthenticatedMessage = stringResource(R.string.admindispute_appeal_not_authenticated)
+    val notAuthorizedMessage = stringResource(R.string.admindispute_appeal_not_authorized)
     LaunchedEffect(arbitrationResult) {
         when (val result = arbitrationResult) {
             is com.example.ui.viewmodel.SkillsExchangeViewModel.ArbitrationResult.Error -> {
@@ -147,7 +152,15 @@ fun AdminDisputeArbitrationSheet(
             is com.example.ui.viewmodel.SkillsExchangeViewModel.ArbitrationResult.Success -> {
                 isSubmitting = false
             }
-            else -> Unit
+            com.example.ui.viewmodel.SkillsExchangeViewModel.ArbitrationResult.NotAuthenticated -> {
+                inlineError = notAuthenticatedMessage
+                isSubmitting = false
+            }
+            com.example.ui.viewmodel.SkillsExchangeViewModel.ArbitrationResult.NotAuthorized -> {
+                inlineError = notAuthorizedMessage
+                isSubmitting = false
+            }
+            null -> Unit
         }
     }
 
@@ -202,6 +215,7 @@ fun AdminDisputeArbitrationSheet(
                     dispute = selectedDispute,
                     isSubmitting = isSubmitting,
                     canDecideDisputes = canDecideDisputes,
+                    actorUid = actorUid,
                     onBack = {
                         inlineError = null
                         isSubmitting = false
@@ -226,6 +240,16 @@ fun AdminDisputeArbitrationSheet(
                                 disputeId, resolution, resolutionType,
                                 resolutionAmount, adminNotes, status
                             )
+                        }
+                    },
+                    onDecideAppeal = { outcome ->
+                        val disputeId = selectedDispute["id"]?.toString().orEmpty()
+                        if (disputeId.isBlank()) {
+                            inlineError = "The selected appeal has no valid dispute id."
+                        } else {
+                            inlineError = null
+                            isSubmitting = true
+                            onDecideAppeal(disputeId, outcome)
                         }
                     }
                 )
@@ -437,9 +461,9 @@ private fun AdminArbDetailRow(key: String, value: String) {
 private fun AdminArbDetailCard(
     dispute: Map<String, Any>,
     isSubmitting: Boolean,
-    // GAP-006: passed down from the sheet, not re-resolved here -- the capability is read once at the
-    // top and every child that offers a decision control gets the same answer.
+    // GAP-006: passed down from the sheet; the callable remains the authorization boundary.
     canDecideDisputes: Boolean,
+    actorUid: String?,
     onBack: () -> Unit,
     onSubmit: (
         resolution: String,
@@ -447,78 +471,203 @@ private fun AdminArbDetailCard(
         resolutionAmount: Double?,
         adminNotes: String?,
         status: String?
-    ) -> Unit
+    ) -> Unit,
+    onDecideAppeal: (outcome: String) -> Unit
 ) {
     val disputeId = dispute.adminArbString("id").ifBlank { "-" }
     val publicReference = dispute.adminArbString("reference").ifBlank { disputeId }
     val jobId = dispute.adminArbString("jobId").ifBlank { "-" }
-    val reportedBy = dispute.adminArbString("reportedBy").ifBlank { "-" }
-    val reportedUserId = dispute.adminArbString("reportedUserId").ifBlank { "-" }
+    val reportedByRaw = dispute.adminArbString("reportedBy", "raisedBy")
+    val reportedUserIdRaw = dispute.adminArbString("reportedUserId", "respondentUid")
+    val reportedBy = reportedByRaw.ifBlank { "-" }
+    val reportedUserId = reportedUserIdRaw.ifBlank { "-" }
+    val partiesVerified = reportedByRaw.isNotBlank() && reportedUserIdRaw.isNotBlank() &&
+        reportedByRaw != reportedUserIdRaw
     val reason = dispute.adminArbString("disputeReason", "reason").ifBlank { "-" }
-    val description = dispute.adminArbString("description")
-    val evidence = dispute.adminArbString("evidenceUrlsCsv", "evidenceUrls")
-    val status = dispute.adminArbString("status").ifBlank { "UNKNOWN" }
-    val createdAt = (dispute["createdAt"] as? Number)?.toLong() ?: 0L
-    val createdLabel = if (createdAt > 0) {
-        java.text.SimpleDateFormat("dd MMM yyyy HH:mm", java.util.Locale.US)
-            .format(java.util.Date(createdAt))
-    } else "Timestamp unavailable"
+    val description = dispute.adminArbString("description").take(4_000)
+    val evidence = adminArbEvidenceText(dispute["evidenceUrlsCsv"] ?: dispute["evidenceUrls"])
+    val status = dispute.adminArbString("status").ifBlank { "UNKNOWN" }.uppercase()
+    val appeal = dispute["appeal"] as? Map<*, *>
+    val originalDecision = appeal?.get("originalDecision") as? Map<*, *>
+    val rawAppealOutcome = appeal?.get("outcome")
+    val appealOutcome = (rawAppealOutcome as? String)?.trim()?.uppercase()
+    val appealSubmitted = (appeal?.get("submittedAt") as? Number)
+        ?.toDouble()
+        ?.takeIf { it.isFinite() && it >= 0.0 } != null
+    val appealPending = status == "ESCALATED" && appealSubmitted && rawAppealOutcome == null
+    val appealRecordPresent = appeal != null
+    val originalResolver = originalDecision?.get("resolverUid") as? String
+    val actorIsParty = !actorUid.isNullOrBlank() && (actorUid == reportedBy || actorUid == reportedUserId)
+    val actorIsOriginalResolver = !actorUid.isNullOrBlank() && actorUid == originalResolver
+    val reviewerAllowed = canDecideDisputes && !actorUid.isNullOrBlank() && partiesVerified && !actorIsParty &&
+        !actorIsOriginalResolver && !originalResolver.isNullOrBlank()
 
     var selectedResolution by remember(disputeId) { mutableStateOf("RESOLVED") }
     var selectedResolutionType by remember(disputeId) { mutableStateOf<String?>(null) }
     var amountText by remember(disputeId) { mutableStateOf("") }
     var adminNotes by remember(disputeId) { mutableStateOf("") }
+    var confirmationOutcome by remember(disputeId) { mutableStateOf<String?>(null) }
 
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, Slate200)
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, Slate200)
         ) {
-            OutlinedButton(
-                onClick = onBack,
-                shape = RoundedCornerShape(8.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            Column(
+                Modifier.fillMaxWidth().padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(stringResource(R.string.admindispute_back_to_queue), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                OutlinedButton(
+                    onClick = onBack,
+                    enabled = !isSubmitting,
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(stringResource(R.string.admindispute_back_to_queue), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
+                Text(
+                    text = stringResource(R.string.admindispute_title_dispute),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Slate900
+                )
+                AdminArbDetailRow(stringResource(R.string.admindispute_reference_label), publicReference)
+                AdminArbDetailRow("Job", jobId)
+                AdminArbDetailRow("Reported by", reportedBy)
+                AdminArbDetailRow("Reported worker", reportedUserId)
+                AdminArbDetailRow("Reason", reason.replace('_', ' '))
+                AdminArbDetailRow("Status", status.replace('_', ' '))
+                if (description.isNotBlank()) AdminArbBox("Statement: $description")
+                if (evidence.isNotBlank()) {
+                    AdminArbBox(stringResource(R.string.admindispute_evidence_references, evidence))
+                }
+
+                when {
+                    appealPending -> {
+                        Text(
+                            stringResource(R.string.admindispute_appeal_pending_title),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Slate900
+                        )
+                        AdminArbBox(stringResource(
+                            R.string.admindispute_appeal_grounds_value,
+                            (appeal?.get("grounds") as? String).orEmpty().take(2_000).ifBlank {
+                                stringResource(R.string.admindispute_appeal_evidence_unavailable)
+                            }
+                        ))
+                        val originalResolutionType = originalDecision?.get("resolutionType") as? String
+                            ?: stringResource(R.string.admindispute_original_type_unavailable)
+                        val originalAmount = originalDecision?.get("resolutionAmount")?.toString()
+                            ?: stringResource(R.string.admindispute_original_amount_unavailable)
+                        AdminArbBox(stringResource(
+                            R.string.admindispute_original_decision_value,
+                            originalResolver ?: stringResource(R.string.admindispute_original_resolver_unavailable),
+                            originalResolutionType,
+                            originalAmount
+                        ))
+                        when {
+                            !canDecideDisputes -> AdminArbBox(stringResource(R.string.admindispute_no_dispute_decide))
+                            actorUid.isNullOrBlank() -> AdminArbBox(
+                                stringResource(R.string.admindispute_appeal_reviewer_unavailable)
+                            )
+                            !partiesVerified -> AdminArbBox(
+                                stringResource(R.string.admindispute_appeal_parties_unverified)
+                            )
+                            actorIsParty || actorIsOriginalResolver -> AdminArbBox(
+                                stringResource(R.string.admindispute_appeal_reviewer_conflict)
+                            )
+                            originalResolver.isNullOrBlank() -> AdminArbBox(
+                                stringResource(R.string.admindispute_appeal_original_unverified)
+                            )
+                            reviewerAllowed -> {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = { confirmationOutcome = "UPHELD" },
+                                        enabled = !isSubmitting,
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text(stringResource(R.string.admindispute_appeal_uphold)) }
+                                    OutlinedButton(
+                                        onClick = { confirmationOutcome = "OVERTURNED" },
+                                        enabled = !isSubmitting,
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text(stringResource(R.string.admindispute_appeal_overturn)) }
+                                }
+                            }
+                        }
+                    }
+                    appealRecordPresent && appealOutcome == "UPHELD" -> AdminArbBox(stringResource(
+                        R.string.admindispute_appeal_final_upheld,
+                        (appeal?.get("decidedBy") as? String).orEmpty().ifBlank {
+                            stringResource(R.string.admindispute_original_resolver_unavailable)
+                        }
+                    ))
+                    appealRecordPresent && appealOutcome == "OVERTURNED" -> AdminArbBox(stringResource(
+                        R.string.admindispute_appeal_final_overturned,
+                        (appeal?.get("decidedBy") as? String).orEmpty().ifBlank {
+                            stringResource(R.string.admindispute_original_resolver_unavailable)
+                        }
+                    ))
+                    appealRecordPresent -> AdminArbBox(stringResource(R.string.admindispute_appeal_not_pending))
+                    status == "ESCALATED" -> AdminArbBox(stringResource(R.string.admindispute_appeal_record_unverified))
+                    else -> AdminArbResolutionSection(
+                        selectedResolution = selectedResolution,
+                        onSelectResolution = { selectedResolution = it },
+                        selectedResolutionType = selectedResolutionType,
+                        onSelectType = { selectedResolutionType = it },
+                        amountText = amountText,
+                        onAmountChange = { amountText = it },
+                        adminNotes = adminNotes,
+                        onNotesChange = { adminNotes = it },
+                        isSubmitting = isSubmitting,
+                        disputeId = disputeId,
+                        status = status,
+                        canDecideDisputes = canDecideDisputes,
+                        onSubmit = onSubmit
+                    )
+                }
             }
-            Text(
-                text = stringResource(R.string.admindispute_title_dispute),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = Slate900
+        }
+        confirmationOutcome?.let { outcome ->
+            val outcomeLabel = stringResource(
+                if (outcome == "UPHELD") R.string.admindispute_appeal_uphold
+                else R.string.admindispute_appeal_overturn
             )
-            AdminArbDetailRow(stringResource(R.string.admindispute_reference_label), publicReference)
-            AdminArbDetailRow("Job", jobId)
-            AdminArbDetailRow("Reported by", reportedBy)
-            AdminArbDetailRow("Reported worker", reportedUserId)
-            AdminArbDetailRow("Reason", reason.replace('_', ' '))
-            AdminArbDetailRow("Status", status.replace('_', ' '))
-            Text(stringResource(R.string.admindispute_filed_createdlabel), fontSize = 10.5.sp, color = Slate600)
-            if (description.isNotBlank()) AdminArbBox("Statement: $description")
-            if (evidence.isNotBlank()) {
-                Text(text = stringResource(R.string.admindispute_evidence_evidence), fontSize = 10.sp, color = Slate500, lineHeight = 14.sp)
-            }
-            AdminArbResolutionSection(
-                selectedResolution = selectedResolution,
-                onSelectResolution = { selectedResolution = it },
-                selectedResolutionType = selectedResolutionType,
-                onSelectType = { selectedResolutionType = it },
-                amountText = amountText,
-                onAmountChange = { amountText = it },
-                adminNotes = adminNotes,
-                onNotesChange = { adminNotes = it },
-                isSubmitting = isSubmitting,
-                disputeId = disputeId,
-                status = status,
-                canDecideDisputes = canDecideDisputes,
-                onSubmit = onSubmit
+            AlertDialog(
+                onDismissRequest = { if (!isSubmitting) confirmationOutcome = null },
+                title = { Text(stringResource(R.string.admindispute_appeal_confirm_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.admindispute_appeal_confirm_body, outcomeLabel))
+                        Text(stringResource(R.string.admindispute_appeal_no_money_effect), color = Slate600)
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !isSubmitting,
+                        onClick = {
+                            confirmationOutcome = null
+                            onDecideAppeal(outcome)
+                        }
+                    ) { Text(stringResource(R.string.admindispute_appeal_confirm_action)) }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !isSubmitting,
+                        onClick = { confirmationOutcome = null }
+                    ) { Text(stringResource(R.string.common_cancel)) }
+                }
             )
         }
     }
+}
+
+private fun adminArbEvidenceText(value: Any?): String = when (value) {
+    is String -> value.trim().take(8_000)
+    is List<*> -> value.mapNotNull { it as? String }.map { it.trim() }
+        .filter { it.isNotEmpty() && it.length <= 2_000 }.take(20).joinToString("\n").take(8_000)
+    else -> ""
 }
 
 

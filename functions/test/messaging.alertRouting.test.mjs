@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { alertIdempotencyKey, districtAlertAllowed } from "../lib/messaging/alertRouting.js";
-test("district alert switch cannot change the only provider", () => {
-  assert.equal(districtAlertAllowed({}),true);
-  assert.equal(districtAlertAllowed({SMS_DISTRICT_ALERT_ENABLED:"false"}),false);
-  assert.equal(districtAlertAllowed({SMS_DISTRICT_ALERT_ENABLED:"true"}),true);
+test("legacy district SMS is fail-closed without both explicit job and deployment consent", () => {
+  assert.equal(districtAlertAllowed({}, {}), false, "missing consent and config are off");
+  assert.equal(districtAlertAllowed({ dispatchEnabled: true }, {}), false, "the deployment gate must be explicit");
+  assert.equal(districtAlertAllowed({}, { SMS_DISTRICT_ALERT_ENABLED: "true" }), false, "deployment config cannot replace job-owner consent");
+  assert.equal(districtAlertAllowed({ dispatchEnabled: false }, { SMS_DISTRICT_ALERT_ENABLED: "true" }), false);
+  assert.equal(districtAlertAllowed({ dispatchEnabled: "true" }, { SMS_DISTRICT_ALERT_ENABLED: "true" }), false);
+  assert.equal(districtAlertAllowed({ dispatchEnabled: true }, { SMS_DISTRICT_ALERT_ENABLED: "false" }), false);
+  assert.equal(districtAlertAllowed({ dispatchEnabled: true }, { SMS_DISTRICT_ALERT_ENABLED: "yes" }), false);
+  assert.equal(districtAlertAllowed({ dispatchEnabled: true }, { SMS_DISTRICT_ALERT_ENABLED: " TRUE " }), true);
 });
 test("the same event, recipient and purpose retain the key across retry minutes", () => {
   assert.equal(alertIdempotencyKey("+256770000000","security_alert","incident_a"),alertIdempotencyKey("+256770000000","security_alert","incident_a"));

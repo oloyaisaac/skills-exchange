@@ -133,6 +133,11 @@ fun EscrowAndProofSheet(
      * has while a job is open.
      */
     matchingState: com.example.util.CustomerMatchingState? = null,
+    /** Owner-only action; the callable remains authoritative and validates job state again. */
+    onSetDispatchEnabled: ((Boolean) -> Unit)? = null,
+    isDispatchConsentPending: Boolean = false,
+    dispatchConsentRecorded: Boolean? = null,
+    dispatchConsentUnconfirmed: Boolean = false,
     onTriggerSosAlert: (() -> Unit)? = null,
     onClearSosAlert: (() -> Unit)? = null,
     onSubmitDispute: ((reason: com.example.data.db.DisputeReason, description: String) -> Unit)? = null,
@@ -780,7 +785,13 @@ fun EscrowAndProofSheet(
 
                     // MATCH-010: the matching state, from the backend, above everything else.
                     if (matchingState != null) {
-                        MatchingStateCard(state = matchingState)
+                        MatchingStateCard(
+                            state = matchingState,
+                            onSetDispatchEnabled = onSetDispatchEnabled,
+                            dispatchConsentPending = isDispatchConsentPending,
+                            dispatchConsentRecorded = dispatchConsentRecorded,
+                            dispatchConsentUnconfirmed = dispatchConsentUnconfirmed
+                        )
                     }
 
                     // SOS Panic Button & Location Telemetry Bar

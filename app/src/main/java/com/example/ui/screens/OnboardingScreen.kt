@@ -46,6 +46,8 @@ import com.example.ui.viewmodel.SkillsExchangeViewModel
 import com.example.util.CrashSafeReporting
 import com.example.util.GoogleSignInHelper
 import com.example.util.LocationHelper
+import com.example.util.GpsLocationRequestGate
+import com.example.util.LocationRequestHandle
 import androidx.compose.material3.MaterialTheme
 
 /**
@@ -94,22 +96,44 @@ fun OnboardingScreen(
     val phoneError by viewModel.phoneError.collectAsStateWithLifecycle()
     val otpError by viewModel.otpError.collectAsStateWithLifecycle()
 
+    val gpsRequestGate = remember { GpsLocationRequestGate() }
+    var activeLocationHandle by remember { mutableStateOf<LocationRequestHandle?>(null) }
+    var pendingGpsRequestId by remember { mutableStateOf<Long?>(null) }
+    var permissionPromptPending by remember { mutableStateOf(false) }
+
+    fun requestGpsLocationFix(requestId: Long) {
+        if (!gpsRequestGate.isActive(requestId)) return
+        val handle = LocationHelper.getCurrentLocation(
+            context = context,
+            onLocationReceived = { result ->
+                gpsRequestGate.complete(requestId) {
+                    activeLocationHandle = null
+                    // Only the active request with a resolved name may replace the user's choice.
+                    result.neighborhoodName?.let { selectedDistrict = it }
+                }
+            },
+            onError = {
+                gpsRequestGate.complete(requestId) { activeLocationHandle = null }
+            }
+        )
+        if (!gpsRequestGate.whileActive(requestId) { activeLocationHandle = handle }) handle.cancel()
+    }
+
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        val fineGranted = permissions[android.Manifest.permission.ACCESS_FINE_LOCATION] == true
-        val coarseGranted = permissions[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (fineGranted || coarseGranted) {
-            LocationHelper.getCurrentLocation(
-                context = context,
-                onLocationReceived = { locResult ->
-                    // R13-P2-01: only a resolved name may replace the user's choice.
-                    locResult.neighborhoodName?.let { selectedDistrict = it }
-                },
-                onError = {
-                    // Keep the current selection; a GPS failure is not a district.
-                }
-            )
+        permissionPromptPending = false
+        val requestId = pendingGpsRequestId
+        pendingGpsRequestId = null
+        val permissionWasGranted =
+            permissions[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                permissions[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (requestId != null && gpsRequestGate.isActive(requestId)) {
+            if (permissionWasGranted && LocationHelper.hasLocationPermission(context)) {
+                requestGpsLocationFix(requestId)
+            } else {
+                gpsRequestGate.complete(requestId) { activeLocationHandle = null }
+            }
         }
     }
 
@@ -169,24 +193,62 @@ fun OnboardingScreen(
     }
 
     val triggerLocationFlow: () -> Unit = {
+        val requestId = gpsRequestGate.begin {
+            activeLocationHandle?.cancel()
+            activeLocationHandle = null
+            pendingGpsRequestId = null
+        }
         if (LocationHelper.hasLocationPermission(context)) {
-            LocationHelper.getCurrentLocation(
-                context = context,
-                onLocationReceived = { locResult ->
-                    // R13-P2-01: only a resolved name may replace the user's choice.
-                    locResult.neighborhoodName?.let { selectedDistrict = it }
-                },
-                onError = {
-                    // Keep the current selection; a GPS failure is not a district.
-                }
-            )
+            requestGpsLocationFix(requestId)
         } else {
-            locationPermissionLauncher.launch(
-                arrayOf(
-                    android.Manifest.permission.ACCESS_FINE_LOCATION,
-                    android.Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            )
+            pendingGpsRequestId = requestId
+            if (!permissionPromptPending) {
+                permissionPromptPending = true
+                try {
+                    locationPermissionLauncher.launch(
+                        arrayOf(
+                            android.Manifest.permission.ACCESS_FINE_LOCATION,
+                            android.Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    )
+                } catch (_: IllegalStateException) {
+                    permissionPromptPending = false
+                    pendingGpsRequestId = null
+                    gpsRequestGate.complete(requestId) { activeLocationHandle = null }
+                }
+            }
+        }
+    }
+
+    fun chooseManualDistrict(district: String) {
+        gpsRequestGate.invalidate {
+            activeLocationHandle?.cancel()
+            activeLocationHandle = null
+            pendingGpsRequestId = null
+        }
+        selectedDistrict = district
+    }
+
+    val locationLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(locationLifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                gpsRequestGate.cancelActiveIf {
+                    val handle = activeLocationHandle ?: return@cancelActiveIf false
+                    activeLocationHandle = null
+                    handle.cancel()
+                    true
+                }
+            }
+        }
+        locationLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            locationLifecycleOwner.lifecycle.removeObserver(observer)
+            gpsRequestGate.invalidate {
+                activeLocationHandle?.cancel()
+                activeLocationHandle = null
+                pendingGpsRequestId = null
+            }
         }
     }
 
@@ -1143,7 +1205,7 @@ fun OnboardingScreen(
                                 val isSelected = selectedDistrict.equals(district, ignoreCase = true)
                                 FilterChip(
                                     selected = isSelected,
-                                    onClick = { selectedDistrict = district },
+                                    onClick = { chooseManualDistrict(district) },
                                     label = { Text(district, fontSize = 12.sp) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = if (selectedRole == "WORKER") IndustrialEmerald else SignalBlue,

@@ -3230,3 +3230,42 @@ inventory.
 The REM-144 update in this same work period is separately recorded in its PRD entry and table row.
 The 75 pre-existing `functions/coverage/tmp/` deletions remain untouched. No commit, push, merge,
 deploy, production mutation, live provider action, worker/service activation or money movement.
+
+## 2026-11-24 — Kampala pilot readiness overlay (target 2027-03-22)
+
+**Decision: NO-GO on currently established evidence.** This is a pilot-specific gate overlay, not a replacement
+for the 168-record canonical unfinished-story inventory and not a feature implementation plan. Full source
+observations, acceptance conditions, test evidence, and limitations are in
+[`docs/triage/KAMPALA_PILOT_READINESS_2027-03-22.md`](docs/triage/KAMPALA_PILOT_READINESS_2027-03-22.md).
+
+Priority order for the pilot owner:
+
+1. **G0 — scope and records:** retain D-48's 10% worker deduction policy; defer provider APIs, escrow/fund
+   holding, automated collection verification, refunds and payouts. A cash agreement is not a receipt, and
+   manual fee handling remains unresolved. Reconcile future-dated PRD/inventory provenance and the 169/168
+   story-count discrepancy. See additive D-2026-11-24-86.
+2. **G1 — real local supply:** strictly isolate the eight pre-approved demo seed profiles; establish a
+   consented, actually reviewed Kira/Kampala worker cohort and accurate location/service coverage.
+3. **G2 — worker trust/activation:** verify the KYC/two-guarantor review, trusted training evidence, role-gated
+   review, audit, changes-required, and activation chain on real accounts.
+4. **G3 — one connected non-money lifecycle:** prove post, server mirror, discovery/dispatch, quote, acceptance,
+   chat, work evidence/PIN, and recovery on the candidate build and authorized project; include no-GPS and
+   notification/network failure outcomes.
+5. **G4 — human operations:** rehearse support, SOS/report/dispute/appeal escalation and real SMS/FCM delivery;
+   keep the “not emergency services” limit explicit.
+6. **G5/G6 — lawful, secure release and field acceptance:** close Uganda-specific privacy/legal sign-off,
+   reviewer least privilege, deployment configuration, release signing, Android/emulator/device checks,
+   monitoring/rollback, and a supervised no-money rehearsal before the 22 March owner go/no-go.
+
+The current PRD story objects remain authoritative for this overlay; no story was deleted, added, or reclassified.
+Pre-audit PRD bytes contained 403 unique story IDs (235 `DONE`, 168 non-`DONE`), but `completed_stories` is
+inconsistent with those objects and the request for 169 unfinished stories remains unresolved. The PRD's
+pre-audit `last_updated` was future-dated relative to the audit clock; December-dated claims are not silently
+accepted as current evidence. A 90-day implementation window to 22 February leaves 28 days for validation.
+
+Fresh current-worktree checks: Functions build PASS; unit/callable suite 3018/3018 PASS; Functions lint and
+coverage gate PASS (95.38% lines, 90.53% branches, 95.04% functions); root CI/workflow and catalog guards PASS;
+Storage structural/static assertions 5/5 PASS. These do not run Android/Gradle, Firestore/Storage emulators,
+real Firebase deployment, live providers, messaging acceptance, or field journeys. Java/JDK and Firebase CLI
+were absent. No application source was changed; no provider request, deployment, account activation, or money
+movement was performed.

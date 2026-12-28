@@ -37,9 +37,18 @@ fun WorkerVerificationStatusView(
     onStartVerification: () -> Unit,
     onStartTraining: () -> Unit,
     onSwitchToClientMode: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    kycStatusAvailable: Boolean,
+    isStatusRefreshing: Boolean = false,
+    activationStatusAvailable: Boolean,
+    trainingStatusAvailable: Boolean,
+    onRefreshStatus: () -> Unit
 ) {
-    val kycStatus = userProfile?.workerKycStatus ?: "UNVERIFIED"
+    val kycStatus = when {
+        !kycStatusAvailable && isStatusRefreshing -> "CHECKING"
+        !kycStatusAvailable -> "UNAVAILABLE"
+        else -> userProfile?.workerKycStatus ?: "UNVERIFIED"
+    }
     val isTrainingDone = userProfile?.trainingCompleted ?: false
     val isActivated = userProfile?.isWorkerActivated ?: false
 
@@ -66,8 +75,8 @@ fun WorkerVerificationStatusView(
                 .background(
                     when (kycStatus) {
                         "APPROVED" -> Emerald100
-                        "PENDING_REVIEW" -> Amber100
-                        "CHANGES_REQUIRED" -> Amber100
+                        "PENDING_REVIEW", "SUBMITTED", "UNDER_REVIEW", "CHANGES_REQUIRED",
+                        "CHECKING", "UNAVAILABLE" -> Amber100
                         "REJECTED", "SUSPENDED" -> RedDangerLight
                         else -> Slate200
                     }
@@ -77,16 +86,17 @@ fun WorkerVerificationStatusView(
             Icon(
                 imageVector = when (kycStatus) {
                     "APPROVED" -> Icons.Default.CheckCircle
-                    "PENDING_REVIEW" -> Icons.Default.HourglassTop
+                    "PENDING_REVIEW", "SUBMITTED", "UNDER_REVIEW" -> Icons.Default.HourglassTop
                     "CHANGES_REQUIRED" -> Icons.Default.EditNote
                     "REJECTED", "SUSPENDED" -> Icons.Default.Block
+                    "CHECKING", "UNAVAILABLE" -> Icons.Default.Refresh
                     else -> Icons.Default.Lock
                 },
                 contentDescription = null,
                 tint = when (kycStatus) {
                     "APPROVED" -> Emerald600
-                    "PENDING_REVIEW" -> Amber700
-                    "CHANGES_REQUIRED" -> Amber700
+                    "PENDING_REVIEW", "SUBMITTED", "UNDER_REVIEW", "CHANGES_REQUIRED",
+                    "CHECKING", "UNAVAILABLE" -> Amber700
                     "REJECTED", "SUSPENDED" -> RedDanger
                     else -> Slate700
                 },
@@ -97,10 +107,13 @@ fun WorkerVerificationStatusView(
         Text(
             text = when (kycStatus) {
                 "APPROVED" -> "Worker Profile Verified"
-                "PENDING_REVIEW" -> "Verification In Progress"
+                "PENDING_REVIEW", "SUBMITTED", "UNDER_REVIEW" -> "Verification In Progress"
                 "CHANGES_REQUIRED" -> "Changes Required on Documents"
                 "REJECTED" -> "Verification Not Approved"
                 "SUSPENDED" -> "Worker Account Suspended"
+                "CHECKING" -> "Checking Verification Status"
+                "UNAVAILABLE" -> "Verification Status Unavailable"
+                "UNKNOWN" -> "Verification Status Needs Review"
                 else -> "Worker Verification Required"
             },
             fontSize = 20.sp,
@@ -111,11 +124,21 @@ fun WorkerVerificationStatusView(
 
         Text(
             text = when (kycStatus) {
-                "APPROVED" -> if (!isTrainingDone) "Your identity is approved. Complete worker rule training to activate job bidding." else "Your account is activated and eligible for nearby jobs and direct quotes."
-                "PENDING_REVIEW" -> "Our compliance team is verifying your National ID and contacting your 2 guarantors. Standard SLA: within 48 hours."
-                "CHANGES_REQUIRED" -> "Please re-upload clearer photos of your Uganda National ID or update your guarantor contact details."
-                "REJECTED" -> "Your worker application could not be approved. Contact support for assistance."
-                else -> "To offer services, receive quote requests, and get hired by neighbors, please complete our mandatory 3-step verification."
+                "APPROVED" -> when {
+                    !trainingStatusAvailable -> "Your identity is approved, but we could not confirm your training status. Refresh before continuing; worker access remains locked."
+                    !activationStatusAvailable -> "Your identity is approved, but we could not confirm your activation status. Refresh before accepting work."
+                    !isTrainingDone -> "Your identity is approved. Complete worker rule training to continue toward activation."
+                    !isActivated -> "Your identity and training are confirmed. Worker activation is still awaiting an administrator's decision."
+                    else -> "Your account is activated and eligible for nearby jobs and direct quotes."
+                }
+                "PENDING_REVIEW", "SUBMITTED", "UNDER_REVIEW" -> "Your application is awaiting review. Check back for the server's current decision."
+                "CHANGES_REQUIRED" -> "Please update the documents or details requested by the reviewer before resubmitting."
+                "REJECTED" -> "Your worker application was not approved. Contact support for assistance."
+                "SUSPENDED" -> "Worker access is suspended. Contact support if you need help understanding this decision."
+                "CHECKING" -> "Checking the server for your current review decision. Worker access stays locked until it is confirmed."
+                "UNAVAILABLE" -> "We couldn't reach the server to confirm your current review decision. Worker access stays locked; check your connection and retry. This does not mean your application was rejected."
+                "UNKNOWN" -> "The server returned a status this app cannot interpret. Worker access stays locked. Refresh or contact support; don't submit another application."
+                else -> "To offer services, receive quote requests, and get hired by neighbors, please complete verification."
             },
             fontSize = 14.sp,
             color = Slate600,
@@ -125,6 +148,8 @@ fun WorkerVerificationStatusView(
 
         Spacer(modifier = Modifier.height(8.dp))
 
+        // Do not turn an unavailable server read into a false "not submitted" checklist.
+        if (kycStatusAvailable && kycStatus != "UNKNOWN") {
         // Verification Steps Checklist Card
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -147,29 +172,48 @@ fun WorkerVerificationStatusView(
                 VerificationStepRow(
                     stepNumber = "1",
                     title = "National ID & Selfie Liveness",
-                    subtitle = if (kycStatus == "APPROVED") "Verified (Uganda National ID)" else "Submit valid government ID card",
+                    subtitle = when (kycStatus) {
+                        "APPROVED" -> "Verified (Uganda National ID)"
+                        "SUBMITTED", "UNDER_REVIEW", "PENDING_REVIEW" -> "Application under review"
+                        "CHANGES_REQUIRED" -> "Reviewer requested an update"
+                        "REJECTED" -> "Not approved; contact support"
+                        "SUSPENDED" -> "Worker access suspended"
+                        else -> "Submit valid government ID card"
+                    },
                     isComplete = kycStatus == "APPROVED",
-                    isInProgress = kycStatus == "PENDING_REVIEW"
+                    isInProgress = kycStatus in setOf("PENDING_REVIEW", "SUBMITTED", "UNDER_REVIEW")
                 )
 
                 // Step 2: 2 Distinct Guarantors
                 VerificationStepRow(
                     stepNumber = "2",
                     title = "Two Verified Local Guarantors",
-                    subtitle = if (kycStatus == "APPROVED") "Guarantors validated" else "Provide 2 neighborhood references with phone & ID",
+                    subtitle = when (kycStatus) {
+                        "APPROVED" -> "Guarantors validated"
+                        "SUBMITTED", "UNDER_REVIEW", "PENDING_REVIEW" -> "Application under review"
+                        "CHANGES_REQUIRED" -> "Reviewer requested an update"
+                        "REJECTED" -> "Not approved; contact support"
+                        "SUSPENDED" -> "Worker access suspended"
+                        else -> "Provide 2 neighborhood references with phone & ID"
+                    },
                     isComplete = kycStatus == "APPROVED",
-                    isInProgress = kycStatus == "PENDING_REVIEW"
+                    isInProgress = kycStatus in setOf("PENDING_REVIEW", "SUBMITTED", "UNDER_REVIEW")
                 )
 
                 // Step 3: Skill Evidence & 2-3 Day Training
                 VerificationStepRow(
                     stepNumber = "3",
                     title = "Trade Safety & Rule Training",
-                    subtitle = if (isTrainingDone) "Training Completed (100%)" else "Complete mandatory 2-3 day doorstep rules course",
-                    isComplete = isTrainingDone,
-                    isInProgress = kycStatus == "APPROVED" && !isTrainingDone
+                    subtitle = when {
+                        !trainingStatusAvailable -> "Could not confirm current training status"
+                        isTrainingDone -> "Training Completed (100%)"
+                        else -> "Complete mandatory worker rules training"
+                    },
+                    isComplete = trainingStatusAvailable && isTrainingDone,
+                    isInProgress = trainingStatusAvailable && kycStatus == "APPROVED" && !isTrainingDone
                 )
             }
+        }
         }
 
         // Action Buttons
@@ -177,7 +221,22 @@ fun WorkerVerificationStatusView(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (kycStatus == "UNVERIFIED" || kycStatus == "CHANGES_REQUIRED") {
+            if (!kycStatusAvailable || kycStatus == "UNKNOWN" ||
+                kycStatus in setOf("SUBMITTED", "UNDER_REVIEW", "PENDING_REVIEW") ||
+                (kycStatus == "APPROVED" &&
+                    (!trainingStatusAvailable || !activationStatusAvailable))) {
+                OutlinedButton(
+                    onClick = onRefreshStatus,
+                    enabled = !isStatusRefreshing,
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(imageVector = Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (isStatusRefreshing) "Checking status…" else "Refresh worker status")
+                }
+            }
+            if (kycStatusAvailable && (kycStatus == "UNVERIFIED" || kycStatus == "CHANGES_REQUIRED")) {
                 Button(
                     onClick = onStartVerification,
                     modifier = Modifier
@@ -197,7 +256,8 @@ fun WorkerVerificationStatusView(
                         fontWeight = FontWeight.SemiBold
                     )
                 }
-            } else if (kycStatus == "APPROVED" && !isTrainingDone) {
+            } else if (kycStatusAvailable && kycStatus == "APPROVED" &&
+                trainingStatusAvailable && !isTrainingDone) {
                 Button(
                     onClick = onStartTraining,
                     modifier = Modifier

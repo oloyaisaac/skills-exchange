@@ -9,7 +9,7 @@ const proposal = extra => ({ jobId: "job", proposedRate: 25000, proposedHours: 2
 const shown = quote => Object.fromEntries(["id", "jobId", "workerId", "workerName", "proposedRate", "proposedHours", "totalQuoteMinor", "notes", "submittedAt"].map(k => [k, quote[k]]));
 async function fixture(extra = {}) {
   const store = new FakeFirestore({ users: { owner: { ...adult, fullName: "Owner" }, worker: { ...adult, fullName: "Worker" }, other: { ...adult, fullName: "Other" } },
-    providers: { worker: { isActivated: true, kycStatus: "APPROVED" }, other: { isActivated: true, kycStatus: "APPROVED" } },
+    providers: { worker: { isActivated: true }, other: { isActivated: true } },
     worker_kyc: { worker: { status: "APPROVED" }, other: { status: "APPROVED" } },
     jobs: { job: { postedByUid: "owner", status: "REQUESTED", escrowStatus: "QUOTE_PENDING", category: "Cleaning", title: "Clean", laborTotal: 1 } }, ...extra });
   const { lib } = await loadBackendWithFakeFirestore(store);
@@ -38,8 +38,10 @@ test("FULL-021 quotes: proposal cannot impersonate or pre-seed money/assignment/
   assert.equal(store.writes.length, 0);
 });
 
-test("FULL-021 quotes: exact decimal whole-UGX proposal, deterministic retry and cross-device readback", async () => {
+test("A1 / FULL-021: canonical KYC authorizes quotes without a provider catalogue mirror", async () => {
   const { submit, store, get } = await fixture();
+  assert.equal(row(store, "providers", "worker").kycStatus, undefined);
+  assert.equal(row(store, "worker_kyc", "worker").status, "APPROVED");
   const first = await submit(proposal({ proposedRate: 12.5, proposedHours: 2 }));
   assert.equal(first.quote.totalQuoteMinor, 2500); assert.equal(first.quote.workerName, "Worker");
   assert.equal(first.job.status, "QUOTED"); assert.equal(first.alreadySubmitted, false);
@@ -85,9 +87,11 @@ test("FULL-021 quotes: every displayed term, parent and owner are checked before
 
 test("FULL-021 quotes: account, activation, KYC, block and current moderation gates refuse submission", async () => {
   const variants = [
-    { providers: { worker: { isActivated: false, kycStatus: "APPROVED" } } },
-    { providers: { worker: { isActivated: true, kycStatus: "PENDING" } } },
-    { worker_kyc: {} }, { users: {} },
+    { providers: { worker: { isActivated: false } } },
+    { worker_kyc: {} },
+    { worker_kyc: { worker: { status: "REJECTED", kycStatus: "APPROVED" } },
+      providers: { worker: { isActivated: true, kycStatus: "APPROVED" } } },
+    { users: {} },
     { users: { worker: { ...adult, fullName: "Worker", suspended: true } } },
     { blocked_users: { [blockIdFor("owner", "worker")]: { blockerUid: "owner", blockedUid: "worker" } } },
     { blocked_users: { [blockIdFor("worker", "owner")]: { blockerUid: "worker", blockedUid: "owner" } } },
@@ -103,6 +107,17 @@ test("FULL-021 quotes: account, activation, KYC, block and current moderation ga
     const { submit, store } = await fixture(); Object.assign(row(store, "jobs", "job"), patch);
     await assert.rejects(submit(), refused); assert.equal(store.writes.length, 0);
   }
+});
+
+test("A1 / FULL-021: current canonical KYC is rechecked before a quote is accepted", async () => {
+  const { submit, decide, store } = await fixture();
+  const { quote } = await submit();
+  await store.collection("worker_kyc").doc("worker").update({ status: "REJECTED", kycStatus: "APPROVED" });
+  const writes = store.writes.length;
+  await assert.rejects(decide(quote), refused);
+  assert.equal(store.writes.length, writes);
+  assert.equal(row(store, "jobs", "job").status, "QUOTED");
+  assert.equal(row(store, "job_quotes", quote.id).status, "PENDING");
 });
 
 test("FULL-021 quotes: licensing checked at submission and again at acceptance", async () => {

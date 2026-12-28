@@ -390,13 +390,23 @@ fun ChatDrawer(
                                 color = Slate100,
                                 border = androidx.compose.foundation.BorderStroke(1.dp, Slate200)
                             ) {
-                                Text(
-                                    text = stringResource(R.string.chatdrawer_msg_message),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Slate600,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                )
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.chatdrawer_msg_message),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Slate600
+                                    )
+                                    Text(
+                                        text = maskPhoneNumbersInChat(msg.message),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Slate700
+                                    )
+                                }
                             }
                         }
                     } else {

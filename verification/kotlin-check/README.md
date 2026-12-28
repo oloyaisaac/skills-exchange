@@ -3,21 +3,21 @@
 This directory exists to answer one question without a working Android toolchain: **do the sources
 actually compile, and does the logic actually behave as claimed?**
 
-In this environment the full Gradle/AGP build cannot run. `dl.google.com`, `maven.google.com`,
-`repo.maven.apache.org`, `repo1.maven.org`, `plugins.gradle.org` and `services.gradle.org` are all
-unreachable, so AGP and every androidx artifact are unobtainable. That makes `:app:assembleDebug`
-impossible **here** — it is not impossible in general, and `.github/workflows/ci.yml` plus the note in
-`docs/verification/ANDROID_BUILD_BLOCKED.md` describe the reproducible path that can build it.
+The full Gradle/AGP build has not run in this workspace: no Android SDK, `adb`, or emulator is available,
+and the Gradle 9.5 wrapper distribution is not cached. An earlier wrapper download failed with TLS/EOF
+errors. A Temurin JDK is now available, but it does not replace the Android SDK or AGP build. This partial
+check does not make `:app:assembleDebug` impossible elsewhere; `.github/workflows/ci.yml` plus the note in
+`docs/verification/ANDROID_BUILD_BLOCKED.md` describe the reproducible full-build path.
 
 ## What this proves
 
 | Check | Evidence |
 | --- | --- |
-| The logic files are valid Kotlin | `IncapacityReportLogic.kt`, `SupportCheckLogic.kt` compile with Kotlin 2.2.10 |
-| The logic behaves correctly | 27 assertions **executed** (not merely compiled) against the real functions |
-| The sheets are type-correct Kotlin | `WorkerIncapacitySheet.kt`, `IncapacityDeskSheet.kt`, `SupportImpersonationSheet.kt` compile against API stubs |
+| Pure logic sources compile | Selected A3/A4 policy sources plus `IncapacityReportLogic.kt`, `SupportCheckLogic.kt`, `ActivationReasonLogic.kt`, and report/licensing logic compile with Kotlin 2.2.10 |
+| Pure logic behaves correctly | 102 assertions **executed** (not merely compiled), including honest job-posting sync copy and GPS request-gate races/validation |
+| Compose sheets are type-checked Kotlin | 15 selected UI/logic sources compile against hand-written API stubs; this is not the Android source set |
 | The callable contracts are valid Kotlin | `CallableContracts.kt` compiles |
-| The contract validator behaves correctly | 29 assertions executed against the real `payload()` function |
+| The contract validator behaves correctly | 41 assertions executed against the real `payload()` function |
 | Every `R.string` key exists | the `R` stub is **generated from `res/values/strings.xml`** each run, so a missing key is a compile error |
 
 ## What this does NOT prove
@@ -57,8 +57,8 @@ repository, and the compiler is not committed.
 Expected tail:
 
 ```
-27 passed, 0 failed
-29 passed, 0 failed
+102 passed, 0 failed
+41 passed, 0 failed
 
 == PASSED: sheets type-check; logic and contract assertions executed.
 ```

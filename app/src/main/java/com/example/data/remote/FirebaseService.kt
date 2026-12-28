@@ -371,6 +371,18 @@ class FirebaseService(private val context: Context? = null) {
         private var appCheckInstalled = false
 
         /**
+         * Resolve the worker KYC decision using the same field precedence as the server and rules:
+         * a present canonical `status` wins even when blank or malformed; only an absent field may
+         * fall back to the legacy `kycStatus` spelling. Decisions are exact machine vocabulary, so
+         * whitespace and case variants must not be normalized into an approval.
+         */
+        internal fun workerKycStatusFromData(data: Map<String, Any?>?): String {
+            if (data == null) return ""
+            val decision = if (data.containsKey("status")) data["status"] else data["kycStatus"]
+            return decision as? String ?: ""
+        }
+
+        /**
          * F-14.1: the 10 MB ceiling `storage.rules` enforces on `avatars/{userId}` and `jobs/{jobId}`.
          * Kept in one place so the client check and the rule cannot disagree silently.
          */
@@ -1342,6 +1354,32 @@ class FirebaseService(private val context: Context? = null) {
             throw cancelled
         } catch (e: Exception) {
             Log.w("FirebaseService", "setDoorstepPin failed: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * D-2026-11-24-3: send the owner's explicit dispatch choice to the server.
+     *
+     * This method does not update the job document. Only the callable may set the authorization flag;
+     * a timeout or malformed reply is returned as failure, not treated as a successful opt-in.
+     */
+    suspend fun setJobDispatchEnabled(jobId: String, enabled: Boolean): Result<Boolean> {
+        return try {
+            val result = FirebaseFunctions.getInstance()
+                .getHttpsCallable("setJobDispatchEnabled")
+                .call(CallableContracts.payload("setJobDispatchEnabled", "jobId" to jobId, "enabled" to enabled))
+                .await()
+            val data = result.data as? Map<*, *> ?: error("Matching response was malformed.")
+            val recorded = data["enabled"] as? Boolean ?: error("Matching response omitted the recorded choice.")
+            if (data["ok"] != true || recorded != enabled) {
+                error("The server did not confirm the requested matching choice.")
+            }
+            Result.success(recorded)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "setJobDispatchEnabled failed: ${e.javaClass.simpleName}")
             Result.failure(e)
         }
     }
@@ -3129,6 +3167,10 @@ class FirebaseService(private val context: Context? = null) {
         val budgetMajor = job.budgetMinor?.let(Money::toMajorUnitsExact) ?: return false
         val grandTotalMajor = job.grandTotalMinor?.let(Money::toMajorUnitsExact) ?: return false
         try {
+            // D-2026-11-24-2 / A4: omit both coordinate keys unless this job has one valid pair.
+            // Firestore accepts an absent pair, but explicit nulls and half-pairs fail its create rule;
+            // absent coordinates keep the dispatcher's NO_LOCATION outcome intact.
+            val jobLocationFields = JobSyncPolicy.jobLocationFields(job.latitude, job.longitude)
             val jobData = mapOf(
                 "id" to job.id,
                 "title" to job.title,
@@ -3175,30 +3217,9 @@ class FirebaseService(private val context: Context? = null) {
                 "jobType" to job.jobType,
                 "recurringSchedule" to job.recurringSchedule,
                 "recurringStartDate" to job.recurringStartDate,
-                // D-2026-11-24-2: the dispatcher reads exactly these two fields off the job document
-                // and finds the point this job is matched around. They were never written, so every
-                // job this app created resolved to NO_LOCATION and automatic dispatch never ran.
-                //
-                // `?: null` rather than a number: (0, 0) is a real coordinate the dispatcher accepts,
-                // so defaulting to zero would send workers to the Gulf of Guinea instead of
-                // reporting that no location is known.
-                "latitude" to (job.latitude ?: null),
-                "longitude" to (job.longitude ?: null),
-                // D-2026-11-24-3: the customer's opt-in to automatic matching, and the LAST field of this
-                // pair that nothing wrote.
-                //
-                // The dispatcher only matches a job whose document says `dispatchEnabled === true`, and
-                // `CustomerMatchingStateReader` shows "This job is not being matched to workers / Turn on
-                // matching to have workers near you contacted" whenever it is not set. No code path ever
-                // set it, so EVERY job this app created was excluded from dispatch and its own status card
-                // told the customer to switch on a control that does not exist anywhere in the app. The
-                // job looked like it was waiting for workers while nothing was ever looking for one.
-                //
-                // Written here rather than as a per-job toggle because the product has one behaviour: a
-                // customer posts a job and workers are contacted. An opt-out is a separate feature with
-                // its own copy, and it must not be faked by starting from `false`.
-                "dispatchEnabled" to true
-            )
+                // D-2026-11-24-3: matching authorization is server-owned. It is intentionally not
+                // part of this client mirror; the owner opt-in goes through a server callable.
+            ) + jobLocationFields
             // R07-P2-03: withhold the fields the server owns (terminal escrow outcomes, priced
             // amounts after funding). A merge keeps the server's values instead of deleting them —
             // a plain `set()` would wipe the escrow state the Functions wrote.
@@ -5616,33 +5637,57 @@ class FirebaseService(private val context: Context? = null) {
         val db = firestore ?: return WorkerPrivileges.NONE
         if (userId.isBlank() || auth?.currentUser?.uid != userId) return WorkerPrivileges.NONE
 
-        val kycStatus = try {
-            val doc = db.collection("worker_kyc").document(userId).get().await()
-            if (doc.exists()) doc.getString("status")?.trim().orEmpty() else ""
+        var kycStatus = ""
+        var kycRecordExists = false
+        var kycStatusAvailable = false
+        try {
+            // Force a network read: Firestore's default source can serve a cached approval after a
+            // later server-side rejection when the device is offline. Unknown must fail closed.
+            val doc = db.collection("worker_kyc").document(userId)
+                .get(com.google.firebase.firestore.Source.SERVER).await()
+            kycStatusAvailable = true
+            kycRecordExists = doc.exists()
+            if (doc.exists()) kycStatus = workerKycStatusFromData(doc.data)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
             Log.d("FirebaseService", "Fetch worker KYC status error: ${CrashSafeReporting.message(e)}")
-            ""
         }
 
-        val activated = try {
-            val doc = db.collection("providers").document(userId).get().await()
-            if (doc.exists()) doc.getBoolean("isActivated") == true else false
+        var activated = false
+        var activationStatusAvailable = false
+        try {
+            // Match the KYC read's server-only semantics so a cached activation cannot survive
+            // an admin suspension when this client has no fresh server observation.
+            val doc = db.collection("providers").document(userId)
+                .get(com.google.firebase.firestore.Source.SERVER).await()
+            activationStatusAvailable = true
+            activated = if (doc.exists()) doc.getBoolean("isActivated") == true else false
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
             Log.d("FirebaseService", "Fetch worker activation error: ${CrashSafeReporting.message(e)}")
-            false
         }
 
-        val trainingStatus = fetchMyWorkerTrainingStatus()
+        val trainingState = fetchMyWorkerTrainingState()
         if (auth?.currentUser?.uid != userId) return WorkerPrivileges.NONE
+
+        // Keep real review outcomes for the status screen instead of collapsing every non-approval
+        // into UNVERIFIED. Unknown/malformed server vocabulary remains a closed, explicit state.
+        val displayedKycStatus = when (kycStatus) {
+            "APPROVED", "REJECTED", "CHANGES_REQUIRED", "SUSPENDED",
+            "SUBMITTED", "UNDER_REVIEW", "PENDING_REVIEW" -> kycStatus
+            "NOT_STARTED", "NOT_APPLIED", "UNVERIFIED" -> "UNVERIFIED"
+            "" -> if (kycRecordExists) "UNKNOWN" else "UNVERIFIED"
+            else -> "UNKNOWN"
+        }
         return WorkerPrivileges(
-            // Only the exact server-approved value unlocks the gate; anything else stays unverified.
-            kycStatus = if (kycStatus == "APPROVED") "APPROVED" else "UNVERIFIED",
+            kycStatus = displayedKycStatus,
             isActivated = activated,
-            trainingCompleted = trainingStatus == WorkerTrainingStatus.COMPLETED
+            trainingCompleted = trainingState.status == WorkerTrainingStatus.COMPLETED,
+            kycStatusAvailable = kycStatusAvailable,
+            activationStatusAvailable = activationStatusAvailable,
+            trainingStatusAvailable = trainingState.status != WorkerTrainingStatus.UNCONFIRMED
         )
     }
 
@@ -5650,11 +5695,27 @@ class FirebaseService(private val context: Context? = null) {
      * The server's answer to "may this worker use the worker dashboard?".
      *
      * Separate server facts, including training. Cached local study completion is never a grant.
+     * Read-availability flags let the UI distinguish a confirmed rejection/not-yet-approved state
+     * from a status it could not fetch; they never affect server authorization.
      */
-    data class WorkerPrivileges(val kycStatus: String, val isActivated: Boolean, val trainingCompleted: Boolean = false) {
+    data class WorkerPrivileges(
+        val kycStatus: String,
+        val isActivated: Boolean,
+        val trainingCompleted: Boolean = false,
+        val kycStatusAvailable: Boolean = false,
+        val activationStatusAvailable: Boolean = false,
+        val trainingStatusAvailable: Boolean = false
+    ) {
         companion object {
             /** Nothing granted. The default for every unauthenticated, offline or unknown case. */
-            val NONE = WorkerPrivileges(kycStatus = "UNVERIFIED", isActivated = false)
+            val NONE = WorkerPrivileges(
+                kycStatus = "UNVERIFIED",
+                isActivated = false,
+                trainingCompleted = false,
+                kycStatusAvailable = false,
+                activationStatusAvailable = false,
+                trainingStatusAvailable = false
+            )
         }
     }
 

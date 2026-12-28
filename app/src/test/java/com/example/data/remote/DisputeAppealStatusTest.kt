@@ -59,6 +59,15 @@ class DisputeAppealStatusTest {
     }
 
     @Test
+    fun `a later authoritative final outcome resolves the same durable request without appearing pending`() {
+        val expectedGrounds = "Please review the dated completion photographs."
+        val final = parseDisputeAppealSnapshot(response(mapOf("appealStatus" to "OVERTURNED", "outcome" to "OVERTURNED")))!!
+
+        assertTrue(final.matchesSubmissionIdentity("appeal_request_01", expectedGrounds))
+        assertFalse(final.confirmsSubmission("appeal_request_01", expectedGrounds))
+    }
+
+    @Test
     fun `party page projection includes canonical parties and drops malformed references`() {
         val projection = response(mapOf(
             "disputeId" to "case_0001",

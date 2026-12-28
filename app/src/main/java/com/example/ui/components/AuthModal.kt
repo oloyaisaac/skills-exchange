@@ -31,6 +31,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.res.stringResource
 import com.example.util.LocationHelper
+import com.example.util.GpsLocationRequestGate
+import com.example.util.LocationRequestHandle
 import com.example.util.GoogleSignInHelper
 import com.example.util.ProfileValidators
 import com.example.ui.theme.*
@@ -87,25 +89,104 @@ fun AuthModal(
     var googleConfigMessage by remember { mutableStateOf<String?>(null) }
 
     val context = LocalContext.current
+    val gpsRequestGate = remember { GpsLocationRequestGate() }
+    var activeLocationHandle by remember { mutableStateOf<LocationRequestHandle?>(null) }
+    var pendingGpsRequestId by remember { mutableStateOf<Long?>(null) }
+    var permissionPromptPending by remember { mutableStateOf(false) }
+
+    fun requestGpsLocationFix(requestId: Long) {
+        if (!gpsRequestGate.isActive(requestId)) return
+        val handle = LocationHelper.getCurrentLocation(
+            context = context,
+            onLocationReceived = { result ->
+                gpsRequestGate.complete(requestId) {
+                    activeLocationHandle = null
+                    // A failed reverse-geocode is not a district and cannot replace manual input.
+                    result.neighborhoodName?.let { selectedDistrict = it }
+                }
+            },
+            onError = {
+                gpsRequestGate.complete(requestId) { activeLocationHandle = null }
+            }
+        )
+        if (!gpsRequestGate.whileActive(requestId) { activeLocationHandle = handle }) handle.cancel()
+    }
+
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        val fineGranted = permissions[android.Manifest.permission.ACCESS_FINE_LOCATION] == true
-        val coarseGranted = permissions[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (fineGranted || coarseGranted) {
-            LocationHelper.getCurrentLocation(
-                context = context,
-                onLocationReceived = { locResult ->
-                    // R13-P2-01: only a resolved name may replace the user's choice.
-                    locResult.neighborhoodName?.let { selectedDistrict = it }
-                },
-                onError = {
-                    // R13-P2-01: a failed GPS read is not a place. This used to write the literal
-                    // "Sunnyside" into the district field, which the user then submitted as their
-                    // real district -- an account created in a neighbourhood nobody chose, silently.
-                    // Keep whatever the user had already picked and let them correct it.
+        permissionPromptPending = false
+        val requestId = pendingGpsRequestId
+        pendingGpsRequestId = null
+        val permissionWasGranted =
+            permissions[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                permissions[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (requestId != null && gpsRequestGate.isActive(requestId)) {
+            if (permissionWasGranted && LocationHelper.hasLocationPermission(context)) {
+                requestGpsLocationFix(requestId)
+            } else {
+                gpsRequestGate.complete(requestId) { activeLocationHandle = null }
+            }
+        }
+    }
+
+    val triggerLocationFlow: () -> Unit = {
+        val requestId = gpsRequestGate.begin {
+            activeLocationHandle?.cancel()
+            activeLocationHandle = null
+            pendingGpsRequestId = null
+        }
+        if (LocationHelper.hasLocationPermission(context)) {
+            requestGpsLocationFix(requestId)
+        } else {
+            pendingGpsRequestId = requestId
+            if (!permissionPromptPending) {
+                permissionPromptPending = true
+                try {
+                    locationPermissionLauncher.launch(
+                        arrayOf(
+                            android.Manifest.permission.ACCESS_FINE_LOCATION,
+                            android.Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    )
+                } catch (_: IllegalStateException) {
+                    permissionPromptPending = false
+                    pendingGpsRequestId = null
+                    gpsRequestGate.complete(requestId) { activeLocationHandle = null }
                 }
-            )
+            }
+        }
+    }
+
+    fun chooseManualDistrict(district: String) {
+        gpsRequestGate.invalidate {
+            activeLocationHandle?.cancel()
+            activeLocationHandle = null
+            pendingGpsRequestId = null
+        }
+        selectedDistrict = district
+    }
+
+    val locationLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(locationLifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                gpsRequestGate.cancelActiveIf {
+                    val handle = activeLocationHandle ?: return@cancelActiveIf false
+                    activeLocationHandle = null
+                    handle.cancel()
+                    true
+                }
+            }
+        }
+        locationLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            locationLifecycleOwner.lifecycle.removeObserver(observer)
+            gpsRequestGate.invalidate {
+                activeLocationHandle?.cancel()
+                activeLocationHandle = null
+                pendingGpsRequestId = null
+            }
         }
     }
 
@@ -143,31 +224,6 @@ fun AuthModal(
             }
         } catch (e: Exception) {
             isGoogleSigningIn = false
-        }
-    }
-
-    val triggerLocationFlow: () -> Unit = {
-        if (LocationHelper.hasLocationPermission(context)) {
-            LocationHelper.getCurrentLocation(
-                context = context,
-                onLocationReceived = { locResult ->
-                    // R13-P2-01: only a resolved name may replace the user's choice.
-                    locResult.neighborhoodName?.let { selectedDistrict = it }
-                },
-                onError = {
-                    // R13-P2-01: a failed GPS read is not a place. This used to write the literal
-                    // "Sunnyside" into the district field, which the user then submitted as their
-                    // real district -- an account created in a neighbourhood nobody chose, silently.
-                    // Keep whatever the user had already picked and let them correct it.
-                }
-            )
-        } else {
-            locationPermissionLauncher.launch(
-                arrayOf(
-                    android.Manifest.permission.ACCESS_FINE_LOCATION,
-                    android.Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            )
         }
     }
 
@@ -649,7 +705,7 @@ fun AuthModal(
                                     color = if (isSelected) SignalBlue else Slate100,
                                     contentColor = if (isSelected) Color.White else Slate700,
                                     shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier.clickable { selectedDistrict = district }
+                                    modifier = Modifier.clickable { chooseManualDistrict(district) }
                                 ) {
                                     Text(
                                         text = district,

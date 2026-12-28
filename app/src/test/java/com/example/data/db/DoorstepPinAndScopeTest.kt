@@ -128,7 +128,8 @@ class DoorstepPinAndScopeTest {
                 job("mine", owner = "worker_1", assignee = null, status = "COMPLETED", at = 4L),
                 job("assigned", owner = "resident_2", assignee = "worker_1", status = "IN_PROGRESS", at = 3L),
                 job("someone_else", owner = "resident_2", assignee = "worker_2", status = "COMPLETED", at = 2L),
-                job("legacy", owner = null, assignee = null, status = "COMPLETED", at = 1L)
+                job("legacy", owner = null, assignee = null, status = "COMPLETED", at = 1L),
+                job("job_1", owner = null, assignee = null, status = "COMPLETED", at = 6L)
             )
         )
 
@@ -136,6 +137,7 @@ class DoorstepPinAndScopeTest {
 
         assertEquals(listOf("open", "mine", "assigned", "legacy"), visible)
         assertFalse("another worker's finished job must not be listed", visible.contains("someone_else"))
+        assertFalse("legacy sample jobs must not be exposed as ownerless work", visible.contains("job_1"))
     }
 
     @Test
@@ -158,6 +160,7 @@ class DoorstepPinAndScopeTest {
         db.serviceProviderDao().insertProviders(
             listOf(
                 provider("approved", kycStatus = "APPROVED"),
+                provider("prov_1", kycStatus = "APPROVED"), // legacy synthetic fixture must stay hidden
                 provider("pending", kycStatus = "PENDING_REVIEW"),
                 provider("rejected", kycStatus = "REJECTED")
             )

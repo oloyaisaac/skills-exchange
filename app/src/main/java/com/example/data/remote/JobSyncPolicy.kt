@@ -32,7 +32,32 @@ object JobSyncPolicy {
     /** Job statuses during which the owner may still change what the job costs. */
     private val PRICE_EDITABLE_STATUSES = setOf("REQUESTED", "QUOTED")
 
+    /** Dispatch authorization and its audit/outcome fields are server-owned on both create and update. */
+    val SERVER_ONLY_DISPATCH_FIELDS = setOf(
+        "dispatchEnabled", "dispatchOptInAt", "dispatchOptInByUid", "dispatchOptOutAt", "dispatchOptOutByUid",
+        "dispatchOutcome", "dispatchOutcomeReason", "dispatchOutcomeAt"
+    )
+
     private val MONEY_FIELDS = setOf("grandTotal", "budget", "platformFee", "laborTotal", "materialsSubtotal")
+
+    /**
+     * The optional Firestore job-location pair. Missing or incomplete fixes stay absent rather than
+     * becoming explicit nulls or a fabricated/default coordinate. The range checks match the
+     * dispatcher's `resolveCentre`; an unusable pair therefore remains NO_LOCATION.
+     */
+    fun jobLocationFields(latitude: Double?, longitude: Double?): Map<String, Any> {
+        if (
+            latitude == null ||
+            longitude == null ||
+            !latitude.isFinite() ||
+            !longitude.isFinite() ||
+            kotlin.math.abs(latitude) > 90.0 ||
+            kotlin.math.abs(longitude) > 180.0
+        ) {
+            return emptyMap()
+        }
+        return mapOf("latitude" to latitude, "longitude" to longitude)
+    }
 
     /**
      * Fields withheld from a client write, given the local job state.
@@ -40,7 +65,7 @@ object JobSyncPolicy {
      * Returned as a set so a test can assert the policy without building an entire job document.
      */
     fun withheldFields(status: String, escrowStatus: String): Set<String> {
-        val withheld = mutableSetOf<String>()
+        val withheld = SERVER_ONLY_DISPATCH_FIELDS.toMutableSet()
         if (escrowStatus in SERVER_ONLY_ESCROW_STATUSES) withheld += "escrowStatus"
         // The mirror writes a translated Firestore status, but receives the raw Room label here.
         // Use the same translation before deciding whether the quote fields may be sent. Unknown

@@ -30,7 +30,9 @@ test.beforeEach(async () => {
   for (const uid of [owner, worker, other]) {
     await db.collection("users").doc(uid).set({ fullName: uid, adultConfirmed: true, ageConfirmedAt: 1, agePolicyVersion: AGE_POLICY_VERSION });
     if (uid !== owner) {
-      await db.collection("providers").doc(uid).set({ isActivated: true, kycStatus: "APPROVED" });
+      // Production provider sync intentionally omits the reviewer-owned KYC status; quote eligibility
+      // must read this canonical record rather than rely on a provider-catalogue mirror.
+      await db.collection("providers").doc(uid).set({ isActivated: true });
       await db.collection("worker_kyc").doc(uid).set({ status: "APPROVED" });
     }
   }

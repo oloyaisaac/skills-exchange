@@ -35,6 +35,16 @@ class CustomerMatchingStateTest {
     }
 
     @Test
+    fun `server opt out outranks a stale outcome from an earlier dispatch cycle`() {
+        // The attempt history remains server-side evidence, but an old outcome must not make a
+        // disabled job appear to still be searching or awaiting a new worker response.
+        assertEquals(
+            CustomerMatchingState.NotDispatched,
+            read(dispatchEnabled = false, outcome = "NO_LOCATION")
+        )
+    }
+
+    @Test
     fun `an assignment outranks a stale outcome`() {
         // A job that was dispatched, exhausted, re-dispatched and filled carries both fields. The
         // customer is waiting for a worker, not for an explanation of an older cycle.

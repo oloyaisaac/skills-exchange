@@ -82,7 +82,7 @@ at their code default.
 | `UGATEXT_OTP_SERVICE_ID` | `default` | Uses the account's default Verify Service. Set it explicitly in production so login and password-reset can be separated later. |
 | `UGATEXT_OTP_TEST_MODE` | unset | Not "true" ⇒ live mode. **Must never be `true` in production**: it makes the provider accept `123456` as a valid code. |
 | `SOS_DISPATCH_NUMBERS` | unset | SOS alert has no platform recipients; only the raiser's backup contact can be reached. |
-| `SMS_DISTRICT_ALERT_ENABLED` | `true` | District-wide alert sends (and overlaps the scored dispatch path). |
+| `SMS_DISTRICT_ALERT_ENABLED` | unset (off) | Legacy district-wide SMS is suppressed unless this is explicitly `true` **and** the server-owned job dispatch consent is `true`. New client jobs omit that field until their owner opts in; use the scored dispatcher as the notification path. |
 | `LEGACY_SMS_FALLBACK_ENABLED` | `true` | See §6. |
 | `OPPORTUNITY_REF_SECRET` | falls back to the webhook secret | Deep-link signing shares a key with the webhook — works, but two purposes on one key. |
 | `DISPATCH_*`, `PII_SALT`, `PUBLIC_APP_URL`, `GS_STORAGE_BUCKET` | code defaults | Unrelated to messaging; listed so this inventory is complete. |

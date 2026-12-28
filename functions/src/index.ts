@@ -424,6 +424,7 @@ import {
   type LocationFailure,
 } from "./matching/availability";
 import { MAX_CELLS } from "./matching/geohash";
+import { isOpenToWorkers } from "./matching/jobStatusVocabulary";
 import { runDispatchTick, DISPATCHABLE_STATUS_LIST, type DispatchPorts } from "./matching/dispatchRunner";
 import { blockIdFor, createBlock } from "./blocking.js";
 import { canDecideCorrection, correctionPatch, createCorrectionRequest } from "./dataCorrection.js";
@@ -562,6 +563,7 @@ import { attemptDocumentId, toEpochMs, type AttemptDocument } from "./matching/p
 import { deserializeDispatchState } from "./matching/persistence";
 import { decideAcceptance, filledAttempt, losersToNotify } from "./matching/acceptance";
 import { currentAcceptanceExclusion } from "./matching/acceptanceEligibility";
+import { workerKycIsApproved, workerKycStatus } from "./matching/kycStatus";
 import { dispatchContactAllowed, loadMutualBlockedUids, withDispatchContactPermission } from "./matching/contactEligibility";
 import { planOpportunityFallback } from "./messaging/fallbackTiming";
 import { correctKycSubmission, fileKycSubmission, KycSubmissionError, readMyKycSubmissionState } from "./kycSubmission";
@@ -6011,15 +6013,17 @@ export const onJobCreated = functions.runWith({
     // Per-provider numbers: only from an explicit opt-in field, never the payout number, so a MoMo
     // account is not silently repurposed as an SMS marketing list.
     //
-    // Gated because the scored dispatch path also sends job SMS, and an environment that has switched
-    // to it must be able to stop this district-wide one without a code change. See `sendSmsAlert`.
-    if (job.dispatchEnabled !== true && districtAlertAllowed(process.env as Record<string, string | undefined>)) {
+    // This legacy broad SMS path is default-off and requires two explicit gates: owner dispatch
+    // consent recorded on the job and SMS_DISTRICT_ALERT_ENABLED=true. The scored dispatcher has its
+    // own narrower candidate path; a client-created job's create event normally has no opt-in field.
+    const districtSmsAllowed = districtAlertAllowed(job, process.env as Record<string, string | undefined>);
+    if (districtSmsAllowed) {
       for (const phone of phones) {
         if (await sendSmsAlert(phone, message, "job_district_alert", context.params.jobId,
           { jobId: context.params.jobId, clientId: String(job.postedByUid ?? job.clientId ?? "") })) delivered += 1;
       }
     } else {
-      console.info("District job alert suppressed by SMS_DISTRICT_ALERT_ENABLED=false", { district });
+      console.info("District job SMS suppressed; explicit job consent and SMS_DISTRICT_ALERT_ENABLED=true are required", { district });
     }
 
     // MATCH-009: the district FCM topic broadcast that used to live here is REMOVED.
@@ -6039,9 +6043,11 @@ export const onJobCreated = functions.runWith({
     void topics;
 
     if (delivered === 0) {
-      // N10: this used to log "dispatched to 0 workers", which read like success. Nobody was
-      // reached, so say that plainly instead of reporting a delivery that did not happen.
-      console.warn(`No worker could be alerted for the new job in ${district} (no opt-in phone).`);
+      // N10: distinguish deliberate policy suppression from an allowed attempt with no recipient.
+      // Neither case is a delivery, but only the second is a no-recipient condition.
+      if (districtSmsAllowed) {
+        console.warn(`No worker could be alerted for the new job in ${district} (no opt-in phone).`);
+      }
       return;
     }
 
@@ -15430,10 +15436,11 @@ export const toggleSavedWorker = functions.runWith(callable()).https.onCall(asyn
     return { saved: false, workerId: docId };
   }
 
+  const kycSnap = await db.collection("worker_kyc").doc(providerUid).get();
   const permitted = canSaveWorker({
     ownerUid,
     providerId,
-    providerVerified: provider.kycStatus === "APPROVED",
+    providerVerified: kycSnap.exists && workerKycIsApproved(kycSnap.data() ?? {}),
     providerSuspended: provider.isSuspended === true || provider.isActivated === false,
   });
   if (!permitted.ok) {
@@ -15487,17 +15494,24 @@ export const getSavedWorkers = functions.runWith(callable()).https.onCall(async 
   const rows = await Promise.all(
     saved.docs.map(async (doc) => {
       const row = doc.data() as Record<string, unknown>;
-      const providerSnap = await db.collection("providers").doc(String(row.providerId)).get();
+      const providerId = String(row.providerId ?? "");
+      const providerUid = typeof row.providerUid === "string" && row.providerUid
+        ? row.providerUid
+        : providerId;
+      const [providerSnap, kycSnap] = await Promise.all([
+        db.collection("providers").doc(providerId).get(),
+        db.collection("worker_kyc").doc(providerUid).get(),
+      ]);
       const provider = providerSnap.exists ? (providerSnap.data() ?? {}) : {};
       return {
-        providerId: String(row.providerId),
+        providerId,
         name: String(provider.name ?? ""),
         category: String(provider.category ?? ""),
         // Coarse only. The brief forbids revealing a worker's precise live location to anyone without a
         // legitimate reason, and a favourites list is not one.
         district: String(provider.district ?? ""),
         rating: Number(provider.rating ?? 0),
-        verified: provider.kycStatus === "APPROVED",
+        verified: kycSnap.exists && workerKycIsApproved(kycSnap.data() ?? {}),
         availableNow: provider.isActivated === true && provider.isAvailable !== false,
         hireCount: Number(row.hireCount ?? 0),
         savedAt: Number(row.savedAt ?? 0),
@@ -17014,6 +17028,69 @@ function isJobParty(jobData: Record<string, unknown> | undefined, uid: string): 
  * fresh salt, and the job document is never touched (rules forbid client writes to PIN fields, and
  * this function writes only `job_secrets`).
  */
+/**
+ * D-2026-11-24-3: record the job owner's explicit consent before scored matching contacts workers.
+ *
+ * Only this server path may change `dispatchEnabled`. It is false (or absent) by default; the client
+ * job mirror does not set it, and failure to record an opt-in leaves dispatch disabled. The job is
+ * re-read and checked in the same transaction as the write, so a concurrent hire/cancellation cannot
+ * leave an opt-in on a job that is no longer open to workers.
+ */
+export const setJobDispatchEnabled = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to change worker matching.");
+  }
+  const uid = context.auth.uid;
+  if (!data || typeof data !== "object" || Array.isArray(data) ||
+      Object.keys(data).some((key) => key !== "jobId" && key !== "enabled")) {
+    throw new functions.https.HttpsError("invalid-argument", "Only jobId and enabled are accepted.");
+  }
+  const jobId = readJobId(data);
+  if (typeof data.enabled !== "boolean") {
+    throw new functions.https.HttpsError("invalid-argument", "enabled must be an explicit boolean.");
+  }
+
+  const jobRef = db.collection("jobs").doc(jobId);
+  const result = await db.runTransaction(async (transaction) => {
+    const jobDoc = await transaction.get(jobRef);
+    if (!jobDoc.exists) {
+      throw new functions.https.HttpsError("not-found", "That job does not exist.");
+    }
+    const job = (jobDoc.data() || {}) as Record<string, unknown>;
+    if (job["postedByUid"] !== uid) {
+      throw new functions.https.HttpsError("permission-denied", "Only the resident who posted the job can change matching.");
+    }
+    if (!isOpenToWorkers(job["status"]) || job["assignedProviderUid"] || job["assignedProviderId"]) {
+      throw new functions.https.HttpsError("failed-precondition", "Matching can only be changed while the job is open and unassigned.");
+    }
+
+    const currentlyEnabled = job["dispatchEnabled"] === true;
+    if (currentlyEnabled === data.enabled) {
+      return { changed: false };
+    }
+
+    const patch: Record<string, unknown> = {
+      dispatchEnabled: data.enabled,
+    };
+    if (data.enabled) {
+      patch["dispatchOptInAt"] = admin.firestore.FieldValue.serverTimestamp();
+      patch["dispatchOptInByUid"] = uid;
+      // A prior dispatch outcome describes an older attempt cycle. Remove that current-state snapshot
+      // before enabling a new cycle; the durable attempt records are not changed.
+      patch["dispatchOutcome"] = admin.firestore.FieldValue.delete();
+      patch["dispatchOutcomeReason"] = admin.firestore.FieldValue.delete();
+      patch["dispatchOutcomeAt"] = admin.firestore.FieldValue.delete();
+    } else {
+      patch["dispatchOptOutAt"] = admin.firestore.FieldValue.serverTimestamp();
+      patch["dispatchOptOutByUid"] = uid;
+    }
+    transaction.update(jobRef, patch as FirebaseFirestore.UpdateData<FirebaseFirestore.DocumentData>);
+    return { changed: true };
+  });
+
+  return { ok: true, enabled: data.enabled, changed: result.changed };
+});
+
 export const setDoorstepPin = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to register a doorstep PIN.");
@@ -17656,6 +17733,20 @@ function dispatchPorts(): DispatchPorts {
         .where("geohash", "in", cells.slice(0, MAX_CELLS))
         .limit(250)
         .get();
+      if (snapshot.docs.length === 0) return [];
+
+      // `providers` is a public catalogue and its client-owned merge deliberately never contains
+      // `kycStatus`. Fetch the canonical, reviewer-owned `worker_kyc/{uid}` decisions in one bounded
+      // batch (the provider query is capped at 250) rather than trusting a stale or absent mirror.
+      // Lookup failure propagates so the runner cannot treat an unreadable KYC set as eligible.
+      const kycSnapshots = await db.getAll(
+        ...snapshot.docs.map((doc) => db.collection("worker_kyc").doc(doc.id))
+      );
+      const kycStatusByUid = new Map<string, string>();
+      for (const kyc of kycSnapshots) {
+        kycStatusByUid.set(kyc.id, kyc.exists ? workerKycStatus(kyc.data() ?? {}) : "");
+      }
+
       return snapshot.docs.map((doc) => {
         const data = doc.data();
         return {
@@ -17663,7 +17754,7 @@ function dispatchPorts(): DispatchPorts {
           category: String(data.category ?? ""),
           skillsCsv: String(data.skillsCsv ?? ""),
           isActivated: data.isActivated === true,
-          kycStatus: String(data.kycStatus ?? ""),
+          kycStatus: kycStatusByUid.get(doc.id) ?? "",
           isAvailable: data.isAvailable === true,
           unavailableUntil: data.unavailableUntil,
           suspended: data.suspended === true || data.isSuspended === true,
@@ -18339,7 +18430,10 @@ export const acceptDispatch = functions.runWith(callable()).https.onCall(async (
 
     // Contact eligibility is historical. Read current, server-owned gates in this SAME
     // transaction so a concurrent suspension/deactivation forces revalidation before assignment.
-    const providerSnap = await tx.get(db.collection("providers").doc(workerUid));
+    const [providerSnap, kycSnap] = await Promise.all([
+      tx.get(db.collection("providers").doc(workerUid)),
+      tx.get(db.collection("worker_kyc").doc(workerUid)),
+    ]);
     const posterUid = String(jobData.postedByUid ?? jobData.customerId ?? jobData.customerUid ?? "");
     if (!posterUid || posterUid === workerUid || jobData.dispatchEnabled !== true) {
       return { kind: "REFUSED" as const, reason: "JOB_NOT_DISPATCHABLE",
@@ -18353,6 +18447,7 @@ export const acceptDispatch = functions.runWith(callable()).https.onCall(async (
     ]);
     const exclusion = currentAcceptanceExclusion({
       workerUid, provider: providerSnap.exists ? providerSnap.data() ?? {} : null,
+      kyc: kycSnap.exists ? kycSnap.data() ?? {} : null,
       job: jobData, radiusKm: decision.attempt.radiusKm, now: Date.now(),
       mutuallyBlocked: posterBlock.exists || workerBlock.exists,
     });

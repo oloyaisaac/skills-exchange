@@ -38,6 +38,7 @@ import com.example.data.remote.FirebaseService
 import com.example.ui.viewmodel.MessageReportUiState
 import com.example.ui.viewmodel.ReportUiState
 import com.example.ui.viewmodel.SkillsExchangeViewModel
+import com.example.ui.viewmodel.DispatchConsentUiState
 import com.example.ui.viewmodel.IncidentUiState
 import com.example.ui.viewmodel.KycSubmissionUiState
 import com.example.ui.viewmodel.TradeLicenceUiState
@@ -45,6 +46,7 @@ import com.example.util.LocationHelper
 import com.example.util.NetworkConnectivityObserver
 import com.example.util.NotificationRouting
 import com.example.util.NotificationTarget
+import com.example.util.JobStatusVocabulary
 import com.example.util.MobileTab
 import com.example.util.SystemNotificationHelper
 import androidx.compose.material3.MaterialTheme
@@ -98,6 +100,7 @@ fun MainScreen(
     // the drawer, worker gate, wallet, identity sheet and guarantor sheet can no longer render
     // another account's cached profile.
     val currentUserProfile by viewModel.currentUserByUid.collectAsStateWithLifecycle()
+    val workerPrivilegeRefresh by viewModel.workerPrivilegeRefreshState.collectAsStateWithLifecycle()
     // D-2026-11-24-48: WHO IS LOOKING decides which face of the money a job card shows.
     //
     // Hoisted here, once, because the job card renders the worker's 5% + 5% breakdown only to the
@@ -105,6 +108,7 @@ fun MainScreen(
     // cannot be a screen-wide yes/no. It is also the same expression the incapacity sheet already uses
     // (`job.assignedProviderUid == myUid`), kept identical so the two cannot disagree.
     val viewerUid = viewModel.firebaseUser.collectAsStateWithLifecycle().value?.uid
+    LaunchedEffect(viewerUid, currentUserProfile?.id) { viewModel.ensureWorkerPrivilegesLoaded() }
     val isWorkerApprovedAndActivated by viewModel.isWorkerApprovedAndActivated.collectAsStateWithLifecycle()
     val activeMobileTab by viewModel.activeMobileTab.collectAsStateWithLifecycle()
     val gpsState by viewModel.gpsLocationState.collectAsStateWithLifecycle()
@@ -154,88 +158,100 @@ fun MainScreen(
     val logoutBlockedReason by viewModel.logoutBlockedReason.collectAsStateWithLifecycle()
     var isSyncProblemsOpen by remember { mutableStateOf(false) }
 
+    var gpsPermissionRequestPending by remember { mutableStateOf(false) }
+    var pendingGpsLocationRequestId by remember { mutableStateOf<Long?>(null) }
+
+    fun requestGpsLocationFix(requestId: Long) {
+        if (!viewModel.isGpsLocationRequestActive(requestId)) return
+        val handle = LocationHelper.getCurrentLocation(
+            context = context,
+            onLocationReceived = { locResult ->
+                viewModel.onGpsLocationAcquired(
+                    requestId = requestId,
+                    lat = locResult.latitude,
+                    lng = locResult.longitude,
+                    neighborhood = locResult.neighborhoodName,
+                    accuracy = locResult.accuracy
+                )
+            },
+            onError = {
+                // A failed or revoked read is NO_LOCATION; it cannot supply an old or guessed point.
+                viewModel.requestGpsDetection(
+                    requestId = requestId,
+                    permissionGranted = LocationHelper.hasLocationPermission(context)
+                )
+            }
+        )
+        viewModel.attachGpsLocationRequestHandle(requestId, handle)
+    }
+
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        val fineGranted = permissions[android.Manifest.permission.ACCESS_FINE_LOCATION] == true
-        val coarseGranted = permissions[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (fineGranted || coarseGranted) {
-            viewModel.startGpsLocating()
-            LocationHelper.getCurrentLocation(
-                context = context,
-                onLocationReceived = { locResult ->
-                    viewModel.onGpsLocationAcquired(
-                        lat = locResult.latitude,
-                        lng = locResult.longitude,
-                        neighborhood = locResult.neighborhoodName,
-                        accuracy = locResult.accuracy
-                    )
-                },
-                onError = {
-                    // R10-P2-05: a failed fix is reported as unknown — no district is invented either.
-                    viewModel.requestGpsDetection()
-                }
-            )
-        } else {
-            viewModel.denyGpsPermission()
+        gpsPermissionRequestPending = false
+        val requestId = pendingGpsLocationRequestId
+        pendingGpsLocationRequestId = null
+        val permissionWasGranted =
+            permissions[android.Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+                permissions[android.Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (requestId != null && viewModel.isGpsLocationRequestActive(requestId)) {
+            if (permissionWasGranted && LocationHelper.hasLocationPermission(context)) {
+                requestGpsLocationFix(requestId)
+            } else {
+                viewModel.denyGpsPermission(requestId)
+            }
         }
     }
 
     val triggerLocationFlow: () -> Unit = {
-        if (LocationHelper.hasLocationPermission(context)) {
-            viewModel.startGpsLocating()
-            LocationHelper.getCurrentLocation(
-                context = context,
-                onLocationReceived = { locResult ->
-                    viewModel.onGpsLocationAcquired(
-                        lat = locResult.latitude,
-                        lng = locResult.longitude,
-                        neighborhood = locResult.neighborhoodName,
-                        accuracy = locResult.accuracy
-                    )
-                },
-                onError = {
-                    // R10-P2-05: a failed fix is reported as unknown — no district is invented either.
-                    viewModel.requestGpsDetection()
-                }
-            )
+        val permissionGranted = LocationHelper.hasLocationPermission(context)
+        val requestId = viewModel.beginGpsLocationRequest(permissionGranted)
+        if (permissionGranted) {
+            // A permission dialog may still return later; it no longer owns this request identity.
+            pendingGpsLocationRequestId = null
+            requestGpsLocationFix(requestId)
         } else {
-            locationPermissionLauncher.launch(
-                arrayOf(
-                    android.Manifest.permission.ACCESS_FINE_LOCATION,
-                    android.Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            )
+            // If a system prompt is already open, retarget its result to the newest request rather
+            // than launching a second prompt or letting an older denial overwrite newer state.
+            pendingGpsLocationRequestId = requestId
+            if (!gpsPermissionRequestPending) {
+                gpsPermissionRequestPending = true
+                try {
+                    locationPermissionLauncher.launch(
+                        arrayOf(
+                            android.Manifest.permission.ACCESS_FINE_LOCATION,
+                            android.Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    )
+                } catch (_: IllegalStateException) {
+                    gpsPermissionRequestPending = false
+                    pendingGpsLocationRequestId = null
+                    viewModel.requestGpsDetection(requestId, permissionGranted = false)
+                }
+            }
         }
     }
 
-    // Since "Use Current Location" is the default, trigger system prompt on startup if not already granted
-    LaunchedEffect(Unit) {
-        if (LocationHelper.hasLocationPermission(context)) {
-            viewModel.startGpsLocating()
-            LocationHelper.getCurrentLocation(
-                context = context,
-                onLocationReceived = { locResult ->
-                    viewModel.onGpsLocationAcquired(
-                        lat = locResult.latitude,
-                        lng = locResult.longitude,
-                        neighborhood = locResult.neighborhoodName,
-                        accuracy = locResult.accuracy
-                    )
-                },
-                onError = {
-                    // R10-P2-05: a failed fix is reported as unknown — no district is invented either.
-                    viewModel.requestGpsDetection()
-                }
-            )
-        } else {
-            locationPermissionLauncher.launch(
-                arrayOf(
-                    android.Manifest.permission.ACCESS_FINE_LOCATION,
-                    android.Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            )
+    // A real platform listener is cancelled when this screen is stopped or removed. The lifecycle
+    // callback intentionally does nothing while the system permission prompt is pending (there is no
+    // registered LocationManager listener to cancel yet).
+    val locationLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(viewModel, locationLifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_STOP) {
+                viewModel.cancelGpsLocationReadForLifecycle()
+            }
         }
+        locationLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            locationLifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.cancelGpsLocationRequest()
+        }
+    }
+
+    // Since "Use Current Location" is the default, request permission/fix on startup.
+    LaunchedEffect(Unit) {
+        triggerLocationFlow()
     }
 
     var isChatOpen by remember { mutableStateOf(false) }
@@ -724,9 +740,13 @@ fun MainScreen(
             // Automatic GPS Geolocation Soft Banner / Pre-Prompt
             GpsLocationBanner(
                 gpsState = gpsState,
-                currentDistrict = if (gpsState.isUsingCurrentLocation && gpsState.isPermissionGranted) gpsState.detectedNeighborhood else filterState.district,
+                currentDistrict = if (gpsState.isUsingCurrentLocation && gpsState.isPermissionGranted) {
+                    gpsState.detectedNeighborhood ?: filterState.district
+                } else {
+                    filterState.district
+                },
                 onRequestGps = triggerLocationFlow,
-                onDenyGps = { viewModel.denyGpsPermission() },
+                onDenyGps = { viewModel.cancelGpsLocationRequest() },
                 onDismissBanner = { viewModel.dismissGpsBanner() },
                 onManualDistrictSelect = { viewModel.switchToManualDistrict(it) }
             )
@@ -836,7 +856,19 @@ fun MainScreen(
                                 },
                                 onStartTraining = { viewModel.startTraining() },
                                 onSwitchToClientMode = { viewModel.setUserRoleMode("Hire a Neighbor") },
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.fillMaxSize(),
+                                kycStatusAvailable = workerPrivilegeRefresh.ownerUid == viewerUid &&
+                                    !workerPrivilegeRefresh.isLoading &&
+                                    workerPrivilegeRefresh.privileges?.kycStatusAvailable == true,
+                                isStatusRefreshing = workerPrivilegeRefresh.ownerUid == viewerUid &&
+                                    workerPrivilegeRefresh.isLoading,
+                                activationStatusAvailable = workerPrivilegeRefresh.ownerUid == viewerUid &&
+                                    !workerPrivilegeRefresh.isLoading &&
+                                    workerPrivilegeRefresh.privileges?.activationStatusAvailable == true,
+                                trainingStatusAvailable = workerPrivilegeRefresh.ownerUid == viewerUid &&
+                                    !workerPrivilegeRefresh.isLoading &&
+                                    workerPrivilegeRefresh.privileges?.trainingStatusAvailable == true,
+                                onRefreshStatus = { viewModel.refreshWorkerPrivileges() }
                             )
                         }
                     }
@@ -1115,6 +1147,17 @@ fun MainScreen(
         // MATCH-010: one refresh per open sheet, so the state is the backend's rather than a remembered
         // one. It is keyed by job id and re-read on open, which is what makes it survive a restart.
         val matchingStates by viewModel.matchingStates.collectAsStateWithLifecycle()
+        val dispatchConsentStates by viewModel.dispatchConsentStates.collectAsStateWithLifecycle()
+        val dispatchConsentState = dispatchConsentStates[liveJob.id] ?: DispatchConsentUiState()
+        // The UI is a convenience only: owner, open-status and unassigned checks are repeated by the
+        // callable transaction. Unknown status/identity stays hidden rather than opening the control.
+        val canonicalDispatchStatus = JobStatusVocabulary.canonical(liveJob.status)?.value
+        val canManageDispatchConsent = currentUserProfile?.id?.let { uid ->
+            uid.isNotBlank() && uid == liveJob.postedByUid
+        } == true &&
+            liveJob.assignedProviderUid.isNullOrBlank() &&
+            liveJob.assignedProviderId.isNullOrBlank() &&
+            (canonicalDispatchStatus == "POSTED" || canonicalDispatchStatus == "QUOTING")
         androidx.compose.runtime.LaunchedEffect(liveJob.id) {
             viewModel.refreshMatchingState(liveJob.id)
         }
@@ -1254,6 +1297,12 @@ fun MainScreen(
             // MATCH-010: read from the job document, never invented. The map is keyed by job id so two
             // open jobs cannot render each other's state.
             matchingState = matchingStates[liveJob.id],
+            onSetDispatchEnabled = if (canManageDispatchConsent) {
+                { enabled -> viewModel.setJobDispatchEnabled(liveJob.id, enabled) }
+            } else null,
+            isDispatchConsentPending = dispatchConsentState.isPending,
+            dispatchConsentRecorded = dispatchConsentState.recordedChoice,
+            dispatchConsentUnconfirmed = dispatchConsentState.confirmationUnknown,
             isClearingSos = sosClearState is SkillsExchangeViewModel.SosClearState.Clearing,
             sosClearError = (sosClearState as? SkillsExchangeViewModel.SosClearState.Error)?.message,
             // R10-P2-03: the dispatch outcome, in the server's words.
@@ -1470,11 +1519,8 @@ fun MainScreen(
     LaunchedEffect(viewerUid, isAuthenticated) {
         val accountUid = viewerUid.takeIf { isAuthenticated }
         viewModel.resetAccountScopedEvidenceUiState(accountUid)
-        if (accountUid != null) {
-            if (isJobHistorySheetOpen) viewModel.loadPaymentReceiptHistory()
-            // Re-fetch after the account-scoped reset; the sheet effect can race this identity change.
-            if (isTrustSafetySheetOpen) viewModel.refreshMyDisputes()
-        }
+        viewModel.resetDisputeArbitrationForAccount(accountUid)
+        if (accountUid != null && isJobHistorySheetOpen) viewModel.loadPaymentReceiptHistory()
     }
 
     LaunchedEffect(isNavigationDrawerOpen) {
@@ -1722,6 +1768,7 @@ fun MainScreen(
         // at all before this, so a support officer was offered a decision form the server refuses.
         canReadDisputes = canReadDisputes,
         canDecideDisputes = canDecideDisputes,
+        actorUid = viewerUid,
         errorMessage = adminDisputeError,
         onSelectDispute = { viewModel.selectDispute(it) },
         onClearSelection = { viewModel.clearSelectedDispute() },
@@ -1753,6 +1800,9 @@ fun MainScreen(
                     }
                 }
             )
+        },
+        onDecideAppeal = { disputeId, outcome ->
+            viewModel.submitDisputeAppealDecision(disputeId, outcome) { /* state is rendered inline */ }
         },
         onDismiss = { isAdminArbitrationOpen = false }
     )

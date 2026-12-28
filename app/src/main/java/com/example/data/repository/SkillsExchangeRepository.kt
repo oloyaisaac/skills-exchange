@@ -634,28 +634,13 @@ class SkillsExchangeRepository(
     //
     // N6 already established the rule: these grants are server-owned. `worker_kyc/{uid}.status` and
     // `providers/{uid}.isActivated` are written only by the admin callables, and the client reads them
-    // back through `FirebaseService.fetchWorkerPrivileges` (read-only, upgrade-only, fail-closed). The
-    // firestore.rules side is `touchesPrivilegedUserFields`, which denies a client write to every one
+    // back through `FirebaseService.fetchWorkerPrivileges` (read-only, server-fresh and fail-closed;
+    // a non-approval or unread result clears cached Room grants). The Firestore rules side is
+    // `touchesPrivilegedUserFields`, which denies a client write to every one
     // of these fields.
     //
     // They had zero callers when removed, so nothing breaks -- which is exactly why they survived: a
     // dead function that grants privileges raises no test failure and no compile error.
-
-    suspend fun seedInitialDataIfNeeded() {
-        @Suppress("DEPRECATION") // seeding inspects every stored row, scoped by nothing
-        val existingProviders = db.serviceProviderDao().getAllProviders().first()
-        if (existingProviders.isEmpty()) {
-            db.serviceProviderDao().insertProviders(initialProviders)
-            db.jobPostDao().insertJobs(initialJobs)
-            db.chatMessageDao().insertMessages(initialChatMessages)
-            initialEndorsements.forEach {
-                db.skillEndorsementDao().insertEndorsement(it)
-            }
-            // NOTE: No demo user_profiles row is seeded. The authenticated user's profile is
-            // persisted from the onboarding/auth flow (loginUser -> repository.saveUserProfile).
-            // Seeding a fake identity used to shadow the real profile in getCurrentUser().
-        }
-    }
 
     /**
      * C2-2 Fix #4 (audit finding **F4**): job authorship.
@@ -813,10 +798,13 @@ class SkillsExchangeRepository(
         // The first mirror is attempted only after all recovery state is durable. Photos are not
         // uploaded until Storage can authorize the mirrored job document. Stable per-photo object
         // names let the next attempt recover an upload whose server acknowledgement was interrupted.
-        val mirrored = syncJobWithRetry(job)
-        if (mirrored && initialPhotos.isNotEmpty()) {
+        var serverAcknowledged = syncJobWithRetry(job)
+        if (serverAcknowledged && initialPhotos.isNotEmpty()) {
             jobPhotoRetries.drain()
-            db.jobPostDao().getJobById(newJobId)?.let { syncJobWithRetry(it) }
+            // Uploading photos changes the local job mirror. Only the acknowledgement for the latest
+            // snapshot counts here; an earlier server acknowledgement cannot certify a newer edit.
+            val latestJob = db.jobPostDao().getJobById(newJobId)
+            serverAcknowledged = latestJob?.let { syncJobWithRetry(it) } == true
         }
 
         // R07-P2-01: hand the PIN to the server (hashed) so verification never depends on a value the
@@ -824,14 +812,18 @@ class SkillsExchangeRepository(
         // device was offline at creation time.
         runCatching { registerDoorstepPin(newJobId, randomDoorstepPin) }
 
-        // Add initial system message
+        // This is a device-local system entry, not a worker message or delivery receipt. Describe the
+        // latest sync acknowledgement and durable outbox state without inferring dispatch or receipt.
+        val mirrorRetryStatus = db.pendingActionDao()
+            .getActionById(JobMirrorRetryQueue.actionId(newJobId))
+            ?.status
         db.chatMessageDao().insertMessage(
             ChatMessageEntity(
                 id = newChatMessageId(),
                 jobId = newJobId,
                 senderName = "System",
                 isFromUser = false,
-                message = "Job request (${if (JobMoney.isLaborOnly(materialsProvidedBy)) "Labor Only" else "Labor + Materials"}) broadcasted to verified local $category specialists in $district.",
+                message = JobPostingSystemMessage.forMirrorState(serverAcknowledged, mirrorRetryStatus),
                 timestampText = "Just now",
                 isSystemNotification = true
             )
@@ -2413,435 +2405,8 @@ class SkillsExchangeRepository(
             return isOwner || isAssignedProvider
         }
 
-        // F-23.1 / F-8.6: the seed states `kycStatus = "APPROVED"` on every row, and that is the
-        // whole of what makes these demo providers visible. It used to be a constructor default,
-        // which meant two things at once: eight invented people were certified to every user, AND
-        // the browse feed (`getApprovedProviders`, filtering on APPROVED) was non-empty only because
-        // of it -- nothing in the app can ever move a provider into APPROVED (F-8.6, F-20.1). The
-        // default is gone; the intent is unchanged and now written down where it is decided, so a
-        // reader can see that these rows are demo content rather than real verification.
-        val initialProviders = listOf(
-            ServiceProviderEntity(
-                id = "prov_1",
-                name = "Elena Rostova",
-                tagline = "Master Plumber & Pipe Specialist",
-                category = "Plumbing",
-                neighborhood = "Kampala",
-                residenceYears = 4,
-                hourlyRateMinor = 27750000L,
-                distanceMiles = 0.8,
-                rating = 4.9,
-                completedJobsCount = 42,
-                avgResponseTime = "12 mins",
-                isVerifiedResident = true,
-                isBackgroundChecked = true,
-                bio = "Licensed master plumber with 12+ years experience. Specializes in emergency pipe leaks, water heater installs, and drain clearing for neighborhood residents.",
-                skillsCsv = "Pipe Leak Repair, Drain Clearing, Water Heater Install, Garbage Disposal Fix",
-                latitude = 37.7749,
-                longitude = -122.4194,
-                endorsementsCount = 31,
-                kycStatus = "APPROVED"
-            ),
-            ServiceProviderEntity(
-                id = "prov_2",
-                name = "Marcus Vance",
-                tagline = "Certified Master Electrician",
-                category = "Electrical",
-                neighborhood = "Nakawa Division",
-                residenceYears = 6,
-                hourlyRateMinor = 31450000L,
-                distanceMiles = 1.2,
-                rating = 5.0,
-                completedJobsCount = 58,
-                avgResponseTime = "8 mins",
-                isVerifiedResident = true,
-                isBackgroundChecked = true,
-                bio = "Licensed commercial & residential electrician. Expert in EV charger line runs, smart breaker upgrades, and fixture rewiring.",
-                skillsCsv = "240V EV Charging, Panel Upgrades, Recessed Lighting, Ceiling Fans",
-                latitude = 37.7810,
-                longitude = -122.4110,
-                endorsementsCount = 45,
-                kycStatus = "APPROVED"
-            ),
-            ServiceProviderEntity(
-                id = "prov_3",
-                name = "David Chen",
-                tagline = "Automotive Specialist & Mobile Diagnostic",
-                category = "Mechanic",
-                neighborhood = "Wakiso",
-                residenceYears = 3,
-                hourlyRateMinor = 24050000L,
-                distanceMiles = 2.1,
-                rating = 4.8,
-                completedJobsCount = 31,
-                avgResponseTime = "15 mins",
-                isVerifiedResident = true,
-                isBackgroundChecked = true,
-                bio = "ASE-certified mechanic providing driveway maintenance, brake jobs, battery installs, and OBD-II engine diagnostics.",
-                skillsCsv = "Brake Replacement, Battery Swap, Oil & Filter, Engine Diagnostics",
-                latitude = 37.7650,
-                longitude = -122.4280,
-                endorsementsCount = 22,
-                kycStatus = "APPROVED"
-            ),
-            ServiceProviderEntity(
-                id = "prov_4",
-                name = "Sarah Jenkins",
-                tagline = "STEM & High School Math Tutor",
-                category = "Tutoring",
-                neighborhood = "Nakawa Division",
-                residenceYears = 5,
-                hourlyRateMinor = 18500000L,
-                distanceMiles = 0.5,
-                rating = 4.9,
-                completedJobsCount = 64,
-                avgResponseTime = "5 mins",
-                isVerifiedResident = true,
-                isBackgroundChecked = true,
-                bio = "M.S. in Applied Mathematics. Tutoring middle & high school students in AP Calculus, AP Physics, Algebra II, and SAT prep.",
-                skillsCsv = "AP Calculus, AP Physics, SAT Math Prep, Geometry",
-                latitude = 37.7710,
-                longitude = -122.4160,
-                endorsementsCount = 52,
-                kycStatus = "APPROVED"
-            ),
-            ServiceProviderEntity(
-                id = "prov_5",
-                name = "Devon Miller",
-                tagline = "Eco-Friendly Deep Clean Specialist",
-                category = "Cleaning",
-                neighborhood = "Kampala",
-                residenceYears = 2,
-                hourlyRateMinor = 16650000L,
-                distanceMiles = 1.5,
-                rating = 4.7,
-                completedJobsCount = 29,
-                avgResponseTime = "20 mins",
-                isVerifiedResident = true,
-                isBackgroundChecked = true,
-                bio = "Detail-oriented deep cleaner using non-toxic pet-safe plant based products. Move-in/move-out and post-renovation cleanups.",
-                skillsCsv = "Deep Cleaning, Eco Sanitation, Move-Out Prep, Carpet Washing",
-                latitude = 37.7680,
-                longitude = -122.4050,
-                endorsementsCount = 18,
-                kycStatus = "APPROVED"
-            ),
-            ServiceProviderEntity(
-                id = "prov_6",
-                name = "Amina Al-Mansoor",
-                tagline = "Custom Woodwork & Finish Carpenter",
-                category = "Carpentry",
-                neighborhood = "Kira",
-                residenceYears = 7,
-                hourlyRateMinor = 33300000L,
-                distanceMiles = 3.4,
-                rating = 5.0,
-                completedJobsCount = 46,
-                avgResponseTime = "10 mins",
-                isVerifiedResident = true,
-                isBackgroundChecked = true,
-                bio = "Craftsman carpenter crafting built-in shelving, hardwood floor repairs, door fitting, and custom deck repairs.",
-                skillsCsv = "Custom Shelving, Trim & Crown Molding, Hardwood Repair, Door Framing",
-                latitude = 37.7890,
-                longitude = -122.4350,
-                endorsementsCount = 38,
-                kycStatus = "APPROVED"
-            ),
-            ServiceProviderEntity(
-                id = "prov_7",
-                name = "Carlos Ruiz",
-                tagline = "Lawn Care & Irrigation Tech",
-                category = "Gardening",
-                neighborhood = "Nakawa Division",
-                residenceYears = 4,
-                hourlyRateMinor = 14800000L,
-                distanceMiles = 0.9,
-                rating = 4.8,
-                completedJobsCount = 52,
-                avgResponseTime = "15 mins",
-                isVerifiedResident = true,
-                isBackgroundChecked = true,
-                bio = "Local landscaping pro offering lawn aeration, sprinkler repairs, hedge trimming, and seasonal cleanup.",
-                skillsCsv = "Irrigation Repair, Lawn Aeration, Hedge Trimming, Garden Prep",
-                latitude = 37.7730,
-                longitude = -122.4220,
-                endorsementsCount = 27,
-                kycStatus = "APPROVED"
-            ),
-            ServiceProviderEntity(
-                id = "prov_8",
-                name = "Maya Lin",
-                tagline = "Appliance Repair Specialist",
-                category = "Mechanic",
-                neighborhood = "Wakiso",
-                residenceYears = 5,
-                hourlyRateMinor = 25900000L,
-                distanceMiles = 1.8,
-                rating = 4.9,
-                completedJobsCount = 37,
-                avgResponseTime = "18 mins",
-                isVerifiedResident = true,
-                isBackgroundChecked = true,
-                bio = "Fixing refrigerators, washing machines, dryers, and dishwashers with genuine OEM replacement parts.",
-                skillsCsv = "Washer/Dryer Fix, Refrigerator Repair, Dishwasher Service",
-                latitude = 37.7610,
-                longitude = -122.4200,
-                endorsementsCount = 29,
-                kycStatus = "APPROVED"
-            )
-        )
-
-        val initialJobs = listOf(
-            JobPostEntity(
-                id = "job_1",
-                title = "Emergency main valve leak under kitchen sink",
-                category = "Plumbing",
-                description = "Constant drip under shutoff valve near disposal unit. Customer provides new shutoff valve and Teflon tape on site.",
-                postedByResident = "Robert K. (Nakawa Division)",
-                district = "Nakawa Division",
-                budgetMinor = 41625000L,
-                urgency = "Today",
-                status = "In Progress",
-                assignedProviderId = "prov_1",
-                assignedProviderName = "Elena Rostova",
-                createdTimestamp = System.currentTimeMillis() - 3600000,
-                estimatedHours = 1.5,
-                materialsCostMinor = 0L,
-                safetyFeeMinor = 0L,
-                materialsProvidedBy = "RESIDENT",
-                laborHours = 1.5,
-                laborRateMinor = 27750000L,
-                laborTotalMinor = 41625000L,
-                materialsSubtotalMinor = 0L,
-                platformFeeMinor = 0L,
-                grandTotalMinor = 41625000L,
-                // SEC-008: seeded jobs carry NO proof. These fields used to hold the names of two
-                // drawables bundled in the APK, which put a stock picture where the evidence a
-                // resident releases escrow against belongs -- in demo data. Absent is the honest
-                // state, and the proof section renders it as absent rather than substituting art.
-                beforePhotoUrl = null,
-                afterPhotoUrl = null,
-                paymentChannel = "MTN_MOMO",
-                // Demo data. Not a live resident's number: sample numbers use the 700 000 xxx range
-                // reserved for examples, so a seeded job can never point a payment at a real person.
-                momoPhoneNumber = "+256 700 000 001",
-                escrowStatus = "FUNDS_LOCKED_IN_ESCROW"
-            ),
-            JobPostEntity(
-                id = "job_2",
-                title = "EV Charger 240V Outlet Installation in Garage",
-                category = "Electrical",
-                description = "Install NEMA 14-50 receptacle near main electrical panel in attached garage. Worker sources 50A breaker and 6/3 Romex wire.",
-                postedByResident = "Sarah M. (Kampala)",
-                district = "Kampala",
-                budgetMinor = 122100000L,
-                urgency = "This Week",
-                status = "Accepted",
-                assignedProviderId = "prov_2",
-                assignedProviderName = "Marcus Vance",
-                createdTimestamp = System.currentTimeMillis() - 7200000,
-                estimatedHours = 3.0,
-                materialsCostMinor = 27750000L,
-                safetyFeeMinor = 0L,
-                materialsProvidedBy = "PROVIDER",
-                laborHours = 3.0,
-                laborRateMinor = 31450000L,
-                laborTotalMinor = 94350000L,
-                materialsSubtotalMinor = 27750000L,
-                platformFeeMinor = 0L,
-                grandTotalMinor = 122100000L,
-                paymentChannel = "MTN_MOMO",
-                momoPhoneNumber = "+256 751 883 910",
-                escrowStatus = "DEPOSIT_PROMPTED"
-            ),
-            JobPostEntity(
-                id = "job_3",
-                title = "Fix squeaky hardwood floor & loose stair step",
-                category = "Carpentry",
-                description = "2 squeaky oak floorboards in hallway and top riser on staircase flexes under weight. Resident provides screws and glue.",
-                postedByResident = "David B. (Wakiso)",
-                district = "Wakiso",
-                budgetMinor = 66600000L,
-                urgency = "Today",
-                status = "Requested",
-                assignedProviderId = null,
-                assignedProviderName = null,
-                createdTimestamp = System.currentTimeMillis() - 10800000,
-                estimatedHours = 2.0,
-                materialsCostMinor = 0L,
-                safetyFeeMinor = 0L,
-                materialsProvidedBy = "RESIDENT",
-                laborHours = 2.0,
-                laborRateMinor = 33300000L,
-                laborTotalMinor = 66600000L,
-                materialsSubtotalMinor = 0L,
-                platformFeeMinor = 0L,
-                grandTotalMinor = 66600000L,
-                paymentChannel = "MTN_MOMO",
-                momoPhoneNumber = "+256 774 302 911",
-                escrowStatus = "QUOTE_PENDING"
-            ),
-            JobPostEntity(
-                id = "job_4",
-                title = "Brake Pad Replacement & Rotor Polish - 2021 Civic",
-                category = "Mechanic",
-                description = "Squealing noise when braking on front wheels. Have replacement ceramic pads ready on site.",
-                postedByResident = "Annette W. (Nakawa Division)",
-                district = "Nakawa Division",
-                budgetMinor = 60125000L,
-                urgency = "Today",
-                status = "Review",
-                assignedProviderId = "prov_3",
-                assignedProviderName = "David Chen",
-                createdTimestamp = System.currentTimeMillis() - 14400000,
-                estimatedHours = 2.5,
-                materialsCostMinor = 0L,
-                safetyFeeMinor = 0L,
-                materialsProvidedBy = "RESIDENT",
-                laborHours = 2.5,
-                laborRateMinor = 24050000L,
-                laborTotalMinor = 60125000L,
-                materialsSubtotalMinor = 0L,
-                platformFeeMinor = 0L,
-                grandTotalMinor = 60125000L,
-                // SEC-008: seeded jobs carry NO proof. These fields used to hold the names of two
-                // drawables bundled in the APK, which put a stock picture where the evidence a
-                // resident releases escrow against belongs -- in demo data. Absent is the honest
-                // state, and the proof section renders it as absent rather than substituting art.
-                beforePhotoUrl = null,
-                afterPhotoUrl = null,
-                paymentChannel = "MTN_MOMO",
-                momoPhoneNumber = "+256 788 112 009",
-                escrowStatus = "PROOF_SUBMITTED"
-            ),
-            JobPostEntity(
-                id = "job_5",
-                title = "Weekly AP Physics & Calculus Prep",
-                category = "Tutoring",
-                description = "10th grade student needing 2 hours/week problem solving prep for AP exams.",
-                postedByResident = "Gregory S. (Kira)",
-                district = "Kira",
-                budgetMinor = 37000000L,
-                urgency = "Scheduled",
-                status = "Completed",
-                assignedProviderId = "prov_4",
-                assignedProviderName = "Sarah Jenkins",
-                createdTimestamp = System.currentTimeMillis() - 86400000,
-                estimatedHours = 2.0,
-                materialsCostMinor = 0L,
-                safetyFeeMinor = 0L,
-                materialsProvidedBy = "NONE_NEEDED",
-                laborHours = 2.0,
-                laborRateMinor = 18500000L,
-                laborTotalMinor = 37000000L,
-                materialsSubtotalMinor = 0L,
-                platformFeeMinor = 0L,
-                grandTotalMinor = 37000000L,
-                paymentChannel = "MTN_MOMO",
-                momoPhoneNumber = "+256 779 400 112",
-                escrowStatus = "RELEASED_TO_WORKER"
-            ),
-            JobPostEntity(
-                id = "job_6",
-                title = "Post-renovation deep clean for 3BR bungalow",
-                category = "Cleaning",
-                description = "Dust removal from baseboards, windowsills, and hardwood floors after kitchen remodeling.",
-                postedByResident = "Priya N. (Kampala)",
-                district = "Kampala",
-                budgetMinor = 66600000L,
-                urgency = "This Week",
-                status = "Requested",
-                assignedProviderId = null,
-                assignedProviderName = null,
-                createdTimestamp = System.currentTimeMillis() - 28800000,
-                estimatedHours = 4.0,
-                materialsCostMinor = 0L,
-                safetyFeeMinor = 0L,
-                materialsProvidedBy = "RESIDENT",
-                laborHours = 4.0,
-                laborRateMinor = 16650000L,
-                laborTotalMinor = 66600000L,
-                materialsSubtotalMinor = 0L,
-                platformFeeMinor = 0L,
-                grandTotalMinor = 66600000L,
-                paymentChannel = "MTN_MOMO",
-                momoPhoneNumber = "+256 770 551 234",
-                escrowStatus = "QUOTE_PENDING"
-            )
-        )
-
-        val initialChatMessages = listOf(
-            ChatMessageEntity(
-                id = "m1",
-                jobId = "job_1",
-                senderName = "System",
-                isFromUser = false,
-                message = "Job assigned to Elena Rostova (Verified Master Plumber).",
-                timestampText = "10:00 AM",
-                isSystemNotification = true
-            ),
-            ChatMessageEntity(
-                id = "m2",
-                jobId = "job_1",
-                senderName = "Elena Rostova",
-                isFromUser = false,
-                message = "Good morning Robert! I'm in Nakawa Division finishing a pressure check. Can stop by in 15 mins.",
-                timestampText = "10:05 AM",
-                isSystemNotification = false
-            ),
-            ChatMessageEntity(
-                id = "m3",
-                jobId = "job_1",
-                senderName = "Robert K.",
-                isFromUser = true,
-                message = "Great! I shut off the main valve so water is stopped. Side gate is open.",
-                timestampText = "10:08 AM",
-                isSystemNotification = false
-            ),
-            ChatMessageEntity(
-                id = "m4",
-                jobId = "job_1",
-                senderName = "Elena Rostova",
-                isFromUser = false,
-                message = "I've arrived and parked out front.",
-                timestampText = "10:20 AM",
-                isSystemNotification = false
-            ),
-
-            ChatMessageEntity(
-                id = "m5",
-                jobId = "job_2",
-                senderName = "Marcus Vance",
-                isFromUser = false,
-                message = "Hi Sarah! I reviewed the garage photo you sent. Main panel has two spare 50A slots. I can execute this Thursday at 2 PM.",
-                timestampText = "Yesterday",
-                isSystemNotification = false
-            )
-        )
-
-        val initialEndorsements = listOf(
-            SkillEndorsementEntity(
-                id = "e1",
-                providerId = "prov_1",
-                skillName = "Pipe Leak Repair",
-                endorsedByNeighborName = "Marcus Vance",
-                neighborDistrict = "Nakawa Division"
-            ),
-            SkillEndorsementEntity(
-                id = "e2",
-                providerId = "prov_1",
-                skillName = "Drain Clearing",
-                endorsedByNeighborName = "Annette W.",
-                neighborDistrict = "Kampala"
-            ),
-            SkillEndorsementEntity(
-                id = "e3",
-                providerId = "prov_2",
-                skillName = "240V EV Charging",
-                endorsedByNeighborName = "David Chen",
-                neighborDistrict = "Wakiso"
-            )
-        )
+        // A2: no fictional provider, job, chat, or endorsement fixtures are kept in the app.
+        // The DAO feed excludes the known legacy fixture IDs so upgrades do not surface stale samples.
     }
 
     // PAY-004: `approveMaterialAdvance` was REMOVED here, deliberately, and its absence is the fix.
@@ -3185,6 +2750,25 @@ class SkillsExchangeRepository(
         limit: Int = 25
     ): Result<com.example.data.remote.PartyDisputePage> = firebaseService.getMyDisputePage(cursor, limit)
 
+    /**
+     * Mirror only an already server-authorized party record and only when its parent job is cached.
+     * The customer UI remains backed by the callable page; Room is a repairable projection, never a
+     * fallback or source of appeal eligibility/status.
+     */
+    suspend fun reconcilePartyDisputeFromServer(record: com.example.data.remote.PartyDisputeRecord): Boolean {
+        if (record.dispute.jobId.isBlank() || db.jobPostDao().getJobById(record.dispute.jobId) == null) return false
+        return try {
+            db.disputeDao().insertDispute(record.dispute)
+            true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // An amount-recovery marker or local FK/storage conflict is not authority to reject the
+            // server record. The screen continues to render the callable response only.
+            false
+        }
+    }
+
     suspend fun getMyDisputeAppealStatus(disputeId: String): Result<com.example.data.remote.DisputeAppealSnapshot> =
         firebaseService.getMyDisputeAppealStatus(disputeId)
 
@@ -3193,6 +2777,14 @@ class SkillsExchangeRepository(
 
     suspend fun appealDispute(disputeId: String, grounds: String, requestId: String): Boolean =
         firebaseService.appealDispute(disputeId, grounds = grounds, requestId = requestId)
+
+    suspend fun decideDisputeAppeal(disputeId: String, outcome: String, requestId: String): Boolean =
+        firebaseService.appealDispute(
+            disputeId = disputeId,
+            action = "decide",
+            outcome = outcome,
+            requestId = requestId
+        )
 
     suspend fun getMyPaymentReceiptHistory(
         limit: Int,

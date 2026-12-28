@@ -7,6 +7,7 @@ import { blockIdFor } from "./blocking";
 import { decideRegistrationAge } from "./ageEligibility";
 import { requiresLicence } from "./tradeLicensing";
 import { OPEN_TO_WORKERS } from "./matching/jobStatusVocabulary";
+import { workerKycIsApproved } from "./matching/kycStatus";
 import { toEpochMs } from "./matching/persistence";
 
 export const QUOTE_WORKFLOW_VERSION = "server-quote-v1";
@@ -115,8 +116,7 @@ async function eligible(db: Firestore, tx: Transaction, uid: string, job: Row, n
   ]);
   const p = provider.data() ?? {}, u = user.data() ?? {}, k = kyc.data() ?? {};
   if (decideRegistrationAge({ adultConfirmed: u.adultConfirmed, confirmedAt: u.ageConfirmedAt, policyVersion: u.agePolicyVersion, now }).kind !== "ALLOW") fail("The worker must confirm current age eligibility.");
-  if (!user.exists || !provider.exists || !kyc.exists || p.isActivated !== true || p.kycStatus !== "APPROVED" ||
-      (k.status !== "APPROVED" && k.kycStatus !== "APPROVED") ||
+  if (!user.exists || !provider.exists || !kyc.exists || p.isActivated !== true || !workerKycIsApproved(k) ||
       [p, u].some(row => row.suspended === true || row.isSuspended === true || row.isRestricted === true) ||
       outgoing.exists || incoming.exists || uid === job.postedByUid) fail("The worker is not currently eligible to quote or be hired for this job.");
   if (requiresLicence(job.category)) {

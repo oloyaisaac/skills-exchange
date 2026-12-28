@@ -4377,3 +4377,31 @@ files intentionally changed; the3preexisting tracked deletions are unchanged. Cu
 MainScreen.kt:67, docs/DOCUMENT_MAP.md:38, functions/src/pricing.ts:336 and
 verification/reports/VERIFICATION_04.md:1161 are recorded, not hidden or attributed to this slice.
 No new Android/Room/Firestore execution or production acceptance claim. NOT READY.
+
+## 2026-11-24 — Kampala pilot readiness audit (target 2027-03-22)
+
+Current decision: **NO-GO on available evidence**. The source-backed journey trace and pilot gate register are
+in `docs/triage/KAMPALA_PILOT_READINESS_2027-03-22.md`. Scope remains audit/planning only; no application source,
+production configuration, feature path, or live data was changed. Preserve the pre-existing dirty-worktree
+baseline and owner edits.
+
+Fresh local checks on the current worktree: Functions TypeScript build and freshness pass; Functions
+unit/callable suite **3018/3018** passes; Functions lint and configured coverage thresholds pass (95.38% lines,
+90.53% branches, 95.04% functions); root CI/workflow and catalogue checks pass; Storage structural and static
+denial assertions pass. These checks are not Android, Firestore/Storage emulator, device, provider, deployment,
+legal, or field acceptance. Java/JDK and Firebase CLI were absent; none of those gates was run.
+
+Readiness blockers: local seeded provider cards assert approved/verified status while not being real local
+supply; worker activation depends on KYC plus trusted training evidence and the training review path is not
+field-verified; the location-without-GPS dispatch outcome and full resident/worker journey need acceptance;
+Mobile Money APIs, escrow/fund holding, automated collection verification, refunds and payouts are deferred;
+the retained 10% worker deduction is not evidence of a fee collected from a cash-settled job. Legal/privacy,
+reviewer operations, release signing, emulator/device tests and supervised field rehearsal remain open.
+
+The pre-audit PRD had `last_updated: 2026-12-26`, future relative to the audit clock, and its top-level
+`completed_stories` list does not reconcile to story-object statuses. The PRD project readiness/date metadata
+was updated for this audit only; no story was removed or reclassified, no prior decision was rewritten, and
+D-48 remains unchanged. D-86 records the payment scope additively. Continue with G0 scope/provenance, G1 real
+supply, G2 trusted worker activation and G5 legal/privacy before scheduling the connected non-money journey.
+There are 90 days to the proposed 22 February implementation cutoff and 28 days for acceptance before the
+22 March target. No readiness upgrade is inferred from local tests.

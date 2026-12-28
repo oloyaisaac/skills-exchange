@@ -11,6 +11,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import {
   buildJobSmsMessage,
@@ -23,11 +24,20 @@ import {
   JOB_CURRENCY,
 } from "../lib/jobAlertDispatch.js";
 
+const INDEX_SOURCE = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+
 const job = (overrides = {}) => ({
   district: "Kawempe",
   title: "Fix the kitchen tap",
   budget: 50000,
   ...overrides,
+});
+
+test("the trigger gates the legacy SMS loop through explicit job consent and deployment opt-in", () => {
+  assert.match(INDEX_SOURCE, /const districtSmsAllowed = districtAlertAllowed\(job, process\.env as Record<string, string \| undefined>\)/);
+  assert.match(INDEX_SOURCE, /if \(districtSmsAllowed\) \{/);
+  assert.match(INDEX_SOURCE, /if \(districtSmsAllowed\) \{\s*console\.warn\(`No worker could be alerted/);
+  assert.doesNotMatch(INDEX_SOURCE, /job\.dispatchEnabled !== true/);
 });
 
 test("N10: a real provider row is now a recipient", () => {

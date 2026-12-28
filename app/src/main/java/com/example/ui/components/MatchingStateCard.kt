@@ -4,8 +4,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +41,11 @@ import com.example.util.NotMatchedReason
 fun MatchingStateCard(
     state: CustomerMatchingState,
     modifier: Modifier = Modifier,
+    /** Non-null only for the authenticated owner while the server reports the job open/unassigned. */
+    onSetDispatchEnabled: ((Boolean) -> Unit)? = null,
+    dispatchConsentPending: Boolean = false,
+    dispatchConsentRecorded: Boolean? = null,
+    dispatchConsentUnconfirmed: Boolean = false,
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -47,6 +56,12 @@ fun MatchingStateCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            val requestedChoice = when (state) {
+                is CustomerMatchingState.NotDispatched -> true
+                is CustomerMatchingState.Searching, is CustomerMatchingState.NotMatched -> false
+                else -> null
+            }
+
             when (state) {
                 is CustomerMatchingState.Searching -> {
                     // Indeterminate on purpose: a determinate bar would need a total, and the server
@@ -117,6 +132,42 @@ fun MatchingStateCard(
                         color = if (failure) RedDanger else Slate700
                     )
                     Text(text = hint, fontSize = 12.5.sp, color = Slate700)
+                }
+            }
+
+            if (requestedChoice != null && onSetDispatchEnabled != null) {
+                OutlinedButton(
+                    onClick = { onSetDispatchEnabled(requestedChoice) },
+                    enabled = !dispatchConsentPending,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (dispatchConsentPending) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = IndustrialEmerald,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(
+                        text = stringResource(
+                            if (requestedChoice) R.string.matching_opt_in else R.string.matching_opt_out
+                        ),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                when {
+                    dispatchConsentUnconfirmed -> Text(
+                        text = stringResource(R.string.matching_consent_unconfirmed),
+                        fontSize = 12.5.sp,
+                        color = RedDanger
+                    )
+                    dispatchConsentRecorded != null -> Text(
+                        text = stringResource(R.string.matching_consent_recorded),
+                        fontSize = 12.5.sp,
+                        color = Slate700
+                    )
                 }
             }
         }

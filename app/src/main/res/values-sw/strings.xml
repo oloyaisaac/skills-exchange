@@ -1191,6 +1191,30 @@
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="admindispute_decision_recorded">Decision recorded.</string>
+    <string name="admindispute_evidence_references">Marejeo ya ushahidi (kagua kwenye mfumo wa kesi ulioidhinishwa): %1$s</string>
+    <string name="admindispute_appeal_evidence_unavailable">Hakuna maelezo ya rufaa au marejeo ya ushahidi yaliyotolewa.</string>
+    <string name="admindispute_appeal_pending_title">Ukaguzi huru wa rufaa</string>
+    <string name="admindispute_appeal_grounds_value">Sababu za rufaa: %1$s</string>
+    <string name="admindispute_original_decision_value">Uamuzi wa awali na %1$s · %2$s · kiasi %3$s UGX</string>
+    <string name="admindispute_original_type_unavailable">Aina ya utatuzi haipatikani</string>
+    <string name="admindispute_original_amount_unavailable">haipatikani</string>
+    <string name="admindispute_original_resolver_unavailable">Utambulisho wa msuluhishi haujathibitishwa</string>
+    <string name="admindispute_appeal_reviewer_conflict">Washiriki wa kesi ya awali na msuluhishi wa awali hawawezi kukagua rufaa hii.</string>
+    <string name="admindispute_appeal_reviewer_unavailable">Utambulisho wa mkaguzi uliothibitishwa unahitajika kabla ya kuonyesha maamuzi ya rufaa.</string>
+    <string name="admindispute_appeal_original_unverified">Msuluhishi wa awali hakuthibitishwa, kwa hivyo rufaa hii haiwezi kuamuliwa hapa.</string>
+    <string name="admindispute_appeal_not_pending">Rekodi ya rufaa ipo lakini haisubiri uamuzi. Onyesha upya foleni iliyoidhinishwa ili kuona matokeo ya mwisho.</string>
+    <string name="admindispute_appeal_record_unverified">Kesi imepandishwa lakini hali ya rufaa haikuthibitishwa. Usitume uamuzi wa kesi.</string>
+    <string name="admindispute_appeal_uphold">Thibitisha uamuzi wa awali</string>
+    <string name="admindispute_appeal_overturn">Geuza uamuzi wa awali</string>
+    <string name="admindispute_appeal_confirm_title">Thibitisha uamuzi huru wa rufaa</string>
+    <string name="admindispute_appeal_confirm_body">Rekodi “%1$s” kwa rufaa hii? Hatua hii ni ya mwisho.</string>
+    <string name="admindispute_appeal_no_money_effect">Hii inarekodi matokeo ya ukaguzi pekee. Haitoi pesa, marejesho, wala malipo.</string>
+    <string name="admindispute_appeal_confirm_action">Rekodi uamuzi</string>
+    <string name="admindispute_appeal_not_authenticated">Kipindi chako cha kuingia hakipatikani tena. Ingia upya kabla ya kukagua rufaa hii.</string>
+    <string name="admindispute_appeal_not_authorized">Jukumu lako lililothibitishwa na seva haliwezi kuamua rufaa hii. Onyesha upya ufikiaji wa mwendeshaji kabla ya kuendelea.</string>
+    <string name="admindispute_appeal_parties_unverified">Washiriki wa kesi hawakuweza kuthibitishwa, kwa hivyo rufaa hii haiwezi kuamuliwa.</string>
+    <string name="admindispute_appeal_final_upheld">Matokeo ya mwisho ya rufaa: uamuzi wa awali umethibitishwa na %1$s.</string>
+    <string name="admindispute_appeal_final_overturned">Matokeo ya mwisho ya rufaa: uamuzi wa awali umebatilishwa na %1$s. Kesi imeanza kukaguliwa upya.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="admindispute_dispute_disputeid">Mgogoro %1$s</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -1233,7 +1257,7 @@
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="chatdrawer_direct_phone_numbers_are_masked_to">⚠️ Direct phone numbers are masked to prevent scam fraud. Escrow guarantees apply strictly inside the app.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="chatdrawer_msg_message">🔔 ${msg.message}</string>
+    <string name="chatdrawer_msg_message">🔔 Taarifa ya mfumo</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="filterbar_if_r_1_0_0_0">${if (r %% 1.0 == 0.0) r.toInt() else r} mi</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -1485,10 +1509,14 @@
     <string name="availability_toggle_failed">Imeshindikana kubadilisha upatikanaji. Angalia muunganisho wako na ujaribu tena.</string>
     <string name="availability_switch_on_description">Upo tayari kwa kazi. Gusa ili uache kupokea kazi.</string>
     <string name="availability_switch_off_description">Hupo tayari kwa kazi. Gusa ili uanze kupokea kazi.</string>
-    <string name="matching_searching">Tunatafuta wafanyakazi karibu nawe</string>
-    <string name="matching_searching_hint">Tutakujulisha mara mtu anapokubali. Unaweza kughairi wakati tunatafuta.</string>
-    <string name="matching_not_dispatched">Kazi hii haitafutwi wafanyakazi</string>
-    <string name="matching_not_dispatched_hint">Washa utafutaji ili wafanyakazi karibu nawe wawasiliane nawe.</string>
+    <string name="matching_searching">Seva imewezesha ulinganishaji wa kazi hii</string>
+    <string name="matching_searching_hint">Taarifa kwa mfanyakazi au kupokea ombi hakujathibitishwa. Mmiliki wa kazi anaweza kusimamisha ulinganishaji hapa.</string>
+    <string name="matching_not_dispatched">Seva haijawezesha ulinganishaji wa kazi hii</string>
+    <string name="matching_not_dispatched_hint">Mmiliki pekee wa kazi iliyo wazi na ambayo haijapangiwa mfanyakazi anaweza kuwezesha ulinganishaji. Seva lazima irekodi chaguo; hii haithibitishi kuwa mfanyakazi amearifiwa au kupokea ombi.</string>
+    <string name="matching_opt_in">Ruhusu ulinganishaji wa wafanyakazi</string>
+    <string name="matching_opt_out">Simamisha ulinganishaji wa wafanyakazi</string>
+    <string name="matching_consent_recorded">Seva imethibitisha chaguo lako. Hii haithibitishi kuwa mfanyakazi yeyote amearifiwa au kupokea ombi.</string>
+    <string name="matching_consent_unconfirmed">Hatukuweza kuthibitisha kama chaguo lako limerekodiwa. Sasisha kazi kabla ya kujaribu tena.</string>
     <string name="matching_assigned">Mfanyakazi amekubali kazi yako</string>
     <string name="matching_cancelled">Umeghairi kazi hii</string>
     <string name="matching_expired">Kazi hii ilimalizika kabla mtu yeyote kukubali</string>
