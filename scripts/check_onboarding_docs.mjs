@@ -160,9 +160,15 @@ if (process.argv.includes("--selftest")) {
   const strategy = "docs/qa/TEST_STRATEGY.md";
   if (fs.existsSync(strategy)) {
     const scripts = fs.readdirSync("scripts").filter((file) => file.endsWith(".mjs"));
+    // Keep the denominator aligned with check_guard_wiring: executable build gates, not every helper
+    // or report generator in scripts/. A report utility that cannot fail CI is not an extra "guard".
+    const guards = scripts.filter((file) => {
+      if (/^check_.*\.mjs$/.test(file) || file === "secret_scan.mjs") return true;
+      return fs.readFileSync(`scripts/${file}`, "utf8").includes("process.exit(1)");
+    });
     const actual = {
-      total: scripts.length,
-      withSelftest: scripts.filter((file) => fs.readFileSync(`scripts/${file}`, "utf8").includes("--selftest")).length,
+      total: guards.length,
+      withSelftest: guards.filter((file) => fs.readFileSync(`scripts/${file}`, "utf8").includes("--selftest")).length,
     };
     problems.push(...auditGuardCount(fs.readFileSync(strategy, "utf8"), actual));
 
