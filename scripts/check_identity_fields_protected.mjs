@@ -158,18 +158,19 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     "the guard did not refuse a defined-but-unused identity helper"
   );
 
-  // Selftest 4: the predicate degrades to reading only `worker_kyc`, which is the defect REM-122 found.
+  // Selftest 3: the predicate ignores the legacy profile mirror. It is deliberately a fallback only
+  // when no canonical `worker_kyc` document exists; removing the full fallback branch must be caught.
   const profileFlagIgnored = rules.replace(
-    /\|\|\s*\n\s*\(exists\(\/databases\/\$\(database\)\/documents\/users\/\$\(uid\)\)[\s\S]*?== 'APPROVED'\)/,
+    /\|\|\s*\(!exists\(\/databases\/\$\(database\)\/documents\/worker_kyc\/\$\(uid\)\)[\s\S]*?documents\/users\/\$\(uid\)[\s\S]*?workerKycStatus[\s\S]*?== 'APPROVED'\)/,
     ""
   );
-  check(profileFlagIgnored !== rules, "selftest 4 could not remove the profile-flag half -- it proves nothing");
+  check(profileFlagIgnored !== rules, "selftest 3 could not remove the profile-flag branch -- it proves nothing");
   check(
     checkIdentityFields(profileFlagIgnored).some((p) => p.includes("workerKycStatus")),
     "the guard did not refuse a predicate that ignores the workerKycStatus flag"
   );
 
-  // Selftest 3: the delete loophole.
+  // Selftest 4: the delete loophole.
   const deletable = rules.replace(
     "allow delete: if isDocOwner(userId) && hasFreshAuth() && !isVerifiedIdentity(userId);",
     "allow delete: if isDocOwner(userId) && hasFreshAuth();"
@@ -179,7 +180,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     "the guard did not refuse a verified profile that can be deleted"
   );
 
-  // Selftest 4: a faithful tree passes, so the guard cannot be satisfied only by failing.
+  // Selftest 5: a faithful tree passes, so the guard cannot be satisfied only by failing.
   check(checkIdentityFields(rules).length === 0, "a faithful tree was refused");
 
   if (failures.length > 0) {
