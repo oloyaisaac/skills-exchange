@@ -115,6 +115,12 @@ def main() -> None:
         missing = sorted(set(unfinished) - set(inventory_by_id))
         extra = sorted(set(inventory_by_id) - set(unfinished))
         fail(f"inventory IDs do not equal canonical non-DONE IDs; missing={missing}, extra={extra}")
+    category_e = inventory.get("category_E_unresolved", {})
+    if (category_e.get("state") != "UNRESOLVED" or category_e.get("defined") is not False or
+            category_e.get("definition") is not None or category_e.get("assigned_story_ids") != []):
+        fail("E must remain undefined and unassigned; do not invent a fifth category")
+    if any(record.get("category") not in "ABCD" for record in inventory_stories):
+        fail("story records may only use the confirmed A-D categories; E remains unassigned")
 
     test_fields = (
         "verification", "unit_tests", "integration_tests", "security_tests",
@@ -146,6 +152,8 @@ def main() -> None:
             fail(f"{story_id}: acceptance criteria differ from prd.json")
         if record.get("acceptance_criteria_recorded") != bool(expected_acceptance):
             fail(f"{story_id}: acceptance_criteria_recorded flag is inconsistent")
+        if record.get("source_files_likely_affected") != source.get("files_likely_affected"):
+            fail(f"{story_id}: source_files_likely_affected differs from prd.json")
         evidence = record.get("tests_and_evidence", {})
         for field in test_fields:
             if normalized_source_value(evidence.get(field)) != normalized_source_value(source.get(field)):
@@ -200,6 +208,8 @@ def main() -> None:
         f"- **Git HEAD at snapshot:** `{inventory.get('source_git_head_at_snapshot', 'unknown')}`",
         f"- **Source worktree modified:** {inventory.get('source_prd_worktree_modified_at_snapshot', 'unknown')}",
         "",
+        ("**Snapshot-date provenance — unresolved:** " + inventory.get("date_reconciliation", {}).get("note", "No separate date reconciliation was recorded.")),
+        "",
         "This is the readable companion to the JSON inventory beside it. The PRD hash identifies the exact source bytes; "
         "the listed Git HEAD alone does not, because the PRD had uncommitted edits at snapshot time. The inventory includes "
         "every canonical PRD story whose status is not `DONE`. The request for 169 remains unresolved against 168 canonical "
@@ -252,6 +262,14 @@ def main() -> None:
         "|---|---:|",
         f"| Total inventoried | {len(inventory_stories)} |",
         "",
+        "## E — unresolved (not a fifth category)",
+        "",
+        "E is deliberately **undefined and unassigned**. The user directed that no category E definition or story assignment be invented.",
+        "",
+        f"- State: `{category_e['state']}`",
+        f"- Definition: {category_e['definition'] if category_e['definition'] is not None else 'not supplied'}.",
+        f"- Assigned story IDs: {', '.join(category_e['assigned_story_ids']) if category_e['assigned_story_ids'] else 'none'}.",
+        "",
         "### Planning and evidence rules",
         "",
     ])
@@ -297,6 +315,13 @@ def main() -> None:
         else:
             lines.append("- None recorded in the canonical PRD.")
         lines.extend([
+            "",
+            "**Files named by the canonical PRD (as recorded; not proof of changed files)**",
+            "",
+            render_value(
+                record.get("source_files_likely_affected"),
+                empty_message="No files_likely_affected value was recorded in the source PRD."
+            ),
             "",
             "**Acceptance criteria**",
             "",

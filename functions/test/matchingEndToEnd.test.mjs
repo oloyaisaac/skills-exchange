@@ -192,8 +192,7 @@ test("REM-104: the whole pipeline runs for a job with no coordinates without con
       dispatchEnabled: true,
       category: "Electrical",
       skill: "electrical",
-      latitude: null,
-      longitude: null,
+      // The job has no location fields at all; absence remains NO_LOCATION, not a default point.
       createdAtMs: NOW - 1_000,
     }),
     loadAttempts: async () => [],

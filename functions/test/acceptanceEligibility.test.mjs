@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { currentAcceptanceExclusion } from "../lib/matching/acceptanceEligibility.js";
 const now = 1800000000000;
 const provider = { category: "Plumbing", skillsCsv: "pipefitting", isActivated: true,
-  kycStatus: "APPROVED", isAvailable: true, latitude: 0.3477, longitude: 32.5826, lastLocationAt: now - 1000 };
+  isAvailable: true, latitude: 0.3477, longitude: 32.5826, lastLocationAt: now - 1000 };
+const kyc = { status: "APPROVED" };
 const job = { category: "Plumbing", skill: "plumbing", latitude: 0.3476, longitude: 32.5825 };
-const check = (overrides = {}) => currentAcceptanceExclusion({ workerUid: "w", provider, job,
+const check = (overrides = {}) => currentAcceptanceExclusion({ workerUid: "w", provider, kyc, job,
   radiusKm: 5, now, mutuallyBlocked: false, ...overrides });
 
 test("FULL-025: current eligibility shares the discovery gates and supports Timestamp freshness", () => {
@@ -39,12 +40,15 @@ test("MATCH-003: a temporary pause is rechecked at acceptance and expires withou
   assert.equal(check({ provider: { ...provider, unavailableUntil: "later" } }), "UNKNOWN");
 });
 
-test("FULL-025: blocks and each current provider gate are enforced", () => {
+test("FULL-025: canonical KYC is required and stale aliases/provider mirrors cannot override it", () => {
   assert.equal(check({ mutuallyBlocked: true }), "BLOCKED");
   assert.equal(check({ provider: null }), "NOT_ACTIVATED");
+  assert.equal(check({ kyc: null }), "KYC_NOT_APPROVED");
+  assert.equal(check({ kyc: { status: "REJECTED", kycStatus: "APPROVED" } }), "KYC_NOT_APPROVED");
+  assert.equal(check({ provider: { ...provider, kycStatus: "REJECTED" } }), null,
+    "a stale public-catalogue mirror cannot defeat a current canonical approval");
   for (const [change, expected] of [
     [{ isActivated: false }, "NOT_ACTIVATED"], [{ isAvailable: false }, "NOT_AVAILABLE"],
-    [{ kycStatus: "REJECTED" }, "KYC_NOT_APPROVED"], [{ isSuspended: true }, "SUSPENDED"],
-    [{ suspended: true }, "SUSPENDED"], [{ busy: true }, "BUSY"],
+    [{ isSuspended: true }, "SUSPENDED"], [{ suspended: true }, "SUSPENDED"], [{ busy: true }, "BUSY"],
   ]) assert.equal(check({ provider: { ...provider, ...change } }), expected);
 });

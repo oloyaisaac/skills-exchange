@@ -2,9 +2,8 @@ import { createHash } from "crypto";
 /** UgaText-only alert identity and district-alert configuration. */
 import type { SmsErrorKind } from "./smsProvider";
 export type AlertEnv = Record<string, string | undefined>;
-function flag(env: AlertEnv, name: string, defaultValue: boolean): boolean {
-  const raw = env[name];
-  return raw === undefined ? defaultValue : raw.trim().toLowerCase() !== "false";
+export interface DistrictAlertJobConsent {
+  dispatchEnabled?: unknown;
 }
 export type ModernOutcome =
   | { attempted: false; reason: "not_configured" }
@@ -12,15 +11,16 @@ export type ModernOutcome =
   | { attempted: true; status: "failed"; kind: SmsErrorKind };
 
 /**
- * Whether the district-wide new-job alert may send at all.
+ * Whether the legacy district-wide new-job SMS may send.
  *
- * The scored dispatch path (`sendJobAlertFallbackSms`) also sends job SMS, so an environment that has
- * switched over needs a way to stop this one without a code change. Default true: suppressing a
- * working alert path in favour of a feature that has never sent a live message would be the wrong
- * risk to take by default.
+ * This parallel path is disabled unless BOTH sides explicitly allow it: the job must carry the
+ * server-owned dispatch opt-in and the deployment must set `SMS_DISTRICT_ALERT_ENABLED=true`.
+ * Missing, malformed, or false values are all a refusal. Client-created jobs omit the authorization
+ * field and the callable sets it only after owner consent; the scored dispatcher has its own narrower
+ * candidate and notification path.
  */
-export function districtAlertAllowed(env: AlertEnv): boolean {
-  return flag(env, "SMS_DISTRICT_ALERT_ENABLED", true);
+export function districtAlertAllowed(job: DistrictAlertJobConsent, env: AlertEnv): boolean {
+  return job.dispatchEnabled === true && env.SMS_DISTRICT_ALERT_ENABLED?.trim().toLowerCase() === "true";
 }
 
 /** One stable, privacy-preserving key per business event, recipient and purpose. */

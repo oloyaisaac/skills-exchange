@@ -10,17 +10,21 @@ secret into chat, a document, or source.
 
 ## 0. What "ready to deploy" means here
 
-The deploy is safe to authorise when `preflight` reports `ready: true`. That is:
+`preflight.ready: true` is an input-completeness signal, not deployment authorization or proof that
+Firebase is live. It means the preflight saw the service-account secret, a shape-valid sender ID, and
+both UgaText API credentials. The owner must still authorize the exact commit and target; production
+also requires the separate `confirm_production=true` dispatch input.
 
 | Input | State now | Where it goes |
 |---|---|---|
-| `FIREBASE_SERVICE_ACCOUNT` | **missing** | GitHub Actions **secret** |
+| `FIREBASE_SERVICE_ACCOUNT` | **unknown in this session** (the GitHub Actions secrets API returned 403) | GitHub Actions **secret** |
 | `UGATEXT_SENDER_ID` | **missing** | GitHub Actions **variable** |
 | `UGATEXT_CLIENT_ID` | **missing** | Google Secret Manager |
 | `UGATEXT_CLIENT_SECRET` | **missing** | Google Secret Manager |
 
-Four values. Nothing else blocks the deploy. `docs/ops/PRODUCTION_CONFIGURATION.md` is the full
-inventory, including the non-blocking ones.
+These are the workflow's configuration inputs, not full deployment approval or proof that a project is
+ready. `docs/ops/PRODUCTION_CONFIGURATION.md` is the broader inventory, including account-side items
+that this session could not verify.
 
 ---
 
@@ -138,39 +142,51 @@ Confirm the region from the deployed function rather than trusting this line; ge
 
 ## 5. Authorising the deploy
 
-When §1–§4a are done, the next push to `main` deploys automatically. To deploy without a push, use a
-manual dispatch **pointed at a commit already on main** (the workflow refuses anything else, including a
-branch tip that is not reachable from `main`):
+The workflow is **manual-dispatch only**. A push or merge to `main` cannot deploy. The dispatch must
+be launched from the trusted workflow on `main` and name a commit reachable from `main`; its target
+defaults to `staging`. Production requires both selecting
+`production` and explicitly checking `confirm_production`.
+
+For a staging deployment (only after the staging project and credentials are provisioned):
 
 ```bash
-gh workflow run deploy.yml --ref main
-gh run watch                # then read the job summary: it names what deployed
+TARGET_SHA="$(git rev-parse main)"
+gh workflow run deploy.yml --ref main -f ref="$TARGET_SHA" -f environment=staging -f confirm_production=false
+gh run list --workflow=deploy.yml --limit 1    # identify the run just created
 ```
+
+For production, do not use the command until the owner has separately authorized the exact commit and
+target. `confirm_production=true` is required in addition to selecting the `production` environment.
 
 What the workflow will do, in order:
 
-1. **verify** — rules compile and their 128 assertions pass; storage rules structural check; functions
-   build and all 1349 tests pass. Nothing ships if any of that fails.
-2. **preflight** — inspect the four inputs, print a presence/shape table, set `ready`.
-3. **deploy** — refuse a ref not on main; check the credential; install firebase-tools; **write
-   `functions/.env`**; deploy `firestore:rules,firestore:indexes,storage` **first**, then `functions`;
-   delete `.env` in a `finally` step; publish diagnostics on failure.
+1. **verify** — catalogue freshness, Firestore rules emulator tests, Storage rules structural check,
+   Functions build and unit tests. Nothing ships if a verification step fails.
+2. **preflight** — inspect required inputs, print presence/shape only, and never reveal values.
+3. **deploy** — refuse a ref not on main; require production confirmation when selected; check the
+   credential; install firebase-tools; **write `functions/.env`**; deploy
+   `firestore:rules,firestore:indexes,storage` **first**, then `functions`; delete `.env` in a `finally`
+   step; publish diagnostics on failure.
 
 Rules and indexes go first deliberately: if the function deploy then fails, the security boundary is
 already the hardened one rather than the stale one.
 
-**The deploy is gated on the service account, not on `preflight.ready`.** That is deliberate. `ready`
-also requires the sender ID and both UgaText credentials; gating on it would mean a missing SMS setting
-blocks the *security rules* from deploying too. The rules do not depend on UgaText, and finding S-3 is
-precisely that they were never live. So with a service account and no SMS configuration, this run
-deploys the rules and indexes, deploys functions, and the functions then report the configuration gap
-themselves in `sms_admin_alerts` — where it is visible — rather than the deploy doing nothing and saying
-nothing.
+**The Firebase deploy step is gated on the service account, not on `preflight.ready`.** The sender ID
+has its own fail-closed check: if it is absent or malformed, parameter preparation fails before any
+Firebase command. A partial UgaText API credential pair fails preflight; if both API credentials are
+absent, the workflow still attempts Firebase commands rules-first, but Firebase may reject the functions
+deploy if required secret values are not provisioned. Treat that as a real deploy failure; do not infer
+that functions deployed from the job's start or from a green preflight. The `ready` output is
+informational; do not use it as owner approval or as proof of a live deployment.
 
-**Expected first-run outcome if any input is missing:** the job name reads
-`NOT DEPLOYED (FIREBASE_SERVICE_ACCOUNT missing)`, §6's table names the missing input, and the deploy
-step does not run. That is the MSG-030 fix working: the run still reports `success` (so `main` is not
-permanently red) but it cannot be quoted as a deployment.
+**Missing-input outcomes are distinct:** if the service-account secret is unavailable to preflight, the
+job name and summary say `NOT DEPLOYED`. If it is present but unavailable to the deploy job, the
+credential step reports that no Firebase commands ran. A missing/malformed sender ID fails parameter
+preparation before Firebase, and a partial API-credential pair fails preflight. If both optional
+UgaText API credentials are absent (not partial), a valid sender ID and both Firebase credential gates
+still let the workflow attempt the rules-first deployment; Firebase may reject functions if required
+secret values are not provisioned. With both API credentials present, the same verification, target and
+credential gates still apply. A green skipped/manual run is never evidence that rules or functions are live.
 
 ---
 

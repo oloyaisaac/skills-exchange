@@ -66,6 +66,7 @@ export interface Candidate {
   category: string;
   skillsCsv: string;
   isActivated: boolean;
+  /** Canonical `worker_kyc/{uid}` decision, hydrated by the server; never read from providers. */
   kycStatus: string;
   /** Explicit opt-in. Absent/false means the worker never agreed to be dispatched to. */
   isAvailable?: boolean;
@@ -163,7 +164,9 @@ export function exclusionReason(
   context: { now: number; radiusKm: number; contactedUids?: readonly string[]; blockedUids?: readonly string[] }
 ): ExclusionReason | null {
   if (!candidate.isActivated) return "NOT_ACTIVATED";
-  if (normalise(candidate.kycStatus ?? "") !== "approved") return "KYC_NOT_APPROVED";
+  // KYC is an exact reviewer-controlled vocabulary, not user text to case-fold. The production port
+  // obtains this value from `worker_kyc`, and malformed variants must fail closed.
+  if (candidate.kycStatus !== "APPROVED") return "KYC_NOT_APPROVED";
   if (candidate.suspended === true) return "SUSPENDED";
   const pauseBlocker = unavailabilityBlocker(candidate.unavailableUntil, context.now);
   if (pauseBlocker === "UNKNOWN" || pauseBlocker === "TEMPORARILY_UNAVAILABLE") return pauseBlocker;

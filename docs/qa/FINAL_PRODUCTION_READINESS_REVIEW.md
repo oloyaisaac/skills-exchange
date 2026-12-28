@@ -13,6 +13,13 @@
 
 ---
 
+> **Deployment-control update (2026-11-24):** this review's deployment steps are a historical snapshot.
+> The current `.github/workflows/deploy.yml` is manual-dispatch only; merging or pushing to `main` does
+> not deploy. The target defaults to staging, and production dispatch requires the explicit
+> `confirm_production` input. GitHub reports no protection rules or wait timer on the `production`
+> environment, and this session could not verify whether `FIREBASE_SERVICE_ACCOUNT` is configured.
+> The current runbook and checklist supersede the automatic-main-deploy instructions below.
+
 ## 1. Readiness assessment
 
 | Dimension | State | Evidence |

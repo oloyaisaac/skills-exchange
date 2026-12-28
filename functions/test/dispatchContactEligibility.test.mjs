@@ -8,12 +8,13 @@ import { dispatchContactAllowed, loadMutualBlockedUids, withDispatchContactPermi
   MUTUAL_BLOCK_READ_LIMIT } from "../lib/matching/contactEligibility.js";
 const NOW = 1800000000000;
 const attemptId = attemptDocumentId("job", 1);
-function fixture({ job = {}, worker = {}, attempt = {}, prefs = {}, blocks = {} } = {}) {
+function fixture({ job = {}, worker = {}, kyc = { status: "APPROVED" }, attempt = {}, prefs = {}, blocks = {} } = {}) {
   return new FakeFirestore({
     jobs: { job: { postedByUid: "owner", status: "REQUESTED", dispatchEnabled: true,
       category: "Plumbing", latitude: 0.3476, longitude: 32.5825, ...job } },
-    providers: { worker: { isActivated: true, kycStatus: "APPROVED", isAvailable: true,
+    providers: { worker: { isActivated: true, isAvailable: true,
       category: "Plumbing", latitude: 0.3477, longitude: 32.5826, lastLocationAt: NOW - 1000, ...worker } },
+    worker_kyc: kyc == null ? {} : { worker: kyc },
     users: { worker: { notificationPrefs: prefs } },
     dispatch_attempts: { [attemptId]: { jobId: "job", attemptNumber: 1, status: "ACTIVE",
       radiusKm: 5, candidateUids: ["worker"], deadline: NOW + 25000, ...attempt } },
@@ -64,10 +65,22 @@ test("FULL-025: either block direction suppresses both channels before delivery"
 });
 
 test("FULL-025: current worker status, skill, position and freshness gate contact", async () => {
-  for (const worker of [{ isActivated: false }, { isAvailable: false }, { kycStatus: "REJECTED" },
+  for (const worker of [{ isActivated: false }, { isAvailable: false },
     { suspended: true }, { isSuspended: true }, { busy: true }, { category: "Electrical" },
     { latitude: 1.3476 }, { latitude: null }, { lastLocationAt: NOW - 120001 }]) {
     assert.equal((await delivered(fixture({ worker }))).calls, 0, JSON.stringify(worker));
+  }
+});
+
+test("A1: final contact uses canonical KYC, not an absent or stale provider mirror", async () => {
+  const approvedWithoutMirror = await delivered(fixture({ worker: { kycStatus: "REJECTED" },
+    kyc: { status: "APPROVED" } }));
+  assert.equal(approvedWithoutMirror.calls, 1, "current canonical approval wins over a stale catalogue value");
+
+  for (const kyc of [null, { status: "REJECTED", kycStatus: "APPROVED" }]) {
+    const result = await delivered(fixture({ worker: { kycStatus: "APPROVED" }, kyc }));
+    assert.equal(result.calls, 0, JSON.stringify(kyc));
+    assert.deepEqual(result.outcome, { allowed: false });
   }
 });
 
@@ -171,4 +184,22 @@ test("FULL-025: a transaction retry re-evaluates revocation and never delivers i
     assert.equal(sends, revoke ? 0 : 1);
     assert.equal(result.allowed, !revoke);
   }
+});
+
+test("A1: transaction retry re-reads canonical KYC before a notification can send", async () => {
+  const store = fixture();
+  const run = store.runTransaction.bind(store);
+  let rounds = 0, sends = 0;
+  store.runTransaction = fn => run(async tx => {
+    const result = await fn(tx);
+    rounds++;
+    if (rounds === 1) {
+      await store.collection("worker_kyc").doc("worker").update({ status: "REJECTED", kycStatus: "APPROVED" });
+    }
+    return result;
+  });
+  const result = await withDispatchContactPermission(store, input(), async () => { sends++; });
+  assert.equal(rounds, 2);
+  assert.equal(sends, 0);
+  assert.deepEqual(result, { allowed: false });
 });

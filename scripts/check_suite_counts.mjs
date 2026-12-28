@@ -102,9 +102,9 @@ const SUITES = [
     ],
   },
   {
-    // The unit suite is spread over many files, so it is counted as a directory. CI currently only
-    // asserts `fail 0` and that the three runs AGREE with each other -- which three runs of an empty
-    // suite also satisfy. 403 declarations == 403 executed, so a static count is exact here.
+    // The unit suite is spread over many files, so it is counted as a directory. CI pins the exact
+    // pass count for `npm test` and repeats the suite three times. The static source declaration count
+    // is cross-checked against that pin so an empty or reduced run cannot pass.
     name: "Backend unit (node:test)",
     // R15c-5: `npm test` runs the pure-core suite (test/) AND the callables suite
     // (test/callables/), and CI's flake step pins `npm test`, so this suite counts both

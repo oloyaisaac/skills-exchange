@@ -65,6 +65,8 @@ fun TopHeaderBar(
     // on a job. It now comes from the bundled Electoral Commission register, with Kampala first
     // because that is where the product starts.
     val context = LocalContext.current
+    val hasCurrentGpsFix = gpsState.isPermissionGranted && gpsState.isUsingCurrentLocation &&
+        gpsState.latitude != null && gpsState.longitude != null
     val districts = remember {
         val all = UgandaAdminUnits.allDistricts(context)
         val capital = all.firstOrNull { it.equals("Kampala", ignoreCase = true) }
@@ -115,10 +117,10 @@ fun TopHeaderBar(
                 Surface(
                     onClick = { isDistrictDropdownExpanded = true },
                     shape = RoundedCornerShape(20.dp),
-                    color = if (gpsState.isPermissionGranted) Color(0xFF0F291E) else Slate800,
+                    color = if (hasCurrentGpsFix) Color(0xFF0F291E) else Slate800,
                     border = androidx.compose.foundation.BorderStroke(
                         1.dp,
-                        if (gpsState.isPermissionGranted) IndustrialEmerald else Slate700
+                        if (hasCurrentGpsFix) IndustrialEmerald else Slate700
                     )
                 ) {
                     Row(
@@ -141,7 +143,7 @@ fun TopHeaderBar(
                                 fontWeight = FontWeight.Bold,
                                 color = SignalBlue
                             )
-                        } else if (gpsState.isPermissionGranted) {
+                        } else if (hasCurrentGpsFix) {
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
@@ -149,7 +151,11 @@ fun TopHeaderBar(
                                     .background(IndustrialEmerald)
                             )
                             Text(
-                                text = if (selectedDistrict == gpsState.detectedNeighborhood) "Current Location" else selectedDistrict,
+                                text = if (gpsState.detectedNeighborhood == null || selectedDistrict == gpsState.detectedNeighborhood) {
+                                    "Current Location"
+                                } else {
+                                    selectedDistrict
+                                },
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = IndustrialEmeraldLight
@@ -172,7 +178,7 @@ fun TopHeaderBar(
                         Icon(
                             imageVector = Icons.Default.ArrowDropDown,
                             contentDescription = "Select District",
-                            tint = if (gpsState.isPermissionGranted) IndustrialEmerald else Slate400,
+                            tint = if (hasCurrentGpsFix) IndustrialEmerald else Slate400,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -190,9 +196,9 @@ fun TopHeaderBar(
                     DropdownMenuItem(
                         leadingIcon = {
                             Icon(
-                                imageVector = if (gpsState.isPermissionGranted) Icons.Default.GpsFixed else Icons.Default.MyLocation,
+                                imageVector = if (hasCurrentGpsFix) Icons.Default.GpsFixed else Icons.Default.MyLocation,
                                 contentDescription = "Current Location",
-                                tint = if (gpsState.isPermissionGranted) IndustrialEmerald else SignalBlue,
+                                tint = if (hasCurrentGpsFix) IndustrialEmerald else SignalBlue,
                                 modifier = Modifier.size(18.dp)
                             )
                         },
@@ -204,11 +210,11 @@ fun TopHeaderBar(
                                 ) {
                                     Text(
                                         text = stringResource(R.string.topheaderbar_use_current_location),
-                                        color = if (gpsState.isPermissionGranted) IndustrialEmeraldLight else Color.White,
+                                        color = if (hasCurrentGpsFix) IndustrialEmeraldLight else Color.White,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.sp
                                     )
-                                    if (gpsState.isPermissionGranted) {
+                                    if (hasCurrentGpsFix) {
                                         Surface(
                                             shape = RoundedCornerShape(4.dp),
                                             color = IndustrialEmerald
@@ -224,8 +230,8 @@ fun TopHeaderBar(
                                     }
                                 }
                                 Text(
-                                    text = if (gpsState.isPermissionGranted)
-                                        "Detected: ${gpsState.detectedNeighborhood} (${gpsState.accuracyMeters.toInt()}m accuracy)"
+                                    text = if (hasCurrentGpsFix)
+                                        "Detected: ${gpsState.detectedNeighborhood ?: "district unknown"} (${gpsState.accuracyMeters.toInt()}m accuracy)"
                                     else if (gpsState.isLocating)
                                         "Acquiring satellite lock..."
                                     else

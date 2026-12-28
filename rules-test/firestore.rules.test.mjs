@@ -85,17 +85,9 @@ test.beforeEach(async () => {
       assignedProviderId: null,
     }));
     await setDoc(doc(db, "users", OWNER), { fullName: "Owner", phoneNumber: "+256700000001" });
-    // AUDIT-R39 / SEC-005: this seeds `kycStatus: 'APPROVED'` WITH RULES BYPASSED. Until SEC-005 that
-    // was a state NO writer in the repository could produce -- the client is the only producer of
-    // `kycStatus` and its creation rule requires `kycStatus != 'APPROVED'`, while the admin review
-    // callable writes `status` -- so `isWorkerKycApproved()` was false for every account and the
-    // transitions gated on it never fired in production. Seeding it here made them testable, which
-    // is exactly why the suite could not see the split.
-    //
-    // `isWorkerKycApproved()` now reads BOTH fields, so the approval the admin review really writes
-    // is honoured. This fixture keeps the legacy `kycStatus` shape on purpose: those tests then
-    // still prove the wide predicate accepts it, and the dedicated SEC-005 test below covers the
-    // `status` shape the admin review produces today.
+    // Legacy-only rows remain in fixtures so the compatibility fallback is exercised, but only
+    // when canonical `status` is absent. A conflicting `status` always wins; the dedicated KYC
+    // authorization test below pins the current server-written shape and stale-alias rejection.
     await setDoc(doc(db, "worker_kyc", OWNER), { kycStatus: "APPROVED" });
     await setDoc(doc(db, "worker_kyc", WORKER), { kycStatus: "APPROVED" });
     // F-4.2: the real field is `status` (the activation gate reads exactly that); the old fixture
@@ -1871,7 +1863,7 @@ test("the refund ledger, the audit trail, the reconciliation markers and the sen
   }
 });
 
-test("a job may carry its dispatch location, but never half of one", async () => {
+test("job creation accepts an absent or numeric location pair, but rejects null and half-pairs", async () => {
   // D-2026-11-24-2: latitude/longitude are the point the matching engine distances from. A job with
   // one and not the other is not a location, it is a bug -- and the dispatcher would answer
   // NO_LOCATION for it while the customer believed they had pinned a spot.
@@ -1893,9 +1885,12 @@ test("a job may carry its dispatch location, but never half of one", async () =>
   await assertSucceeds(
     setDoc(doc(as(OWNER, freshAuth()), "jobs", "job_located"), draft({ latitude: 0.3476, longitude: 32.5825 }))
   );
-  // Neither present: also allowed. No client path supplies these yet, so requiring them would deny
-  // every job the app posts today. The dispatcher's NO_LOCATION is the honest fallback.
+  // Neither present: allowed for a user without a current fix; dispatch remains NO_LOCATION.
   await assertSucceeds(setDoc(doc(as(OWNER, freshAuth()), "jobs", "job_unlocated"), draft({})));
+  // Explicit nulls are not absence. The mirror must omit both keys when it has no fix.
+  await assertFails(
+    setDoc(doc(as(OWNER, freshAuth()), "jobs", "job_null_pair"), draft({ latitude: null, longitude: null }))
+  );
   // Half a pair: denied, in both directions.
   await assertFails(
     setDoc(doc(as(OWNER, freshAuth()), "jobs", "job_half_lat"), draft({ latitude: 0.3476 }))
@@ -2477,21 +2472,17 @@ test("proof cannot be filed on a job that has not started", async () => {
   );
 });
 
-test("a worker the admin review approved can quote, because the rule reads the field the admin writes", async () => {
-  // SEC-005, and the reason it is a real defect rather than a tidy-up.
-  //
-  // The quote create rule gates on `isWorkerKycApproved()`, which reads
-  // `worker_kyc/{uid}.kycStatus == 'APPROVED'`. The only writer that can approve a worker is the
-  // `kyc_review` callable, and it writes `status: 'APPROVED'` -- a different field. The client may
-  // create the document but the creation rule requires `kycStatus != 'APPROVED'`, and every client
-  // update is admin-only. So `kycStatus` can never be APPROVED in production and that gate is false
-  // for every account: nobody can submit a quote at all.
-  //
-  // The suite could not see it because the fixture seeded `kycStatus: 'APPROVED'` with rules
-  // bypassed -- a state no writer in the repository produces. This test seeds the shape the admin
-  // callable ACTUALLY writes and asserts the thing a worker needs.
+test("quote authorization follows canonical KYC status and only falls back to legacy when absent", async () => {
+  // The reviewer writes `status`; `kycStatus` exists only on legacy rows. A stale legacy approval
+  // must not grant the quote rule after a canonical rejection, but status-less legacy rows remain
+  // compatible until they receive a current decision.
   const openJob = "job_open_for_quotes";
   const approvable = "worker_kyc_approved_by_admin";
+  const rejectedWithStaleApproval = "worker_kyc_rejected_with_stale_alias";
+  const approvedWithStaleRejection = "worker_kyc_approved_with_stale_alias";
+  const malformedCanonical = "worker_kyc_malformed_canonical";
+  const paddedCanonical = "worker_kyc_padded_canonical";
+  const legacyOnly = "worker_kyc_legacy_only";
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await setDoc(doc(db, "jobs", openJob), baseJob({
@@ -2511,6 +2502,19 @@ test("a worker the admin review approved can quote, because the rule reads the f
       reviewedAt: new Date(),
       reviewedBy: ADMIN,
     });
+    await setDoc(doc(db, "worker_kyc", rejectedWithStaleApproval), {
+      status: "REJECTED", kycStatus: "APPROVED",
+    });
+    await setDoc(doc(db, "worker_kyc", approvedWithStaleRejection), {
+      status: "APPROVED", kycStatus: "REJECTED",
+    });
+    await setDoc(doc(db, "worker_kyc", malformedCanonical), {
+      status: null, kycStatus: "APPROVED",
+    });
+    await setDoc(doc(db, "worker_kyc", paddedCanonical), {
+      status: " APPROVED ", kycStatus: "APPROVED",
+    });
+    await setDoc(doc(db, "worker_kyc", legacyOnly), { kycStatus: "APPROVED" });
   });
 
   const quote = {
@@ -2525,6 +2529,26 @@ test("a worker the admin review approved can quote, because the rule reads the f
   await assertSucceeds(
     setDoc(doc(as(approvable, freshAuth()), "job_quotes", "quote_from_approved_worker"), quote)
   );
+  await assertFails(setDoc(
+    doc(as(rejectedWithStaleApproval, freshAuth()), "job_quotes", "quote_stale_alias_must_not_grant"),
+    { ...quote, workerId: rejectedWithStaleApproval }
+  ));
+  await assertSucceeds(setDoc(
+    doc(as(approvedWithStaleRejection, freshAuth()), "job_quotes", "quote_current_status_wins"),
+    { ...quote, workerId: approvedWithStaleRejection }
+  ));
+  await assertFails(setDoc(
+    doc(as(malformedCanonical, freshAuth()), "job_quotes", "quote_malformed_canonical_fails_closed"),
+    { ...quote, workerId: malformedCanonical }
+  ));
+  await assertFails(setDoc(
+    doc(as(paddedCanonical, freshAuth()), "job_quotes", "quote_padded_canonical_fails_closed"),
+    { ...quote, workerId: paddedCanonical }
+  ));
+  await assertSucceeds(setDoc(
+    doc(as(legacyOnly, freshAuth()), "job_quotes", "quote_legacy_only_fallback"),
+    { ...quote, workerId: legacyOnly }
+  ));
 
   // And the gate still does its job: a worker the admin has NOT approved cannot quote.
   await env.withSecurityRulesDisabled(async (ctx) => {
@@ -3396,6 +3420,63 @@ test("a verified worker cannot rewrite the name their KYC was approved against",
     await updateDoc(doc(context.firestore(), "users", WORKER_UID), { fullName: "John Ssemakula" });
   });
   await assertSucceeds(getDoc(doc(as(WORKER_UID, freshAuth()), "users", WORKER_UID)));
+});
+
+test("identity verification uses canonical KYC status ahead of stale aliases", async () => {
+  const rejected = "uid_identity_rejected";
+  const approved = "uid_identity_approved";
+  const legacy = "uid_identity_legacy";
+  const profileOnly = "uid_profile_only_verified";
+  const malformedCanonical = "uid_identity_padded_canonical";
+  await env.withSecurityRulesDisabled(async context => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users", rejected), {
+      fullName: "Rejected Applicant", workerKycStatus: "APPROVED",
+    });
+    await setDoc(doc(db, "worker_kyc", rejected), {
+      status: "REJECTED", kycStatus: "APPROVED",
+    });
+    await setDoc(doc(db, "users", approved), {
+      fullName: "Approved Applicant", workerKycStatus: "REJECTED",
+    });
+    await setDoc(doc(db, "worker_kyc", approved), {
+      status: "APPROVED", kycStatus: "REJECTED",
+    });
+    await setDoc(doc(db, "users", legacy), { fullName: "Legacy Applicant" });
+    await setDoc(doc(db, "worker_kyc", legacy), { kycStatus: "APPROVED" });
+    await setDoc(doc(db, "users", profileOnly), {
+      fullName: "Profile-only Applicant", workerKycStatus: "APPROVED",
+    });
+    await setDoc(doc(db, "users", malformedCanonical), {
+      fullName: "Malformed Canonical Applicant", workerKycStatus: "APPROVED",
+    });
+    await setDoc(doc(db, "worker_kyc", malformedCanonical), {
+      status: " APPROVED ", kycStatus: "APPROVED",
+    });
+  });
+
+  // A canonical rejection wins over both the stale KYC alias and stale user-profile mirror.
+  await assertSucceeds(
+    updateDoc(doc(as(rejected, freshAuth()), "users", rejected), { fullName: "Corrected Name" })
+  );
+  // Conversely, the canonical approval remains authoritative over stale rejected mirrors.
+  await assertFails(
+    updateDoc(doc(as(approved, freshAuth()), "users", approved), { fullName: "Forged Name" })
+  );
+  // A whitespace-padded canonical value is malformed, not approval; its stale alias and profile mirror
+  // cannot be consulted once the canonical field exists.
+  await assertSucceeds(
+    updateDoc(doc(as(malformedCanonical, freshAuth()), "users", malformedCanonical), { fullName: "Corrected Name" })
+  );
+  // Legacy-only records and profile-only verified accounts remain frozen for compatibility.
+  await assertFails(
+    updateDoc(doc(as(legacy, freshAuth()), "users", legacy), { fullName: "Forged Legacy Name" })
+  );
+  await assertFails(
+    updateDoc(doc(as(profileOnly, freshAuth()), "users", profileOnly), {
+      fullName: "Forged Profile Name",
+    })
+  );
 });
 
 // T46/T47: operational configuration is the input to every gate, so it is the least writable document.
@@ -4499,6 +4580,77 @@ test("GAP-026: a fee stamp cannot be forged onto a NEW job", async () => {
     platformFeePolicyVersion: "legacy-customer-surcharge-v1",
     platformFeeBps: 1000,
   })));
+});
+
+test("D-2026-11-24-3: a client cannot seed dispatch authorization or outcomes on create", async () => {
+  const owner = as(OWNER, freshAuth());
+  await confirmAge(OWNER);
+  const requestShape = {
+    status: "REQUESTED",
+    escrowStatus: "QUOTE_PENDING",
+    assignedProviderUid: null,
+    assignedProviderId: null,
+  };
+  const fields = [
+    ["dispatchEnabled", true],
+    ["dispatchEnabled", false],
+    ["dispatchOptInAt", 1],
+    ["dispatchOptInByUid", OWNER],
+    ["dispatchOptOutAt", 1],
+    ["dispatchOptOutByUid", OWNER],
+    ["dispatchOutcome", "ASSIGNED"],
+    ["dispatchOutcomeReason", "forged"],
+    ["dispatchOutcomeAt", 1],
+  ];
+
+  // CONTROL: the ordinary job shape still creates, proving the refusals below are about dispatch fields.
+  await assertSucceeds(setDoc(doc(owner, "jobs", "job_dispatch_create_control"), baseJob(requestShape)));
+  for (const [index, [field, value]] of fields.entries()) {
+    await assertFails(setDoc(
+      doc(owner, "jobs", `job_dispatch_create_${index}`),
+      baseJob({ ...requestShape, [field]: value })
+    ));
+  }
+});
+
+test("D-2026-11-24-3: client updates cannot change server-owned dispatch fields", async () => {
+  const owner = as(OWNER, freshAuth());
+  const fields = [
+    ["dispatchEnabled", true],
+    ["dispatchOptInAt", 1],
+    ["dispatchOptInByUid", OWNER],
+    ["dispatchOptOutAt", 1],
+    ["dispatchOptOutByUid", OWNER],
+    ["dispatchOutcome", "ASSIGNED"],
+    ["dispatchOutcomeReason", "forged"],
+    ["dispatchOutcomeAt", 1],
+  ];
+
+  // A valid status edge is the positive control. Without it, the denial for every forged field could
+  // be caused by the job state machine instead of serverOwnedJobFieldsTouched().
+  const controlId = "job_dispatch_update_control";
+  await env.withSecurityRulesDisabled((context) => {
+    return setDoc(doc(context.firestore(), "jobs", controlId), baseJob({
+      status: "REQUESTED",
+      escrowStatus: "QUOTE_PENDING",
+      assignedProviderUid: null,
+      assignedProviderId: null,
+    }));
+  });
+  await assertSucceeds(updateDoc(doc(owner, "jobs", controlId), { status: "QUOTED" }));
+
+  for (const [index, [field, value]] of fields.entries()) {
+    const jobId = `job_dispatch_update_${index}`;
+    await env.withSecurityRulesDisabled((context) => {
+      return setDoc(doc(context.firestore(), "jobs", jobId), baseJob({
+        status: "REQUESTED",
+        escrowStatus: "QUOTE_PENDING",
+        assignedProviderUid: null,
+        assignedProviderId: null,
+      }));
+    });
+    await assertFails(updateDoc(doc(owner, "jobs", jobId), { status: "QUOTED", [field]: value }));
+  }
 });
 
 test("D-2026-11-24-48: only a policy this build can honour may be stamped on a job", async () => {

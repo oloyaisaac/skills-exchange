@@ -252,7 +252,8 @@ test("FULL-038: Android requests review and caches only a current server observa
   const service = read("app/src/main/java/com/example/data/remote/FirebaseService.kt");
   assert.ok(service.includes('getHttpsCallable("getMyWorkerTrainingState")'));
   assert.ok(service.includes('getHttpsCallable("requestMyWorkerTrainingReview")'));
-  assert.ok(service.includes("trainingCompleted = trainingStatus == WorkerTrainingStatus.COMPLETED"));
+  assert.ok(service.includes("val trainingState = fetchMyWorkerTrainingState()"));
+  assert.ok(service.includes("trainingCompleted = trainingState.status == WorkerTrainingStatus.COMPLETED"));
   const rules = read("firestore.rules");
   const trainingRules = rules.slice(rules.indexOf("match /worker_training/{userId}"), rules.indexOf("match /guarantors/{docId}"));
   assert.match(trainingRules, /allow create: if false;/);

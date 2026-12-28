@@ -13,7 +13,7 @@ import org.junit.runners.JUnit4
  * The privilege fields `workerKycStatus`, `isWorkerActivated` and `trainingCompleted` decide whether a
  * worker sees the paid dashboard. N6 established that all three are server-owned: the admin callables
  * write `worker_kyc/{uid}.status` and `providers/{uid}.isActivated`, and the client reads them back
- * through `FirebaseService.fetchWorkerPrivileges` (read-only, upgrade-only, fail-closed).
+ * through `FirebaseService.fetchWorkerPrivileges` (read-only, server-fresh, fail-closed; non-approval or unread results clear cached grants).
  * `firestore.rules` denies any client write to the same fields via `touchesPrivilegedUserFields`.
  *
  * That leaves one hole the rules cannot close: a *local* write. The repository had four such methods —

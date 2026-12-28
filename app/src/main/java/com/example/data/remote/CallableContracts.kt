@@ -466,6 +466,11 @@ object CallableContracts {
             name = "setDoorstepPin",
             required = mapOf("jobId" to CallableValueType.STRING, "pin" to CallableValueType.STRING)
         ),
+        // D-2026-11-24-3: only the server may record a job owner's explicit dispatch opt-in.
+        CallableContract(
+            name = "setJobDispatchEnabled",
+            required = mapOf("jobId" to CallableValueType.STRING, "enabled" to CallableValueType.BOOLEAN)
+        ),
         CallableContract(
             name = "verifyDoorstepPin",
             required = mapOf("jobId" to CallableValueType.STRING, "pin" to CallableValueType.STRING)

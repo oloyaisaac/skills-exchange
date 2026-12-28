@@ -6489,3 +6489,21 @@ files intentionally changed; the3preexisting tracked deletions are unchanged. Cu
 MainScreen.kt:67, docs/DOCUMENT_MAP.md:38, functions/src/pricing.ts:336 and
 verification/reports/VERIFICATION_04.md:1161 are recorded, not hidden or attributed to this slice.
 No new Android/Room/Firestore execution or production acceptance claim. NOT READY.
+
+## 2026-11-24 — Kampala pilot readiness audit (documentation only; NO-GO)
+
+Added `docs/triage/KAMPALA_PILOT_READINESS_2027-03-22.md`, a current dirty-checkout source review and
+prioritized pilot gate register for the 22 March 2027 target. Updated the PRD project-level readiness/date
+metadata without changing story objects or statuses; appended an additive payment-scope decision D-86 while
+preserving D-48; added a pilot gate overlay to `TASKS.md`/`AGENT_STATE.md`; corrected README payment and audit
+provenance wording. The 10% total worker deduction policy remains; provider APIs, escrow/fund holding,
+automated collection verification, refunds and payouts are deferred, and cash agreement is not payment proof
+or platform fee collection. Manual cash-fee handling remains unresolved. No application source, deployed
+configuration, feature path, provider call, account activation, or money movement changed.
+
+Fresh local evidence: Functions build and freshness, **3018/3018** Functions unit/callable tests, lint and the
+configured coverage gate pass; root workflow/CI, catalogue, and Storage structural/static checks pass. Android,
+Firestore/Storage emulator, deployed Firebase, real provider/SMS/FCM, legal, and field acceptance were not run
+or established. Java/JDK and Firebase CLI were absent. Decision remains **NO-GO on available evidence**; keep
+the implementation cutoff at 22 February as a planning target and reserve 28 days for acceptance before the
+22 March go/no-go.

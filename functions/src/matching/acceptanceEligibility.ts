@@ -1,10 +1,13 @@
 import { exclusionReason, type ExclusionReason } from "./eligibility";
+import { workerKycStatus, type WorkerKycRecord } from "./kycStatus";
 import { toEpochMs } from "./persistence";
 
 /** Reuse discovery's hard gates against CURRENT transaction snapshots, not the contacted list. */
 export function currentAcceptanceExclusion(input: {
   workerUid: string;
   provider: Record<string, unknown> | null;
+  /** Current canonical `worker_kyc/{uid}` snapshot; never copied from `providers`. */
+  kyc: WorkerKycRecord;
   job: Record<string, unknown>;
   radiusKm: number;
   now: number;
@@ -22,7 +25,7 @@ export function currentAcceptanceExclusion(input: {
     category: typeof provider.category === "string" ? provider.category : "",
     skillsCsv: typeof provider.skillsCsv === "string" ? provider.skillsCsv : "",
     isActivated: provider.isActivated === true,
-    kycStatus: typeof provider.kycStatus === "string" ? provider.kycStatus : "",
+    kycStatus: workerKycStatus(input.kyc),
     isAvailable: provider.isAvailable === true,
     unavailableUntil: provider.unavailableUntil,
     suspended: provider.suspended === true || provider.isSuspended === true,

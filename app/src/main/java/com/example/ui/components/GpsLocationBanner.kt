@@ -44,6 +44,8 @@ fun GpsLocationBanner(
     modifier: Modifier = Modifier
 ) {
     var showEditDialog by remember { mutableStateOf(false) }
+    val hasCurrentFix = gpsState.isUsingCurrentLocation && gpsState.isPermissionGranted &&
+        gpsState.latitude != null && gpsState.longitude != null
 
     if (showEditDialog) {
         EditLocationDialog(
@@ -71,14 +73,14 @@ fun GpsLocationBanner(
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = when {
-            gpsState.isPermissionGranted -> IndustrialEmeraldLight
+            hasCurrentFix -> IndustrialEmeraldLight
             gpsState.errorMessage != null -> AmberUrgentLight
             else -> Color(0xFFF0F7FF)
         },
         border = androidx.compose.foundation.BorderStroke(
             width = 1.dp,
             color = when {
-                gpsState.isPermissionGranted -> IndustrialEmerald
+                hasCurrentFix -> IndustrialEmerald
                 gpsState.errorMessage != null -> AmberUrgent
                 else -> SignalBlue.copy(alpha = 0.5f)
             }
@@ -104,7 +106,7 @@ fun GpsLocationBanner(
                         .size(26.dp)
                         .background(
                             when {
-                                gpsState.isPermissionGranted -> IndustrialEmerald
+                                hasCurrentFix -> IndustrialEmerald
                                 gpsState.errorMessage != null -> AmberUrgent
                                 else -> SignalBlue
                             },
@@ -124,7 +126,7 @@ fun GpsLocationBanner(
                     } else {
                         Icon(
                             imageVector = when {
-                                gpsState.isPermissionGranted -> Icons.Default.GpsFixed
+                                hasCurrentFix -> Icons.Default.GpsFixed
                                 gpsState.errorMessage != null -> Icons.Default.Warning
                                 else -> Icons.Default.MyLocation
                             },
@@ -142,15 +144,15 @@ fun GpsLocationBanner(
                     Text(
                         text = when {
                             gpsState.isLocating -> "📍 GPS Locating..."
-                            gpsState.isPermissionGranted -> "📍 Live: ${gpsState.detectedNeighborhood}"
                             gpsState.errorMessage != null -> "⚠️ ${gpsState.errorMessage}"
+                            hasCurrentFix -> "📍 Live: ${gpsState.detectedNeighborhood ?: "district unknown"}"
                             else -> "📍 Match specialists in $currentDistrict"
                         },
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = when {
-                            gpsState.isPermissionGranted -> IndustrialEmeraldDark
                             gpsState.errorMessage != null -> RedDanger
+                            hasCurrentFix -> IndustrialEmeraldDark
                             else -> Slate900
                         },
                         maxLines = 1,
@@ -159,8 +161,8 @@ fun GpsLocationBanner(
                     Text(
                         text = when {
                             gpsState.isLocating -> "Acquiring satellite lock..."
-                            gpsState.isPermissionGranted -> "${gpsState.accuracyMeters.toInt()}m accuracy filtering"
                             gpsState.errorMessage != null -> "Select district or retry"
+                            hasCurrentFix -> "${gpsState.accuracyMeters.toInt()}m accuracy filtering"
                             else -> "Auto-match specialists near your street"
                         },
                         fontSize = 10.sp,
@@ -189,24 +191,10 @@ fun GpsLocationBanner(
                     )
                 }
 
-                if (!gpsState.isPermissionGranted && gpsState.errorMessage == null) {
-                    Button(
-                        onClick = onRequestGps,
-                        enabled = !gpsState.isLocating,
-                        shape = RoundedCornerShape(6.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = SignalBlue),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.height(28.dp)
-                    ) {
-                        Text(
-                            text = if (gpsState.isLocating) "Locating..." else "Use GPS",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                } else if (gpsState.isPermissionGranted) {
+                if (hasCurrentFix) {
                     IconButton(
                         onClick = onRequestGps,
+                        enabled = !gpsState.isLocating,
                         // R12-P2-04: 48dp touch target.
                         modifier = Modifier.size(48.dp)
                     ) {
@@ -220,13 +208,20 @@ fun GpsLocationBanner(
                 } else {
                     Button(
                         onClick = onRequestGps,
+                        enabled = !gpsState.isLocating,
                         shape = RoundedCornerShape(6.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AmberUrgent),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (gpsState.errorMessage == null) SignalBlue else AmberUrgent
+                        ),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                         modifier = Modifier.height(28.dp)
                     ) {
                         Text(
-                            text = stringResource(R.string.gpslocationb_retry_gps),
+                            text = when {
+                                gpsState.isLocating -> "Locating..."
+                                gpsState.errorMessage == null -> "Use GPS"
+                                else -> stringResource(R.string.gpslocationb_retry_gps)
+                            },
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )

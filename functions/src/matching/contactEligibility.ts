@@ -43,9 +43,10 @@ export async function dispatchContactAllowed(db: Firestore, input: DispatchConta
       !Number.isSafeInteger(input.attemptNumber) || input.attemptNumber < 1) return false;
   return db.runTransaction(async tx => {
     const now = input.now ?? Date.now();
-    const [jobSnap, workerSnap, attemptSnap, userSnap] = await Promise.all([
+    const [jobSnap, workerSnap, kycSnap, attemptSnap, userSnap] = await Promise.all([
       tx.get(db.collection("jobs").doc(input.jobId)),
       tx.get(db.collection("providers").doc(input.workerUid)),
+      tx.get(db.collection("worker_kyc").doc(input.workerUid)),
       tx.get(db.collection("dispatch_attempts").doc(attemptDocumentId(input.jobId, input.attemptNumber))),
       tx.get(db.collection("users").doc(input.workerUid)),
     ]);
@@ -72,6 +73,7 @@ export async function dispatchContactAllowed(db: Firestore, input: DispatchConta
       tx.get(db.collection("blocked_users").doc(blockIdFor(input.workerUid, posterUid))),
     ]);
     return currentAcceptanceExclusion({ workerUid: input.workerUid, job, provider: workerSnap.data() ?? {},
+      kyc: kycSnap.exists ? kycSnap.data() ?? {} : null,
       radiusKm: typeof attempt.radiusKm === "number" ? attempt.radiusKm : NaN,
       now, mutuallyBlocked: outgoing.exists || incoming.exists }) === null;
   });

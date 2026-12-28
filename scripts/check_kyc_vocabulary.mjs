@@ -1,33 +1,12 @@
 #!/usr/bin/env node
 /**
- * AUDIT-R39: `worker_kyc` has two status vocabularies and the gate reads the empty one.
+ * Guard the KYC authorization vocabulary at the Firestore boundary.
  *
- * The same document is written by two parties with two different field names:
- *
- *   - the CLIENT submits `{ kycStatus, workerId, submissionTimestamp, photos }`, and the creation
- *     rule explicitly requires `kycStatus != 'APPROVED'`;
- *   - the ADMIN review callable (`kyc_review`) writes `{ status: newStatus, ... }`;
- *   - `isWorkerKycApproved()` in `firestore.rules` reads `.data.kycStatus`, and the activation
- *     callable reads `.data.status`.
- *
- * So `kycStatus` can never hold `'APPROVED'` (the only writer that could set it is the client, and
- * the rule forbids exactly that value), which makes `isWorkerKycApproved()` permanently false and the
- * transitions behind it — `ACCEPTED_FUNDED → IN_PROGRESS`, and the guarantor-submission create —
- * unreachable.
- *
- * The rules suite does not notice: its fixture seeds `{ kycStatus: 'APPROVED' }` with security rules
- * bypassed, i.e. a state no writer in this repository produces. That is why this needs a guard
- * rather than a test — the test is written against the database, and the defect is in the writer.
- *
- * This guard does not demand a particular fix. It refuses the two ways of getting it wrong:
- *
- *   1. silently "fixing" it by editing one side only (renaming the predicate's field to `status`,
- *      or renaming the admin writer to `kycStatus`) without moving the other writers with it; and
- *   2. deleting the predicate's readers instead, leaving a rule that can never fire.
- *
- * FULL-039 follow-on: the client helper is now retired. Explicit deny-all mutation rules may
- * replace it, but approval readers must still cover the canonical server review status. Legacy
- * fixtures remain to detect half-fixes; no empty/missing/comment-only policy counts as server-only.
+ * The admin review callable writes the current decision to `worker_kyc/{uid}.status`. A legacy
+ * `kycStatus` value is still accepted only when `status` is absent; an unconditional OR is unsafe
+ * because a stale legacy approval could override a canonical rejection. This check also pins the
+ * activation reader to the admin-written field and verifies that all client mutations of the private
+ * KYC record remain explicitly denied.
  *
  * Run: node scripts/check_kyc_vocabulary.mjs [--selftest]
  */
@@ -61,26 +40,30 @@ function kycClientMutationsDenied(source) {
     writes.every(rule => rule.expression === "false");
 }
 
-/** Field names, and whether a `'APPROVED'` literal appears alongside each. */
+/** Field names, canonical-precedence semantics, and the matching admin writer. */
 export function vocabulary(rulesSource, indexSource) {
-  /** The body of a `function name() { ... }` in the rules, bounded by the next function or allow. */
+  // Comments are not policy. Strip them before parsing so a comment describing a field cannot make
+  // a predicate that no longer reads it appear compliant.
+  const executableRules = rulesSource.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, " ");
+  /** The body of a `function name(args) { ... }` in the rules, bounded by balanced braces. */
   const rulesFunction = (name) => {
-    const marker = `function ${name}()`;
-    const at = rulesSource.indexOf(marker);
-    if (at < 0) return "";
-    const open = rulesSource.indexOf("{", at);
+    const marker = new RegExp(`function\\s+${name}\\s*\\([^)]*\\)\\s*\\{`);
+    const found = marker.exec(executableRules);
+    if (!found) return "";
+    const open = found.index + found[0].lastIndexOf("{");
     let depth = 0;
-    for (let i = open; i < rulesSource.length; i += 1) {
-      if (rulesSource[i] === "{") depth += 1;
-      else if (rulesSource[i] === "}") {
+    for (let i = open; i < executableRules.length; i += 1) {
+      if (executableRules[i] === "{") depth += 1;
+      else if (executableRules[i] === "}") {
         depth -= 1;
-        if (depth === 0) return rulesSource.slice(open, i + 1);
+        if (depth === 0) return executableRules.slice(open, i + 1);
       }
     }
     return "";
   };
 
   const predicateBody = rulesFunction("isWorkerKycApproved");
+  const decisionBody = rulesFunction("isApprovedWorkerKycDecision");
   const creationBody = rulesFunction("isKycClientSubmitted");
 
     // The admin review writer, in either form: `.update({ ... })` on the worker_kyc doc, or the
@@ -137,7 +120,8 @@ export function vocabulary(rulesSource, indexSource) {
   const activationReads = /kycData\?\.(\w+)/.exec(activationBody)?.[1] ??
     /kyc\.get\(["'](\w+)["']\)\s*!==\s*["']APPROVED["']/.exec(activationBody)?.[1] ?? "?";
 
-  // Reads either vocabulary, in either spelling: `.status` / `.get('status', …)`.
+  // Reads either vocabulary, in either spelling: `.status` / `.get('status', …)`. Include the
+  // named decision helper because the rule predicate deliberately delegates field precedence to it.
   const readsStatus = (body) => /\.status\b/.test(body) || /\.get\(\s*['"]status['"]/.test(body);
   const readsKycStatus = (body) => /\.kycStatus\b/.test(body) || /\.get\(\s*['"]kycStatus['"]/.test(body);
   const fieldRead = (body) => {
@@ -146,15 +130,40 @@ export function vocabulary(rulesSource, indexSource) {
     if (readsStatus(body)) return "status";
     return "?";
   };
+  const decisionParameter = /function\s+isApprovedWorkerKycDecision\s*\(\s*(\w+)/.exec(executableRules)?.[1];
+  const compactDecision = decisionBody.replace(/\s+/g, "");
+  const predicateUsesDecisionHelper = /isApprovedWorkerKycDecision\s*\(/.test(predicateBody);
+  const predicateUsesCanonicalPrecedence = Boolean(decisionParameter && predicateUsesDecisionHelper &&
+    compactDecision.includes(`${decisionParameter}.keys().hasAny(['status'])&&${decisionParameter}.get('status','')=='APPROVED'`) &&
+    compactDecision.includes(`!${decisionParameter}.keys().hasAny(['status'])&&${decisionParameter}.get('kycStatus','')=='APPROVED'`));
+  const identityBody = rulesFunction("isVerifiedIdentity");
+  const compactIdentity = identityBody.replace(/\s+/g, "");
+  const identityUsesDecisionHelper = /isApprovedWorkerKycDecision\s*\(/.test(identityBody);
+  const identityReadsLegacyDirect = /\.get\(\s*['"]kycStatus['"]|\.kycStatus\b/.test(identityBody);
+  const identityReadsProfileMirror = /\bworkerKycStatus\b/.test(identityBody);
+  const identityProfileFallbackGuarded = !identityReadsProfileMirror || compactIdentity.includes(
+    "!exists(/databases/$(database)/documents/worker_kyc/$(uid))"
+  );
+  const identityUsesCanonicalDecision = Boolean(identityUsesDecisionHelper && !identityReadsLegacyDirect &&
+    readsStatus(decisionBody) && (!readsKycStatus(decisionBody) || predicateUsesCanonicalPrecedence));
+  const creationField = /request\.resource\.data\.(kycStatus|status)\b/.exec(creationBody)?.[1] ??
+    (creationBody.includes("kycStatus") ? "kycStatus" : creationBody.includes("'status'") ? "status" : "?");
+  const creationForbidsApproved = creationField !== "?" && new RegExp(
+    `request\\.resource\\.data\\.${creationField}\\s*!=\\s*['"]APPROVED['"]`
+  ).test(creationBody);
 
   return {
     clientMutationsDenied: kycClientMutationsDenied(rulesSource),
-    predicateReads: fieldRead(predicateBody),
-    creationForbidsApproved: /kycStatus\s*!=\s*'APPROVED'/.test(creationBody),
-    creationField: creationBody.includes("kycStatus") ? "kycStatus" : creationBody.includes("'status'") ? "status" : "?",
+    predicateReads: fieldRead(`${predicateBody}\n${decisionBody}`),
+    predicateUsesCanonicalPrecedence,
+    identityUsesCanonicalDecision,
+    identityProfileFallbackGuarded,
+    creationForbidsApproved,
+    creationField,
     adminWrites: /\bkycStatus\s*:/.test(adminBody) ? "kycStatus" : /\bstatus\s*:/.test(adminBody) ? "status" : "?",
     activationReads,
     predicateBody,
+    decisionBody,
     adminBody,
   };
 }
@@ -174,13 +183,23 @@ export function check(rootDir) {
   if (v.adminWrites === "?") {
     problems.push("the worker_kyc admin review writer no longer writes an identifiable field — update this guard");
   }
+  if (!v.identityUsesCanonicalDecision) {
+    problems.push("isVerifiedIdentity() must use the canonical-precedence KYC decision helper, not an independent legacy alias check");
+  }
+  if (!v.identityProfileFallbackGuarded) {
+    problems.push("the users.workerKycStatus compatibility fallback must be disabled whenever a worker_kyc record exists");
+  }
 
-  // Server-only intake retires the old client vocabulary, but may not detach either approval
-  // reader from the real review writer. Only explicit denial of ALL mutation actions qualifies;
+  if (v.predicateReads === "both" && !v.predicateUsesCanonicalPrecedence) {
+    problems.push("a legacy kycStatus approval may be used only when canonical status is absent; an unconditional OR lets stale approvals override review");
+  }
+
+  // Server-only intake retires the old client vocabulary, but the authorization predicate must
+  // still follow the server review writer. Only explicit denial of ALL mutation actions qualifies;
   // an absent block, a comment or another admin write statement never does.
   if (v.clientMutationsDenied) {
     if (!["status", "both"].includes(v.predicateReads) || v.adminWrites !== "status" || v.activationReads !== "status") {
-      problems.push("server-only worker_kyc still requires the approval predicate, review writer and activation reader to agree on status");
+      problems.push("server-only worker_kyc still requires the approval predicate, review writer and activation reader to agree on canonical status");
     }
     return problems;
   }
@@ -189,55 +208,33 @@ export function check(rootDir) {
     v.predicateReads === "status" &&
     v.adminWrites === "status" &&
     v.activationReads === "status" &&
-    // The creation rule must then require that same field, or the client shape is still separate.
-    v.creationField === "status";
+    v.creationField === "status" &&
+    v.creationForbidsApproved;
+  if (converged) return problems;
 
-  // SEC-005: the predicate may instead read BOTH vocabularies. That is not a half-edit -- it is the
-  // state that makes the gate reachable, because an approval written to either field is honoured.
-  // It is only acceptable while the admin writer is on `status` (the field the activation gate
-  // reads) and the creation rule still forbids the client setting APPROVED.
+  // A dual-vocabulary reader is compatible only when the canonical field's presence gates the
+  // legacy fallback, while the server writes status and client creation cannot self-approve.
   if (v.predicateReads === "both") {
+    if (!v.predicateUsesCanonicalPrecedence) {
+      // The diagnostic above identifies the security defect; no second split-vocabulary error needed.
+    }
     if (v.adminWrites !== "status") {
-      problems.push(
-        `isWorkerKycApproved() reads both vocabularies but the admin writer now writes ` +
-          `\`${v.adminWrites}\`; the predicate must keep covering the field the admin actually writes.`
-      );
+      problems.push(`isWorkerKycApproved() compatibility fallback must still cover the admin-written field; writer is \`${v.adminWrites}\`.`);
     }
     if (!v.creationForbidsApproved) {
-      problems.push(
-        "the worker_kyc creation rule no longer forbids kycStatus 'APPROVED'. That rule is the only " +
-          "reason a worker cannot self-approve; removing it is a HIGH-severity change, not a cleanup."
-      );
+      problems.push("the worker_kyc creation rule must prevent client self-approval while the legacy intake path exists");
+    }
+    if (v.activationReads !== "status") {
+      problems.push("the activation reader must use the canonical status written by admin review");
     }
     return problems;
   }
 
-  if (converged) return problems; // moved to one vocabulary; nothing to pin
-
-  // Not converged. That is the current, documented state — but only if the split is exactly the
-  // known one. Anything else is a half-done edit.
-  if (v.predicateReads !== "kycStatus") {
-    problems.push(
-      `isWorkerKycApproved() reads \`${v.predicateReads}\` while the admin writer writes ` +
-        `\`${v.adminWrites}\`. Changing one side of a two-vocabulary field is how this defect ` +
-        `happens; move the client shape, the admin writer and this predicate together, or leave ` +
-        `them all as they are (the split is documented in firestore.rules).`
-    );
-  }
-  if (v.adminWrites !== "status") {
-    problems.push(
-      `the worker_kyc admin writer now writes \`${v.adminWrites}\` but isWorkerKycApproved() reads ` +
-        `\`${v.predicateReads}\`. If the admin has been moved to the client's vocabulary, the ` +
-        `creation rule must require that field too, and the rules fixture must stop seeding the ` +
-        `value it used to bypass.`
-    );
-  }
-  if (!v.creationForbidsApproved) {
-    problems.push(
-      "the worker_kyc creation rule no longer forbids kycStatus 'APPROVED'. That rule is the only " +
-        "reason a worker cannot self-approve; removing it is a HIGH-severity change, not a cleanup."
-    );
-  }
+  problems.push(
+    `KYC authorization is not aligned with the current server decision (predicate reads \`${v.predicateReads}\`, ` +
+      `admin writes \`${v.adminWrites}\`, activation reads \`${v.activationReads}\`). Use canonical status, ` +
+      "or the guarded legacy fallback, and keep all client mutations explicitly denied."
+  );
   return problems;
 }
 
@@ -250,8 +247,7 @@ function main() {
     process.exit(1);
   }
   console.log(
-    "check_kyc_vocabulary: OK (isWorkerKycApproved() reads both vocabularies, so an approval the " +
-      "admin review writes is covered; legacy client creation forbids approval or all client mutations are explicitly denied)"
+    "check_kyc_vocabulary: OK (canonical status wins, legacy approval is fallback-only, identity verification shares that decision, activation reads the admin decision, and client KYC mutations are denied)"
   );
 }
 
@@ -261,12 +257,42 @@ function runSelfTest() {
   const rules = path.join(tmp, "firestore.rules");
   const index = path.join(tmp, "functions/src/index.ts");
 
-  // SEC-005 shape: the predicate reads every field an approval can land in.
+  // An unconditional OR is the stale-alias bug: the rejected row below could still pass it.
   const RULES_BOTH = `
+    function isApprovedWorkerKycDecision(decision) {
+      return (decision.keys().hasAny(['status']) && decision.get('status', '') == 'APPROVED') ||
+        (!decision.keys().hasAny(['status']) && decision.get('kycStatus', '') == 'APPROVED');
+    }
     function isWorkerKycApproved() {
       return exists(/x) &&
         (get(/x).data.get('status', '') == 'APPROVED' ||
          get(/x).data.get('kycStatus', '') == 'APPROVED');
+    }
+    function isVerifiedIdentity(uid) {
+      return exists(/databases/$(database)/documents/worker_kyc/$(uid)) &&
+        isApprovedWorkerKycDecision(get(/databases/$(database)/documents/worker_kyc/$(uid)).data);
+    }
+    function isKycClientSubmitted() {
+      return request.resource.data.keys().hasOnly(['kycStatus', 'workerId'])
+          && request.resource.data.kycStatus != 'APPROVED';
+    }
+`;
+  const RULES_CANONICAL = `
+    function isApprovedWorkerKycDecision(decision) {
+      return (decision.keys().hasAny(['status']) &&
+          decision.get('status', '') == 'APPROVED') ||
+        (!decision.keys().hasAny(['status']) &&
+          decision.get('kycStatus', '') == 'APPROVED');
+    }
+    function isWorkerKycApproved() {
+      return exists(/x) && isApprovedWorkerKycDecision(get(/x).data);
+    }
+    function isVerifiedIdentity(uid) {
+      return (exists(/databases/$(database)/documents/worker_kyc/$(uid)) &&
+        isApprovedWorkerKycDecision(get(/databases/$(database)/documents/worker_kyc/$(uid)).data)) ||
+        (!exists(/databases/$(database)/documents/worker_kyc/$(uid)) &&
+         exists(/databases/$(database)/documents/users/$(uid)) &&
+         get(/databases/$(database)/documents/users/$(uid)).data.get('workerKycStatus', '') == 'APPROVED');
     }
     function isKycClientSubmitted() {
       return request.resource.data.keys().hasOnly(['kycStatus', 'workerId'])
@@ -274,8 +300,14 @@ function runSelfTest() {
     }
 `;
   const RULES = (predicateField) => `
+    function isApprovedWorkerKycDecision(decision) {
+      return decision.${predicateField} == 'APPROVED';
+    }
     function isWorkerKycApproved() {
       return exists(/x) && get(/x).data.${predicateField} == 'APPROVED';
+    }
+    function isVerifiedIdentity(uid) {
+      return exists(/x) && isApprovedWorkerKycDecision(get(/x).data);
     }
     function isKycClientSubmitted() {
       return request.resource.data.keys().hasOnly(['kycStatus', 'workerId'])
@@ -303,10 +335,10 @@ function runSelfTest() {
     }
   };
 
-  // 1. The known, documented split: predicate reads kycStatus, admin writes status.
+  // 1. A predicate reading the legacy field alone cannot observe the admin's canonical decision.
   fs.writeFileSync(rules, RULES("kycStatus"));
   fs.writeFileSync(index, INDEX("status", "status"));
-  expect("known split is allowed", check(tmp), false);
+  expect("legacy-only predicate is rejected", check(tmp), true);
 
   // 2. Half-fix A: only the predicate is renamed.
   fs.writeFileSync(rules, RULES("status"));
@@ -325,23 +357,43 @@ function runSelfTest() {
   fs.writeFileSync(index, INDEX("status", "status"));
   expect("fully converged", check(tmp), false);
 
-  // 5. SEC-005: a predicate reading BOTH vocabularies is the state that makes the gate reachable,
-  //    and is allowed while the admin writer is on `status`.
+  // 5. Compatibility may read both fields only when canonical status presence gates the fallback.
+  fs.writeFileSync(rules, RULES_CANONICAL);
+  fs.writeFileSync(index, INDEX("status", "status"));
+  expect("canonical status takes precedence over legacy alias", check(tmp), false);
+  fs.writeFileSync(
+    rules,
+    RULES_CANONICAL.replace(
+      "function isVerifiedIdentity(uid) {",
+      "function isVerifiedIdentity(uid) { return get(/x).data.get('kycStatus', '') == 'APPROVED' ||"
+    )
+  );
+  expect("identity check rejects a direct stale-alias OR", check(tmp), true);
+  fs.writeFileSync(
+    rules,
+    RULES_CANONICAL.replace(
+      "!exists(/databases/$(database)/documents/worker_kyc/$(uid)) &&",
+      "exists(/databases/$(database)/documents/worker_kyc/$(uid)) &&"
+    )
+  );
+  expect("identity profile mirror is fallback-only without a KYC record", check(tmp), true);
+
+  // 6. The unconditional OR used to pass this guard despite allowing a stale approval to win.
   fs.writeFileSync(rules, RULES_BOTH);
-  fs.writeFileSync(index, INDEX("status", "status"));
-  expect("predicate reads both vocabularies", check(tmp), false);
+  expect("unconditional legacy OR is rejected", check(tmp), true);
 
-  // 6. ...but not if the admin writer has drifted to a field the predicate does not cover.
+  // 7. Canonical fallback cannot drift away from the admin writer.
+  fs.writeFileSync(rules, RULES_CANONICAL);
   fs.writeFileSync(index, INDEX("approvalState", "status"));
-  expect("both-vocabulary predicate with a drifted admin writer", check(tmp), true);
+  expect("canonical-precedence predicate with a drifted admin writer", check(tmp), true);
 
-  // 7. ...and never with the self-approval guard removed.
+  // 8. Nor may compatibility weaken the client self-approval restriction.
   fs.writeFileSync(index, INDEX("status", "status"));
-  fs.writeFileSync(rules, RULES_BOTH.replace("kycStatus != 'APPROVED'", "kycStatus != kycStatus"));
-  expect("both-vocabulary predicate with self-approval allowed", check(tmp), true);
+  fs.writeFileSync(rules, RULES_CANONICAL.replace("kycStatus != 'APPROVED'", "kycStatus != kycStatus"));
+  expect("canonical-precedence predicate with self-approval allowed", check(tmp), true);
 
   // FULL-039: replacing the client helper with explicit mutation denial is stronger, not drift.
-  const SERVER_ONLY = RULES_BOTH.slice(0, RULES_BOTH.indexOf("    function isKycClientSubmitted")) + `
+  const SERVER_ONLY = RULES_CANONICAL.slice(0, RULES_CANONICAL.indexOf("    function isKycClientSubmitted")) + `
     match /worker_kyc/{userId} {
       allow read: if isDocOwner(userId) || canReadKyc();
       allow create: if false;
@@ -376,7 +428,7 @@ function runSelfTest() {
     console.error(`check_kyc_vocabulary --selftest: ${failures} case(s) failed`);
     process.exit(1);
   }
-  console.log("check_kyc_vocabulary --selftest: OK (16 cases: legacy half-fixes and self-approval refused; server-only accepted only with explicit mutation denial and matching approval readers/writer)");
+  console.log("check_kyc_vocabulary --selftest: OK (19 cases: canonical-precedence, identity-lock, self-approval and server-only KYC boundaries)");
 }
 
 main();

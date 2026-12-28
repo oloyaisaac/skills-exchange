@@ -1,0 +1,1696 @@
+{
+  "manifest_id": "skills-exchange-sandbox-recovery-2026-11-24",
+  "schema_version": 1,
+  "snapshot_date": "2026-11-24",
+  "delivery_state": "PARTIAL_RECOVERY_AND_EVIDENCE_RECONCILIATION; NO_FEATURE_PR_CREATED",
+  "purpose": "Preserve the dirty checkout as a recovery source; bind the A-D story inventory and exact current-main file provenance; identify safe candidates, exclusions, dependencies, test evidence and blockers without deployment or live contact.",
+  "repository": "oloyaisaac/skills-exchange",
+  "source_provenance": {
+    "current_branch": "arena/15535ed2-skills-exchange",
+    "local_head": "3a40682929f4b1a2d53dc491eb4c941a25c9a1d7",
+    "origin_main": "140142561b91a3fa4f90976c8a184f30134c58be",
+    "merge_base_head_origin_main": "3a40682929f4b1a2d53dc491eb4c941a25c9a1d7",
+    "local_head_vs_origin_main": {
+      "left_ahead": 1,
+      "right_ahead": 1,
+      "reliable_for_divergence": false,
+      "github_compare_interpretation": {
+        "local_head_ahead": 0,
+        "origin_main_ahead": 894,
+        "status": "behind"
+      },
+      "note": "Local rev-list result is shallow-boundary-limited. GitHub compare 3a406...main reports main 894 commits ahead and the local HEAD is an ancestor; do not use local 1/1 as actual divergence."
+    },
+    "remote_branch_head": "origin/arena/15535ed2-skills-exchange",
+    "remote_branch_oid": "25b2a09870efadcec9850e1ce1f384b124aacfe1",
+    "remote_branch_vs_origin_main": {
+      "left_ahead": 0,
+      "right_ahead": 3,
+      "reliable_source": "GitHub compare API: main...arena/15535ed2-skills-exchange",
+      "status": "behind"
+    },
+    "comparison_basis": "Worktree file bytes compared with origin/main blobs, not the stale local HEAD. Source status relative to local HEAD is retained separately.",
+    "origin_main_blob_count": 1352,
+    "origin_main_identical_file_count": 1215,
+    "origin_main_modified_file_count": 62,
+    "origin_main_missing_worktree_file_count": 75,
+    "origin_main_extra_file_count": 19,
+    "origin_main_delta_file_count": 81,
+    "origin_main_missing_paths": [
+      "functions/coverage/tmp/coverage-89917-1796665286575-0.json",
+      "functions/coverage/tmp/coverage-89929-1796665286645-0.json",
+      "functions/coverage/tmp/coverage-89936-1796665286758-0.json",
+      "functions/coverage/tmp/coverage-89943-1796665286876-0.json",
+      "functions/coverage/tmp/coverage-89950-1796665286987-0.json",
+      "functions/coverage/tmp/coverage-89957-1796665287082-0.json",
+      "functions/coverage/tmp/coverage-89964-1796665287221-0.json",
+      "functions/coverage/tmp/coverage-89971-1796665287316-0.json",
+      "functions/coverage/tmp/coverage-89978-1796665287427-0.json",
+      "functions/coverage/tmp/coverage-89985-1796665287531-0.json",
+      "functions/coverage/tmp/coverage-89992-1796665287645-0.json",
+      "functions/coverage/tmp/coverage-89999-1796665287751-0.json",
+      "functions/coverage/tmp/coverage-90006-1796665287871-0.json",
+      "functions/coverage/tmp/coverage-90013-1796665287982-0.json",
+      "functions/coverage/tmp/coverage-90020-1796665288109-0.json",
+      "functions/coverage/tmp/coverage-90027-1796665288222-0.json",
+      "functions/coverage/tmp/coverage-90034-1796665288335-0.json",
+      "functions/coverage/tmp/coverage-90041-1796665288445-0.json",
+      "functions/coverage/tmp/coverage-90048-1796665288547-0.json",
+      "functions/coverage/tmp/coverage-90055-1796665288634-0.json",
+      "functions/coverage/tmp/coverage-90062-1796665288725-0.json",
+      "functions/coverage/tmp/coverage-90069-1796665288878-0.json",
+      "functions/coverage/tmp/coverage-90076-1796665288975-0.json",
+      "functions/coverage/tmp/coverage-90083-1796665289111-0.json",
+      "functions/coverage/tmp/coverage-90090-1796665289223-0.json",
+      "functions/coverage/tmp/coverage-90097-1796665289375-0.json",
+      "functions/coverage/tmp/coverage-90104-1796665289460-0.json",
+      "functions/coverage/tmp/coverage-90111-1796665289572-0.json",
+      "functions/coverage/tmp/coverage-90118-1796665289691-0.json",
+      "functions/coverage/tmp/coverage-90125-1796665289826-0.json",
+      "functions/coverage/tmp/coverage-90132-1796665289950-0.json",
+      "functions/coverage/tmp/coverage-90139-1796665290063-0.json",
+      "functions/coverage/tmp/coverage-90146-1796665290172-0.json",
+      "functions/coverage/tmp/coverage-90153-1796665290279-0.json",
+      "functions/coverage/tmp/coverage-90160-1796665290414-0.json",
+      "functions/coverage/tmp/coverage-90167-1796665290528-0.json",
+      "functions/coverage/tmp/coverage-90174-1796665291511-0.json",
+      "functions/coverage/tmp/coverage-90181-1796665291609-0.json",
+      "functions/coverage/tmp/coverage-90188-1796665291746-0.json",
+      "functions/coverage/tmp/coverage-90195-1796665291836-0.json",
+      "functions/coverage/tmp/coverage-90202-1796665291941-0.json",
+      "functions/coverage/tmp/coverage-90209-1796665292106-0.json",
+      "functions/coverage/tmp/coverage-90216-1796665292231-0.json",
+      "functions/coverage/tmp/coverage-90223-1796665292365-0.json",
+      "functions/coverage/tmp/coverage-90230-1796665292500-0.json",
+      "functions/coverage/tmp/coverage-90237-1796665292660-0.json",
+      "functions/coverage/tmp/coverage-90244-1796665292774-0.json",
+      "functions/coverage/tmp/coverage-90251-1796665292907-0.json",
+      "functions/coverage/tmp/coverage-90258-1796665293027-0.json",
+      "functions/coverage/tmp/coverage-90265-1796665293114-0.json",
+      "functions/coverage/tmp/coverage-90272-1796665293212-0.json",
+      "functions/coverage/tmp/coverage-90279-1796665293332-0.json",
+      "functions/coverage/tmp/coverage-90286-1796665293428-0.json",
+      "functions/coverage/tmp/coverage-90293-1796665293528-0.json",
+      "functions/coverage/tmp/coverage-90300-1796665293626-0.json",
+      "functions/coverage/tmp/coverage-90307-1796665293718-0.json",
+      "functions/coverage/tmp/coverage-90314-1796665293805-0.json",
+      "functions/coverage/tmp/coverage-90321-1796665293891-0.json",
+      "functions/coverage/tmp/coverage-90328-1796665293972-0.json",
+      "functions/coverage/tmp/coverage-90335-1796665294068-0.json",
+      "functions/coverage/tmp/coverage-90342-1796665294173-0.json",
+      "functions/coverage/tmp/coverage-90349-1796665294270-0.json",
+      "functions/coverage/tmp/coverage-90356-1796665294389-0.json",
+      "functions/coverage/tmp/coverage-90363-1796665294519-0.json",
+      "functions/coverage/tmp/coverage-90370-1796665294611-0.json",
+      "functions/coverage/tmp/coverage-90377-1796665294702-0.json",
+      "functions/coverage/tmp/coverage-90384-1796665294797-0.json",
+      "functions/coverage/tmp/coverage-90391-1796665294934-0.json",
+      "functions/coverage/tmp/coverage-90398-1796665295032-0.json",
+      "functions/coverage/tmp/coverage-90405-1796665295109-0.json",
+      "functions/coverage/tmp/coverage-90412-1796665295211-0.json",
+      "functions/coverage/tmp/coverage-90419-1796665295315-0.json",
+      "functions/coverage/tmp/coverage-90426-1796665295426-0.json",
+      "functions/coverage/tmp/coverage-90433-1796665295535-0.json",
+      "functions/coverage/tmp/coverage-90440-1796665295625-0.json"
+    ],
+    "origin_main_missing_disposition": "All missing paths are generated coverage JSON blobs under functions/coverage/tmp. They are absent; no restore or deletion occurred.",
+    "raw_git_status_vs_local_head": {
+      "modified_vs_local_head": 220,
+      "deleted_vs_local_head": 4,
+      "untracked": 831
+    },
+    "raw_git_status_entry_count": 1055,
+    "staged_path_count": 0,
+    "staged_paths": [],
+    "path_ledger_snapshot_note": "Content comparison to current origin/main blobs, not local HEAD. The 81-path source ledger is refreshed from current worktree bytes; the two manifest outputs are self-excluded. Modified paths retain origin/main blob OIDs; current hashes are SHA-256.",
+    "prd_comparison": {
+      "current_prd_sha256": "83be3f93bdeeb8f3ec19fe4ce335a8e967ce51dc3fc46ab92f9f14b018283bc3",
+      "origin_main_prd_sha256": "ed9f987741c9acb9fe0f12bce7c9ff9f5f8ccbe03358f4fbee96aa22e44af40e",
+      "story_object_differences_from_origin_main": [
+        {
+          "id": "FULL-038",
+          "changed_fields": [
+            "test_results"
+          ]
+        }
+      ],
+      "root_metadata_diff_keys": [
+        "project",
+        "last_updated"
+      ]
+    },
+    "repository_is_shallow": true,
+    "shallow_boundary_oids": [
+      "140142561b91a3fa4f90976c8a184f30134c58be",
+      "3a40682929f4b1a2d53dc491eb4c941a25c9a1d7"
+    ],
+    "local_remote_tracking_ref_present": false,
+    "live_remote_branch_oid": "25b2a09870efadcec9850e1ce1f384b124aacfe1",
+    "local_git_rev_list_head_triple_dot_origin_main": {
+      "left_ahead": 1,
+      "right_ahead": 1,
+      "reliable_for_divergence": false,
+      "reason": "Both HEAD and origin/main are shallow boundaries in .git/shallow; local merge-base returns no commit."
+    },
+    "merge_base_source": "GitHub compare API; local shallow checkout cannot calculate merge-base."
+  },
+  "github_reconciliation": {
+    "fresh_open_pr_count": 0,
+    "open_prs": [],
+    "session_branch_note_status": "pr_open",
+    "reconciled_state": "Fresh GitHub CLI query returns zero open PRs; gh pr list --state all --head arena/15535ed2-skills-exchange reports PR #287 MERGED (and #286/#285 etc. merged). The live branch ref still exists on GitHub at 25b2a09870efadcec9850e1ce1f384b124aacfe1. Do not duplicate merged GAP-011/GAP-015 work. The latest Arena branch note says pr_open; this conflict is preserved without attempting PR mutation.",
+    "pr_287": {
+      "number": 287,
+      "url": "https://github.com/oloyaisaac/skills-exchange/pull/287",
+      "title": "feat: harden GAP-011 receipts and GAP-015 appeal verification",
+      "state": "MERGED",
+      "head_ref": "arena/15535ed2-skills-exchange",
+      "head_oid": "25b2a09870efadcec9850e1ce1f384b124aacfe1",
+      "base_ref": "main",
+      "merge_oid": "140142561b91a3fa4f90976c8a184f30134c58be",
+      "reported_merged_at": "2026-12-27T08:04:44Z",
+      "timestamp_consistent_with_session_date": false,
+      "scope_summary": "Collection receipt bindings/refund receipt commit hardening and GAP-015 Firestore emulator appeal verification; no live payment or provider action claimed in the PR body."
+    },
+    "branch_delivery_blocker": "The latest Arena note still says pr_open, but fresh GitHub CLI queries report no open PR and show PR #287 MERGED on the same-name branch. The live branch exists at 25b2a09870efadcec9850e1ce1f384b124aacfe1 and GitHub compare says it is 0 ahead/3 behind main; its local remote-tracking ref is absent. The local checkout is shallow at HEAD 3a40682929f4b1a2d53dc491eb4c941a25c9a1d7; GitHub compare says it is 0 ahead/894 behind main, while local rev-list 1/1 is not reliable. No PR, commit, push, merge, branch switch, or branch creation was performed; recovery-only remains the safe default.",
+    "chronology_note": "The reported merge timestamp is later than the supplied session date (2026-11-24); preserve the timestamp discrepancy."
+  },
+  "story_inventory": {
+    "source_json": "docs/triage/unfinished_story_inventory_reconciled_2026-11-24.json",
+    "source_markdown": "docs/triage/unfinished_story_inventory_reconciled_2026-11-24.md",
+    "source_prd": "prd.json",
+    "source_prd_sha256": "83be3f93bdeeb8f3ec19fe4ce335a8e967ce51dc3fc46ab92f9f14b018283bc3",
+    "canonical_story_count": 403,
+    "done_count": 235,
+    "non_done_count": 168,
+    "requested_count": 169,
+    "count_discrepancy": "UNRESOLVED: use the 168 canonical non-DONE stories; do not invent a 169th story.",
+    "status_counts": {
+      "BLOCKED": 4,
+      "DONE": 235,
+      "IMPLEMENTING": 15,
+      "IN_PROGRESS": 22,
+      "NOT_STARTED": 73,
+      "TESTING": 15,
+      "UNVERIFIED": 8,
+      "VERIFICATION_PENDING": 31
+    },
+    "category_counts": {
+      "A": 33,
+      "B": 41,
+      "C": 67,
+      "D": 27
+    },
+    "full_story_startability_counts": {
+      "A": 18,
+      "B": 2,
+      "C": 0,
+      "D": 0
+    },
+    "category_definitions_source": "Existing provisional A-D definitions are preserved in the reconciled inventory; not owner-approved product policy.",
+    "E": {
+      "state": "UNRESOLVED",
+      "defined": false,
+      "definition": null,
+      "assigned_story_ids": [],
+      "decision": "User explicitly directed that E remain undefined and unassigned."
+    },
+    "updated_story_evidence": [
+      "One additive FULL-038.test_results entry records the isolated source-only Functions run; status remains IMPLEMENTING. No other story status changed."
+    ],
+    "prior_snapshots_preserved": [
+      "docs/triage/unfinished_story_inventory_2026-11-24.{json,md}",
+      "docs/triage/unfinished_story_inventory_2026-12-25.{json,md}",
+      "docs/triage/unfinished_story_inventory_2026-12-26.{json,md}"
+    ],
+    "date_reconciliation": {
+      "snapshot_label": "2026-11-24",
+      "status": "UNRESOLVED_TIMELINE_CONFLICT",
+      "observed_before_this_annotation": {
+        "json_filesystem_mtime_utc": "2026-12-28T15:30:34.773069747Z",
+        "markdown_filesystem_mtime_utc": "2026-12-28T15:30:52.445503397Z"
+      },
+      "note": "The repository/session audit label is 2026-11-24, while the filesystem mtimes observed immediately before this annotation are 2026-12-28. Filesystem mtimes are metadata, not authenticated content-generation times. Keep 2026-11-24 as a snapshot label only; the PRD hash binds the source bytes but does not resolve when this inventory was generated. Do not present the date as verified generation time or the inventory as current until chronology is reconciled."
+    }
+  },
+  "owner_and_user_constraints": [
+    {
+      "decision": "E undefined and unassigned."
+    },
+    {
+      "decision": "168 canonical non-DONE records; 169 unresolved; no invented story."
+    },
+    {
+      "decision": "No cross-job worker exclusivity lock/lifecycle invented."
+    },
+    {
+      "decision": "Overlapping same-job dispatch-tick serialization/lease remains unverified; no claim policy invented."
+    },
+    {
+      "decision": "FULL-025 remains TESTING/open."
+    },
+    {
+      "decision": "No production deployment, worker/provider contact, SMS/FCM, payment API, escrow/collection, refund, payout, material advance, or real-money action."
+    },
+    {
+      "decision": "No staging/commit/push/merge/PR; original worktree remains the recovery source."
+    }
+  ],
+  "test_evidence": [
+    {
+      "name": "Functions build",
+      "command": "npm run build",
+      "result": "PASS",
+      "where": "Disposable isolated snapshot based on origin/main plus selected local source deltas; not original dirty checkout."
+    },
+    {
+      "name": "Functions lint",
+      "command": "npm run lint",
+      "result": "PASS",
+      "where": "Same isolated snapshot, rerun after test-only correction."
+    },
+    {
+      "name": "Build freshness",
+      "command": "npm run test:fresh",
+      "result": "PASS",
+      "where": "Same isolated snapshot, rerun after correction."
+    },
+    {
+      "name": "Focused Node suite",
+      "command": "node --test test/workerKycStatus.test.mjs test/acceptanceEligibility.test.mjs test/callables/savedWorkersFlow.test.mjs test/callables/dispatchContactDelivery.test.mjs test/callables/dispatchCurrentEligibility.test.mjs test/dispatchContactEligibility.test.mjs test/callables/dispatchConsent.test.mjs test/jobDispatchLocation.test.mjs test/matchingEndToEnd.test.mjs test/callables/quoteWorkflowFlow.test.mjs test/providerFixtureContainment.test.mjs test/callables/disputeAppealJourney.test.mjs",
+      "result": "119/119 PASS",
+      "where": "Node unit/callable/fake/source-contract tests in isolated snapshot."
+    },
+    {
+      "name": "Full Functions suite",
+      "command": "npm test",
+      "result": "3,051/3,051 PASS; 0 failures, 0 skipped",
+      "where": "After stale FULL-038 static assertion correction; /tmp/skills-exchange-isolated-full-functions-final.log."
+    },
+    {
+      "name": "KYC vocabulary guard",
+      "command": "node scripts/check_kyc_vocabulary.mjs",
+      "result": "PASS",
+      "where": "Isolated snapshot."
+    },
+    {
+      "name": "Secret scan",
+      "command": "node scripts/secret_scan.mjs",
+      "result": "PASS; no high-confidence credential patterns",
+      "where": "Isolated snapshot."
+    },
+    {
+      "name": "Story status guard",
+      "command": "node scripts/check_story_status.mjs",
+      "result": "PASS; 403 stories; no status changes",
+      "where": "Original worktree."
+    },
+    {
+      "name": "Document map guard",
+      "command": "node scripts/check_document_map.mjs",
+      "result": "PASS; 216 Markdown files classified",
+      "where": "Original worktree."
+    },
+    {
+      "name": "Inventory renderer",
+      "command": "python3 scripts/render_unfinished_story_inventory.py",
+      "result": "PASS; 168 records; PRD hash validated; E undefined/unassigned; date conflict labeled unresolved",
+      "where": "Original worktree."
+    }
+  ],
+  "not_run_or_not_established": [
+    "Kotlin/Gradle compile and Android/JVM tests; no java, kotlinc, gradle, or firebase executable was found on PATH, and app/build plus rules-test/node_modules are absent.",
+    "Firestore rules or handler emulator execution; fakes/source contracts are not real emulator evidence.",
+    "Android/device GPS, UI, Room DAO execution, process-death recovery, or real FCM/SMS behavior.",
+    "Production deployment, worker activation/contact, provider, legal/pilot acceptance, payment provider, escrow, collection, refund, payout, or money movement.",
+    "Cross-job active assignment/exclusivity and atomic overlapping dispatch-tick claims."
+  ],
+  "feature_scopes": [
+    {
+      "id": "recovery-records-and-inventory",
+      "kind": "records/provenance",
+      "delivery_status": "RECORDED_IN_WORKTREE_NOT_PUBLISHED",
+      "description": "Reconciles the 168-story source snapshot, preserves 169 as unresolved and E undefined, records the test-only FULL-038 assertion correction, and maps documents. No feature status or production state was upgraded.",
+      "paths": [
+        "AGENT_STATE.md",
+        "CHANGELOG.md",
+        "DECISIONS.md",
+        "README.md",
+        "TASKS.md",
+        "prd.json",
+        "docs/DOCUMENT_MAP.md",
+        "docs/ops/PRODUCTION_CONFIGURATION.md",
+        "docs/qa/TEST_STRATEGY.md",
+        "docs/triage/KAMPALA_PILOT_READINESS_2027-03-22.md",
+        "docs/triage/unfinished_story_inventory_reconciled_2026-11-24.json",
+        "docs/triage/unfinished_story_inventory_reconciled_2026-11-24.md",
+        "docs/verification/A4_MISSING_GPS_EVIDENCE.md",
+        "scripts/render_unfinished_story_inventory.py"
+      ],
+      "evidence": [
+        "Inventory renderer validated 168 source records and bound the markdown companion to the PRD hash.",
+        "Story-status and document-map guards passed."
+      ],
+      "limitations": [
+        "A-D classifications remain provisional. E is deliberately undefined and unassigned.",
+        "Only one FULL-038 test_results entry was appended; status remains IMPLEMENTING."
+      ],
+      "related_stories": [
+        {
+          "id": "FULL-038",
+          "title": "Authoritative training",
+          "status": "IMPLEMENTING",
+          "priority": "P1",
+          "dependencies": [
+            {
+              "id": "FULL-037",
+              "title": "KYC changes-required resubmission",
+              "status": "TESTING"
+            }
+          ],
+          "category": "C"
+        }
+      ]
+    },
+    {
+      "id": "full-038-test-contract-alignment",
+      "kind": "test-only correction",
+      "delivery_status": "VERIFIED_LOCALLY_NOT_PUBLISHED",
+      "description": "Corrected a stale source-string assertion to check the current server-backed training state expression. No application behavior changed.",
+      "paths": [
+        "functions/test/callables/trainingAuthorityFlow.test.mjs",
+        "prd.json"
+      ],
+      "evidence": [
+        "The initial full run failed only because the static test expected trainingStatus while FirebaseService uses trainingState.status.",
+        "After the test-only correction, the isolated full Functions suite passed 3,051/3,051."
+      ],
+      "limitations": [
+        "No trusted training evidence, Android execution, or activation was established; FULL-038 remains IMPLEMENTING."
+      ],
+      "related_stories": [
+        {
+          "id": "FULL-038",
+          "title": "Authoritative training",
+          "status": "IMPLEMENTING",
+          "priority": "P1",
+          "dependencies": [
+            {
+              "id": "FULL-037",
+              "title": "KYC changes-required resubmission",
+              "status": "TESTING"
+            }
+          ],
+          "category": "C"
+        }
+      ]
+    },
+    {
+      "id": "synthetic-fixture-suppression",
+      "kind": "fail-closed local-data guard",
+      "delivery_status": "SAFE_CANDIDATE_NOT_PR_READY",
+      "description": "Removes fictional bootstrap records and excludes the exact legacy sample provider/job IDs from Room browse feeds.",
+      "paths": [
+        "app/src/main/java/com/example/data/db/Daos.kt",
+        "app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt",
+        "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt",
+        "functions/test/providerFixtureContainment.test.mjs"
+      ],
+      "evidence": [
+        "The static provider-fixture source-contract test passed within the selected 119/119 Node suite."
+      ],
+      "limitations": [
+        "No Room DAO execution or Android/JVM test ran. Repository and ViewModel have unrelated edits; split hunks.",
+        "Does not establish real local worker supply or review."
+      ],
+      "related_stories": [
+        {
+          "id": "FULL-026",
+          "title": "Real provider directory",
+          "status": "NOT_STARTED",
+          "priority": "P1",
+          "dependencies": [
+            {
+              "id": "FULL-025",
+              "title": "Dispatch eligibility and pauses",
+              "status": "TESTING"
+            }
+          ],
+          "category": "C"
+        }
+      ]
+    },
+    {
+      "id": "gps-fresh-fix-and-no-location",
+      "kind": "fail-closed location safety",
+      "delivery_status": "SAFE_CANDIDATE_NOT_PR_READY",
+      "description": "Request-scoped GPS callbacks, freshness/accuracy validation, cancellation, optional coordinate pairs, and honest NO_LOCATION behavior.",
+      "paths": [
+        "app/src/main/java/com/example/util/GpsLocationRequestGate.kt",
+        "app/src/main/java/com/example/util/LocationHelper.kt",
+        "app/src/main/java/com/example/ui/components/AuthModal.kt",
+        "app/src/main/java/com/example/ui/components/GpsLocationBanner.kt",
+        "app/src/main/java/com/example/ui/components/TopHeaderBar.kt",
+        "app/src/main/java/com/example/ui/screens/MainScreen.kt",
+        "app/src/main/java/com/example/ui/screens/OnboardingScreen.kt",
+        "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt",
+        "app/src/main/java/com/example/data/remote/JobSyncPolicy.kt",
+        "app/src/main/java/com/example/data/remote/FirebaseService.kt",
+        "app/src/test/java/com/example/util/GpsLocationRequestGateTest.kt",
+        "app/src/test/java/com/example/data/remote/JobSyncPolicyTest.kt",
+        "functions/test/jobDispatchLocation.test.mjs",
+        "functions/test/matchingEndToEnd.test.mjs",
+        "firestore.rules",
+        "rules-test/firestore.rules.test.mjs",
+        "docs/verification/A4_MISSING_GPS_EVIDENCE.md",
+        "docs/DOCUMENT_MAP.md"
+      ],
+      "evidence": [
+        "Node location/NO_LOCATION tests passed as part of the selected 119/119 suite.",
+        "PRD statuses remain INT-003 NOT_STARTED and FULL-027 NOT_STARTED."
+      ],
+      "limitations": [
+        "Kotlin GPS tests, Android/JVM compile/tests, Firestore rules emulator, and physical-device scenarios were not run.",
+        "MainScreen, ViewModel, FirebaseService, JobSyncPolicy, rules, and tests contain overlapping feature edits; hunk split required.",
+        "No real worker was contacted."
+      ],
+      "related_stories": [
+        {
+          "id": "INT-003",
+          "title": "Decide the dispatch centre when a job has no coordinates",
+          "status": "NOT_STARTED",
+          "priority": "P1",
+          "dependencies": [
+            {
+              "id": "INT-001",
+              "title": "Bring posted jobs into the dispatch status vocabulary",
+              "status": "NOT_STARTED"
+            },
+            {
+              "id": "INT-002",
+              "title": "Write the dispatchEnabled opt-in",
+              "status": "NOT_STARTED"
+            }
+          ],
+          "category": "C"
+        },
+        {
+          "id": "FULL-027",
+          "title": "Accurate location",
+          "status": "NOT_STARTED",
+          "priority": "P1",
+          "dependencies": [
+            {
+              "id": "FULL-026",
+              "title": "Real provider directory",
+              "status": "NOT_STARTED"
+            }
+          ],
+          "category": "A"
+        },
+        {
+          "id": "FULL-025",
+          "title": "Dispatch eligibility and pauses",
+          "status": "TESTING",
+          "priority": "P0",
+          "dependencies": [],
+          "category": "A"
+        }
+      ]
+    },
+    {
+      "id": "appeal-retry-identity-and-admin-single-flight",
+      "kind": "non-money dispute/appeal reliability",
+      "delivery_status": "SAFE_CANDIDATE_NOT_PR_READY",
+      "description": "Room-backed request identity across process restart, exact server read-back, and per-account admin decision single-flight. This is an incremental client durability change, not the already-merged backend appeal feature.",
+      "paths": [
+        "app/src/main/java/com/example/data/remote/DisputeAppealReadback.kt",
+        "app/src/main/java/com/example/data/repository/RoomDisputeAppealIntentStore.kt",
+        "app/src/main/java/com/example/ui/viewmodel/DisputeAppealDecisionFlightGuard.kt",
+        "app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt",
+        "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt",
+        "app/src/main/java/com/example/ui/components/AdminDisputeArbitrationSheet.kt",
+        "app/src/main/java/com/example/ui/screens/MainScreen.kt",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values-sw/strings.xml",
+        "app/src/test/java/com/example/data/remote/DisputeAppealStatusTest.kt",
+        "app/src/test/java/com/example/data/repository/RoomDisputeAppealIntentStoreTest.kt",
+        "app/src/test/java/com/example/ui/viewmodel/DisputeAppealDecisionFlightGuardTest.kt",
+        "functions/test/callables/disputeAppealJourney.test.mjs"
+      ],
+      "evidence": [
+        "The fake/callable appeal journey test passed in the selected 119/119 Node suite.",
+        "PR #287 contains earlier GAP-011 receipt and GAP-015 emulator-verification work; this scope is client retry persistence, not a replay of its backend changes."
+      ],
+      "limitations": [
+        "Room/JVM/Android tests and Firestore handler emulator were not run.",
+        "Several UI/ViewModel/repository/resource files overlap other edits; extract exact hunks.",
+        "No appeal transition is evidence of payment/refund/payout; none was executed."
+      ],
+      "related_stories": [
+        {
+          "id": "GAP-015",
+          "title": "Dispute appeals",
+          "status": "VERIFICATION_PENDING",
+          "priority": "P0",
+          "dependencies": [
+            {
+              "id": "INT-008",
+              "title": "Migrate dispute fields additively without stranding live rows",
+              "status": "DONE"
+            }
+          ],
+          "category": "A"
+        }
+      ]
+    },
+    {
+      "id": "canonical-kyc-and-worker-privilege-boundary",
+      "kind": "identity / worker-eligibility boundary",
+      "delivery_status": "EXCLUDED_FROM_CURRENT_DELIVERY",
+      "description": "Canonical worker_kyc status precedence, server-fresh KYC/activation/training reads, quote/discovery eligibility checks, and fail-closed client cache projection.",
+      "paths": [
+        "functions/src/matching/kycStatus.ts",
+        "functions/src/index.ts",
+        "functions/src/quoteWorkflow.ts",
+        "functions/src/matching/acceptanceEligibility.ts",
+        "functions/src/matching/contactEligibility.ts",
+        "functions/src/matching/eligibility.ts",
+        "functions/test/workerKycStatus.test.mjs",
+        "functions/test/acceptanceEligibility.test.mjs",
+        "functions/test/callables/quoteWorkflowFlow.test.mjs",
+        "functions/test/callables/savedWorkersFlow.test.mjs",
+        "functions/test/callables/dispatchCurrentEligibility.test.mjs",
+        "functions/test/dispatchContactEligibility.test.mjs",
+        "functions/test/callables/dispatchContactDelivery.test.mjs",
+        "functions/test/handlers.emulator.mjs",
+        "functions/test/handlers/quoteWorkflow.emulator.mjs",
+        "firestore.rules",
+        "rules-test/firestore.rules.test.mjs",
+        "scripts/check_kyc_vocabulary.mjs",
+        "app/src/main/java/com/example/data/remote/FirebaseService.kt",
+        "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt",
+        "app/src/main/java/com/example/ui/components/WorkerVerificationStatusView.kt",
+        "app/src/main/java/com/example/ui/components/TopHeaderBar.kt",
+        "app/src/main/java/com/example/ui/screens/MainScreen.kt",
+        "app/src/test/java/com/example/data/NoLocalPrivilegeGrantTest.kt",
+        "app/src/test/java/com/example/ui/viewmodel/WorkerPrivilegeGrantN6Test.kt"
+      ],
+      "evidence": [
+        "KYC vocabulary guard passed; KYC/eligibility fake and callable tests were included in the selected 119/119 suite.",
+        "The isolated full Functions suite passed 3,051/3,051."
+      ],
+      "limitations": [
+        "No Android/JVM or Firestore rules emulator tests ran.",
+        "This code can change worker eligibility/quote access and shares files with dispatch contact; user safety constraints keep it out of delivery.",
+        "No trusted training evidence or activation policy was added."
+      ],
+      "related_stories": [
+        {
+          "id": "FULL-036",
+          "title": "KYC payload compatibility",
+          "status": "TESTING",
+          "priority": "P1",
+          "dependencies": [],
+          "category": "B"
+        },
+        {
+          "id": "FULL-037",
+          "title": "KYC changes-required resubmission",
+          "status": "TESTING",
+          "priority": "P1",
+          "dependencies": [
+            {
+              "id": "FULL-036",
+              "title": "KYC payload compatibility",
+              "status": "TESTING"
+            }
+          ],
+          "category": "B"
+        },
+        {
+          "id": "FULL-038",
+          "title": "Authoritative training",
+          "status": "IMPLEMENTING",
+          "priority": "P1",
+          "dependencies": [
+            {
+              "id": "FULL-037",
+              "title": "KYC changes-required resubmission",
+              "status": "TESTING"
+            }
+          ],
+          "category": "C"
+        }
+      ]
+    },
+    {
+      "id": "job-dispatch-consent-and-contact",
+      "kind": "worker-contact / dispatch enablement",
+      "delivery_status": "EXCLUDED_BY_USER_SAFETY_CONSTRAINT",
+      "description": "Adds an owner callable that can set dispatchEnabled=true, consent UI, eligibility rechecks, and alert routing; if deployed it can cause real worker FCM/SMS contact.",
+      "paths": [
+        "functions/src/index.ts",
+        "functions/src/matching/acceptanceEligibility.ts",
+        "functions/src/matching/contactEligibility.ts",
+        "functions/src/matching/eligibility.ts",
+        "functions/src/messaging/alertRouting.ts",
+        "functions/test/acceptanceEligibility.test.mjs",
+        "functions/test/callables/dispatchConsent.test.mjs",
+        "functions/test/callables/dispatchContactDelivery.test.mjs",
+        "functions/test/callables/dispatchCurrentEligibility.test.mjs",
+        "functions/test/dispatchContactEligibility.test.mjs",
+        "functions/test/jobAlertDispatch.test.mjs",
+        "functions/test/jobDispatchLocation.test.mjs",
+        "functions/test/matchingEndToEnd.test.mjs",
+        "functions/test/messaging.alertRouting.test.mjs",
+        "firestore.rules",
+        "rules-test/firestore.rules.test.mjs",
+        "app/src/main/java/com/example/data/remote/CallableContracts.kt",
+        "app/src/main/java/com/example/data/remote/FirebaseService.kt",
+        "app/src/main/java/com/example/data/remote/JobSyncPolicy.kt",
+        "app/src/main/java/com/example/ui/components/EscrowAndProofSheet.kt",
+        "app/src/main/java/com/example/ui/components/MatchingStateCard.kt",
+        "app/src/main/java/com/example/ui/screens/MainScreen.kt",
+        "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt",
+        "app/src/main/java/com/example/util/CustomerMatchingState.kt",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values-sw/strings.xml",
+        "app/src/test/java/com/example/data/remote/JobSyncPolicyTest.kt",
+        "app/src/test/java/com/example/ui/MatchingStateCardConsentTest.kt",
+        "app/src/test/java/com/example/util/CustomerMatchingStateTest.kt"
+      ],
+      "evidence": [
+        "Fake/callable tests for consent, eligibility, location, and alert policy passed in the selected 119/119 suite; test transports were not live."
+      ],
+      "limitations": [
+        "The callable can opt in an open job and enable later contact if deployed. No PR/deployment/worker contact is authorized here.",
+        "Cross-job exclusivity remains unimplemented; overlapping same-job tick serialization/claim semantics remain unverified. Keep FULL-025 open.",
+        "No real worker, SMS, FCM, or provider was contacted."
+      ],
+      "related_stories": [
+        {
+          "id": "FULL-025",
+          "title": "Dispatch eligibility and pauses",
+          "status": "TESTING",
+          "priority": "P0",
+          "dependencies": [],
+          "category": "A"
+        },
+        {
+          "id": "FULL-052",
+          "title": "Canonical job statuses must reach SMS delivery",
+          "status": "TESTING",
+          "priority": "P1",
+          "dependencies": [
+            {
+              "id": "FULL-025",
+              "title": "Dispatch eligibility and pauses",
+              "status": "TESTING"
+            }
+          ],
+          "category": "B"
+        },
+        {
+          "id": "FULL-053",
+          "title": "SMS fallback must fit the authoritative dispatch window",
+          "status": "TESTING",
+          "priority": "P1",
+          "dependencies": [
+            {
+              "id": "FULL-025",
+              "title": "Dispatch eligibility and pauses",
+              "status": "TESTING"
+            },
+            {
+              "id": "FULL-028",
+              "title": "Durable notifications",
+              "status": "NOT_STARTED"
+            }
+          ],
+          "category": "B"
+        }
+      ]
+    },
+    {
+      "id": "honest-job-posting-local-message",
+      "kind": "local status messaging",
+      "delivery_status": "SAFE_CANDIDATE_NOT_PR_READY",
+      "description": "Replaces a local claim that a job was broadcast with text reflecting the latest server mirror acknowledgement and durable outbox state.",
+      "paths": [
+        "app/src/main/java/com/example/data/repository/JobPostingSystemMessage.kt",
+        "app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt",
+        "app/src/test/java/com/example/data/repository/JobPostingSystemMessageTest.kt"
+      ],
+      "evidence": [],
+      "limitations": [
+        "Kotlin/JVM test was written but not run. Repository file also contains fixture/sync changes; isolate hunks. No notification or worker contact is implied or proven."
+      ],
+      "related_stories": [
+        {
+          "id": "FULL-024",
+          "title": "Job synchronization",
+          "status": "IMPLEMENTING",
+          "priority": "P1",
+          "dependencies": [
+            {
+              "id": "FULL-023",
+              "title": "Quote acceptance",
+              "status": "IMPLEMENTING"
+            }
+          ],
+          "category": "C"
+        }
+      ]
+    },
+    {
+      "id": "chat-phone-masking",
+      "kind": "privacy display",
+      "delivery_status": "SAFE_CANDIDATE_NOT_PR_READY",
+      "description": "Masks phone numbers in message text in the ChatDrawer presentation.",
+      "paths": [
+        "app/src/main/java/com/example/ui/components/ChatDrawer.kt"
+      ],
+      "evidence": [],
+      "limitations": [
+        "No Android compile, UI/JVM test, or device assertion was run. No canonical PRD story mapping is asserted."
+      ],
+      "related_stories": []
+    },
+    {
+      "id": "partial-kotlin-harness-changes",
+      "kind": "verification tooling only",
+      "delivery_status": "NOT_EXECUTED_AND_NOT_ANDROID_EVIDENCE",
+      "description": "Updates a partial Kotlin assertion harness/stubs and documentation; this is not a Gradle build or Android verification.",
+      "paths": [
+        "verification/kotlin-check/README.md",
+        "verification/kotlin-check/run.sh",
+        "verification/kotlin-check/runner/ExecutedAssertions.kt",
+        "verification/kotlin-check/stub/R.kt"
+      ],
+      "evidence": [],
+      "limitations": [
+        "No java, kotlinc, gradle, or firebase executable was found on PATH; the temporary JDK path previously mentioned in a dated report was also absent. The harness was not run. Do not treat stub sources as Android/JVM evidence."
+      ],
+      "related_stories": [
+        {
+          "id": "FULL-027",
+          "title": "Accurate location",
+          "status": "NOT_STARTED",
+          "priority": "P1",
+          "dependencies": [
+            {
+              "id": "FULL-026",
+              "title": "Real provider directory",
+              "status": "NOT_STARTED"
+            }
+          ],
+          "category": "A"
+        },
+        {
+          "id": "GAP-015",
+          "title": "Dispute appeals",
+          "status": "VERIFICATION_PENDING",
+          "priority": "P0",
+          "dependencies": [
+            {
+              "id": "INT-008",
+              "title": "Migrate dispute fields additively without stranding live rows",
+              "status": "DONE"
+            }
+          ],
+          "category": "A"
+        }
+      ]
+    }
+  ],
+  "exact_worktree_delta_vs_origin_main": [
+    {
+      "path": "AGENT_STATE.md",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "d2214d13af4dab7e0912ae3874fefc0f5b219222",
+      "current_sha256": "dcbe6e02e82d9a8adbf7b6144a4b7ae4cf4cf3900b8c87972bf41113068b5265",
+      "size_bytes": 352403,
+      "scope_tags": [
+        "recovery-records-and-inventory"
+      ]
+    },
+    {
+      "path": "CHANGELOG.md",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "b172dd32b4365b7054629a69cde0452e20b59e7f",
+      "current_sha256": "05668320cac15b0a870a12a476ad7b41d0b3e662cbc33cf9a86276e9ba4a2253",
+      "size_bytes": 619750,
+      "scope_tags": [
+        "recovery-records-and-inventory"
+      ]
+    },
+    {
+      "path": "DECISIONS.md",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "2f60a2e4ac1377b9233e4af5f3f347c14d2de200",
+      "current_sha256": "db937ec473fbad3f35354da16f8a0cdfd5cb1bf2135791535811bdf7aad85e82",
+      "size_bytes": 368805,
+      "scope_tags": [
+        "recovery-records-and-inventory"
+      ]
+    },
+    {
+      "path": "README.md",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "8ff339dc701439a199a6784964789a9d9778a7a7",
+      "current_sha256": "b2de7532cb5e443b0689e03c99964c71cc9da490df6b2c4c6c71c19270f9b35d",
+      "size_bytes": 10720,
+      "scope_tags": [
+        "recovery-records-and-inventory"
+      ]
+    },
+    {
+      "path": "TASKS.md",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "a988810e0a48db11d67b0546de91a3cb3405d0e8",
+      "current_sha256": "34f41b06c7ee0cba83e280415004715277062dd95748f987e2e210638acfbbcc",
+      "size_bytes": 448748,
+      "scope_tags": [
+        "recovery-records-and-inventory"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/data/db/Daos.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "84ee0f5ebd9fa5a08c54fe2bc4562ee868ea556c",
+      "current_sha256": "edf6e3ba1d722f5b2887bd6e48d0c940be6068fb3a33745d7afc66180ae55bcd",
+      "size_bytes": 61675,
+      "scope_tags": [
+        "synthetic-fixture-suppression"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/data/remote/CallableContracts.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "60a930d7a8e64c92098e2245a515fe2c9eef048d",
+      "current_sha256": "96612c8eda76e3853139763e674093d9507334773cfecb32d6ef29edbbd2163d",
+      "size_bytes": 48582,
+      "scope_tags": [
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/data/remote/DisputeAppealReadback.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "0361f66baf1137e096713f1701be1effcdfed8c1",
+      "current_sha256": "729ff4008b04e4ca5e8cf68a2b2ff2dea99e4cab5733ea3cd40defcfbf8391f7",
+      "size_bytes": 810,
+      "scope_tags": [
+        "appeal-retry-identity-and-admin-single-flight"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/data/remote/FirebaseService.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "6f73cb0bf3fcd423f443af7dd07a9aede2029151",
+      "current_sha256": "7d3b7f75ca749788844c8c151cda471e4236cf0d937a1a0046834b51b0651867",
+      "size_bytes": 285926,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary",
+        "gps-fresh-fix-and-no-location",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/data/remote/JobSyncPolicy.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "854c51cc39af02931e1c8712faa7ac4256f2d8e1",
+      "current_sha256": "20770781b5ab2253fd4588d8e22c6e44f57119f34b3da39611008b46c5a2f702",
+      "size_bytes": 3919,
+      "scope_tags": [
+        "gps-fresh-fix-and-no-location",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/data/repository/JobPostingSystemMessage.kt",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "aaf933c12ede217b718948bb8c267a4deef84a69373c473af8c5c54488949d7b",
+      "size_bytes": 1320,
+      "scope_tags": [
+        "honest-job-posting-local-message"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/data/repository/RoomDisputeAppealIntentStore.kt",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "95084269ab5d16d673afc89611b3aee350aeb6a33d67b2d6e35aa009063822ca",
+      "size_bytes": 5188,
+      "scope_tags": [
+        "appeal-retry-identity-and-admin-single-flight"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/data/repository/SkillsExchangeRepository.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "4b665968e44c72ed8b822b417fb63a80b6c710f6",
+      "current_sha256": "31f3cd775a01aadf700186ce9024f3f548d18e78edbbf89e02ce0cfb29a75419",
+      "size_bytes": 221758,
+      "scope_tags": [
+        "appeal-retry-identity-and-admin-single-flight",
+        "honest-job-posting-local-message",
+        "synthetic-fixture-suppression"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/ui/components/AdminDisputeArbitrationSheet.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "2fecade09e17db234b29d68bb7c77023e35e3a5e",
+      "current_sha256": "79749b951c50d5b78dbafe46e4cc92f13ea208126509d235e3155561a6d1ada1",
+      "size_bytes": 37689,
+      "scope_tags": [
+        "appeal-retry-identity-and-admin-single-flight"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/ui/components/AuthModal.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "5aacf629a6bc33ff228b48cf4503deb812790cda",
+      "current_sha256": "541d72461ddaef2e771aef57bfb43ac777c39a09127d1a9550ae808633f030c1",
+      "size_bytes": 39467,
+      "scope_tags": [
+        "gps-fresh-fix-and-no-location"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/ui/components/ChatDrawer.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "7887a500b53ab4127c42288493b73df4819bdea3",
+      "current_sha256": "bb1b41bf0c6d186c59a9928435cbbe204385bbbefdbe1703951ea0e33e54a1fa",
+      "size_bytes": 28701,
+      "scope_tags": [
+        "chat-phone-masking"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/ui/components/EscrowAndProofSheet.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "e9eaeedf60536f4bf98c03feb89f302f1419a440",
+      "current_sha256": "a3676a767773a9be1d80ea7814a053c62810db7f8f71eb700d16429f18d09e95",
+      "size_bytes": 108111,
+      "scope_tags": [
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/ui/components/GpsLocationBanner.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "9e143d5fb641b2437f526deb92eb55ff6cce07eb",
+      "current_sha256": "bcf1d9d079798b58da2f7cd59b58665daeb3c2d8623e3e1268223fec93380350",
+      "size_bytes": 14326,
+      "scope_tags": [
+        "gps-fresh-fix-and-no-location"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/ui/components/MatchingStateCard.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "e494abdee3a7f7c5d450d213789d4e9a30d7dbd1",
+      "current_sha256": "58db80d192dd8872c8c545e97fcb1d2c26986ae1f40da1ad1379e97af14fb094",
+      "size_bytes": 8935,
+      "scope_tags": [
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/ui/components/TopHeaderBar.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "1a5259edfbc239671cf657ecf7ef1d19b227b652",
+      "current_sha256": "6b4428587c3bf4fd98458e8a285f4bf3102514dcfeef38148a6f017387a78ea7",
+      "size_bytes": 18931,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary",
+        "gps-fresh-fix-and-no-location"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/ui/components/WorkerVerificationStatusView.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "557b0ae34d273d7906c0e9262a89f1e7e0c45e14",
+      "current_sha256": "c09f92c6331d68822bbc2eea278546023d384c3ccbd9ab8197f6e126f43209bf",
+      "size_bytes": 16651,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/ui/screens/MainScreen.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "3f2b51308b4110b8fd2ee457e1e12e7ff904ade1",
+      "current_sha256": "22a13f5a945eae1bbccea4b6baebf7c691589f215586dbf4f591f6cc5dd6f505",
+      "size_bytes": 125798,
+      "scope_tags": [
+        "appeal-retry-identity-and-admin-single-flight",
+        "canonical-kyc-and-worker-privilege-boundary",
+        "gps-fresh-fix-and-no-location",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/ui/screens/OnboardingScreen.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "77e533d2390e9e64f83aaeed724d27c00b8efbd3",
+      "current_sha256": "ccaa1ec94b6ef150a4e50d0fcbebe3cf6ff3931c352c9dce49af4a335cb10685",
+      "size_bytes": 68809,
+      "scope_tags": [
+        "gps-fresh-fix-and-no-location"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/ui/viewmodel/DisputeAppealDecisionFlightGuard.kt",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "8deb1fac69a24205c4f73d87f2c47e3621649a1b7663bd655e12b982a42677a7",
+      "size_bytes": 604,
+      "scope_tags": [
+        "appeal-retry-identity-and-admin-single-flight"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/ui/viewmodel/SkillsExchangeViewModel.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "9b9c00e743fed2bd4548ec08aa25e13ad0a95885",
+      "current_sha256": "cd08ac2e36c032000384a097a1b86d29429512653c5e4a85d2503af68a1bbf60",
+      "size_bytes": 367524,
+      "scope_tags": [
+        "appeal-retry-identity-and-admin-single-flight",
+        "canonical-kyc-and-worker-privilege-boundary",
+        "gps-fresh-fix-and-no-location",
+        "job-dispatch-consent-and-contact",
+        "synthetic-fixture-suppression"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/util/CustomerMatchingState.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "83c8159982f693884ef700f1a46f4e27dbd854ce",
+      "current_sha256": "0802432fa4d1dada851825f98c2ad74e917ea51a856a4e73d72b6252d2a41cd4",
+      "size_bytes": 7216,
+      "scope_tags": [
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/util/GpsLocationRequestGate.kt",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "d31b46c93175d0d4e93444bc5745519b00263ac4c59e0a451dd803571b857eed",
+      "size_bytes": 5837,
+      "scope_tags": [
+        "gps-fresh-fix-and-no-location"
+      ]
+    },
+    {
+      "path": "app/src/main/java/com/example/util/LocationHelper.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "e69a352f74795ee2127a69c7b04cbbe3bb94d8e8",
+      "current_sha256": "e5048c2e9fea8acc424ee7d57744456b9812544fb673dd96c4d8eb53531bddf5",
+      "size_bytes": 12434,
+      "scope_tags": [
+        "gps-fresh-fix-and-no-location"
+      ]
+    },
+    {
+      "path": "app/src/main/res/values-sw/strings.xml",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "02ec23547b60acd704204fa475397863d670e3ce",
+      "current_sha256": "6aa0b69e1b654f4f629eb9ea978f21f80c1576d87174a92404ce0da95b297140",
+      "size_bytes": 157027,
+      "scope_tags": [
+        "appeal-retry-identity-and-admin-single-flight",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "app/src/main/res/values/strings.xml",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "dbd7fda4e8132b26ff0a9204298b06260facb6cf",
+      "current_sha256": "1badd006d3bf012b87f55ab51552e36c46e3ed80f3f8f9f54a1e5866be6214c6",
+      "size_bytes": 124996,
+      "scope_tags": [
+        "appeal-retry-identity-and-admin-single-flight",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "app/src/test/java/com/example/data/NoLocalPrivilegeGrantTest.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "c3f059f9bb73f4677a3b0668c8f70b0dd6c976bd",
+      "current_sha256": "5cae446959bcd15382a3c737befa803bb6d973038558cadf7a725363e75b9577",
+      "size_bytes": 7349,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary"
+      ]
+    },
+    {
+      "path": "app/src/test/java/com/example/data/db/DoorstepPinAndScopeTest.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "85854d5c545d72e7d62c4931a48a8feed32420d5",
+      "current_sha256": "a02e3f430f0946a524a8ec221e42fc13d21128ad4b5ff50111010603c6d58010",
+      "size_bytes": 8140,
+      "scope_tags": []
+    },
+    {
+      "path": "app/src/test/java/com/example/data/remote/DisputeAppealStatusTest.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "dbd1e697d1a57bd0855fea25d3d9e8efdf6dd392",
+      "current_sha256": "f5f4e0d8b739261e3d3a66399e03383a697bf90fcd75099ae5533c574b1b16e7",
+      "size_bytes": 5259,
+      "scope_tags": [
+        "appeal-retry-identity-and-admin-single-flight"
+      ]
+    },
+    {
+      "path": "app/src/test/java/com/example/data/remote/JobSyncPolicyTest.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "230a4147573aa41edb43d10c84a72e401c740cab",
+      "current_sha256": "150e60ed61efb6948a9e92dcf36083d5bc33ca3cdc21854aabfed35365646da0",
+      "size_bytes": 9162,
+      "scope_tags": [
+        "gps-fresh-fix-and-no-location",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "app/src/test/java/com/example/data/repository/JobPostingSystemMessageTest.kt",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "1300352b9c30b92ce9f8b772b6fb40f82cd649c3c612e901fc4c2c31fe3e4154",
+      "size_bytes": 5033,
+      "scope_tags": [
+        "honest-job-posting-local-message"
+      ]
+    },
+    {
+      "path": "app/src/test/java/com/example/data/repository/RoomDisputeAppealIntentStoreTest.kt",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "753ea0223b66c424881529812c3c3be7b7f6e4445fad4326eb9933499b368b81",
+      "size_bytes": 4311,
+      "scope_tags": [
+        "appeal-retry-identity-and-admin-single-flight"
+      ]
+    },
+    {
+      "path": "app/src/test/java/com/example/ui/MatchingStateCardConsentTest.kt",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "de514fbbf2426d06203535d86c4150243dd3725f8c9f9feb7ab1195f8b073293",
+      "size_bytes": 3140,
+      "scope_tags": [
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "app/src/test/java/com/example/ui/viewmodel/DisputeAppealDecisionFlightGuardTest.kt",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "dc8417f8489bfaa5f7c916ee029c2d6a2940dbe638e2d89d29146c8761a1cda4",
+      "size_bytes": 1171,
+      "scope_tags": [
+        "appeal-retry-identity-and-admin-single-flight"
+      ]
+    },
+    {
+      "path": "app/src/test/java/com/example/ui/viewmodel/WorkerPrivilegeGrantN6Test.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "6b3ae59f26a66f92d0f4b21f2564c0bb424c3f65",
+      "current_sha256": "b44d5f7126c3dcd000b4c8d8583951980fa0274bf49b3874ed8e26c222a1a6ca",
+      "size_bytes": 16392,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary"
+      ]
+    },
+    {
+      "path": "app/src/test/java/com/example/util/CustomerMatchingStateTest.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "a0227972562d738539597f93fbeaf2ace3f2bb83",
+      "current_sha256": "33f8898449f2a52fb244d4c180bb35153837e55e7c72c568886ffef661677e54",
+      "size_bytes": 8010,
+      "scope_tags": [
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "app/src/test/java/com/example/util/GpsLocationRequestGateTest.kt",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "bb4577a78f4faadd2d1977ba040a43fb50c2f0998e87dc0772e99f0db8af016a",
+      "size_bytes": 12446,
+      "scope_tags": [
+        "gps-fresh-fix-and-no-location"
+      ]
+    },
+    {
+      "path": "docs/DOCUMENT_MAP.md",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "2e675b253156efb555522f2b3f1072d8c5ee1e53",
+      "current_sha256": "e390fce60103602e16a839c500542b52b16e025742911a6bec6fb7f91867ea2b",
+      "size_bytes": 49090,
+      "scope_tags": [
+        "gps-fresh-fix-and-no-location",
+        "recovery-records-and-inventory"
+      ]
+    },
+    {
+      "path": "docs/ops/PRODUCTION_CONFIGURATION.md",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "e113aee5165edbdf000c36eb0a0d60727be1b3d4",
+      "current_sha256": "801535f99c132b3b879a3ab65269cc9a695125b308d625a87d816f92497624ab",
+      "size_bytes": 10105,
+      "scope_tags": [
+        "recovery-records-and-inventory"
+      ]
+    },
+    {
+      "path": "docs/qa/TEST_STRATEGY.md",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "00a8da5f73d6c47b16504eb49ea684849bf2d3ba",
+      "current_sha256": "27cf7043900cbfc9f7c8a7d214ac4a9c2d1a13803ca7ce3b14c5e94e3c9fffe9",
+      "size_bytes": 84290,
+      "scope_tags": [
+        "recovery-records-and-inventory"
+      ]
+    },
+    {
+      "path": "docs/triage/KAMPALA_PILOT_READINESS_2027-03-22.md",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "5a96b8b1e84fbbb65cc9a1e45f841d9636ff98e74121f6136cf42abd118f1b26",
+      "size_bytes": 23774,
+      "scope_tags": [
+        "recovery-records-and-inventory"
+      ]
+    },
+    {
+      "path": "docs/triage/unfinished_story_inventory_reconciled_2026-11-24.json",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "cbaa75a9f4a8af8f2191e4c8ecf6db7b5b3e34943302bf30fd18cca784ea6fa3",
+      "size_bytes": 810136,
+      "scope_tags": [
+        "recovery-records-and-inventory"
+      ]
+    },
+    {
+      "path": "docs/triage/unfinished_story_inventory_reconciled_2026-11-24.md",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "d00cc9b832e467695d342f784f0c7cc0d72a7d4ffab4dbac55673d7585776475",
+      "size_bytes": 927436,
+      "scope_tags": [
+        "recovery-records-and-inventory"
+      ]
+    },
+    {
+      "path": "docs/verification/A4_MISSING_GPS_EVIDENCE.md",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "98040345984fadc3f5db1f661f6572d0ed7e6a4f2041a3d6f43433209ac68717",
+      "size_bytes": 14644,
+      "scope_tags": [
+        "gps-fresh-fix-and-no-location",
+        "recovery-records-and-inventory"
+      ]
+    },
+    {
+      "path": "firestore.rules",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "e8528ed7f30752748885ff73fc2f0873386d1c0b",
+      "current_sha256": "cd849399c2d18a292c5294130ca5f493520c64d4197f194518f1fb56bdbfa762",
+      "size_bytes": 128472,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary",
+        "gps-fresh-fix-and-no-location",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "functions/src/index.ts",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "9e234e5236ae6b9aac0c665211e8b6712c15a169",
+      "current_sha256": "ffbee64b0b546072310027a55cb59da9ba75e2ceef94119b8ad7a207abbc78ec",
+      "size_bytes": 886865,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "functions/src/matching/acceptanceEligibility.ts",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "eacc60b84f98711d1295c0e4088aa15e7e3712ac",
+      "current_sha256": "25dcfdbb3095b23c541824d1c0a6e72186e5b3c492592c5f6c12735698c6515f",
+      "size_bytes": 2346,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "functions/src/matching/contactEligibility.ts",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "04333715df4b694ce872a2ef2933ec4493484c9c",
+      "current_sha256": "8da8c55c29ddace568c63d2f0b190142caff01a68d3b74e757d643ff608cfde3",
+      "size_bytes": 5129,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "functions/src/matching/eligibility.ts",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "0795e32d82db96eb1c72118a20f4572845919325",
+      "current_sha256": "8b37cf1c34d69ddc625525558fbda4f7eaac401b86ebe75d838850b4a6690e46",
+      "size_bytes": 13458,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "functions/src/matching/kycStatus.ts",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "1059e5b51193ac532816e7c0b6f5be6eca666ffd8a8895448170801163acd3f0",
+      "size_bytes": 1286,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary"
+      ]
+    },
+    {
+      "path": "functions/src/messaging/alertRouting.ts",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "6d4538f5872c3fafca4d88c36c809b7473c8b9ba",
+      "current_sha256": "307f07ef22b74140219221f97c7f315e97cef99fffa94a02c02024f1b597b739",
+      "size_bytes": 1550,
+      "scope_tags": [
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "functions/src/quoteWorkflow.ts",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "1577a44ed6cbbb80cb1b5bef454daa0307903c82",
+      "current_sha256": "0768b049c289eb0a929700cc2d7cec32c9b6837265f9977f615d7a8a686a5b20",
+      "size_bytes": 18815,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary"
+      ]
+    },
+    {
+      "path": "functions/test/acceptanceEligibility.test.mjs",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "9f053e4f84e01413f8af7931eab87f94d7a3263c",
+      "current_sha256": "d688598fded2615b9c245b106551921108d6adb7eba1632fe32aefe4c14cd6c0",
+      "size_bytes": 3456,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "functions/test/callables/dispatchConsent.test.mjs",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "e3aab853429896dfde0f7411a7fcc67a0241dde8fb76bd7338401f5b91e3ff1f",
+      "size_bytes": 10224,
+      "scope_tags": [
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "functions/test/callables/dispatchContactDelivery.test.mjs",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "6a2e7a8534be93ad9fa9ba4f483faf754177bc5a",
+      "current_sha256": "f5a164b9acdea66dfc76791d8bc003aed9797a4211dab06b701c111bfffe89ad",
+      "size_bytes": 20089,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "functions/test/callables/dispatchCurrentEligibility.test.mjs",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "e213396024d9892aaa1cef42c8eb2fc13673b8bf",
+      "current_sha256": "429c1335fb166c4da656316d51769e9e07a655f81b6c9a02e39c0504c4c841d1",
+      "size_bytes": 12603,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "functions/test/callables/disputeAppealJourney.test.mjs",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "f7d266cf1e20177739863a29a76d659244d5b362c93706d850f57cff21960a4d",
+      "size_bytes": 6351,
+      "scope_tags": [
+        "appeal-retry-identity-and-admin-single-flight"
+      ]
+    },
+    {
+      "path": "functions/test/callables/quoteWorkflowFlow.test.mjs",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "5909477415694ba8c420d744c54234aefa56f4fc",
+      "current_sha256": "e0d9ab6f1af14e909d4891e1d5081636f76f1e0c2fa41431fc30a7ecf59c5a12",
+      "size_bytes": 17202,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary"
+      ]
+    },
+    {
+      "path": "functions/test/callables/savedWorkersFlow.test.mjs",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "82f73c8a095c54cc0ad350eae24d45f367c8454505f53b329b1f5aacd71e7c40",
+      "size_bytes": 2321,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary"
+      ]
+    },
+    {
+      "path": "functions/test/callables/trainingAuthorityFlow.test.mjs",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "60465abb8c6c3cec208c675f8d275f35487657e0",
+      "current_sha256": "af0326ceed5e867960b7e5b8d2e2ee978235ce390f23d5cd7c876624ef9fda8e",
+      "size_bytes": 15103,
+      "scope_tags": [
+        "full-038-test-contract-alignment"
+      ]
+    },
+    {
+      "path": "functions/test/dispatchContactEligibility.test.mjs",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "a2ea8ec742bbfc3a3b9d3cae96ac5aae7623c94f",
+      "current_sha256": "40a22fd4ac2ee990cadb4f8f3119d738439b7c3064a3cc6da0b99a9d5e4a80c2",
+      "size_bytes": 10948,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "functions/test/handlers.emulator.mjs",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "4fcb3137b408e12f7033018e9e3594f493b7956d",
+      "current_sha256": "e4d55ee4adad70ed35c8c44e7b174c41ef5c7f2e0bb962e3e16d4d84500e3d4a",
+      "size_bytes": 322208,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary"
+      ]
+    },
+    {
+      "path": "functions/test/handlers/quoteWorkflow.emulator.mjs",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "102a3d3c8f6b69543830b2891ad8c32061d6ecde",
+      "current_sha256": "94e3c24538d6b56aaae30467f978ddebfa00d1dad3bcf946f0361dc10997c337",
+      "size_bytes": 7337,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary"
+      ]
+    },
+    {
+      "path": "functions/test/jobAlertDispatch.test.mjs",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "e3aab7dd41a19ac502bd743c196897d9662a6a3a",
+      "current_sha256": "30a62fada4ad8257b065f3928ffa8d26e74a0318ddbabf96cf959b5bc5bdf584",
+      "size_bytes": 9415,
+      "scope_tags": [
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "functions/test/jobDispatchLocation.test.mjs",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "9157e1f60e5577c5f9964e3bd683eb979fea06bf",
+      "current_sha256": "4a9dec0c6f9d0cc763d7754ed5bb08f80f9532b6e1837c307633435491d6b636",
+      "size_bytes": 10749,
+      "scope_tags": [
+        "gps-fresh-fix-and-no-location",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "functions/test/matchingEndToEnd.test.mjs",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "2a992e1c7a8b89a1558c6fda3bb4f3eada36a04b",
+      "current_sha256": "38c45f4dffa4d9a8ca2cea31968f5b0c69d887f8e9c3117119691fb115994a17",
+      "size_bytes": 14783,
+      "scope_tags": [
+        "gps-fresh-fix-and-no-location",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "functions/test/messaging.alertRouting.test.mjs",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "6d7c08a34e0ab1a4e62bf8c43d8d338f0bccd98f",
+      "current_sha256": "8d64c115c1397d2405d13a4ae39285769d1266a1b902605a08f09947b49ed7d7",
+      "size_bytes": 2438,
+      "scope_tags": [
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "functions/test/providerFixtureContainment.test.mjs",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "8036e868ec8898997ad43fda192abc0466461e8ee26933f245f88f3f0919a5bc",
+      "size_bytes": 1764,
+      "scope_tags": [
+        "synthetic-fixture-suppression"
+      ]
+    },
+    {
+      "path": "functions/test/workerKycStatus.test.mjs",
+      "status_vs_origin_main": "added",
+      "origin_main_blob_oid": null,
+      "current_sha256": "471f32efd3605caca6c6d73343d4406575e697829c0fe07f1a494ed52a00f72b",
+      "size_bytes": 1752,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary"
+      ]
+    },
+    {
+      "path": "prd.json",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "83a6f64b8b55224ecfbb0de79f20300dc90b5d49",
+      "current_sha256": "83be3f93bdeeb8f3ec19fe4ce335a8e967ce51dc3fc46ab92f9f14b018283bc3",
+      "size_bytes": 1416996,
+      "scope_tags": [
+        "full-038-test-contract-alignment",
+        "recovery-records-and-inventory"
+      ]
+    },
+    {
+      "path": "rules-test/firestore.rules.test.mjs",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "577ee81a597731d563ca3514ed78bd649d6b673a",
+      "current_sha256": "ab5637e3f01461b4b7dd5cc3b6695e798f055a3f1e178fcaf08641c12272197d",
+      "size_bytes": 243303,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary",
+        "gps-fresh-fix-and-no-location",
+        "job-dispatch-consent-and-contact"
+      ]
+    },
+    {
+      "path": "scripts/check_kyc_vocabulary.mjs",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "4b3647507514094fb12c747d813cc7fd6d3abe62",
+      "current_sha256": "a999d7cad16637513aaa83dbb53f9d9b0272fb08579a71ca4d5e2d28d439a989",
+      "size_bytes": 21739,
+      "scope_tags": [
+        "canonical-kyc-and-worker-privilege-boundary"
+      ]
+    },
+    {
+      "path": "scripts/render_unfinished_story_inventory.py",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "652142a5dc332611a164b2d627649989a315fbcb",
+      "current_sha256": "aa1836c642148c9dd5331646bc66e656c478b64f94278dcdc5a2c27b601d0222",
+      "size_bytes": 19002,
+      "scope_tags": [
+        "recovery-records-and-inventory"
+      ]
+    },
+    {
+      "path": "verification/kotlin-check/README.md",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "2e50ae28e1430b9e476244097c949513b39e3031",
+      "current_sha256": "625c5887f85eb0df80a4ea9a5970cd0da46240f51de6ca69cbf0835339984513",
+      "size_bytes": 5601,
+      "scope_tags": [
+        "partial-kotlin-harness-changes"
+      ]
+    },
+    {
+      "path": "verification/kotlin-check/run.sh",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "e4886371ec82e51a7a2c3447dfcced828660f496",
+      "current_sha256": "ac068e0ff771961f6e536d4383462d73f66d811b26745adb3224f3761418ba09",
+      "size_bytes": 8645,
+      "scope_tags": [
+        "partial-kotlin-harness-changes"
+      ]
+    },
+    {
+      "path": "verification/kotlin-check/runner/ExecutedAssertions.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "c38ca28da27f288f05627adfd6363d4eb443a503",
+      "current_sha256": "1d0aca3e89ec3bc75ab59e192b5b0d768e5cf6ac8118471fa9b69f2503089d84",
+      "size_bytes": 15784,
+      "scope_tags": [
+        "partial-kotlin-harness-changes"
+      ]
+    },
+    {
+      "path": "verification/kotlin-check/stub/R.kt",
+      "status_vs_origin_main": "modified",
+      "origin_main_blob_oid": "2be344d98fd1623ac183d5e3646788a5368c465d",
+      "current_sha256": "16da1cc00fa302652ea1c59f31726b3284a1c96c9c91492f5c4f36a19298eed0",
+      "size_bytes": 78365,
+      "scope_tags": [
+        "partial-kotlin-harness-changes"
+      ]
+    }
+  ],
+  "unassigned_or_mixed_delta_paths": [
+    "app/src/test/java/com/example/data/db/DoorstepPinAndScopeTest.kt"
+  ],
+  "self_excluded_outputs": [
+    "docs/triage/sandbox_recovery_manifest_2026-11-24.json",
+    "docs/triage/sandbox_recovery_manifest_2026-11-24.md"
+  ],
+  "recovery_artifacts": [
+    "docs/triage/unfinished_story_inventory_reconciled_2026-11-24.json",
+    "docs/triage/unfinished_story_inventory_reconciled_2026-11-24.md",
+    "scripts/render_unfinished_story_inventory.py",
+    "docs/DOCUMENT_MAP.md",
+    "prd.json",
+    "functions/test/callables/trainingAuthorityFlow.test.mjs"
+  ],
+  "snapshot_date_reconciliation": {
+    "snapshot_label": "2026-11-24",
+    "status": "UNRESOLVED_TIMELINE_CONFLICT",
+    "inventory_filesystem_mtimes_observed_before_annotation_utc": {
+      "json_filesystem_mtime_utc": "2026-12-28T15:30:34.773069747Z",
+      "markdown_filesystem_mtime_utc": "2026-12-28T15:30:52.445503397Z"
+    },
+    "interpretation": "The repository/session audit label is 2026-11-24, while the filesystem mtimes observed immediately before this annotation are 2026-12-28. Filesystem mtimes are metadata, not authenticated content-generation times. Keep 2026-11-24 as a snapshot label only; the PRD hash binds the source bytes but does not resolve when this inventory was generated. Do not present the date as verified generation time or the inventory as current until chronology is reconciled. The recovery-manifest file itself also had a 2026-12-28 filesystem mtime before final refresh; that too is metadata, not authenticated creation time.",
+    "additional_conflict": "GitHub reports PR #287 merged at 2026-12-27T08:04:44Z, later than the supplied session/audit label 2026-11-24. Preserve as reported; no chronology inference is made.",
+    "manifest_filesystem_mtime_observed_before_final_refresh_utc": "2026-12-28T15:37:27.183190885Z"
+  }
+}

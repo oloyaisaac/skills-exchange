@@ -6,7 +6,7 @@ import { attemptDocumentId } from "../../lib/matching/persistence.js";
 import { blockIdFor } from "../../lib/blocking.js";
 import { buildPending } from "../../lib/messaging/queue.js";
 
-async function fixture({ delayed = false, prefs = {}, job = {}, blocks = {}, user = {} } = {}) {
+async function fixture({ delayed = false, prefs = {}, job = {}, blocks = {}, user = {}, kyc = { status: "APPROVED" } } = {}) {
   const now = Date.now();
   const attemptId = attemptDocumentId("job", 1);
   const pending = buildPending({ messageId: "jobalert_job_worker_1", notificationId: "jobalert_job_worker_1",
@@ -15,9 +15,10 @@ async function fixture({ delayed = false, prefs = {}, job = {}, blocks = {}, use
   const store = new FakeFirestore({
     jobs: { job: { postedByUid: "owner", status: "REQUESTED", dispatchEnabled: true,
       category: "Plumbing", latitude: 0.3476, longitude: 32.5825, createdAt: now - 1000, ...job } },
-    providers: { worker: { isActivated: true, kycStatus: "APPROVED", isAvailable: true,
+    providers: { worker: { isActivated: true, isAvailable: true,
       category: "Plumbing", latitude: 0.3477, longitude: 32.5826, lastLocationAt: now - 1000,
       geohash: encode({ lat: 0.3477, lng: 32.5826 }, 4) } },
+    worker_kyc: kyc == null ? {} : { worker: kyc },
     users: { worker: { phoneNumber: "256700000001", notificationPrefs: prefs, ...user } },
     // Private pushes require a real registered device. Four-hour-old registration keeps the
     // uncertain-channel timing exercised below, without the removed profile-only bookkeeping.
@@ -59,14 +60,50 @@ async function transports(t, admin, { sms = false, afterPush } = {}) {
   return { pushes, sends };
 }
 
-test("FULL-025 production sweep: eligible canonical job reaches push through final authorization", async t => {
+test("A1 production sweep: canonical KYC approves a normal provider row without a KYC mirror", async t => {
   const { lib, admin, store } = await fixture();
+  assert.equal(store.rows("providers").get("worker").kycStatus, undefined);
+  assert.equal(store.rows("worker_kyc").get("worker").status, "APPROVED");
   const { pushes, sends } = await transports(t, admin);
   await lib.sweepDispatchWindows.run({});
   assert.equal(pushes.length, 1);
   assert.equal(pushes[0].data.jobId, "job");
   assert.equal(sends.length, 0);
   assert.equal(store.rows("dispatch_attempts").size, 1);
+});
+
+test("A1 production discovery: canonical rejection beats stale provider and legacy approvals", async t => {
+  const { lib, admin, store } = await fixture({ kyc: { status: "REJECTED", kycStatus: "APPROVED" } });
+  await store.collection("providers").doc("worker").update({ kycStatus: "APPROVED" });
+  const { pushes, sends } = await transports(t, admin);
+  await lib.sweepDispatchWindows.run({});
+  assert.equal(pushes.length, 0);
+  assert.equal(sends.length, 0);
+  assert.equal(store.rows("dispatch_attempts").size, 0);
+});
+
+test("A1 production discovery: missing canonical KYC fails closed", async t => {
+  const { lib, admin, store } = await fixture({ kyc: null });
+  await store.collection("providers").doc("worker").update({ kycStatus: "APPROVED" });
+  const { pushes, sends } = await transports(t, admin);
+  await lib.sweepDispatchWindows.run({});
+  assert.equal(pushes.length, 0);
+  assert.equal(sends.length, 0);
+  assert.equal(store.rows("dispatch_attempts").size, 0);
+});
+
+test("A1 production discovery: canonical KYC lookup failure fails closed", async t => {
+  const { lib, admin, store } = await fixture();
+  const getAll = store.getAll.bind(store);
+  store.getAll = async (...refs) => {
+    if (refs.some(ref => ref.collectionPath === "worker_kyc")) throw Error("KYC lookup unavailable");
+    return getAll(...refs);
+  };
+  const { pushes, sends } = await transports(t, admin);
+  await lib.sweepDispatchWindows.run({});
+  assert.equal(pushes.length, 0);
+  assert.equal(sends.length, 0);
+  assert.equal(store.rows("dispatch_attempts").size, 0);
 });
 
 test("FULL-025 production discovery: incoming block prevents attempts and opportunity delivery", async t => {
@@ -103,6 +140,32 @@ test("FULL-025 production push: block created after discovery suppresses final d
   await lib.sweepDispatchWindows.run({});
   assert.equal(store.rows("dispatch_attempts").size, 1);
   assert.equal(pushes.length, 0);
+});
+
+test("A1 production delivery: KYC revoked after discovery blocks the final push boundary", async t => {
+  const { lib, admin, store } = await fixture();
+  const { pushes, sends } = await transports(t, admin);
+  const collection = store.collection.bind(store);
+  store.collection = path => {
+    const ref = collection(path);
+    if (path === "dispatch_attempts") {
+      const doc = ref.doc.bind(ref);
+      ref.doc = id => {
+        const row = doc(id), set = row.set.bind(row);
+        row.set = async (...args) => {
+          const result = await set(...args);
+          await collection("worker_kyc").doc("worker").update({ status: "REJECTED", kycStatus: "APPROVED" });
+          return result;
+        };
+        return row;
+      };
+    }
+    return ref;
+  };
+  await lib.sweepDispatchWindows.run({});
+  assert.equal(store.rows("dispatch_attempts").size, 1, "discovery saw the initial approved KYC snapshot");
+  assert.equal(pushes.length, 0, "the final transaction re-read the changed canonical decision");
+  assert.equal(sends.length, 0);
 });
 
 test("FULL-025 production SMS: blocked queued worker is dropped without calling transport", async t => {

@@ -51,7 +51,9 @@ import com.example.data.remote.FirebaseService
 import com.example.data.remote.DisputeAppealSnapshot
 import com.example.data.remote.DisputePageCursor
 import com.example.data.remote.PartyDisputeRecord
-import com.example.data.remote.confirmsSubmission
+import com.example.data.remote.matchesSubmissionIdentity
+import com.example.data.repository.DisputeAppealIntent
+import com.example.data.repository.RoomDisputeAppealIntentStore
 import com.example.data.remote.PaymentReceipt
 import com.example.data.remote.PaymentReceiptCursor
 import com.example.data.remote.WorkerAvailabilitySnapshot
@@ -85,9 +87,12 @@ import com.example.util.Money
 import com.example.util.DeviceLocationResult
 import com.example.util.DistanceUtil
 import com.example.util.DistrictVocabulary
+import com.example.util.GpsLocationRequestGate
+import com.example.util.isValidGpsFix
 import com.example.util.LocalIds
 import com.example.util.LocationCapability
 import com.example.util.LocationHelper
+import com.example.util.LocationRequestHandle
 import com.example.util.MobileTab
 import com.example.util.OpportunityPresentation
 import com.example.util.OpportunityState
@@ -101,6 +106,7 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
@@ -128,7 +134,8 @@ data class GpsLocationState(
     val isUsingCurrentLocation: Boolean = false,
     val latitude: Double? = null,
     val longitude: Double? = null,
-    val detectedNeighborhood: String = "Current Location",
+    // Null means reverse geocoding did not identify a name; keep it distinct from a cached district.
+    val detectedNeighborhood: String? = null,
     val accuracyMeters: Float = 12f,
     val errorMessage: String? = null
 )
@@ -140,6 +147,12 @@ data class DisputeAppealUiState(
     val isSubmitting: Boolean = false,
     val submissionConfirmed: Boolean = false,
     val errorCode: String? = null
+)
+
+data class WorkerPrivilegeRefreshState(
+    val ownerUid: String? = null,
+    val isLoading: Boolean = false,
+    val privileges: FirebaseService.WorkerPrivileges? = null
 )
 
 data class DisputeDiscoveryUiState(
@@ -170,6 +183,14 @@ data class PaymentReceiptDetailUiState(
     val errorCode: String? = null
 )
 
+/** Server-confirmed feedback for an owner's job-level worker-matching choice. */
+data class DispatchConsentUiState(
+    val isPending: Boolean = false,
+    val recordedChoice: Boolean? = null,
+    /** The callable response was not confirmed; refresh before treating the choice as recorded. */
+    val confirmationUnknown: Boolean = false
+)
+
 class SkillsExchangeViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext: Application = application
@@ -181,6 +202,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     // disagree with itself. The gateway is no longer exposed to composables.
     private val firebaseService = FirebaseService(application)
     private val repository = SkillsExchangeRepository(db, firebaseService)
+    private val appealIntentStore = RoomDisputeAppealIntentStore(db)
     private val sessionManager = com.example.data.local.SessionManager(application)
 
     // Remote services for Maps AI grounding, audio AI and SMS. Firebase is repository-owned.
@@ -294,6 +316,11 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     val filterState = MutableStateFlow(FilterState())
     val gpsLocationState = MutableStateFlow(GpsLocationState())
 
+    // The request token is captured by each platform callback. The gate serializes begin/finish so
+    // a superseded result cannot pass an identity check and then race a newer state update.
+    private val gpsLocationRequestGate = GpsLocationRequestGate()
+    private var activeGpsLocationRequestHandle: LocationRequestHandle? = null
+
     val userRoleMode = MutableStateFlow("Hire a Neighbor") // "Hire a Neighbor" vs "Offer Skills"
     // REM-003: was a String whose valid values lived in a trailing comment. See [MobileTab].
     val activeMobileTab = MutableStateFlow<MobileTab>(MobileTab.default)
@@ -352,6 +379,10 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * never queued behind an in-flight flush.
      */
     private val flushMutex = Mutex()
+    private val workerPrivilegeRefreshMutex = Mutex()
+
+    /** Server-read worker decisions for the current account; never inferred from Room alone. */
+    val workerPrivilegeRefreshState = MutableStateFlow(WorkerPrivilegeRefreshState())
 
     // C2-2 Fix #3 (F7): the legacy `currentUser` StateFlow (newest Room row) has been REMOVED.
     // "Most recently updated profile row" is device state, not an identity: on a device that ever
@@ -362,10 +393,15 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
     val isWorkerApprovedAndActivated: StateFlow<Boolean> = combine(
         isAuthenticated,
-        currentUserByUid
-    ) { authenticated, user ->
-        isWorkerAuthorized(authenticated, user)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false) // fail closed until real profile is emitted
+        currentUserByUid,
+        workerPrivilegeRefreshState
+    ) { authenticated, user, readState ->
+        val privileges = readState.privileges?.takeIf {
+            !readState.isLoading && readState.ownerUid == user?.id
+        }
+        user != null && privileges != null &&
+            isWorkerAuthorized(authenticated, resolveWorkerPrivileges(user, privileges))
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false) // no fresh server snapshot, no worker grant
 
     /**
      * DISP-001: The signed-in user's own disputes (as reporter or reported party).
@@ -423,6 +459,21 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 android.util.Log.e(TAG, "Push-topic collector stopped", error)
             }
         }
+        viewModelScope.launch {
+            try {
+                firebaseUser.map { it?.uid }.distinctUntilChanged().collect { uid ->
+                    if (workerPrivilegeRefreshState.value.ownerUid != uid) {
+                        // A server observation is account-scoped. Never carry it across a Firebase
+                        // sign-out or a direct account switch, even if Room still has both rows.
+                        workerPrivilegeRefreshState.value = WorkerPrivilegeRefreshState(ownerUid = uid)
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.e(TAG, "Worker privilege account-scope collector stopped", error)
+            }
+        }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             // A persisted picker grant may outlive a quick-request form that died before its photo
             // references were committed. On restart, release only grants without a durable Room row.
@@ -432,17 +483,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 throw cancelled
             } catch (error: Exception) {
                 android.util.Log.w(TAG, "Orphaned picker-grant cleanup failed", error)
-            }
-            // R04: seeding is best-effort device bootstrap. It used to run on the main dispatcher
-            // and its failures escaped as uncaught coroutine exceptions (which surfaced as the
-            // intermittent CI failure in the Compose tests). It now runs off the main thread and
-            // logs instead of crashing the screen.
-            try {
-                repository.seedInitialDataIfNeeded()
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                android.util.Log.e("SkillsExchangeViewModel", "Initial data seeding failed", error)
             }
             // AUTH-002: Restore session from DataStore
             restoreSession()
@@ -612,26 +652,20 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 // in the app ever wrote either. Both grants already existed server-side and were
                 // already written by admin callables; nothing read them back.
                 //
-                // KYC/activation retain their existing cache merge. FULL-038 training is different:
-                // old Room completion could be self-written, so only explicit server completion grants it.
-                // Unknown/offline training clears the local training grant, never infers completion.
-                val workerRow = resolveWorkerPrivileges(
-                    row = restoredProfile,
-                    privileges = repository.fetchWorkerPrivilegesFromServer(authoritativeUid)
-                )
-                if (workerRow != restoredProfile) {
-                    repository.saveUserProfile(workerRow)
-                }
+                // Every privilege is replaced by the current server observation. A revoked KYC
+                // approval or activation must clear cached Room grants; an unread/offline result is
+                // unknown, not permission. Training follows the same fail-closed rule.
+                val workerRow = refreshWorkerPrivilegesFor(authoritativeUid, restoredProfile) ?: return
 
                 // C2-2 Fix #2 (F2): the restore is only "signed in" with the Firebase UID as the
                 // identity; the values below all come from the UID-keyed profile.
                 isAuthenticated.value = true
                 // The phone exposed to the progressive-auth gates comes from the UID-keyed profile,
                 // never from a cached value that may belong to another account.
-                currentUserPhone.value = restoredProfile.phoneNumber.takeIf { it.isNotBlank() }
+                currentUserPhone.value = workerRow.phoneNumber.takeIf { it.isNotBlank() }
                 authState.value = AuthState.SignedIn
                 userRoleMode.value =
-                    if (restoredProfile.currentActiveMode == "WORKER") "Offer Skills" else "Hire a Neighbor"
+                    if (workerRow.currentActiveMode == "WORKER") "Offer Skills" else "Hire a Neighbor"
                 // Restore the local choice first, then reconcile the authoritative server pause.
                 // The pause marker is durable on the provider row, so a process restart must not
                 // restart GPS publishing before `getWorkerAvailability` has had a chance to restore it.
@@ -692,22 +726,26 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 }
                 val completedProfile = recovered
                 if (completedProfile?.isOnboardingCompleted == true) {
+                    // This Firebase-session recovery path has no cached SessionManager identity, but
+                    // Room may still contain old admin grants. Revalidate them exactly as in the
+                    // ordinary restore path before persisting a new session.
+                    val refreshedProfile = refreshWorkerPrivilegesFor(firebaseUid, completedProfile) ?: return
                     val deviceId = sessionManager.getDeviceId(appContext)
                     sessionManager.saveSession(
                         isAuthenticated = true,
-                        phone = completedProfile.phoneNumber,
-                        userId = completedProfile.id,
-                        name = completedProfile.fullName,
-                        district = completedProfile.district,
+                        phone = refreshedProfile.phoneNumber,
+                        userId = refreshedProfile.id,
+                        name = refreshedProfile.fullName,
+                        district = refreshedProfile.district,
                         deviceId = deviceId,
-                        role = completedProfile.currentActiveMode
+                        role = refreshedProfile.currentActiveMode
                     )
                     sessionManager.setOnboardingCompleted(true)
                     isAuthenticated.value = true
-                    currentUserPhone.value = completedProfile.phoneNumber
+                    currentUserPhone.value = refreshedProfile.phoneNumber
                     authState.value = AuthState.SignedIn
                     userRoleMode.value =
-                        if (completedProfile.currentActiveMode == "WORKER") "Offer Skills" else "Hire a Neighbor"
+                        if (refreshedProfile.currentActiveMode == "WORKER") "Offer Skills" else "Hire a Neighbor"
                     isOnboardingCompleted.value = true
                 }
             }
@@ -721,6 +759,91 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             isOnboardingCompleted.value = false
         } finally {
             isSessionRestored.value = true
+        }
+    }
+
+    /**
+     * Read authoritative worker gates for one Firebase UID. Room is updated only from this result;
+     * a failed server read clears cached grants and remains explicitly unavailable for the UI.
+     */
+    private suspend fun refreshWorkerPrivilegesFor(
+        uid: String,
+        row: UserProfileEntity
+    ): UserProfileEntity? = workerPrivilegeRefreshMutex.withLock {
+        if (uid.isBlank() || uid == DEMO_PROFILE_ID || row.id != uid || currentAuthenticatedUid() != uid) {
+            return@withLock null
+        }
+        workerPrivilegeRefreshState.value = WorkerPrivilegeRefreshState(ownerUid = uid, isLoading = true)
+        val privileges = try {
+            repository.fetchWorkerPrivilegesFromServer(uid)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w(TAG, "Worker privileges could not be read from the server", error)
+            FirebaseService.WorkerPrivileges.NONE
+        }
+        if (currentAuthenticatedUid() != uid) {
+            if (workerPrivilegeRefreshState.value.ownerUid == uid) {
+                workerPrivilegeRefreshState.value = WorkerPrivilegeRefreshState()
+            }
+            return@withLock null
+        }
+
+        var effectivePrivileges = privileges
+        var refreshed = resolveWorkerPrivileges(row, privileges)
+        try {
+            if (refreshed != row) repository.saveUserProfile(refreshed)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            // The cached row could not be reconciled. Do not let its old approval keep the UI gate
+            // open; the backend remains authoritative and this read is surfaced as unavailable.
+            Log.w(TAG, "Worker privilege cache could not be refreshed", error)
+            effectivePrivileges = FirebaseService.WorkerPrivileges.NONE
+            refreshed = resolveWorkerPrivileges(row, effectivePrivileges)
+        }
+        if (currentAuthenticatedUid() != uid) {
+            // Do not let a slow Room write from the previous account overwrite a newer account's
+            // in-flight or completed server observation.
+            if (workerPrivilegeRefreshState.value.ownerUid == uid) {
+                workerPrivilegeRefreshState.value = WorkerPrivilegeRefreshState(ownerUid = currentAuthenticatedUid())
+            }
+            return@withLock null
+        }
+        workerPrivilegeRefreshState.value = WorkerPrivilegeRefreshState(
+            ownerUid = uid,
+            isLoading = false,
+            privileges = effectivePrivileges
+        )
+        refreshed
+    }
+
+    /** Called by the worker status screen and account-scoped route when no fresh read is held. */
+    fun ensureWorkerPrivilegesLoaded() {
+        val uid = currentAuthenticatedUid() ?: return
+        val state = workerPrivilegeRefreshState.value
+        if (state.ownerUid == uid && (state.isLoading || state.privileges != null)) return
+        refreshWorkerPrivileges()
+    }
+
+    /** Force a fresh server-only KYC, activation and training read; never trust a Room-only grant. */
+    fun refreshWorkerPrivileges() {
+        val uid = currentAuthenticatedUid()
+        if (uid.isNullOrBlank()) {
+            workerPrivilegeRefreshState.value = WorkerPrivilegeRefreshState()
+            return
+        }
+        if (workerPrivilegeRefreshState.value.let { it.ownerUid == uid && it.isLoading }) return
+        val row = currentUserByUid.value?.takeIf { it.id == uid && it.id != DEMO_PROFILE_ID }
+        if (row == null) {
+            // Profile loading can finish after the auth UID is already available. Keep the state as
+            // "not observed" so the screen's UID/profile-keyed effect retries once the row arrives.
+            workerPrivilegeRefreshState.value = WorkerPrivilegeRefreshState(ownerUid = uid)
+            return
+        }
+        workerPrivilegeRefreshState.value = WorkerPrivilegeRefreshState(ownerUid = uid, isLoading = true)
+        viewModelScope.launch {
+            refreshWorkerPrivilegesFor(uid, row)
         }
     }
 
@@ -755,9 +878,14 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     // 4. Worker training completed
     // 5. Worker activated by administrator
     fun canAccessWorkerFeatures(): Boolean {
-        // C2-2 Fix #3 (F7): the gate reads the UID-keyed profile only, so the newest Room row can
-        // neither satisfy nor deny worker authorization for the authenticated account.
-        return isWorkerAuthorized(isAuthenticated.value, currentUserByUid.value)
+        // UID-keyed Room data is not enough: a cached grant can outlive a review rejection or
+        // suspension. Only the current Firebase UID's latest server refresh can satisfy the gate.
+        val user = currentUserByUid.value ?: return false
+        val readState = workerPrivilegeRefreshState.value
+        val privileges = readState.privileges?.takeIf {
+            !readState.isLoading && readState.ownerUid == user.id
+        } ?: return false
+        return isWorkerAuthorized(isAuthenticated.value, resolveWorkerPrivileges(user, privileges))
     }
 
     fun toggleUserRoleMode() {
@@ -1017,6 +1145,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      */
     val matchingStates = MutableStateFlow<Map<String, CustomerMatchingState>>(emptyMap())
 
+    /** Server response state for each job's owner-consent action; never inferred from a local write. */
+    val dispatchConsentStates = MutableStateFlow<Map<String, DispatchConsentUiState>>(emptyMap())
+
     /**
      * Re-read a job's matching state from Firestore.
      *
@@ -1025,17 +1156,60 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * cache to invalidate. `read()` is pure and tested; this only fetches.
      */
     fun refreshMatchingState(jobId: String) {
+        viewModelScope.launch { refreshMatchingStateFromServer(jobId) }
+    }
+
+    /**
+     * Ask the callable to record the owner's dispatch choice. The job mirror is never used for consent:
+     * a timeout remains unconfirmed, and only a server response changes the displayed authorization.
+     */
+    fun setJobDispatchEnabled(jobId: String, enabled: Boolean) {
+        if (jobId.isBlank() || dispatchConsentStates.value[jobId]?.isPending == true) return
+        dispatchConsentStates.value = dispatchConsentStates.value +
+            (jobId to DispatchConsentUiState(isPending = true))
+
         viewModelScope.launch {
-            val job = firebaseService.loadJobMatchingSnapshot(jobId) ?: return@launch
-            val state = CustomerMatchingStateReader.read(
-                status = job.status,
-                assignedProviderUid = job.assignedProviderUid,
-                assignedProviderName = job.assignedProviderName,
-                dispatchEnabled = job.dispatchEnabled,
-                dispatchOutcome = job.dispatchOutcome
-            )
-            matchingStates.value = matchingStates.value + (jobId to state)
+            try {
+                val result = firebaseService.setJobDispatchEnabled(jobId, enabled)
+                val serverChoice = result.getOrNull()
+                if (serverChoice == enabled) {
+                    // The callable response confirms only the authorization choice; it does not
+                    // claim that any worker was contacted, notified, or received an offer.
+                    matchingStates.value = matchingStates.value + (
+                        jobId to if (enabled) CustomerMatchingState.Searching else CustomerMatchingState.NotDispatched
+                    )
+                    refreshMatchingStateFromServer(jobId)
+                    dispatchConsentStates.value = dispatchConsentStates.value +
+                        (jobId to DispatchConsentUiState(recordedChoice = serverChoice))
+                } else {
+                    // A transport failure can happen after the server committed. Re-read before
+                    // showing anything, but leave the action explicitly unconfirmed either way.
+                    refreshMatchingStateFromServer(jobId)
+                    dispatchConsentStates.value = dispatchConsentStates.value +
+                        (jobId to DispatchConsentUiState(confirmationUnknown = true))
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                refreshMatchingStateFromServer(jobId)
+                dispatchConsentStates.value = dispatchConsentStates.value +
+                    (jobId to DispatchConsentUiState(confirmationUnknown = true))
+            }
         }
+    }
+
+    /** Returns false when the server read could not establish a current state. */
+    private suspend fun refreshMatchingStateFromServer(jobId: String): Boolean {
+        val job = firebaseService.loadJobMatchingSnapshot(jobId) ?: return false
+        val state = CustomerMatchingStateReader.read(
+            status = job.status,
+            assignedProviderUid = job.assignedProviderUid,
+            assignedProviderName = job.assignedProviderName,
+            dispatchEnabled = job.dispatchEnabled,
+            dispatchOutcome = job.dispatchOutcome
+        )
+        matchingStates.value = matchingStates.value + (jobId to state)
+        return true
     }
 
 
@@ -1382,22 +1556,21 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * call `reportWorkerLocationFailure`, which would turn the pause into a permanent opt-out.
      */
     private suspend fun requestAndPublishFix(): AvailabilityPublishOutcome {
-        // The repo's own pattern (FirebaseService.kt): resume only while active. Without the guard a
-        // callback landing after cancellation throws, which on a background dispatcher surfaces as an
-        // uncaught coroutine exception rather than a dropped frame.
-        // LocationHelper calls back exactly once on every path (it returns after a last-known fix and
-        // removes the listener otherwise), but `once` makes that an invariant here rather than an
-        // assumption about another file: a second resume on a completed continuation throws.
+        // LocationHelper reports one fresh provider fix or a bounded failure/timeout and removes
+        // its listener. A callback that races cancellation is safely dropped by CancellableContinuation;
+        // `once` additionally protects against a broken provider invoking both callbacks.
         val fix = kotlinx.coroutines.suspendCancellableCoroutine<DeviceLocationResult?> { continuation ->
             val once = java.util.concurrent.atomic.AtomicBoolean(false)
             fun finish(result: DeviceLocationResult?) {
-                if (once.compareAndSet(false, true) && continuation.isActive) continuation.resume(result)
+                if (!once.compareAndSet(false, true)) return
+                continuation.resume(result)
             }
-            LocationHelper.getCurrentLocation(
+            val handle = LocationHelper.getCurrentLocation(
                 appContext,
                 onLocationReceived = { result -> finish(result) },
                 onError = { finish(null) }
             )
+            continuation.invokeOnCancellation { handle.cancel() }
         } ?: return AvailabilityPublishOutcome.FAILED
         val result = firebaseService.publishMyLocation(
             latitude = fix.latitude,
@@ -1415,6 +1588,12 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     override fun onCleared() {
+        // Invalidate before stopping the scope: a provider callback already queued on the main looper
+        // must not be able to mutate location state after this ViewModel is gone.
+        gpsLocationRequestGate.invalidate {
+            activeGpsLocationRequestHandle?.cancel()
+            activeGpsLocationRequestHandle = null
+        }
         super.onCleared()
         // The loop holds no wake lock, so this is not strictly required -- but a tick that lands
         // after the screen is gone would publish from a scope nobody is watching.
@@ -2283,63 +2462,124 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    fun startGpsLocating() {
+    /** Start a uniquely identified attempt and clear every previously acquired coordinate. */
+    fun beginGpsLocationRequest(
+        permissionGranted: Boolean = LocationHelper.hasLocationPermission(appContext)
+    ): Long = gpsLocationRequestGate.begin {
+        activeGpsLocationRequestHandle?.cancel()
+        activeGpsLocationRequestHandle = null
         gpsLocationState.update {
             it.copy(
                 isLocating = true,
+                isPermissionGranted = permissionGranted,
                 errorMessage = null,
-                isUsingCurrentLocation = true
+                isUsingCurrentLocation = false,
+                latitude = null,
+                longitude = null,
+                detectedNeighborhood = null,
+                accuracyMeters = 0f
             )
         }
     }
 
-    fun onGpsLocationAcquired(lat: Double, lng: Double, neighborhood: String?, accuracy: Float) {
-        // R13-P2-01: the fix is real even when the place name is not known, and the two used to be
-        // conflated -- an unresolvable coordinate arrived here as "Sunnyside District" and became
-        // the user's district. Keep the coordinates, keep whatever district the user already had,
-        // and say plainly that the name could not be resolved so they can pick one.
-        gpsLocationState.update {
-            it.copy(
-                isLocating = false,
-                isPermissionGranted = true,
-                isUsingCurrentLocation = true,
-                latitude = lat,
-                longitude = lng,
-                detectedNeighborhood = neighborhood ?: it.detectedNeighborhood,
-                accuracyMeters = accuracy,
-                errorMessage = if (neighborhood == null) {
-                    "Found your position, but not which district it is in. Choose your district."
-                } else {
-                    null
-                }
-            )
+    fun isGpsLocationRequestActive(requestId: Long): Boolean =
+        gpsLocationRequestGate.isActive(requestId)
+
+    /** Bind the platform listener to its request, or stop it immediately if it was superseded. */
+    fun attachGpsLocationRequestHandle(requestId: Long, handle: LocationRequestHandle): Boolean {
+        val attached = gpsLocationRequestGate.whileActive(requestId) {
+            activeGpsLocationRequestHandle?.takeIf { it !== handle }?.cancel()
+            activeGpsLocationRequestHandle = handle
         }
-        if (neighborhood != null) setDistrict(neighborhood)
+        if (!attached) handle.cancel()
+        return attached
     }
 
-    /**
-     * R10-P2-05: the fix did not arrive.
-     *
-     * This used to answer a failed GPS read by pretending a fix had succeeded — Kampala city-centre
-     * coordinates, "Sunnyside District", an 8-metre accuracy and `isPermissionGranted = true`. That
-     * fabricated position could then travel into an SOS alert. Now a failed read leaves the position
-     * unknown, says so, and changes neither the coordinates nor the chosen district.
-     */
-    fun requestGpsDetection(targetNeighborhood: String = "") {
-        viewModelScope.launch {
+    fun onGpsLocationAcquired(
+        requestId: Long,
+        lat: Double,
+        lng: Double,
+        neighborhood: String?,
+        accuracy: Float
+    ): Boolean = gpsLocationRequestGate.complete(requestId) {
+        activeGpsLocationRequestHandle = null
+        val permissionGranted = try {
+            LocationHelper.hasLocationPermission(appContext)
+        } catch (_: Exception) {
+            false
+        }
+        if (!permissionGranted) {
             gpsLocationState.update {
                 it.copy(
                     isLocating = false,
+                    isPermissionGranted = false,
                     isUsingCurrentLocation = false,
                     latitude = null,
                     longitude = null,
-                    errorMessage = if (targetNeighborhood.isBlank()) {
-                        "No GPS fix — your position is unknown. Type your district instead."
+                    detectedNeighborhood = null,
+                    accuracyMeters = 0f,
+                    errorMessage = "Location permission was revoked. Your position is unknown."
+                )
+            }
+        } else if (!isValidGpsFix(lat, lng, accuracy)) {
+            gpsLocationState.update {
+                it.copy(
+                    isLocating = false,
+                    isPermissionGranted = LocationHelper.hasLocationPermission(appContext),
+                    isUsingCurrentLocation = false,
+                    latitude = null,
+                    longitude = null,
+                    detectedNeighborhood = null,
+                    accuracyMeters = 0f,
+                    errorMessage = "A valid current position could not be read. Your location is unknown."
+                )
+            }
+        } else {
+            // A coordinate can be current even when reverse geocoding cannot name its district. Keep
+            // those facts separate; a missing name never reuses the previous request's district.
+            gpsLocationState.update {
+                it.copy(
+                    isLocating = false,
+                    isPermissionGranted = true,
+                    isUsingCurrentLocation = true,
+                    latitude = lat,
+                    longitude = lng,
+                    detectedNeighborhood = neighborhood,
+                    accuracyMeters = accuracy,
+                    errorMessage = if (neighborhood == null) {
+                        "Position found, but its district could not be identified. Choose your district."
                     } else {
-                        "No GPS fix near $targetNeighborhood — your position is unknown. Type your district instead."
+                        null
                     }
                 )
             }
+            if (neighborhood != null) setDistrict(neighborhood)
+        }
+    }
+
+    /** A failed read is unknown location; only its own active request may publish the error. */
+    fun requestGpsDetection(
+        requestId: Long,
+        targetNeighborhood: String = "",
+        permissionGranted: Boolean = LocationHelper.hasLocationPermission(appContext)
+    ): Boolean = gpsLocationRequestGate.complete(requestId) {
+        activeGpsLocationRequestHandle?.cancel()
+        activeGpsLocationRequestHandle = null
+        gpsLocationState.update {
+            it.copy(
+                isLocating = false,
+                isPermissionGranted = permissionGranted,
+                isUsingCurrentLocation = false,
+                latitude = null,
+                longitude = null,
+                detectedNeighborhood = null,
+                accuracyMeters = 0f,
+                errorMessage = if (targetNeighborhood.isBlank()) {
+                    "No GPS fix — your position is unknown. Type your district instead."
+                } else {
+                    "No GPS fix near $targetNeighborhood — your position is unknown. Type your district instead."
+                }
+            )
         }
     }
 
@@ -2347,19 +2587,84 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         gpsLocationState.update { it.copy(isBannerDismissed = true) }
     }
 
-    fun denyGpsPermission() {
+    fun denyGpsPermission(requestId: Long): Boolean = gpsLocationRequestGate.complete(requestId) {
+        activeGpsLocationRequestHandle?.cancel()
+        activeGpsLocationRequestHandle = null
         gpsLocationState.update {
             it.copy(
                 isLocating = false,
                 isPermissionGranted = false,
                 isUsingCurrentLocation = false,
+                latitude = null,
+                longitude = null,
+                detectedNeighborhood = null,
+                accuracyMeters = 0f,
                 errorMessage = "Location permission is needed for live GPS neighborhood matching."
             )
         }
     }
 
+    /** Explicit user cancellation invalidates callbacks and never leaves an old point as a fallback. */
+    fun cancelGpsLocationRequest() {
+        gpsLocationRequestGate.invalidate {
+            activeGpsLocationRequestHandle?.cancel()
+            activeGpsLocationRequestHandle = null
+            gpsLocationState.update {
+                it.copy(
+                    isLocating = false,
+                    isPermissionGranted = LocationHelper.hasLocationPermission(appContext),
+                    isUsingCurrentLocation = false,
+                    latitude = null,
+                    longitude = null,
+                    detectedNeighborhood = null,
+                    accuracyMeters = 0f,
+                    errorMessage = "Location request cancelled. Your position is unknown. Try again or choose a district."
+                )
+            }
+        }
+    }
+
+    /** Backgrounding cancels a live provider listener; a pending system permission prompt is untouched. */
+    fun cancelGpsLocationReadForLifecycle(): Boolean {
+        var cancelled = false
+        gpsLocationRequestGate.cancelActiveIf {
+            val handle = activeGpsLocationRequestHandle ?: return@cancelActiveIf false
+            activeGpsLocationRequestHandle = null
+            handle.cancel()
+            gpsLocationState.update {
+                it.copy(
+                    isLocating = false,
+                    isPermissionGranted = LocationHelper.hasLocationPermission(appContext),
+                    isUsingCurrentLocation = false,
+                    latitude = null,
+                    longitude = null,
+                    detectedNeighborhood = null,
+                    accuracyMeters = 0f,
+                    errorMessage = "Location request cancelled. Your position is unknown. Try again or choose a district."
+                )
+            }
+            cancelled = true
+            true
+        }
+        return cancelled
+    }
+
     fun switchToManualDistrict(district: String) {
-        gpsLocationState.update { it.copy(isUsingCurrentLocation = false) }
+        gpsLocationRequestGate.invalidate {
+            activeGpsLocationRequestHandle?.cancel()
+            activeGpsLocationRequestHandle = null
+            gpsLocationState.update {
+                it.copy(
+                    isLocating = false,
+                    isUsingCurrentLocation = false,
+                    latitude = null,
+                    longitude = null,
+                    detectedNeighborhood = null,
+                    accuracyMeters = 0f,
+                    errorMessage = null
+                )
+            }
+        }
         setDistrict(district)
     }
 
@@ -2406,8 +2711,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             phoneError.value = "Enter a valid phone number (9-15 digits)."
             return
         }
-        isAuthenticated.value = true
-        currentUserPhone.value = phone
+        // A prior account's worker decision is not transferable to this sign-in attempt.
+        workerPrivilegeRefreshState.value = WorkerPrivilegeRefreshState()
         val action = authPendingAction.value
         closeAuthModal()
 
@@ -2457,7 +2762,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // C2-1: worker privileges are never copied from a record that is not owned by this
             // authenticated uid (see resolveAuthenticatedProfile), so a phone match can never
             // hand over an approved worker's state.
-            val profile = resolveAuthenticatedProfile(
+            val identityProfile = resolveAuthenticatedProfile(
                 authenticatedUid = uid,
                 existing = existing,
                 phone = phone,
@@ -2465,10 +2770,26 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 district = district,
                 initialRole = initialRole
             )
-            repository.saveUserProfile(profile)
+            // Clear any Room-cached grant before opening the authenticated UI, then re-read each
+            // server-owned decision. The profile mirror carries identity only, never these grants.
+            val failClosedProfile = resolveWorkerPrivileges(
+                identityProfile,
+                FirebaseService.WorkerPrivileges.NONE
+            )
+            repository.saveUserProfile(failClosedProfile)
             // AUTH-002/AUTH-006: Mirror the identity record to Firestore so this account can
             // be recognised again after logout or on another device.
-            repository.saveUserIdentityToServer(profile)
+            repository.saveUserIdentityToServer(failClosedProfile)
+            val profile = refreshWorkerPrivilegesFor(uid, failClosedProfile)
+            if (profile == null) {
+                isAuthenticated.value = false
+                authState.value = AuthState.SignedOut
+                authError.value = "Your account changed while verification status was checked. Sign in again."
+                return@launch
+            }
+            isAuthenticated.value = true
+            authState.value = AuthState.SignedIn
+            currentUserPhone.value = profile.phoneNumber
             // GAP-008 AC2: record the age confirmation at REGISTRATION, not at KYC. It has to happen
             // here because `firestore.rules` now requires it before a resident may post a job, and a
             // resident may never touch KYC at all -- so anywhere later would leave every new account
@@ -2543,6 +2864,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     onComplete(false)
                     return@launch
                 }
+                // A same-device cached approval is not a current server decision. Close the UI gate
+                // immediately, before reading either the Room profile or durable identity record.
+                workerPrivilegeRefreshState.value = WorkerPrivilegeRefreshState(ownerUid = uid, isLoading = true)
 
                 // 1) Local profile row (fast path, survives while the install keeps its data).
                 val localProfile = repository.getUserProfile(uid).first()?.takeIf { it.id != DEMO_PROFILE_ID }
@@ -2597,20 +2921,28 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * Kept as a private helper so the Google, phone-OTP and restore paths cannot drift apart.
      */
     private suspend fun completeAuthForExistingUser(uid: String, profile: UserProfileEntity, onComplete: (Boolean) -> Unit) {
+        val refreshedProfile = refreshWorkerPrivilegesFor(uid, profile)
+        if (refreshedProfile == null) {
+            isAuthenticated.value = false
+            authState.value = AuthState.SignedOut
+            authError.value = "Your account changed while verification status was checked. Sign in again."
+            onComplete(false)
+            return
+        }
         isAuthenticated.value = true
         authState.value = AuthState.SignedIn
-        currentUserPhone.value = profile.phoneNumber
-        setDistrict(profile.district)
-        userRoleMode.value = if (profile.currentActiveMode == "WORKER") "Offer Skills" else "Hire a Neighbor"
+        currentUserPhone.value = refreshedProfile.phoneNumber
+        setDistrict(refreshedProfile.district)
+        userRoleMode.value = if (refreshedProfile.currentActiveMode == "WORKER") "Offer Skills" else "Hire a Neighbor"
         val deviceId = sessionManager.getDeviceId(appContext)
         sessionManager.saveSession(
             isAuthenticated = true,
-            phone = profile.phoneNumber,
+            phone = refreshedProfile.phoneNumber,
             userId = uid,
-            name = profile.fullName,
-            district = profile.district,
+            name = refreshedProfile.fullName,
+            district = refreshedProfile.district,
             deviceId = deviceId,
-            role = profile.currentActiveMode
+            role = refreshedProfile.currentActiveMode
         )
         sessionManager.setOnboardingCompleted(true)
         isOnboardingCompleted.value = true
@@ -3804,6 +4136,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         selectedJob.value = null
         isAuthModalOpen.value = false
         authPendingAction.value = null
+        workerPrivilegeRefreshState.value = WorkerPrivilegeRefreshState()
         trainingReadGeneration++
         trainingAuthorityState.value = TrainingAuthorityState()
         fcmToken.value = null
@@ -4041,6 +4374,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             }
             // Only now is "submitted for review" true.
             repository.recordWorkerKycSubmitted(uid)
+            currentUserByUid.value?.takeIf { it.id == uid }?.let { profile ->
+                refreshWorkerPrivilegesFor(uid, profile)
+            }
             kycSubmissionState.value = KycSubmissionUiState.Submitted
         }
     }
@@ -4562,8 +4898,33 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      * purpose, so a refresh with a made-up purpose would corrupt the trail just as surely as no purpose.
      */
     private var lastDisputePurpose: String = ""
+    private var lastDisputePurposeActorUid: String? = null
+    private var adminDisputeQueueOwnerUid: String? = null
+    private var adminDisputeQueueRequestGeneration: Long = 0L
+    private val disputeAppealDecisionFlights = DisputeAppealDecisionFlightGuard()
+
+    /** Remove sensitive reviewer queue state whenever the signed-in account changes. */
+    fun resetDisputeArbitrationForAccount(accountUid: String?) {
+        if (adminDisputeQueueOwnerUid == accountUid) return
+        adminDisputeQueueRequestGeneration++
+        adminDisputeQueueOwnerUid = accountUid
+        lastDisputePurpose = ""
+        lastDisputePurposeActorUid = null
+        isAdminDisputeLoading.value = false
+        adminDisputeError.value = null
+        adminDisputeQueue.value = emptyList()
+        selectedDispute.value = null
+        arbitrationResult.value = null
+    }
 
     fun loadDisputesQueue(purposeRef: String, status: String? = null, reference: String? = null) {
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            resetDisputeArbitrationForAccount(null)
+            adminDisputeError.value = "Sign in to open the disputes queue."
+            return
+        }
+        if (adminDisputeQueueOwnerUid != actorUid) resetDisputeArbitrationForAccount(actorUid)
         if (isAdminDisputeLoading.value) return
         val purpose = purposeRef.trim()
         if (purpose.isEmpty()) {
@@ -4571,19 +4932,33 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             return
         }
         lastDisputePurpose = purpose
+        lastDisputePurposeActorUid = actorUid
+        adminDisputeQueueOwnerUid = actorUid
+        val requestGeneration = ++adminDisputeQueueRequestGeneration
         isAdminDisputeLoading.value = true
         arbitrationResult.value = null
         adminDisputeError.value = null
         viewModelScope.launch {
             try {
                 val queue = repository.getDisputesQueue(purpose, status, reference?.trim()?.takeIf { it.isNotEmpty() })
+                if (requestGeneration != adminDisputeQueueRequestGeneration) return@launch
+                if (currentAuthenticatedUid() != actorUid) {
+                    resetDisputeArbitrationForAccount(currentAuthenticatedUid())
+                    return@launch
+                }
                 adminDisputeQueue.value = queue
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
-                adminDisputeError.value = "Could not load the disputes queue. Try again."
+                if (requestGeneration == adminDisputeQueueRequestGeneration && currentAuthenticatedUid() == actorUid) {
+                    adminDisputeError.value = "Could not load the disputes queue. Try again."
+                } else if (currentAuthenticatedUid() != actorUid) {
+                    resetDisputeArbitrationForAccount(currentAuthenticatedUid())
+                }
             } finally {
-                isAdminDisputeLoading.value = false
+                if (requestGeneration == adminDisputeQueueRequestGeneration) {
+                    isAdminDisputeLoading.value = false
+                }
             }
         }
     }
@@ -4652,6 +5027,192 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 val result = ArbitrationResult.Error("Failed to resolve dispute. Server may be unavailable.")
                 arbitrationResult.value = result
                 onResult(result)
+            }
+        }
+    }
+
+    /**
+     * Decide a pending dispute appeal through the existing `dispute.decide` capability only. The server
+     * independently rejects parties, original resolvers, stale cases and duplicate transitions. A durable
+     * request identity is removed only after the admin-gated queue reads back the exact decision.
+     */
+    fun submitDisputeAppealDecision(
+        disputeId: String,
+        outcome: String,
+        onResult: (ArbitrationResult) -> Unit
+    ) {
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            arbitrationResult.value = ArbitrationResult.NotAuthenticated
+            onResult(ArbitrationResult.NotAuthenticated)
+            return
+        }
+        val access = adminAccess.value as? com.example.data.remote.AdminAccess.Granted
+        if (access == null || access.malformed || AdminCapability.DISPUTE_DECIDE !in access.capabilities) {
+            arbitrationResult.value = ArbitrationResult.NotAuthorized
+            onResult(ArbitrationResult.NotAuthorized)
+            return
+        }
+        val normalizedOutcome = outcome.trim().uppercase()
+        if (disputeId.isBlank() || normalizedOutcome !in setOf("UPHELD", "OVERTURNED")) {
+            val result = ArbitrationResult.Error("Choose a valid appeal outcome.")
+            arbitrationResult.value = result
+            onResult(result)
+            return
+        }
+        val purpose = lastDisputePurpose
+            .takeIf { lastDisputePurposeActorUid == actorUid && adminDisputeQueueOwnerUid == actorUid }
+            .orEmpty()
+            .trim()
+        if (purpose.isBlank()) {
+            val result = ArbitrationResult.Error("Refresh the authorized dispute queue with a purpose before deciding an appeal.")
+            arbitrationResult.value = result
+            onResult(result)
+            return
+        }
+        if (!disputeAppealDecisionFlights.tryAcquire(actorUid)) return
+        arbitrationResult.value = null
+        val selectedReference = selectedDispute.value
+            ?.takeIf { it["id"]?.toString() == disputeId }
+            ?.get("reference") as? String
+
+        viewModelScope.launch {
+            try {
+                val intent = appealIntentStore.getOrCreate(DisputeAppealIntent(
+                    accountUid = actorUid,
+                    disputeId = disputeId,
+                    action = "decide",
+                    binding = normalizedOutcome,
+                    requestId = UUID.randomUUID().toString()
+                ))
+                if (currentAuthenticatedUid() != actorUid) {
+                    clearAppealStateIfOwnedBy(actorUid)
+                    return@launch
+                }
+                val firstRead = repository.getDisputesQueue(
+                    purposeRef = purpose,
+                    reference = selectedReference?.takeIf { it.isNotBlank() }
+                )
+                if (currentAuthenticatedUid() != actorUid) {
+                    clearAppealStateIfOwnedBy(actorUid)
+                    return@launch
+                }
+                val currentCase = firstRead.firstOrNull { it["id"]?.toString() == disputeId }
+                    ?: throw IllegalStateException("The appeal case is no longer available in the authorized queue.")
+                val appeal = currentCase["appeal"] as? Map<*, *>
+                    ?: throw IllegalStateException("No appeal is awaiting a decision.")
+                val rawOutcome = appeal["outcome"]
+                val existingOutcome = (rawOutcome as? String)?.trim()?.uppercase()
+                if (existingOutcome == "UPHELD" || existingOutcome == "OVERTURNED") {
+                    val decidedBy = appeal["decidedBy"] as? String
+                    val decisionRequestId = appeal["decisionRequestId"] as? String
+                    val expectedFinalStatus = if (normalizedOutcome == "UPHELD") "RESOLVED" else "UNDER_REVIEW"
+                    val storedFinalStatus = (currentCase["status"] as? String)?.trim()?.uppercase()
+                    val exactRetry = existingOutcome == normalizedOutcome && decidedBy == actorUid &&
+                        decisionRequestId == intent.requestId &&
+                        appeal["resultingStatus"] == expectedFinalStatus && storedFinalStatus == expectedFinalStatus &&
+                        appeal["decidedAt"] is Number
+                    appealIntentStore.acknowledge(intent)
+                    adminDisputeQueue.value = firstRead
+                    selectedDispute.value = currentCase
+                    val result = if (exactRetry) ArbitrationResult.Success else
+                        ArbitrationResult.Error("This appeal already has a final server decision.")
+                    arbitrationResult.value = result
+                    onResult(result)
+                    return@launch
+                }
+                val currentStatus = (currentCase["status"] as? String)?.trim()?.uppercase()
+                val hasValidSubmittedAt = (appeal["submittedAt"] as? Number)?.toDouble()
+                    ?.let { it.isFinite() && it >= 0.0 } == true
+                if (!hasValidSubmittedAt || currentStatus != "ESCALATED" || rawOutcome != null) {
+                    appealIntentStore.acknowledge(intent)
+                    throw IllegalStateException("No appeal is awaiting a decision.")
+                }
+                val reporter = (currentCase["reportedBy"] as? String)
+                    ?: (currentCase["raisedBy"] as? String)
+                val respondent = (currentCase["reportedUserId"] as? String)
+                    ?: (currentCase["respondentUid"] as? String)
+                if (reporter.isNullOrBlank() || respondent.isNullOrBlank() || reporter == respondent) {
+                    appealIntentStore.acknowledge(intent)
+                    throw IllegalStateException("The case parties could not be verified; no appeal decision was sent.")
+                }
+                val originalDecision = appeal["originalDecision"] as? Map<*, *>
+                val originalResolver = originalDecision?.get("resolverUid") as? String
+                if (actorUid == reporter || actorUid == respondent || actorUid == originalResolver) {
+                    appealIntentStore.acknowledge(intent)
+                    val result = ArbitrationResult.Error(
+                        "An appeal reviewer must not be a case party or the original decision maker."
+                    )
+                    arbitrationResult.value = result
+                    onResult(result)
+                    return@launch
+                }
+                if (originalResolver.isNullOrBlank()) {
+                    appealIntentStore.acknowledge(intent)
+                    val result = ArbitrationResult.Error("The original decision maker could not be verified; no appeal decision was sent.")
+                    arbitrationResult.value = result
+                    onResult(result)
+                    return@launch
+                }
+
+                repository.decideDisputeAppeal(disputeId, normalizedOutcome, intent.requestId)
+                if (currentAuthenticatedUid() != actorUid) {
+                    clearAppealStateIfOwnedBy(actorUid)
+                    return@launch
+                }
+                val readBack = repository.getDisputesQueue(
+                    purposeRef = purpose,
+                    reference = selectedReference?.takeIf { it.isNotBlank() }
+                )
+                if (currentAuthenticatedUid() != actorUid) {
+                    clearAppealStateIfOwnedBy(actorUid)
+                    return@launch
+                }
+                val finalCase = readBack.firstOrNull { it["id"]?.toString() == disputeId }
+                val finalAppeal = finalCase?.get("appeal") as? Map<*, *>
+                val finalStatus = finalCase?.get("status") as? String
+                val finalOutcome = (finalAppeal?.get("outcome") as? String)?.trim()?.uppercase()
+                val expectedStatus = if (normalizedOutcome == "UPHELD") "RESOLVED" else "UNDER_REVIEW"
+                val confirmed = finalCase != null && finalAppeal != null &&
+                    finalOutcome == normalizedOutcome &&
+                    finalAppeal["decidedBy"] == actorUid &&
+                    finalAppeal["decisionRequestId"] == intent.requestId &&
+                    finalAppeal["resultingStatus"] == expectedStatus &&
+                    finalAppeal["decidedAt"] is Number &&
+                    finalStatus?.trim()?.uppercase() == expectedStatus
+                val terminalDecisionRead = finalCase != null &&
+                    (finalOutcome == "UPHELD" || finalOutcome == "OVERTURNED")
+                if (finalCase != null) {
+                    adminDisputeQueue.value = readBack
+                    selectedDispute.value = finalCase
+                }
+                if (terminalDecisionRead) appealIntentStore.acknowledge(intent)
+                if (confirmed) {
+                    val result = ArbitrationResult.Success
+                    arbitrationResult.value = result
+                    onResult(result)
+                } else {
+                    val result = ArbitrationResult.Error(
+                        if (terminalDecisionRead) "This appeal already has a different final server decision."
+                        else "The decision could not be verified yet. Refresh this case before retrying."
+                    )
+                    arbitrationResult.value = result
+                    onResult(result)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (currentAuthenticatedUid() != actorUid) {
+                    clearAppealStateIfOwnedBy(actorUid)
+                } else {
+                    val result = ArbitrationResult.Error(
+                        error.message?.takeIf { it.length <= 180 } ?: "Appeal decision could not be verified. Try again."
+                    )
+                    arbitrationResult.value = result
+                    onResult(result)
+                }
+            } finally {
+                disputeAppealDecisionFlights.release(actorUid)
             }
         }
     }
@@ -4860,8 +5421,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     val disputeSubmissionState = MutableStateFlow<DisputeSubmissionState>(DisputeSubmissionState.Idle)
     val disputeAppealStates = MutableStateFlow<Map<String, DisputeAppealUiState>>(emptyMap())
     val disputeDiscoveryState = MutableStateFlow(DisputeDiscoveryUiState())
-    private val pendingAppealRequests = mutableMapOf<String, Triple<String, String, String>>()
-    private var appealRequestOwnerUid: String? = null
     val paymentReceiptHistoryState = MutableStateFlow(PaymentReceiptHistoryUiState())
     val paymentReceiptDetailState = MutableStateFlow(PaymentReceiptDetailUiState())
     private var paymentReceiptHistoryGeneration = 0L
@@ -5108,7 +5667,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         disputeSubmissionState.value = DisputeSubmissionState.Idle
     }
 
-    /** Clear account-owned receipt/appeal projections when Firebase changes identities or signs out. */
+    /** Clear all party-owned cached projections when Firebase changes identities or signs out. */
     fun resetAccountScopedEvidenceUiState(accountUid: String?) {
         if (accountScopedEvidenceInitialized && accountScopedEvidenceUid == accountUid) return
         accountScopedEvidenceInitialized = true
@@ -5122,13 +5681,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             PaymentReceiptHistoryUiState(accountUid = accountUid)
         }
         paymentReceiptDetailState.value = PaymentReceiptDetailUiState()
-        pendingAppealRequests.clear()
-        appealRequestOwnerUid = accountUid
         disputeDiscoveryState.value = if (accountUid == null) {
             DisputeDiscoveryUiState(errorCode = "NO_AUTH")
         } else {
             DisputeDiscoveryUiState(accountUid = accountUid)
         }
+        // Durable intent rows remain bound to their original UID in Room. They are never copied into
+        // the next account's UI or automatically sent after an identity transition.
         disputeAppealStates.value = emptyMap()
     }
 
@@ -5139,21 +5698,49 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
+    private fun publishAppealSnapshot(
+        actorUid: String,
+        disputeId: String,
+        snapshot: DisputeAppealSnapshot,
+        confirmed: Boolean = snapshot.submittedByMe && snapshot.appealStatus == "PENDING"
+    ) {
+        val owned = disputeAppealStates.value.filterValues { it.accountUid == actorUid }
+        disputeAppealStates.value = owned + (disputeId to DisputeAppealUiState(
+            accountUid = actorUid,
+            isLoading = false,
+            snapshot = snapshot,
+            submissionConfirmed = confirmed
+        ))
+        updatePartyDisputeRecord(actorUid, disputeId, snapshot)
+    }
+
+    /** Apply only a server status result to the server-backed list; Room never supplies appeal truth. */
+    private fun updatePartyDisputeRecord(actorUid: String, disputeId: String, snapshot: DisputeAppealSnapshot) {
+        val current = disputeDiscoveryState.value
+        if (current.accountUid != actorUid) return
+        var changed: PartyDisputeRecord? = null
+        val updated = current.records.map { record ->
+            if (record.dispute.id != disputeId) record else record.copy(
+                dispute = record.dispute.copy(status = snapshot.status),
+                appeal = snapshot
+            ).also { changed = it }
+        }
+        if (changed != null) {
+            disputeDiscoveryState.value = current.copy(records = updated)
+            val record = changed ?: return
+            viewModelScope.launch {
+                if (currentAuthenticatedUid() == actorUid) repository.reconcilePartyDisputeFromServer(record)
+            }
+        }
+    }
+
     /** Load appeal eligibility/status from the party-scoped server endpoint; never infer eligibility locally. */
     fun loadDisputeAppealStatus(disputeId: String) {
         if (disputeId.isBlank()) return
         val actorUid = currentAuthenticatedUid()
         if (actorUid == null) {
-            pendingAppealRequests.clear()
-            appealRequestOwnerUid = null
-            disputeAppealStates.value = myDisputes.value.associate { dispute ->
-                dispute.id to DisputeAppealUiState(isLoading = false, errorCode = "NO_AUTH")
-            }
+            disputeAppealStates.value = emptyMap()
             return
-        }
-        if (appealRequestOwnerUid != actorUid) {
-            pendingAppealRequests.clear()
-            appealRequestOwnerUid = actorUid
         }
         if (disputeAppealStates.value.values.any { it.accountUid != null && it.accountUid != actorUid }) {
             disputeAppealStates.value = emptyMap()
@@ -5169,15 +5756,13 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     clearAppealStateIfOwnedBy(actorUid)
                     return@launch
                 }
-                disputeAppealStates.value = result.fold(
-                    onSuccess = { snapshot -> loadingState.copy(
-                        isLoading = false,
-                        snapshot = snapshot,
-                        submissionConfirmed = snapshot.submittedByMe && snapshot.appealStatus == "PENDING",
-                        errorCode = null
-                    ) },
-                    onFailure = { loadingState.copy(isLoading = false, errorCode = "STATUS_UNAVAILABLE") }
-                ).let { next -> disputeAppealStates.value + (disputeId to next) }
+                result.fold(
+                    onSuccess = { snapshot -> publishAppealSnapshot(actorUid, disputeId, snapshot) },
+                    onFailure = {
+                        disputeAppealStates.value = disputeAppealStates.value +
+                            (disputeId to loadingState.copy(isLoading = false, errorCode = "STATUS_UNAVAILABLE"))
+                    }
+                )
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -5191,10 +5776,10 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         }
     }
 
-    /** Start a new party-scoped server page; no Room list is used as a customer-facing fallback. */
+    /** Start a fresh server-authoritative party list. No local Room fallback is rendered on failure. */
     fun refreshMyDisputes() = loadMyDisputePage(refresh = true)
 
-    /** Continue the bounded page using only the cursor returned by the server. */
+    /** Load the next bounded server page; duplicate IDs are reconciled instead of appended twice. */
     fun loadMoreMyDisputes() = loadMyDisputePage(refresh = false)
 
     private fun loadMyDisputePage(refresh: Boolean) {
@@ -5205,17 +5790,16 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             disputeAppealStates.value = emptyMap()
             return
         }
-
-        var current = disputeDiscoveryState.value
-        if (current.accountUid != actorUid) {
+        val prior = disputeDiscoveryState.value
+        if (prior.accountUid != actorUid) {
             disputeDiscoveryGeneration++
             disputeDiscoveryState.value = DisputeDiscoveryUiState(accountUid = actorUid)
             disputeAppealStates.value = emptyMap()
-            current = disputeDiscoveryState.value
         }
-        if (refresh && (current.isLoading || current.isLoadingMore)) return
-        if (!refresh && (current.isLoading || current.isLoadingMore || !current.hasMore || current.nextCursor == null)) return
-
+        val current = disputeDiscoveryState.value
+        if (refresh && current.isLoading) return
+        if (!refresh && (current.accountUid != actorUid || current.isLoading || current.isLoadingMore ||
+                !current.hasMore || current.nextCursor == null)) return
         val cursor = if (refresh) null else current.nextCursor
         val generation = if (refresh) ++disputeDiscoveryGeneration else disputeDiscoveryGeneration
         val priorRecords = if (refresh) emptyList() else current.records
@@ -5231,13 +5815,57 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 val result = repository.getMyDisputePage(cursor)
                 if (generation != disputeDiscoveryGeneration) return@launch
                 if (currentAuthenticatedUid() != actorUid) {
-                    if (disputeDiscoveryState.value.accountUid == actorUid) {
-                        disputeDiscoveryState.value = DisputeDiscoveryUiState(errorCode = "ACCOUNT_CHANGED")
-                    }
                     clearAppealStateIfOwnedBy(actorUid)
                     return@launch
                 }
-                val page = result.getOrElse {
+                result.fold(
+                    onSuccess = { page ->
+                        val mergedById = linkedMapOf<String, PartyDisputeRecord>()
+                        priorRecords.forEach { mergedById[it.dispute.id] = it }
+                        page.records.forEach { mergedById[it.dispute.id] = it }
+                        val merged = mergedById.values.toList()
+                        val priorPage = disputeDiscoveryState.value
+                        disputeDiscoveryState.value = DisputeDiscoveryUiState(
+                            accountUid = actorUid,
+                            records = merged,
+                            hasMore = page.hasMore,
+                            nextCursor = page.nextCursor,
+                            skippedMalformed = (if (refresh) 0 else priorPage.skippedMalformed) + page.skippedMalformed
+                        )
+                        val existingAppeals = if (refresh) emptyMap() else
+                            disputeAppealStates.value.filterValues { it.accountUid == actorUid }
+                        val pageAppeals = page.records.associate { record ->
+                            record.dispute.id to DisputeAppealUiState(
+                                accountUid = actorUid,
+                                isLoading = false,
+                                snapshot = record.appeal,
+                                submissionConfirmed = record.appeal.submittedByMe && record.appeal.appealStatus == "PENDING"
+                            )
+                        }
+                        disputeAppealStates.value = existingAppeals + pageAppeals
+                        for (record in page.records) {
+                            if (generation != disputeDiscoveryGeneration || currentAuthenticatedUid() != actorUid) break
+                            repository.reconcilePartyDisputeFromServer(record)
+                        }
+                    },
+                    onFailure = {
+                        val latest = disputeDiscoveryState.value
+                        if (latest.accountUid == actorUid) {
+                            disputeDiscoveryState.value = latest.copy(
+                                isLoading = false,
+                                isLoadingMore = false,
+                                errorCode = "LIST_UNAVAILABLE"
+                            )
+                        }
+                    }
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (generation != disputeDiscoveryGeneration) return@launch
+                if (currentAuthenticatedUid() != actorUid) {
+                    clearAppealStateIfOwnedBy(actorUid)
+                } else {
                     val latest = disputeDiscoveryState.value
                     if (latest.accountUid == actorUid) {
                         disputeDiscoveryState.value = latest.copy(
@@ -5246,45 +5874,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                             errorCode = "LIST_UNAVAILABLE"
                         )
                     }
-                    return@launch
-                }
-                val latest = disputeDiscoveryState.value
-                if (latest.accountUid != actorUid) return@launch
-                val mergedById = linkedMapOf<String, PartyDisputeRecord>()
-                priorRecords.forEach { mergedById[it.dispute.id] = it }
-                page.records.forEach { mergedById[it.dispute.id] = it }
-                val existingAppeals = if (refresh) emptyMap() else
-                    disputeAppealStates.value.filterValues { it.accountUid == actorUid }
-                val pageAppeals = page.records.associate { record ->
-                    record.dispute.id to DisputeAppealUiState(
-                        accountUid = actorUid,
-                        isLoading = false,
-                        snapshot = record.appeal,
-                        submissionConfirmed = record.appeal.submittedByMe && record.appeal.appealStatus == "PENDING"
-                    )
-                }
-                disputeAppealStates.value = existingAppeals + pageAppeals
-                disputeDiscoveryState.value = DisputeDiscoveryUiState(
-                    accountUid = actorUid,
-                    records = mergedById.values.toList(),
-                    hasMore = page.hasMore,
-                    nextCursor = page.nextCursor,
-                    skippedMalformed = (if (refresh) 0 else latest.skippedMalformed) + page.skippedMalformed
-                )
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                if (generation != disputeDiscoveryGeneration) return@launch
-                val latest = disputeDiscoveryState.value
-                if (currentAuthenticatedUid() != actorUid) {
-                    disputeDiscoveryState.value = DisputeDiscoveryUiState(errorCode = "ACCOUNT_CHANGED")
-                    clearAppealStateIfOwnedBy(actorUid)
-                } else if (latest.accountUid == actorUid) {
-                    disputeDiscoveryState.value = latest.copy(
-                        isLoading = false,
-                        isLoadingMore = false,
-                        errorCode = "LIST_UNAVAILABLE"
-                    )
                 }
             }
         }
@@ -5436,23 +6025,18 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         paymentReceiptDetailState.value = PaymentReceiptDetailUiState()
     }
 
-    /** Submit one party appeal; the request id survives a retry of the same grounds in this ViewModel. */
+    /**
+     * Submit one party appeal with a Room-backed retry identity. Every attempt first reads the party-only
+     * server status; Room cannot authorize eligibility or replace a server response.
+     */
     fun submitDisputeAppeal(disputeId: String, grounds: String) {
         val normalizedGrounds = grounds.trim()
         val actorUid = currentAuthenticatedUid()
         if (actorUid == null) {
-            pendingAppealRequests.clear()
-            appealRequestOwnerUid = null
-            disputeAppealStates.value = myDisputes.value.associate { dispute ->
-                dispute.id to DisputeAppealUiState(isLoading = false, errorCode = "NO_AUTH")
-            }
+            disputeAppealStates.value = emptyMap()
             return
         }
-        if (appealRequestOwnerUid != actorUid) {
-            pendingAppealRequests.clear()
-            appealRequestOwnerUid = actorUid
-        }
-        if (normalizedGrounds.length !in 10..2_000) {
+        if (normalizedGrounds.length !in 10..2_000 || disputeId.isBlank()) {
             val current = disputeAppealStates.value[disputeId]
                 ?.takeIf { it.accountUid == actorUid }
                 ?: DisputeAppealUiState(accountUid = actorUid, isLoading = false)
@@ -5460,18 +6044,64 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 (disputeId to current.copy(errorCode = "INVALID_GROUNDS"))
             return
         }
-        val pending = pendingAppealRequests[disputeId]
-        val requestId = pending?.takeIf { it.first == actorUid && it.second == normalizedGrounds }?.third
-            ?: UUID.randomUUID().toString()
-        pendingAppealRequests[disputeId] = Triple(actorUid, normalizedGrounds, requestId)
         val current = disputeAppealStates.value[disputeId]
             ?.takeIf { it.accountUid == actorUid }
             ?: DisputeAppealUiState(accountUid = actorUid, isLoading = false)
-        disputeAppealStates.value = disputeAppealStates.value +
-            (disputeId to current.copy(accountUid = actorUid, isSubmitting = true, submissionConfirmed = false, errorCode = null))
+        if (current.isSubmitting) return
+        val loading = current.copy(
+            accountUid = actorUid,
+            isLoading = false,
+            isSubmitting = true,
+            submissionConfirmed = false,
+            errorCode = null
+        )
+        disputeAppealStates.value = disputeAppealStates.value + (disputeId to loading)
+
         viewModelScope.launch {
             try {
-                val submitted = repository.appealDispute(disputeId, normalizedGrounds, requestId)
+                val intent = appealIntentStore.getOrCreate(DisputeAppealIntent(
+                    accountUid = actorUid,
+                    disputeId = disputeId,
+                    action = "raise",
+                    binding = normalizedGrounds,
+                    requestId = UUID.randomUUID().toString()
+                ))
+                if (currentAuthenticatedUid() != actorUid) {
+                    clearAppealStateIfOwnedBy(actorUid)
+                    return@launch
+                }
+
+                // Reconcile process-death/uncertain outcomes before any retry. An existing authoritative
+                // appeal, even one submitted by the other party, prevents another raise attempt.
+                val beforeResult = repository.getMyDisputeAppealStatus(disputeId)
+                if (currentAuthenticatedUid() != actorUid) {
+                    clearAppealStateIfOwnedBy(actorUid)
+                    return@launch
+                }
+                val before = beforeResult.getOrNull()
+                if (before == null) {
+                    disputeAppealStates.value = disputeAppealStates.value +
+                        (disputeId to loading.copy(isSubmitting = false, errorCode = "STATUS_UNAVAILABLE"))
+                    return@launch
+                }
+                if (before.appealStatus != "NOT_SUBMITTED") {
+                    appealIntentStore.acknowledge(intent)
+                    publishAppealSnapshot(
+                        actorUid,
+                        disputeId,
+                        before,
+                        confirmed = before.matchesSubmissionIdentity(intent.requestId, normalizedGrounds)
+                    )
+                    return@launch
+                }
+                if (!before.eligible) {
+                    // The server has authoritatively resolved this request as ineligible before a raise.
+                    appealIntentStore.acknowledge(intent)
+                    publishAppealSnapshot(actorUid, disputeId, before, confirmed = false)
+                    return@launch
+                }
+
+                val submitted = repository.appealDispute(disputeId, normalizedGrounds, intent.requestId)
                 if (currentAuthenticatedUid() != actorUid) {
                     clearAppealStateIfOwnedBy(actorUid)
                     return@launch
@@ -5482,40 +6112,25 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     return@launch
                 }
                 val snapshot = statusResult.getOrNull()
-                val confirmed = snapshot?.confirmsSubmission(requestId, normalizedGrounds) == true
-                val state = disputeAppealStates.value[disputeId]
-                    ?.takeIf { it.accountUid == actorUid }
-                    ?: current
-                val next = when {
-                    confirmed -> {
-                        pendingAppealRequests.remove(disputeId)
-                        state.copy(
-                            accountUid = actorUid,
-                            isLoading = false,
-                            snapshot = snapshot,
-                            isSubmitting = false,
-                            submissionConfirmed = true,
-                            errorCode = null
-                        )
-                    }
-                    statusResult.isFailure -> state.copy(
-                        accountUid = actorUid,
-                        isLoading = false,
-                        snapshot = null,
+                if (snapshot == null) {
+                    disputeAppealStates.value = disputeAppealStates.value +
+                        (disputeId to loading.copy(isSubmitting = false, errorCode = "SUBMISSION_UNCONFIRMED"))
+                    return@launch
+                }
+
+                val exactRequest = snapshot.matchesSubmissionIdentity(intent.requestId, normalizedGrounds)
+                val anotherAuthoritativeAppeal = snapshot.appealStatus != "NOT_SUBMITTED"
+                if (exactRequest || anotherAuthoritativeAppeal) {
+                    appealIntentStore.acknowledge(intent)
+                    publishAppealSnapshot(actorUid, disputeId, snapshot, confirmed = exactRequest)
+                } else {
+                    disputeAppealStates.value = disputeAppealStates.value + (disputeId to loading.copy(
                         isSubmitting = false,
-                        submissionConfirmed = false,
-                        errorCode = "SUBMISSION_UNCONFIRMED"
-                    )
-                    else -> state.copy(
-                        accountUid = actorUid,
-                        isLoading = false,
                         snapshot = snapshot,
-                        isSubmitting = false,
                         submissionConfirmed = false,
                         errorCode = if (submitted) "SUBMISSION_UNCONFIRMED" else "SUBMISSION_REJECTED"
-                    )
+                    ))
                 }
-                disputeAppealStates.value = disputeAppealStates.value + (disputeId to next)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -5524,10 +6139,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 } else {
                     val state = disputeAppealStates.value[disputeId]
                         ?.takeIf { it.accountUid == actorUid }
-                        ?: current
+                        ?: loading
                     disputeAppealStates.value = disputeAppealStates.value + (disputeId to state.copy(
                         isLoading = false,
-                        snapshot = null,
                         isSubmitting = false,
                         submissionConfirmed = false,
                         errorCode = "SUBMISSION_UNCONFIRMED"
@@ -6363,6 +6977,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             selectedJob.value = null
             isAuthModalOpen.value = false
             authPendingAction.value = null
+            workerPrivilegeRefreshState.value = WorkerPrivilegeRefreshState()
             trainingReadGeneration++
             trainingAuthorityState.value = TrainingAuthorityState()
             fcmToken.value = null
@@ -6391,6 +7006,12 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             _adminSosQueue.value = emptyList()
             _adminSosQueueWarning.value = null
             _adminSosError.value = null
+            adminDisputeQueueRequestGeneration++
+            adminDisputeQueueOwnerUid = null
+            lastDisputePurpose = ""
+            lastDisputePurposeActorUid = null
+            isAdminDisputeLoading.value = false
+            adminDisputeError.value = null
             adminDisputeQueue.value = emptyList()
             selectedDispute.value = null
             arbitrationResult.value = null
@@ -6594,10 +7215,12 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
          * admin-approved `worker_kyc/{uid}` record remains the gate (see [isWorkerAuthorized]).
          */
         /**
-         * N6: merge the server's admin-granted worker privileges into the restored row.
+         * N6: project the current server-owned worker privileges onto the restored row.
          *
-         * Training completion is replaced by the explicit server observation (unknown is false).
-         * Legacy KYC/activation caching is unchanged here; local study cannot satisfy training.
+         * No cached Room grant is retained: exact server approval/activation are required, and an
+         * unavailable or malformed server observation clears cached KYC, activation and training.
+         * That makes a KYC rejection or admin suspension effective on the next restore, while the
+         * backend independently rechecks every privileged action.
          *
          * Deliberately pure: the decision is testable without Firebase, and the caller decides
          * whether to persist it.
@@ -6607,14 +7230,32 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             privileges: FirebaseService.WorkerPrivileges
         ): UserProfileEntity {
             if (row.id.isBlank() || row.id == DEMO_PROFILE_ID) return row
-            // The server's answer already collapses anything that is not exactly APPROVED, so this
-            // only has to guard against a locally-held grant being downgraded by a failed read.
-            val kyc = if (privileges.kycStatus == "APPROVED") "APPROVED" else row.workerKycStatus
-            val activated = row.isWorkerActivated || privileges.isActivated
+            val isWorker = row.initialRole.equals("WORKER", ignoreCase = true)
+            val kyc = if (!isWorker) {
+                "NOT_APPLIED"
+            } else if (!privileges.kycStatusAvailable) {
+                // No fresh answer is not a rejection and is never an approval. The separate
+                // refresh state lets the UI say it could not check rather than prompting a resubmit.
+                "UNVERIFIED"
+            } else {
+                when (privileges.kycStatus) {
+                    "APPROVED", "REJECTED", "CHANGES_REQUIRED", "SUSPENDED",
+                    "SUBMITTED", "UNDER_REVIEW", "PENDING_REVIEW", "UNKNOWN" -> privileges.kycStatus
+                    "NOT_STARTED", "NOT_APPLIED", "UNVERIFIED", "" -> "UNVERIFIED"
+                    // Exact vocabulary only. A padded/lowercase or future value fails closed and
+                    // cannot be normalized into a grant.
+                    else -> "UNKNOWN"
+                }
+            }
+            val activated = privileges.activationStatusAvailable && privileges.isActivated
+            val trainingCompleted = privileges.trainingStatusAvailable && privileges.trainingCompleted
             if (kyc == row.workerKycStatus && activated == row.isWorkerActivated &&
-                row.trainingCompleted == privileges.trainingCompleted) return row
-            return row.copy(workerKycStatus = kyc, isWorkerActivated = activated,
-                trainingCompleted = privileges.trainingCompleted)
+                trainingCompleted == row.trainingCompleted) return row
+            return row.copy(
+                workerKycStatus = kyc,
+                isWorkerActivated = activated,
+                trainingCompleted = trainingCompleted
+            )
         }
 
         fun resolveAuthenticatedProfile(

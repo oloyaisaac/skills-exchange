@@ -6,6 +6,13 @@ import com.example.data.remote.ReportCategories as RC
 import com.example.data.remote.ReportHistoryItem
 import com.example.data.remote.TradeLicensing as TL
 import com.example.data.remote.parseExpiry
+import com.example.data.repository.JobPostingSystemMessage
+import com.example.util.GpsFixValidation
+import com.example.util.GpsLocationRequestGate
+import com.example.util.GPS_MAX_ACCURACY_METERS
+import com.example.util.LocationRequestHandle
+import com.example.util.isValidGpsFix
+import com.example.util.validateGpsFix
 
 var pass = 0; var fail = 0
 fun check(name: String, condition: Boolean) {
@@ -13,6 +20,75 @@ fun check(name: String, condition: Boolean) {
 }
 
 fun main() {
+    println("JobPostingSystemMessage (A3)")
+    run {
+        val acknowledged = JobPostingSystemMessage.forMirrorState(true, null).lowercase()
+        val pending = JobPostingSystemMessage.forMirrorState(false, "PENDING").lowercase()
+        val failed = JobPostingSystemMessage.forMirrorState(false, "FAILED").lowercase()
+        check("server acknowledgement says only the current job record was acknowledged", acknowledged.contains("server acknowledged the current job record"))
+        check("mirror acknowledgement does not claim dispatch or worker delivery", acknowledged.contains("worker notification") && acknowledged.contains("worker receipt") && acknowledged.contains("not confirmed") && !acknowledged.contains("broadcasted") && !acknowledged.contains("delivered"))
+        check("pending sync is a local save plus queued retry, not server acceptance", pending.contains("saved on this device") && pending.contains("sync retry is queued") && pending.contains("server acknowledgement is not confirmed"))
+        check("failed sync is not mislabelled as queued or acknowledged", failed.contains("sync retries need attention") && !failed.contains("retry is queued") && !failed.contains("server acknowledged"))
+        check("all post states explicitly withhold worker notification and receipt claims", listOf(acknowledged, pending, failed).all { it.contains("worker notification and worker receipt are not confirmed") })
+    }
+
+    println("GpsLocationRequestGate (A4)")
+    run {
+        val gate = GpsLocationRequestGate()
+        val applied = mutableListOf<String>()
+        val requestA = gate.begin()
+        val requestB = gate.begin()
+        check("A success after B starts is ignored", !gate.complete(requestA) { applied += "A fix" })
+        check("B success is the only applied result", gate.complete(requestB) { applied += "B fix" } && applied == listOf("B fix"))
+    }
+    run {
+        val gate = GpsLocationRequestGate()
+        val applied = mutableListOf<String>()
+        val requestA = gate.begin()
+        val requestB = gate.begin()
+        check("A failure after B starts is ignored", !gate.complete(requestA) { applied += "A error" })
+        check("B failure resolves to NO_LOCATION", gate.complete(requestB) { applied += "B NO_LOCATION" } && applied == listOf("B NO_LOCATION"))
+        check("a late B success cannot replace its failure", !gate.complete(requestB) { applied += "B fix" })
+    }
+    run {
+        val gate = GpsLocationRequestGate()
+        val requestA = gate.begin()
+        val requestB = gate.begin()
+        val requestC = gate.begin()
+        check("A to B to C leaves only C active", !gate.isActive(requestA) && !gate.isActive(requestB) && gate.isActive(requestC))
+    }
+    run {
+        val gate = GpsLocationRequestGate()
+        val request = gate.begin()
+        val cancelled = gate.cancelActive()
+        check("callback after explicit cancellation is ignored", cancelled == request && !gate.complete(request) {})
+    }
+    run {
+        check("revoked permission cannot yield a fix", validateGpsFix(false, 100L, 101L, 0.3476, 32.5825, 8f) == GpsFixValidation.PERMISSION_REVOKED)
+        check("stale monotonic timestamp is rejected", validateGpsFix(true, 100L, 99L, 0.3476, 32.5825, 8f) == GpsFixValidation.STALE)
+        check("valid fresh pair is accepted", validateGpsFix(true, 100L, 101L, 0.3476, 32.5825, 8f) == GpsFixValidation.ACCEPTED)
+        check("invalid coordinates and poor accuracy are rejected", !isValidGpsFix(91.0, 32.5825, 8f) && !isValidGpsFix(0.3476, 32.5825, GPS_MAX_ACCURACY_METERS + 1f))
+    }
+    run {
+        val gate = GpsLocationRequestGate()
+        val request = gate.begin()
+        val handle = LocationRequestHandle()
+        var state = "LOCATING"
+        val cancelled = gate.cancelActiveIf {
+            handle.cancel()
+            state = "NO_LOCATION"
+            true
+        }
+        check("lifecycle cancellation invalidates its provider callback", cancelled == request && !gate.complete(request) { state = "FIX" } && state == "NO_LOCATION")
+    }
+    run {
+        val request = LocationRequestHandle()
+        var state = "LOCATING"
+        if (request.complete()) state = "NO_LOCATION"
+        if (request.complete()) state = "FIX"
+        check("no-fix timeout is terminal; late fix stays ignored", state == "NO_LOCATION")
+    }
+
     println("IncapacityReportLogic")
     check("no report id is never paused", !I.filedFromResponse(null) && !I.filedFromResponse("") && !I.filedFromResponse("   ") && I.filedFromResponse("rep_1"))
     check("preset fills an empty note", I.noteFor("Collapsed and not responding", "") == "Collapsed and not responding")

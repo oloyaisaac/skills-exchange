@@ -60,9 +60,31 @@ class JobSyncPolicyTest {
             assertTrue("grandTotal withheld for $status", "grandTotal" in withheld)
             assertTrue("budget withheld for $status", "budget" in withheld)
         }
-        // While the job is only a request, the owner is still pricing it.
-        assertTrue(JobSyncPolicy.withheldFields("REQUESTED", "QUOTE_PENDING").isEmpty())
-        assertTrue(JobSyncPolicy.withheldFields("QUOTED", "QUOTE_PENDING").isEmpty())
+        // While the job is only a request, the owner is still pricing it; dispatch authorization
+        // remains server-owned regardless of the job lifecycle.
+        for (status in listOf("REQUESTED", "QUOTED")) {
+            val withheld = JobSyncPolicy.withheldFields(status, "QUOTE_PENDING")
+            assertFalse("the owner may still price a $status job", "grandTotal" in withheld)
+            assertTrue("dispatch consent is always server-owned", withheld.containsAll(JobSyncPolicy.SERVER_ONLY_DISPATCH_FIELDS))
+        }
+    }
+
+    @Test
+    fun `missing or incomplete job locations serialize as no location`() {
+        assertTrue(JobSyncPolicy.jobLocationFields(null, null).isEmpty())
+        assertTrue(JobSyncPolicy.jobLocationFields(null, 32.5825).isEmpty())
+        assertTrue(JobSyncPolicy.jobLocationFields(0.3476, null).isEmpty())
+        assertTrue(JobSyncPolicy.jobLocationFields(Double.NaN, 32.5825).isEmpty())
+        assertTrue(JobSyncPolicy.jobLocationFields(91.0, 32.5825).isEmpty())
+        assertTrue(JobSyncPolicy.jobLocationFields(0.3476, 181.0).isEmpty())
+    }
+
+    @Test
+    fun `a valid coordinate pair is serialized together`() {
+        assertEquals(
+            mapOf("latitude" to 0.3476, "longitude" to 32.5825),
+            JobSyncPolicy.jobLocationFields(0.3476, 32.5825)
+        )
     }
 
     @Test
@@ -112,29 +134,31 @@ class JobSyncPolicyTest {
     }
 
     @Test
-    fun `the job mirror opts the job into dispatch`() {
-        // The dispatcher matches only a job whose document says `dispatchEnabled === true`, and
-        // CustomerMatchingStateReader otherwise renders "Turn on matching to have workers near you
-        // contacted" -- a control that does not exist anywhere in the app. Nothing wrote the field, so
-        // every job this app created was silently excluded from dispatch while its own card claimed it
-        // was waiting. This pins the write, in the one place the mirror is built.
+    fun `dispatch authorization is absent from the client mirror and filtered from any accidental payload`() {
         val service = repoFile("app/src/main/java/com/example/data/remote/FirebaseService.kt").readText()
         val sync = service.substring(
             service.indexOf("suspend fun syncJobToFirestore"),
             service.indexOf("suspend fun syncProviderToFirestore")
         )
-        assertTrue(
-            "the job mirror must write dispatchEnabled, or no job is ever matched",
-            sync.contains("\"dispatchEnabled\" to true")
-        )
-        // Whatever the mirror sends must survive the client-write policy: a field withheld here would be
-        // written by a payload that never arrives.
-        val payload = JobSyncPolicy.clientPayload(
-            mapOf("id" to "job_1", "title" to "Fix the tap", "dispatchEnabled" to true),
-            "REQUESTED",
-            "QUOTE_PENDING"
-        )
-        assertTrue("the opt-in survives clientPayload", payload["dispatchEnabled"] == true)
+        assertFalse("the mirror cannot opt the job into dispatch", sync.contains("dispatchEnabled"))
+
+        val forgedClientMap = JobSyncPolicy.SERVER_ONLY_DISPATCH_FIELDS.associateWith { true } +
+            mapOf("id" to "job_1", "title" to "Fix the tap")
+        val payload = JobSyncPolicy.clientPayload(forgedClientMap, "REQUESTED", "QUOTE_PENDING")
+        assertEquals(mapOf("id" to "job_1", "title" to "Fix the tap"), payload)
+        assertTrue(JobSyncPolicy.withheldFields("REQUESTED", "QUOTE_PENDING")
+            .containsAll(JobSyncPolicy.SERVER_ONLY_DISPATCH_FIELDS))
+    }
+
+    @Test
+    fun `the owner opt in is routed through the server callable rather than a client document write`() {
+        val service = repoFile("app/src/main/java/com/example/data/remote/FirebaseService.kt").readText()
+        val client = service.substringAfter("suspend fun setJobDispatchEnabled(")
+            .substringBefore("suspend fun ", missingDelimiterValue = "")
+        assertTrue(client.contains("setJobDispatchEnabled"))
+        assertTrue(client.contains("getHttpsCallable"))
+        assertTrue(client.contains("CallableContracts.payload"))
+        assertFalse(client.contains("dispatchEnabled\" to"))
     }
 
     @Test

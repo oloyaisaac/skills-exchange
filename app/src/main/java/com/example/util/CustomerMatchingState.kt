@@ -117,6 +117,11 @@ object CustomerMatchingStateReader {
         if (normalized == "CANCELLED" || normalized == "CANCELED") return CustomerMatchingState.Cancelled
         if (normalized == "EXPIRED") return CustomerMatchingState.Expired
 
+        // The opt-out is the current server authorization, so it outranks any outcome snapshot
+        // from an older dispatch cycle. Attempt history remains durable on the server; this card must
+        // show that matching is currently off rather than imply an old result is still active.
+        if (!dispatchEnabled) return CustomerMatchingState.NotDispatched
+
         val outcome = dispatchOutcome?.uppercase()?.trim().orEmpty()
         when (outcome) {
             "ASSIGNED" ->
@@ -130,9 +135,8 @@ object CustomerMatchingStateReader {
             else -> return CustomerMatchingState.NotMatched(NotMatchedReason.fromWire(outcome))
         }
 
-        // No outcome and no assignment. Only now does "searching" become honest -- and only if the
-        // customer actually opted into dispatch.
-        if (!dispatchEnabled) return CustomerMatchingState.NotDispatched
+        // No outcome and no assignment. The explicit server opt-in above is the condition that
+        // makes "searching" honest; the client never enters this state optimistically.
         return CustomerMatchingState.Searching
     }
 

@@ -63,9 +63,9 @@ echo "== compiling Compose stubs"
 rm -rf "$STUB_OUT" && mkdir -p "$STUB_OUT"
 kotlinc -no-stdlib -cp "$STDLIB" -nowarn -d "$STUB_OUT" "$STUB_SRC"/*.kt
 
-# --- 4. compile the three sheets + the two logic files ---------------------------------------------------
-# This is the check that matters for UI: it type-checks every composable, every modifier chain, every
-# stringResource key and every callback signature against declarations shaped like the real API.
+# --- 4. compile the selected Compose components and real logic sources -----------------------------------
+# This partial UI check type-checks every selected composable, modifier chain, stringResource key and
+# callback signature against declarations shaped like the real API; it is not the full Android source set.
 COMPOSABLES=(
   "app/src/main/java/com/example/util/ActivationReasonLogic.kt"
   "app/src/main/java/com/example/util/IncapacityReportLogic.kt"
@@ -113,7 +113,10 @@ kotlinc -no-stdlib -cp "$STDLIB:$STUB_OUT" -d "$SHEET_OUT" "${SOURCES[@]}"
 # not obtainable here (npm's `junit` package contains no jars), so this is labelled as literal assertions.
 echo "== executing logic assertions"
 rm -rf "$LOGIC_OUT" && mkdir -p "$LOGIC_OUT"
-kotlinc -no-stdlib -cp "$STDLIB:$SHEET_OUT" -d "$LOGIC_OUT" "$RUNNER"
+kotlinc -no-stdlib -cp "$STDLIB:$SHEET_OUT" -d "$LOGIC_OUT" \
+  "$RUNNER" \
+  "$REPO_ROOT/app/src/main/java/com/example/util/GpsLocationRequestGate.kt" \
+  "$REPO_ROOT/app/src/main/java/com/example/data/repository/JobPostingSystemMessage.kt"
 java -cp "$STDLIB:$SHEET_OUT:$LOGIC_OUT" ExecutedAssertionsKt
 
 # --- 6. contract validation assertions --------------------------------------------------------------

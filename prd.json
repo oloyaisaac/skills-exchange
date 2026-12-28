@@ -3,7 +3,7 @@
     "name": "Skills Exchange",
     "status": "in_progress",
     "version": "1.2",
-    "readiness": "FAIL - 0/13 domains pass; 15/15 reviews FAIL; reconciliation R01-R15 merged, 0 deployed",
+    "readiness": "KAMPALA PILOT: NO-GO ON AVAILABLE EVIDENCE (audit 2026-11-24 UTC). See docs/triage/KAMPALA_PILOT_READINESS_2027-03-22.md. This is a current-worktree source review plus local backend/guard checks only; no Android/device, Firestore/Storage emulator, production deployment/provider, legal, or field acceptance is established. Payment APIs, escrow/fund holding, automated collection verification, refunds, and payouts are deferred; retain the existing 10% worker deduction policy without claiming cash-fee collection. Existing story statuses remain unchanged; future-dated records and the PRD count discrepancy require reconciliation.",
     "status_semantics": "R15 single vocabulary, enforced by scripts/check_story_status.mjs: DONE = implemented AND carrying a verification_note beginning evidence:; IMPLEMENTING = work started with acceptance criteria still incomplete; VERIFICATION_PENDING = substantially complete implementation awaiting project, device, provider, or exact-commit test evidence; IN_PROGRESS is a legacy synonym retained for existing stories; NOT_STARTED = untouched; UNVERIFIED = an earlier agent marked it complete and this programme did not re-verify it, so it is claimed by nobody. completed is not a status."
   },
   "principles": [
@@ -13723,10 +13723,11 @@
         "Existing owner training-write-denial rules unchanged; no rule expansion, activation, financial or provider change."
       ],
       "test_results": [
-        "Iteration10 TypeScript build and2599/2599 backend tests pass (2202 core+397 callable), separate397/397 callable subset, no failures/skips.9 new Node cases; all9 targeted failed before implementation.",
-        "Coverage line/branch/function: core96.68/90.46/96.48,index50.45/64.51/54.17,whole78.62/85.95/85.99. Three compiled mutations rejected auth bypass1/foreign record4/completion coercion1; exact bytes restored.",
-        "Final restored2599/2599 backend and397/397 callable subset, core floor, all248 runnable check_* commands, live coverage-doc, secret/syntax/parity/preservation/temp-index whitespace pass. Real lint artifact gate unrun. Original342 stories/rules and requirement prefix preserved; no Android/emulator execution or readiness upgrade."
-      ],
+                        "Iteration10 TypeScript build and2599/2599 backend tests pass (2202 core+397 callable), separate397/397 callable subset, no failures/skips.9 new Node cases; all9 targeted failed before implementation.",
+                        "Coverage line/branch/function: core96.68/90.46/96.48,index50.45/64.51/54.17,whole78.62/85.95/85.99. Three compiled mutations rejected auth bypass1/foreign record4/completion coercion1; exact bytes restored.",
+                        "Final restored2599/2599 backend and397/397 callable subset, core floor, all248 runnable check_* commands, live coverage-doc, secret/syntax/parity/preservation/temp-index whitespace pass. Real lint artifact gate unrun. Original342 stories/rules and requirement prefix preserved; no Android/emulator execution or readiness upgrade.",
+                        "2026-11-24 isolated recovery snapshot (source-only): Functions build, lint, and freshness checks passed; the selected 12-file callable suite passed 119/119, and KYC vocabulary plus secret-scan checks passed. The full Functions suite first exposed one stale static assertion: the test expected the removed source expression `trainingCompleted = trainingStatus == WorkerTrainingStatus.COMPLETED`, while the current FirebaseService expression is `trainingCompleted = trainingState.status == WorkerTrainingStatus.COMPLETED`. Updated only the test expectation to match the current fail-closed server-state implementation; rerun `npm test` passed 3,051/3,051. This was a Node/Functions test on an isolated copy of the dirty source tree, not Kotlin compilation, Android/JVM/device, Firestore-emulator, provider, deployed-service, or worker-activation evidence. FULL-038 remains IMPLEMENTING; trusted training evidence/completion criteria remain open."
+                      ],
       "limitations": [
         "IMPLEMENTING only. No connected authoritative curriculum/version/assets, duration/attendance/assessment validation, operator certification/completion writer or completion evidence/provenance delivered.",
         "Eight new Kotlin and1 emulator case written/unrun locally; no Java/SDK/device/deployed App Check or real integration execution. Fake/source coverage is not Android concurrency or live backend verification.",
@@ -15061,5 +15062,5 @@
     "FULL-018",
     "FULL-047"
   ],
-  "last_updated": "2026-12-26"
+  "last_updated": "2026-11-24"
 }

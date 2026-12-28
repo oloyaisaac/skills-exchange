@@ -4,13 +4,14 @@ import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFire
 import { blockIdFor } from "../../lib/blocking.js";
 import { attemptDocumentId } from "../../lib/matching/persistence.js";
 
-async function fixture({ provider = {}, job = {}, missing = false, blockedBy = null } = {}) {
+async function fixture({ provider = {}, kyc = { status: "APPROVED" }, job = {}, missing = false, blockedBy = null } = {}) {
   const now = Date.now();
   const attemptId = attemptDocumentId("job", 1);
   const store = new FakeFirestore({
     jobs: { job: { status: "REQUESTED", category: "Plumbing", dispatchEnabled: true,
       postedByUid: "owner", latitude: 0.3476, longitude: 32.5825, createdAt: now - 1000, ...job } },
-    providers: missing ? {} : { worker: { isActivated: true, kycStatus: "APPROVED", isAvailable: true, category: "Plumbing", skillsCsv: "plumbing", latitude: 0.3477, longitude: 32.5826, lastLocationAt: now - 1000, ...provider } },
+    providers: missing ? {} : { worker: { isActivated: true, isAvailable: true, category: "Plumbing", skillsCsv: "plumbing", latitude: 0.3477, longitude: 32.5826, lastLocationAt: now - 1000, ...provider } },
+    worker_kyc: kyc == null ? {} : { worker: kyc },
     blocked_users: blockedBy ? { [blockIdFor(blockedBy, blockedBy === "owner" ? "worker" : "owner")]: { blockerUid: blockedBy } } : {},
     dispatch_attempts: { [attemptId]: { jobId: "job", attemptNumber: 1, radiusKm: 5,
       candidateUids: ["worker"], status: "ACTIVE", deadline: now + 25000, createdAt: now } },
@@ -40,13 +41,27 @@ async function fixture({ provider = {}, job = {}, missing = false, blockedBy = n
     assert.equal((await f.store.collection("dispatch_attempts").doc(f.attemptId).get()).get("status"), "ACTIVE");
   });
 
-  test(`FULL-025 real callable: rejected KYC refuses historical contact without mutation`, async () => {
-    const f = await fixture({ provider: { kycStatus: "REJECTED" } });
+  test(`FULL-025 real callable: canonical rejected KYC beats a stale approved legacy alias`, async () => {
+    const f = await fixture({ kyc: { status: "REJECTED", kycStatus: "APPROVED" },
+      provider: { kycStatus: "APPROVED" } });
     await assert.rejects(f.accept(), e => e.code === "failed-precondition");
     const job = (await f.store.collection("jobs").doc("job").get()).data();
     assert.equal(job.status, "REQUESTED");
     assert.equal(job.assignedProviderUid, undefined);
     assert.equal((await f.store.collection("dispatch_attempts").doc(f.attemptId).get()).get("status"), "ACTIVE");
+  });
+
+  test(`FULL-025 real callable: missing canonical KYC refuses even with an approved provider mirror`, async () => {
+    const f = await fixture({ kyc: null, provider: { kycStatus: "APPROVED" } });
+    await assert.rejects(f.accept(), e => e.code === "failed-precondition");
+    assert.equal((await f.store.collection("jobs").doc("job").get()).get("assignedProviderUid"), undefined);
+  });
+
+  test(`FULL-025 real callable: canonical approval works without a provider KYC mirror`, async () => {
+    const f = await fixture();
+    assert.equal((await f.store.collection("providers").doc("worker").get()).get("kycStatus"), undefined);
+    assert.equal((await f.store.collection("worker_kyc").doc("worker").get()).get("status"), "APPROVED");
+    assert.equal((await f.accept()).workerUid, "worker");
   });
 
   test(`FULL-025 real callable: opted out refuses historical contact without mutation`, async () => {
@@ -120,6 +135,24 @@ test("FULL-025 real callable: approved contacted worker wins as auth identity an
 test("FULL-025 real callable: unauthenticated caller cannot accept", async () => {
   const f = await fixture();
   await assert.rejects(f.accept({}), e => e.code === "unauthenticated");
+});
+
+test("A1: KYC revoked between transaction read and assignment is rechecked before acceptance", async () => {
+  const f = await fixture();
+  const run = f.store.runTransaction.bind(f.store);
+  let injected = false;
+  f.store.runTransaction = fn => run(async tx => {
+    const result = await fn(tx);
+    if (!injected) {
+      injected = true;
+      await f.store.collection("worker_kyc").doc("worker").update({ status: "REJECTED", kycStatus: "APPROVED" });
+    }
+    return result;
+  });
+  await assert.rejects(f.accept(), error => error.code === "failed-precondition");
+  assert.equal(injected, true);
+  assert.equal((await f.store.collection("jobs").doc("job").get()).get("assignedProviderUid"), undefined);
+  assert.equal((await f.store.collection("dispatch_attempts").doc(f.attemptId).get()).get("status"), "ACTIVE");
 });
 
 test("FULL-025: current skill and radius, not historical contact, gate acceptance", async () => {

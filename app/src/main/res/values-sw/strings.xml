@@ -439,468 +439,314 @@
     <string name="acctdlg_guarantor_1_of_2">MDHAMINI 1 KATI YA 2</string>
     <string name="acctdlg_guarantor_2_of_2">MDHAMINI 2 KATI YA 2</string>
 
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_currencyregion_format_job_emergencyaddonamount_a">+${CurrencyRegion.format(job.emergencyAddonAmount, activeRegion)}</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_0_markup">0%% Markup</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_10_total_deductions_5_platform_fee">10%% total deductions (5%% platform fee + 5%% worker commission)</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_a_locked_status_is_recorded_payment">A locked status is recorded. Payment history may require reconciliation.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_a_release_record_does_not_confirm">A release record does not confirm that the worker received payment.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_approve">Approve</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_approve_lock_funds">Approve &amp; Lock Funds</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_begin_labor_start_work_in_progress">Begin Labor (Start Work in Progress)</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_cancel">Cancel</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_cash_is_paid_directly_between_customer">Cash is paid directly between customer and worker; the platform does not confirm that cash was paid.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_cash_payment_agreement_recorded_this_does">Cash payment agreement recorded. This does not confirm that cash has been paid.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_cash_settlement_recorded">Cash settlement recorded</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_counter_evidence_photos_from_site_inspection">Counter-evidence photos from site inspection</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_customer_handles_all_parts_materials_platform">Customer handles all parts/materials. Platform fee applies strictly to labor.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_decline">Decline</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_describe_the_defect_or_unfinished_work">Describe the defect or unfinished work. Payment status and any refund require review.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_description_details">Description / Details</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_direct_pass_through_store_cost">Direct pass-through store cost</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_dispute_submitted_successfully_funds_are_now">Dispute submitted successfully. Funds are now frozen pending review.</string>
     <string name="escrow_dispute_reference_value">Namba ya rejea: %1$s</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_doorstep_arrival_pin_verification">Doorstep Arrival PIN Verification</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_doorstep_pin_verified_by_the_server">Doorstep PIN verified by the server. This alone does not prove physical presence.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_emergency_material_expense_authorization">Emergency Material Expense Authorization</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_enter_doorstep_pin_not_momo_pin">Enter doorstep PIN, not MoMo PIN</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_enter_the_number_to_pay_from">Enter the number to pay from</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_escrow_funds_locked">Escrow Funds Locked!</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_expense_amount">Expense Amount ($)</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_fee_and_payout_breakdown_is_unavailable">Fee and payout breakdown is unavailable while the payment policy is being updated.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_file_escrow_quality_dispute">File Escrow Quality Dispute</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_ground_photos_before_after_timestamps_itemized">Ground photos, before/after timestamps, itemized cost receipts, and in-app chat logs are under platform review.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_ground_proof_photos_attached_resident_can">Ground proof photos attached. Resident can inspect and authorize release or file a quality dispute.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_how_was_your_experience_your_honest">How was your experience? Your honest feedback keeps the community trustworthy.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_itemized_cost_ledger">ITEMIZED COST LEDGER</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_if_a_payment_request_is_available">If a payment request is available, your mobile-money provider may send an authorization prompt. Enter your PIN only in your provider\'s prompt, never in this app. No prompt has been sent by opening this screen.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_if_unexpected_parts_or_fittings_are">If unexpected parts or fittings are required during site labor, request authorization from customer.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_labor_job_laborhours_hrs_currencyregion_format">Labor (${job.laborHours} hrs @ ${CurrencyRegion.format(job.laborRate, activeRegion)}/hr)</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_labor_only_agreement">Labor-Only Agreement</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_locked_securely_in_mobile_money_escrow">Locked securely in Mobile Money Escrow</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_mobile_money_escrow_proof_of_work">MOBILE MONEY ESCROW &amp; PROOF OF WORK</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_materials_store_receipts">Materials &amp; Store Receipts</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_mobile_money_phone_number_256">Mobile Money Phone Number (+256)</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_mobile_money_payment">Mobile money payment</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_mobile_money_payments_and_payouts_are">Mobile-money payments and payouts are currently unavailable. Do not enter your mobile-money PIN in this app.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_no_number_saved_on_your_profile">No number saved on your profile yet.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_payment_options">PAYMENT OPTIONS</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_payment_information">Payment information</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_platform_fee_5_commission_5">Platform Fee (5%%) &amp; Commission (5%%)</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_region_currency">REGION / CURRENCY:</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_raise_dispute">Raise Dispute</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_reason">Reason</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_reason_parts_description">Reason / Parts Description</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_release_recorded_payout_needs_review">Release recorded — payout needs review</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_request_50">Request 50%%</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_request_emergency_material_add_on_worker">Request Emergency Material Add-on (Worker)</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_request_material_expense_add_on">Request Material Expense Add-on</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_select_payment_option">Select payment option:</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_send_request_to_resident">Send Request to Resident</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_status_evidence_under_ai_arbitration">Status: Evidence under AI arbitration</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_total_escrow_required">TOTAL ESCROW REQUIRED</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_verified">VERIFIED</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_verified_specialist_skilled_rate">Verified specialist skilled rate</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_verify_pin">Verify PIN</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_worker_requested_currencyregion_format_job_emerg">Worker requested ${CurrencyRegion.format(job.emergencyAddonAmount, activeRegion)} for \'${job.emergencyAddonReason}\'.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_write_a_review_optional">Write a review (optional)</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_platform_dispute_evidence_arbitration_active">⚖️ Platform Dispute &amp; Evidence Arbitration Active</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_cash_settlement_disclaimer">⚠️ Cash Settlement Disclaimer</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_emergency_material_add_on_job_emergencyaddonstat">⚠️ Emergency Material Add-on (${job.emergencyAddonStatus})</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_ground_proof_verification_rule_at_least">📷 Ground proof verification rule: at least 1 \'after\' photo must be filed by the assigned worker before proof can be submitted.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_early_parts_purchase_advance">🛒 Early Parts Purchase Advance</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="escrow_safety_firewall_emergency_panic">🛡️ Safety Firewall &amp; Emergency Panic</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_pick_date">  (pick date)</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_pick_time">  (pick time)</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_add">Add</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_add_photo">Add photo</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_apartment_suite_building">Apartment / suite / building</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_back">Back</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_budget_ugx">Budget (UGX)</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_cancel">Cancel</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_category">Category</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_check_the_budget_hours_and_rate">Check the budget, hours and rate: the price must be positive and within the supported range.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_description">Description</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_done">Done</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_enter_what_you_will_pay">Enter what you will pay</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_hours">Hours</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_job_site">Job site</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_job_type">Job type</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_landmark_directions">Landmark &amp; directions</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_materials">Materials</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_no_amount_was_heard_enter_it">No amount was heard. Enter it yourself.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_no_photos_selected_yet">No photos selected yet.</string>
     <string name="quickreq_photo_access_not_retained">Hatukuweza kuhifadhi ruhusa ya kufikia baadhi ya picha. Tafadhali zichague tena kabla ya kuendelea.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_post_micro_job_request">POST MICRO-JOB REQUEST</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_pick_time_2">Pick time</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_rate_ugx_hour">Rate (UGX/hour)</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_review">Review</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_select_photos">Select photos</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_step_step_of_3">Step $step of 3</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_street_address_road">Street address / road</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_title">Title</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_urgency">Urgency</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_what_needs_to_be_done">What needs to be done?</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_when_optional">When (optional)</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_e_g_2b_green_apartments">e.g. 2B, Green Apartments</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_e_g_fix_leaking_kitchen_tap">e.g. Fix leaking kitchen tap</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_e_g_main_street_near_city">e.g. Main Street, near City Park</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="quickreq_e_g_blue_gate_near_the">e.g. blue gate, near the mango tree</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_6_digit_verification_code">6-Digit Verification Code</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_account_type_rolebadgetext">ACCOUNT TYPE: $roleBadgeText</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_after_creating_your_profile_you_will">After creating your profile, you will complete Uganda National ID verification, submit 2 guarantors, and finish brief safety training before bidding on jobs.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_auto_detect_gps">Auto-detect GPS</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_choose_whether_you_want_to_hire">Choose whether you want to hire skilled workers or offer your own skills.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_connect_with_skilled_workers_or_find">Connect with skilled workers or find opportunities to offer your skills.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_continue">Continue</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_continue_with_google">Continue with Google</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_existing_client">Existing Client</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_existing_worker">Existing Worker</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_full_legal_name">Full Legal Name</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_i_already_have_a_worker_account">I already have a worker account and want to continue</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_i_already_have_an_account_and">I already have an account and want to hire workers</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_i_want_to_create_a_brand">I want to create a brand new account</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_i_want_to_hire_workers">I want to hire workers</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_i_want_to_offer_my_skills">I want to offer my skills</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_mobile_money_phone_number">Mobile Money Phone Number</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_new_here">New Here</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_operating_district_required">OPERATING DISTRICT (REQUIRED)</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_or_use_phone">OR USE PHONE</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_post_jobs_and_connect_with_verified">Post jobs and connect with verified skilled workers</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_register_as_a_worker_and_get">Register as a worker and get hired for jobs in your area</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_skills_exchange">SKILLS EXCHANGE</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_set_your_full_name_and_district">Set your full name and district location to finish setup.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_sign_in_or_register">Sign in or Register</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_sign_in_to_access_your_existing">Sign in to access your existing account, saved jobs, and payment history.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_sign_in_to_access_your_worker">Sign in to access your worker profile, active jobs, and verification status.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_welcome_to_skills_exchange">Welcome to Skills Exchange</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_what_do_you_want_to_do">What do you want to do?</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="onboard_worker_verification_notice">Worker Verification Notice</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_choose_group_photo">Choose group photo</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_choose_photo">Choose photo</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_full_name_as_on_the_national">Full name (as on the National ID)</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_group_photo">Group photo</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_group_photo_attached">Group photo attached</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_guarantor_position">Guarantor $position</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_guarantor_verification">Guarantor Verification</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_keep">Keep</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_national_id_number">National ID number</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_phone_number">Phone number</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_photo_attached">Photo attached</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_remove">Remove</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_remove_photo">Remove photo?</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_replace">Replace</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_save_draft">Save Draft</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_submit_for_verification">Submit for Verification</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_the_attached_photo_will_be_removed">The attached photo will be removed from this form.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_two_guarantors_are_required_to_verify">Two guarantors are required to verify your worker account.</string>
-    <!-- TODO(sw): translate. English fallback is deliberate: an unreviewed Swahili sentence is worse
-         than an English one a reader can at least recognise as English. -->
+    <!-- TODO(sw): translate; retain English until reviewed. -->
     <string name="guar_used_for_verification_only_and_never">Used for verification only and never shown to clients.</string>
 
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -1191,6 +1037,30 @@
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="admindispute_decision_recorded">Decision recorded.</string>
+    <string name="admindispute_evidence_references">Marejeo ya ushahidi (kagua kwenye mfumo wa kesi ulioidhinishwa): %1$s</string>
+    <string name="admindispute_appeal_evidence_unavailable">Hakuna maelezo ya rufaa au marejeo ya ushahidi yaliyotolewa.</string>
+    <string name="admindispute_appeal_pending_title">Ukaguzi huru wa rufaa</string>
+    <string name="admindispute_appeal_grounds_value">Sababu za rufaa: %1$s</string>
+    <string name="admindispute_original_decision_value">Uamuzi wa awali na %1$s · %2$s · kiasi %3$s UGX</string>
+    <string name="admindispute_original_type_unavailable">Aina ya utatuzi haipatikani</string>
+    <string name="admindispute_original_amount_unavailable">haipatikani</string>
+    <string name="admindispute_original_resolver_unavailable">Utambulisho wa msuluhishi haujathibitishwa</string>
+    <string name="admindispute_appeal_reviewer_conflict">Washiriki wa kesi ya awali na msuluhishi wa awali hawawezi kukagua rufaa hii.</string>
+    <string name="admindispute_appeal_reviewer_unavailable">Utambulisho wa mkaguzi uliothibitishwa unahitajika kabla ya kuonyesha maamuzi ya rufaa.</string>
+    <string name="admindispute_appeal_original_unverified">Msuluhishi wa awali hakuthibitishwa, kwa hivyo rufaa hii haiwezi kuamuliwa hapa.</string>
+    <string name="admindispute_appeal_not_pending">Rekodi ya rufaa ipo lakini haisubiri uamuzi. Onyesha upya foleni iliyoidhinishwa ili kuona matokeo ya mwisho.</string>
+    <string name="admindispute_appeal_record_unverified">Kesi imepandishwa lakini hali ya rufaa haikuthibitishwa. Usitume uamuzi wa kesi.</string>
+    <string name="admindispute_appeal_uphold">Thibitisha uamuzi wa awali</string>
+    <string name="admindispute_appeal_overturn">Geuza uamuzi wa awali</string>
+    <string name="admindispute_appeal_confirm_title">Thibitisha uamuzi huru wa rufaa</string>
+    <string name="admindispute_appeal_confirm_body">Rekodi “%1$s” kwa rufaa hii? Hatua hii ni ya mwisho.</string>
+    <string name="admindispute_appeal_no_money_effect">Hii inarekodi matokeo ya ukaguzi pekee. Haitoi pesa, marejesho, wala malipo.</string>
+    <string name="admindispute_appeal_confirm_action">Rekodi uamuzi</string>
+    <string name="admindispute_appeal_not_authenticated">Kipindi chako cha kuingia hakipatikani tena. Ingia upya kabla ya kukagua rufaa hii.</string>
+    <string name="admindispute_appeal_not_authorized">Jukumu lako lililothibitishwa na seva haliwezi kuamua rufaa hii. Onyesha upya ufikiaji wa mwendeshaji kabla ya kuendelea.</string>
+    <string name="admindispute_appeal_parties_unverified">Washiriki wa kesi hawakuweza kuthibitishwa, kwa hivyo rufaa hii haiwezi kuamuliwa.</string>
+    <string name="admindispute_appeal_final_upheld">Matokeo ya mwisho ya rufaa: uamuzi wa awali umethibitishwa na %1$s.</string>
+    <string name="admindispute_appeal_final_overturned">Matokeo ya mwisho ya rufaa: uamuzi wa awali umebatilishwa na %1$s. Kesi imeanza kukaguliwa upya.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="admindispute_dispute_disputeid">Mgogoro %1$s</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -1233,7 +1103,7 @@
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="chatdrawer_direct_phone_numbers_are_masked_to">⚠️ Direct phone numbers are masked to prevent scam fraud. Escrow guarantees apply strictly inside the app.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="chatdrawer_msg_message">🔔 ${msg.message}</string>
+    <string name="chatdrawer_msg_message">🔔 Taarifa ya mfumo</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="filterbar_if_r_1_0_0_0">${if (r %% 1.0 == 0.0) r.toInt() else r} mi</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -1485,10 +1355,14 @@
     <string name="availability_toggle_failed">Imeshindikana kubadilisha upatikanaji. Angalia muunganisho wako na ujaribu tena.</string>
     <string name="availability_switch_on_description">Upo tayari kwa kazi. Gusa ili uache kupokea kazi.</string>
     <string name="availability_switch_off_description">Hupo tayari kwa kazi. Gusa ili uanze kupokea kazi.</string>
-    <string name="matching_searching">Tunatafuta wafanyakazi karibu nawe</string>
-    <string name="matching_searching_hint">Tutakujulisha mara mtu anapokubali. Unaweza kughairi wakati tunatafuta.</string>
-    <string name="matching_not_dispatched">Kazi hii haitafutwi wafanyakazi</string>
-    <string name="matching_not_dispatched_hint">Washa utafutaji ili wafanyakazi karibu nawe wawasiliane nawe.</string>
+    <string name="matching_searching">Seva imewezesha ulinganishaji wa kazi hii</string>
+    <string name="matching_searching_hint">Taarifa kwa mfanyakazi au kupokea ombi hakujathibitishwa. Mmiliki wa kazi anaweza kusimamisha ulinganishaji hapa.</string>
+    <string name="matching_not_dispatched">Seva haijawezesha ulinganishaji wa kazi hii</string>
+    <string name="matching_not_dispatched_hint">Mmiliki pekee wa kazi iliyo wazi na ambayo haijapangiwa mfanyakazi anaweza kuwezesha ulinganishaji. Seva lazima irekodi chaguo; hii haithibitishi kuwa mfanyakazi amearifiwa au kupokea ombi.</string>
+    <string name="matching_opt_in">Ruhusu ulinganishaji wa wafanyakazi</string>
+    <string name="matching_opt_out">Simamisha ulinganishaji wa wafanyakazi</string>
+    <string name="matching_consent_recorded">Seva imethibitisha chaguo lako. Hii haithibitishi kuwa mfanyakazi yeyote amearifiwa au kupokea ombi.</string>
+    <string name="matching_consent_unconfirmed">Hatukuweza kuthibitisha kama chaguo lako limerekodiwa. Sasisha kazi kabla ya kujaribu tena.</string>
     <string name="matching_assigned">Mfanyakazi amekubali kazi yako</string>
     <string name="matching_cancelled">Umeghairi kazi hii</string>
     <string name="matching_expired">Kazi hii ilimalizika kabla mtu yeyote kukubali</string>

@@ -4638,3 +4638,29 @@ settlement.
 **Limits.** The owner confirmed this interpretation on 2026-11-24. INT-008 remains `IN_PROGRESS` until
 Firestore handler/emulator assertions execute. No historical backfill, payout or other financial behavior
 change, deployment, or broader workflow authorization is included in this decision.
+
+## D-2026-11-24-86 — Kampala pilot payment scope: retain the fee policy, defer money-moving capabilities
+
+**Context.** D-2026-11-24-48 remains the authoritative pricing decision: customers pay no platform fee; the
+worker deduction is 5% commission plus 5% maintenance on agreed labour (10% total), excluding materials.
+For the Kampala pilot the owner directs that this 10% policy be retained while provider APIs, escrow/fund
+holding, automated collection verification, refunds, and payouts are postponed.
+
+**Decision.**
+
+- D-48 is not amended, replaced, or waived by this pilot scope note. Retain the 10% total worker deduction
+  and the existing 5% + 5% split.
+- No pilot authorization is given for a provider API call, platform custody/holding of funds, automated
+  collection verification, refund, or payout. Keep those capabilities unavailable and their backlog stories
+  open; module/callable presence is not evidence that the capability is available.
+- The in-app `CASH_SETTLEMENT_ACKNOWLEDGED` action records the parties' agreement only. It is not proof
+  that cash changed hands, that a job was paid, or that the platform collected the 10% fee.
+- How the retained worker deduction is administered for a cash-settled pilot job is **UNRESOLVED**. Before
+  pilot acceptance, the owner must approve a lawful and operational manual process, disclosure, evidence and
+  dispute handling. Until then, do not state or imply that the fee was automatically deducted, received, or
+  remitted; this note does not reduce or waive the policy.
+
+**Limits.** This is a scope and reporting decision, not implementation or payment authorization. It does not
+change D-48, enable a provider, escrow, refund, or payout path, establish legal compliance, or authorize a
+provider request, deployment, activation, or money movement. If a later pilot changes these constraints, it
+requires a new explicit owner decision.

@@ -16,9 +16,13 @@ interface ServiceProviderDao {
     /**
      * R04-P2-06: the marketplace listing is scoped to providers the directory may show —
      * only a provider whose KYC is APPROVED is visible. Unverified/rejected rows stay on the
-     * device for the owner's own screens but never enter the browse feed.
+     * device for the owner's own screens but never enter the browse feed. The exact `prov_1`–`prov_8`
+     * rows are known synthetic fixtures from older installs; exclude them even when legacy data says
+     * APPROVED, rather than interpreting a demo flag as a real review.
      */
-    @Query("SELECT * FROM service_providers WHERE kycStatus = 'APPROVED' ORDER BY rating DESC LIMIT 500")
+    @Query("SELECT * FROM service_providers WHERE kycStatus = 'APPROVED' " +
+        "AND id NOT IN ('prov_1', 'prov_2', 'prov_3', 'prov_4', 'prov_5', 'prov_6', 'prov_7', 'prov_8') " +
+        "ORDER BY rating DESC LIMIT 500")
     fun getApprovedProviders(): Flow<List<ServiceProviderEntity>>
 
     /**
@@ -94,12 +98,13 @@ interface JobPostDao {
      * R04-P2-06: the job feed a given viewer may see. Open work is public; anything else is only
      * visible to the resident who posted it or the worker assigned to it. Rows with an unknown
      * owner (created before authorship existed) stay visible for local display but are never
-     * treated as anybody's job by the authorization paths.
+     * treated as anybody's job by the authorization paths. The exact `job_1`–`job_6` IDs are
+     * legacy sample jobs and remain excluded even when an old Room install still contains them.
      */
     @Query(
-        "SELECT * FROM job_posts WHERE status IN ('POSTED', 'QUOTING') " +
-            "OR postedByUid = :viewerUid OR assignedProviderUid = :viewerUid " +
-            "OR postedByUid IS NULL ORDER BY createdTimestamp DESC LIMIT 200"
+        "SELECT * FROM job_posts WHERE id NOT IN ('job_1', 'job_2', 'job_3', 'job_4', 'job_5', 'job_6') AND (" +
+            "status IN ('POSTED', 'QUOTING') OR postedByUid = :viewerUid OR assignedProviderUid = :viewerUid " +
+            "OR postedByUid IS NULL) ORDER BY createdTimestamp DESC LIMIT 200"
     )
     fun getJobsVisibleTo(viewerUid: String): Flow<List<JobPostEntity>>
 
