@@ -276,8 +276,8 @@ const READ_ONLY = [
   // FULL-038: bounded queue metadata only (worker UID, request time and normalized status); it returns
   // no training evidence or free-text review material, so the read is intentionally not audit-recorded.
   "getPendingWorkerTrainingReviews",
-  "getSosQueue",
-  // Reads one incident's dispatch status for the SOS console; writes nothing.
+  // Reads one incident's dispatch status for the SOS console; unlike the full queue, it returns only
+  // dispatch metadata and does not disclose the incident's location or personal emergency report.
   "getSosDispatchStatus",
     // Found by widening the gate detection to `authorizeAdmin(context)`. These three only read, so
     // they are classified rather than failing the guard vacuously.
@@ -301,6 +301,33 @@ const READ_ONLY = [
 ];
 
 const errors = [];
+
+// Classification sets are part of the security boundary, not labels for a report. A private-data read
+// must never also be exempted as a non-sensitive READ_ONLY endpoint, and a writer must never be
+// certified as read-only. Keep each category internally unique and reject cross-category conflicts.
+for (const [category, entries] of [
+  ["MUST_AUDIT_READ", MUST_AUDIT_READ],
+  ["READ_ONLY", READ_ONLY],
+  ["MUST_AUDIT", MUST_AUDIT],
+]) {
+  const duplicates = entries.filter((name, index) => entries.indexOf(name) !== index);
+  if (duplicates.length > 0) {
+    errors.push(`${category} contains duplicate callable classification(s): ${[...new Set(duplicates)].join(", ")}.`);
+  }
+}
+
+for (const [leftName, leftEntries, rightName, rightEntries] of [
+  ["MUST_AUDIT_READ", MUST_AUDIT_READ, "READ_ONLY", READ_ONLY],
+  ["MUST_AUDIT", MUST_AUDIT, "READ_ONLY", READ_ONLY],
+]) {
+  const conflicts = leftEntries.filter((name) => rightEntries.includes(name));
+  if (conflicts.length > 0) {
+    errors.push(
+      `classification conflict: ${conflicts.join(", ")} is listed in both ${leftName} and ${rightName}. ` +
+        `Resolve the disclosure/write classification instead of allowing a read-only exemption to mask it.`
+    );
+  }
+}
 
 let index;
 try {
