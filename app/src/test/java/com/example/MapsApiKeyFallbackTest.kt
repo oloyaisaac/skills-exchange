@@ -72,7 +72,6 @@ class MapsApiKeyFallbackTest {
                     providers = listOf(provider("prov_1")),
                     selectedProvider = null,
                     onSelectProvider = {},
-                    radiusMiles = 25.0
                 )
             }
         }
@@ -92,7 +91,6 @@ class MapsApiKeyFallbackTest {
                     providers = emptyList(),
                     selectedProvider = null,
                     onSelectProvider = {},
-                    radiusMiles = 10.0
                 )
             }
         }
@@ -112,7 +110,6 @@ class MapsApiKeyFallbackTest {
                     providers = emptyList(),
                     selectedProvider = null,
                     onSelectProvider = {},
-                    radiusMiles = 10.0
                 )
             }
         }

@@ -118,7 +118,7 @@ const PINNED_GATES = {
   getPendingWorkerTrainingReviews: ["verification.review"],
   reviewWorkerTraining: ["verification.review"],
   reviewGuarantorSubmission: ["verification.review"],
-  getGuarantorSubmission: ["verification.review"],
+  getGuarantorSubmission: ["verification.review", "kyc.document.read"],
   getDisputesQueue: ["dispute.read"],
   getReportsQueue: ["incident.read"],
   resolveReport: ["incident.investigate"],

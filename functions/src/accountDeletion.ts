@@ -19,6 +19,8 @@ export const SINGLE_DOC_COLLECTIONS = [
   "worker_training",
   "providers",
   "guarantor_submissions",
+  // Published profile drafts are keyed directly by the owning Firebase UID.
+  "provider_directory",
 ] as const;
 
 /**
@@ -43,6 +45,10 @@ export const QUERY_DELETIONS = [
   // Disputes are redacted rather than deleted; see `disputeRetention.ts` and the DISPUTE_REDACTION pass
   // in `deleteMyAccount`.
   { collection: "job_quotes", field: "workerId" },
+  // Public provider service requests contain private conversation context; either party can erase them.
+  { collection: "public_provider_service_requests", field: "requesterUid" },
+  { collection: "public_provider_service_requests", field: "providerUid" },
+  { collection: "verified_provider_skills", field: "workerUid" },
   // AUDIT-R22: SOS incidents were never purged. The document carries `postedByUid` (who raised it)
   // plus `latitude`/`longitude` -- the most sensitive location data the app holds, and the raiser may
   // not be the job owner, so deleting the job does not reach it. A departed account's emergency
@@ -68,7 +74,8 @@ export function isFreshAuth(
  * Every Storage prefix that can hold this account's personal images.
  *
  * `users/{uid}/` covers KYC documents, certificates and guarantor portraits; `avatars/{uid}/` covers
- * the profile picture; `jobs/{jobId}/` covers the photos attached to the jobs this account posted.
+ * the account picture; `public_provider_photos/{uid}/` covers the separately consented directory photo;
+ * `jobs/{jobId}/` covers the photos attached to the jobs this account posted.
  */
 export function storagePurgePrefixes(uid: string, jobIds: string[]): string[] {
   if (!uid) return [];
@@ -76,7 +83,12 @@ export function storagePurgePrefixes(uid: string, jobIds: string[]): string[] {
   // kyc/, guarantors/, certificates/ and verification/ (see storage.rules), which is where the
   // identity documents live; `private_docs/{uid}/` is owner-writable too and is not written by the
   // app today, but a prefix a person *can* put a document into must be purged with their account.
-  const prefixes = new Set<string>([`users/${uid}/`, `avatars/${uid}/`, `private_docs/${uid}/`]);
+  const prefixes = new Set<string>([
+    `users/${uid}/`,
+    `avatars/${uid}/`,
+    `private_docs/${uid}/`,
+    `public_provider_photos/${uid}/`,
+  ]);
   for (const jobId of jobIds) {
     if (typeof jobId === "string" && jobId.trim().length > 0) prefixes.add(`jobs/${jobId.trim()}/`);
   }
@@ -230,10 +242,11 @@ export function retainedRecords(): Array<{ category: string; reason: string; ret
 export const ERASURE_STEPS: readonly string[] = [
   "Verify fresh authentication (auth_time within the window).",
   "Verify ownership of every requested job id before touching it.",
-  "Purge Cloud Storage: users/{uid}/, avatars/{uid}/ and jobs/{jobId}/ for the verified jobs.",
-  "Purge Firestore personal documents (users/{uid} + sub-collections, worker_kyc, worker_training, providers, guarantor_submissions).",
-  "Purge chat: every message in the account's own jobs, and every message the account wrote in jobs it worked on.",
-  "Purge query-scoped records: guarantors, notifications, job quotes.",
+  "Write a server-only account-deletion interaction lock before erasure; retain it on incomplete cleanup and timestamp it after success.",
+  "Purge Cloud Storage: users/{uid}/, avatars/{uid}/, public_provider_photos/{uid}/ and jobs/{jobId}/ for the verified jobs.",
+  "Purge Firestore personal documents (users/{uid} + sub-collections, worker_kyc, worker_training, providers, provider_directory, guarantor_submissions).",
+  "Purge chat: every message in the account's own jobs, every message the account wrote in jobs it worked on, and both sides of public-provider contact threads.",
+  "Purge query-scoped records: guarantors, notifications, job quotes, public-provider requests and verified service decisions.",
   "Redact -- not delete -- disputes on either side of the account: identity fields are replaced and the complaint, timeline and outcome are kept.",
   "Delete the verified job documents last.",
   "Write an account_deletions audit record with counts, the retained categories and the notice.",

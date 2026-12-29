@@ -312,6 +312,71 @@ test("an unfiltered job listing is denied, so jobs cannot be enumerated", async 
   await assertFails(getDocs(collection(anon(), "jobs")));
 });
 
+test("public provider profiles and request records are server-only; contact threads are participant-readable and append-only", async () => {
+  const threadId = "public_contact_thread_rule_test";
+  await seed("users", "users", OWNER, { initialRole: "RESIDENT" });
+  await seed("users", "users", WORKER, { initialRole: "WORKER" });
+  await seed("provider_directory", "provider_directory", WORKER, { published: true, photoStoragePath: "private" });
+  await seed("public_provider_service_requests", "public_provider_service_requests", "request_rule_test", {
+    requesterUid: OWNER, providerUid: WORKER, participantUids: [OWNER, WORKER], serviceId: "srv_008", message: "Fix a leak", status: "OPEN",
+  });
+  await seed("provider_contact_threads", "provider_contact_threads", threadId, {
+    requesterUid: OWNER,
+    providerUid: WORKER,
+    participantUids: [OWNER, WORKER],
+    providerDisplayName: "Worker",
+    lastMessageAt: Date.now(),
+    lastMessagePreview: "Hello",
+  });
+  await seed(`provider_contact_threads/${threadId}/messages`, "provider_contact_threads", "message_rule_test", {
+    authorUid: OWNER, body: "Hello", createdAt: Date.now(),
+  });
+
+  await assertFails(getDoc(doc(as(OWNER, {}), "provider_directory", WORKER)));
+  await assertFails(getDoc(doc(as(WORKER, {}), "public_provider_service_requests", "request_rule_test")));
+  await assertFails(getDoc(doc(as(OWNER, {}), "public_provider_service_requests", "request_rule_test")));
+  await assertSucceeds(getDoc(doc(as(OWNER, {}), "provider_contact_threads", threadId)));
+  await assertSucceeds(getDoc(doc(as(WORKER, {}), "provider_contact_threads", threadId)));
+  await assertFails(getDoc(doc(as(STRANGER, {}), "provider_contact_threads", threadId)));
+  await assertSucceeds(getDoc(doc(as(OWNER, {}), "provider_contact_threads", threadId, "messages", "message_rule_test")));
+  await assertSucceeds(getDoc(doc(as(WORKER, {}), "provider_contact_threads", threadId, "messages", "message_rule_test")));
+  await assertFails(getDoc(doc(as(STRANGER, {}), "provider_contact_threads", threadId, "messages", "message_rule_test")));
+
+  // The Admin-SDK-only UID fence applies both to thread parents/children and the public-photo owner
+  // upload path. It is deliberately not client-readable or removable.
+  await seed("account_deletion_locks", "account_deletion_locks", WORKER, {
+    uid: WORKER, status: "PURGING", startedAt: Date.now(),
+  });
+  await assertFails(getDoc(doc(as(OWNER, {}), "provider_contact_threads", threadId)));
+  await assertFails(getDoc(doc(as(OWNER, {}), "provider_contact_threads", threadId, "messages", "message_rule_test")));
+  await assertFails(getDoc(doc(as(WORKER, {}), "account_deletion_locks", WORKER)));
+  await assertFails(updateDoc(doc(as(WORKER, {}), "account_deletion_locks", WORKER), { status: "PURGED" }));
+  await env.withSecurityRulesDisabled(async (context) => {
+    await deleteDoc(doc(context.firestore(), "account_deletion_locks", WORKER));
+  });
+
+  await assertFails(setDoc(doc(as(OWNER, {}), "provider_contact_threads", "forged"), {
+    requesterUid: OWNER, providerUid: STRANGER, participantUids: [OWNER, STRANGER],
+  }));
+  await assertFails(addDoc(collection(as(OWNER, {}), "provider_contact_threads", threadId, "messages"), {
+    authorUid: OWNER, body: "forged client write", createdAt: Date.now(),
+  }));
+  await assertFails(updateDoc(doc(as(OWNER, {}), "provider_contact_threads", threadId), { participantUids: [OWNER, STRANGER] }));
+
+  const purgingThreadId = "public_contact_thread_purging_rule_test";
+  await seed("provider_contact_threads", "provider_contact_threads", purgingThreadId, {
+    requesterUid: OWNER,
+    providerUid: WORKER,
+    participantUids: [OWNER, WORKER],
+    deletionStatus: "PURGING",
+  });
+  await seed(`provider_contact_threads/${purgingThreadId}/messages`, "provider_contact_threads", "message_purging_rule_test", {
+    authorUid: OWNER, body: "Being removed", createdAt: Date.now(),
+  });
+  await assertFails(getDoc(doc(as(OWNER, {}), "provider_contact_threads", purgingThreadId)));
+  await assertFails(getDoc(doc(as(WORKER, {}), "provider_contact_threads", purgingThreadId, "messages", "message_purging_rule_test")));
+});
+
 test("chat messages are readable only by a job participant or the author", async () => {
   await assertFails(getDoc(doc(anon(), "jobs", JOB, "messages", "m1")));
   await assertFails(getDoc(doc(as(STRANGER, freshAuth()), "jobs", JOB, "messages", "m1")));

@@ -20,6 +20,9 @@ import com.example.data.remote.DoorstepPinRules
 import com.example.data.remote.ConsentVersions
 import com.example.data.pricing.AcceptedQuoteAmounts
 import com.example.data.remote.FirebaseService
+import com.example.data.remote.PublicProviderDirectoryPage
+import com.example.data.remote.PublicProviderProfileDetails
+import com.example.data.remote.PublicProviderProfileDraft
 import com.example.data.pricing.FirebasePriceSource
 import com.example.data.pricing.PriceSource
 import com.example.data.remote.ServerPricing
@@ -129,9 +132,10 @@ class SkillsExchangeRepository(
             }
         )
     }
-    // R04-P2-06: both feeds are viewer-scoped. Providers must be KYC-approved to be listed; jobs
-    // are open work plus the viewer's own or assigned jobs. Neither flow is an authorization
-    // boundary — every mutation still reloads the row and checks the actor.
+    // Legacy provider browse is a device-local Room feed with a cached-KYC gate, not a shared,
+    // viewer-scoped or current public directory. The gate is not proof and cards render verification
+    // as unconfirmed. Jobs are open work plus the viewer's own or assigned jobs. Neither flow is an
+    // authorization boundary — every mutation still reloads the row and checks the actor.
     val providers: Flow<List<ServiceProviderEntity>> = db.serviceProviderDao().getApprovedProviders()
     val jobs: Flow<List<JobPostEntity>> = firebaseService.currentUserState.flatMapLatest { user ->
         combine(db.jobPostDao().getJobsVisibleTo(user?.uid.orEmpty()), observeConnectedQuoteState()) { local, read ->
@@ -2936,6 +2940,58 @@ class SkillsExchangeRepository(
     suspend fun fetchWorkerStats(userId: String): FirebaseService.WorkerStats? =
         firebaseService.fetchWorkerStats(userId)
 
+    suspend fun fetchPublicProviderDirectory(
+        afterUid: String? = null,
+        limit: Int = 30,
+        originLatitude: Double? = null,
+        originLongitude: Double? = null
+    ): PublicProviderDirectoryPage? = firebaseService.getPublicProviderDirectory(
+        afterUid = afterUid,
+        limit = limit,
+        originLatitude = originLatitude,
+        originLongitude = originLongitude
+    )
+
+    suspend fun fetchPublicProviderProfile(
+        providerUid: String,
+        originLatitude: Double? = null,
+        originLongitude: Double? = null
+    ): PublicProviderProfileDetails? = firebaseService.getPublicProviderProfile(
+        providerUid = providerUid,
+        originLatitude = originLatitude,
+        originLongitude = originLongitude
+    )
+
+    suspend fun fetchMyPublicProviderProfile(): Result<PublicProviderProfileDraft?> =
+        firebaseService.getMyPublicProviderProfile()
+
+    suspend fun saveMyPublicProviderProfile(draft: PublicProviderProfileDraft): Boolean =
+        firebaseService.publishMyPublicProviderProfile(draft)
+
+    suspend fun uploadPublicProviderPhoto(uid: String, uri: android.net.Uri): String? =
+        firebaseService.uploadPublicProviderPhoto(uid, uri)
+
+    suspend fun createPublicProviderServiceRequest(providerUid: String, serviceId: String, message: String): Result<String> =
+        firebaseService.createPublicProviderServiceRequest(providerUid, serviceId, message)
+
+    suspend fun getMyPublicProviderServiceRequests(): Result<List<com.example.data.remote.PublicProviderServiceRequest>> =
+        firebaseService.getMyPublicProviderServiceRequests()
+
+    suspend fun respondPublicProviderServiceRequest(requestId: String, status: String): Boolean =
+        firebaseService.respondPublicProviderServiceRequest(requestId, status)
+
+    suspend fun startPublicProviderContact(providerUid: String?, serviceRequestId: String?, message: String): Result<String> =
+        firebaseService.startPublicProviderContact(providerUid, serviceRequestId, message)
+
+    suspend fun sendPublicProviderContactMessage(threadId: String, message: String): Boolean =
+        firebaseService.sendPublicProviderContactMessage(threadId, message)
+
+    suspend fun getMyPublicProviderContactThreads(): Result<List<com.example.data.remote.PublicProviderContactThread>> =
+        firebaseService.getMyPublicProviderContactThreads()
+
+    fun streamPublicProviderContactMessages(threadId: String): Flow<List<com.example.data.remote.PublicProviderContactMessage>> =
+        firebaseService.streamPublicProviderContactMessages(threadId)
+
     suspend fun submitRating(rating: RatingEntity) {
         db.ratingDao().insertRating(rating)
     }
@@ -3005,7 +3061,8 @@ class SkillsExchangeRepository(
         toUserId: String,
         rating: Int,
         review: String,
-        isFromClient: Boolean
+        isFromClient: Boolean,
+        sharePublicly: Boolean = false
     ): RatingResult {
         // 1. Authoritative identity (F6/F7 rule). Never the newest Room row, never a display name.
         val actorUid = resolveAuthoritativeUid(firebaseService.getCurrentUser()?.uid)
@@ -3033,7 +3090,8 @@ class SkillsExchangeRepository(
             jobId = jobId,
             subjectUid = toUserId,
             stars = rating,
-            review = review
+            review = review,
+            sharePublicly = sharePublicly
         )
         if (outcome is RatingSubmissionOutcome.Rejected) {
             return RatingResult.NotRecorded(outcome.message)

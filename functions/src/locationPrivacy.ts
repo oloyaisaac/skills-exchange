@@ -131,12 +131,12 @@ export function approximate(c: Coordinate): { latitude: number; longitude: numbe
 }
 
 /**
- * The public projection of a provider profile.
+ * Input type for the public provider-card projection.
  *
- * An allow-list. Any field not named here is private, including `momoPhoneNumber`, `nin`,
- * `homeAddress`, `kycDocuments` and every coordinate. This is the function §9's "never expose a
- * provider's private home address publicly" turns into code, and it is deliberately the only way a
- * profile reaches a client.
+ * `publicProviderCard()` is an output allow-list: extra input fields are ignored, including
+ * `momoPhoneNumber`, `nin`, `homeAddress`, `kycDocuments` and every coordinate. The helper currently
+ * has no production directory call site; if one is added, this projection must remain the only path
+ * across that public boundary. It does not make the underlying source current or authoritative.
  */
 export interface ProviderProfileRecord {
   uid: string;
@@ -147,8 +147,8 @@ export interface ProviderProfileRecord {
   serviceArea?: unknown;
   ratingAverage?: unknown;
   reviewCount?: unknown;
-  isActivated?: unknown;
-  kycStatus?: unknown;
+  /** Canonical status read from worker_kyc/{uid}, never a provider-document mirror. */
+  canonicalKycStatus?: unknown;
   momoPhoneNumber?: unknown;
   nin?: unknown;
   homeAddress?: unknown;
@@ -167,7 +167,7 @@ export interface PublicProviderCard {
   serviceArea: string[];
   ratingAverage: number | null;
   reviewCount: number;
-  /** Whether the worker's identity was verified. A boolean, never the document. */
+  /** Whether the current KYC decision is explicitly approved. Activation is a separate operational decision. */
   identityVerified: boolean;
 }
 
@@ -186,7 +186,7 @@ export function publicProviderCard(profile: ProviderProfileRecord): PublicProvid
     serviceArea: asList(profile.serviceArea),
     ratingAverage: typeof rating === "number" && Number.isFinite(rating) ? rating : null,
     reviewCount: typeof profile.reviewCount === "number" && Number.isInteger(profile.reviewCount) ? profile.reviewCount : 0,
-    identityVerified: profile.kycStatus === "APPROVED" || profile.isActivated === true,
+    identityVerified: profile.canonicalKycStatus === "APPROVED",
   };
 }
 

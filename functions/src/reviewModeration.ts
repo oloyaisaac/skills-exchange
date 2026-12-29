@@ -206,6 +206,19 @@ export function isLegitimateNegativeReview(review: Pick<ReviewRecord, "stars" | 
  * and returns `undefined` when nothing is visible, which `displayRating` renders as "no rating yet"
  * rather than 0 stars.
  */
+export function recomputeRatingBreakdown(
+  reviews: readonly ReviewRecord[],
+  subjectUid: string,
+): Record<string, number> {
+  const counts: Record<string, number> = { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 };
+  for (const review of reviews) {
+    if (review.subjectUid !== subjectUid || review.visibility !== "VISIBLE") continue;
+    if (!Number.isInteger(review.stars) || review.stars < 1 || review.stars > 5) continue;
+    counts[String(review.stars)] += 1;
+  }
+  return counts;
+}
+
 export function recomputeAggregate(
   reviews: readonly ReviewRecord[],
   subjectUid: string,

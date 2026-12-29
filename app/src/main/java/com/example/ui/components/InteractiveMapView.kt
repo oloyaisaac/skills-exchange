@@ -5,17 +5,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.LocationOff
-import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.SearchOff
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -26,6 +22,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.res.stringResource
 import com.example.R
 import com.example.data.db.ServiceProviderEntity
+import com.example.data.remote.PublicProviderDirectoryEntry
+import com.example.data.remote.WorkerPerformanceCardState
 import com.example.ui.theme.*
 import com.example.util.CurrencyRegion
 import com.example.util.MapsApiKeyGuard
@@ -141,18 +139,11 @@ private fun MapUnavailableFallback(modifier: Modifier = Modifier) {
 }
 
 /**
- * M6 / B8 fix: a useful empty state for the map tab.
- *
- * Shown overlaid on the map when the filtered provider list is empty, so the
- * user gets an explanation and a next step instead of an unexplained blank grey
- * map. GPS/permission status is already surfaced separately by
- * [GpsLocationBanner]; this card covers the "nothing to show here" case. Kept
- * `internal` so it can be rendered directly in a Robolectric + Compose test
- * without a live Google Map.
+ * Explicit map state while no privacy-safe public provider locations are wired.
+ * Local entity coordinates are deliberately not used to place provider pins.
  */
 @Composable
 internal fun MapEmptyProvidersOverlay(
-    radiusMiles: Double,
     modifier: Modifier = Modifier
 ) {
     Box(
@@ -168,19 +159,19 @@ internal fun MapEmptyProvidersOverlay(
         ) {
             Icon(
                 imageVector = Icons.Default.SearchOff,
-                contentDescription = "No providers nearby",
+                contentDescription = null,
                 tint = Slate400,
                 modifier = Modifier.size(48.dp)
             )
             Text(
-                text = stringResource(R.string.interactivem_no_providers_nearby),
+                text = stringResource(R.string.interactivem_public_locations_unavailable_title),
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 16.sp,
                 color = Slate700,
                 textAlign = TextAlign.Center
             )
             Text(
-                text = stringResource(R.string.interactive_map_no_matches, radiusMiles.toInt()),
+                text = stringResource(R.string.interactivem_public_locations_unavailable_body),
                 fontSize = 12.sp,
                 color = Slate500,
                 textAlign = TextAlign.Center,
@@ -195,15 +186,34 @@ fun InteractiveMapView(
     providers: List<ServiceProviderEntity>,
     selectedProvider: ServiceProviderEntity?,
     onSelectProvider: (ServiceProviderEntity) -> Unit,
-    radiusMiles: Double,
+    /** Live server-projected directory rows; map pins use only consented coarse locations in these entries. */
+    publicProviders: List<PublicProviderDirectoryEntry> = emptyList(),
+    selectedPublicProviderUid: String? = null,
+    onSelectPublicProvider: (String) -> Unit = {},
+    /** Deprecated local-coordinate input; intentionally ignored so stale/private Room coordinates cannot become pins. */
+    @Suppress("UNUSED_PARAMETER") publicProviderLocations: Map<String, LatLng> = emptyMap(),
     activeRegion: CurrencyRegion = CurrencyRegion.currentRegion,
     modifier: Modifier = Modifier,
     // AUDIT-C-TRACKING: Optional worker en-route location
     workerLatitude: Double? = null,
     workerLongitude: Double? = null,
-    workerJobId: String? = null
+    workerJobId: String? = null,
+    workerPerformance: Map<String, WorkerPerformanceCardState> = emptyMap(),
+    onLoadWorkerPerformance: (String) -> Unit = {},
+    onRetryWorkerPerformance: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val publicMarkerProviders = remember(publicProviders) {
+        publicProviders.mapNotNull { provider ->
+            val field = provider.mapLocation
+            val location = field.value?.takeIf {
+                field.isCurrent && it.latitude.isFinite() && it.latitude in -90.0..90.0 &&
+                    it.longitude.isFinite() && it.longitude in -180.0..180.0
+            } ?: return@mapNotNull null
+            provider to LatLng(location.latitude, location.longitude)
+        }
+    }
+    val selectedPublicProvider = publicMarkerProviders.firstOrNull { it.first.uid == selectedPublicProviderUid }?.first
 
     // --- D1 fix: gate on key presence BEFORE touching MapView ---
     val keyPresent = remember(context) { isMapsApiKeyPresent(context) }
@@ -224,25 +234,22 @@ fun InteractiveMapView(
     var mapViewReference by remember { mutableStateOf<MapView?>(null) }
     var workerMarker by remember { mutableStateOf<Marker?>(null) }
 
-    LaunchedEffect(providers, selectedProvider, googleMapInstance) {
+    LaunchedEffect(publicMarkerProviders, selectedPublicProviderUid, googleMapInstance) {
         googleMapInstance?.setOnMarkerClickListener { marker ->
-            val provider = providers.find { provider ->
-                LatLng(provider.latitude, provider.longitude) == marker.position
-            }
-            provider?.let { onSelectProvider(it) }
+            (marker.tag as? String)?.let(onSelectPublicProvider)
             true
         }
 
         markers.forEach { it.remove() }
-        markers = providers.map { provider ->
-            val position = LatLng(provider.latitude, provider.longitude)
-            val marker = googleMapInstance?.addMarker(
+        markers = publicMarkerProviders.map { (provider, position) ->
+            val publicName = provider.displayName.value?.takeIf { provider.displayName.isCurrent }.orEmpty()
+            val skill = provider.mainSkill?.name?.takeIf { provider.skills.isCurrent }.orEmpty()
+            googleMapInstance?.addMarker(
                 MarkerOptions()
                     .position(position)
-                    .title(provider.name)
-                    .snippet(provider.neighborhood)
-            )
-            marker
+                    .title(publicName.ifBlank { "Provider" })
+                    .snippet(skill)
+            )?.also { marker -> marker.tag = provider.uid }
         }.filterNotNull()
 
         // AUDIT-C-TRACKING: Render worker en-route marker on map
@@ -257,12 +264,12 @@ fun InteractiveMapView(
             )
         }
 
-        if (selectedProvider != null && markers.isNotEmpty()) {
-            val selectedIndex = providers.indexOfFirst { it.id == selectedProvider.id }
+        if (selectedPublicProvider != null && markers.isNotEmpty()) {
+            val selectedIndex = publicMarkerProviders.indexOfFirst { it.first.uid == selectedPublicProvider.uid }
             if (selectedIndex >= 0 && selectedIndex < markers.size) {
                 val marker = markers[selectedIndex]
                 googleMapInstance?.animateCamera(
-                    CameraUpdateFactory.newLatLngZoom(marker.position, 15f)
+                    CameraUpdateFactory.newLatLngZoom(marker.position, 12f)
                 )
             }
         }
@@ -299,9 +306,11 @@ fun InteractiveMapView(
                             googleMap.uiSettings.isZoomControlsEnabled = true
                             googleMap.uiSettings.isMyLocationButtonEnabled = true
                             googleMap.uiSettings.isMapToolbarEnabled = true
-                            val userLocation = LatLng(0.0, 0.0)
+                            // Default to Uganda rather than (0,0). Pins are only added from the live,
+                            // consented public directory projection below.
+                            val defaultRegion = LatLng(1.3733, 32.2903)
                             googleMap.moveCamera(
-                                CameraUpdateFactory.newLatLngZoom(userLocation, 12f)
+                                CameraUpdateFactory.newLatLngZoom(defaultRegion, 6.8f)
                             )
                         }
                     } catch (e: Exception) {
@@ -319,7 +328,39 @@ fun InteractiveMapView(
             modifier = Modifier.fillMaxSize()
         )
 
+        if (publicMarkerProviders.isEmpty()) {
+            MapEmptyProvidersOverlay()
+        }
+
+        selectedPublicProvider?.let { provider ->
+            Surface(
+                modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp).fillMaxWidth(0.9f),
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 8.dp
+            ) {
+                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        provider.displayName.value?.takeIf { provider.displayName.isCurrent }
+                            ?: stringResource(R.string.provider_card_name_unavailable),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        provider.mainSkill?.name?.takeIf { provider.skills.isCurrent }
+                            ?: stringResource(R.string.provider_card_skill_unavailable),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                    Button(onClick = { onSelectPublicProvider(provider.uid) }) {
+                        Text(stringResource(R.string.interactivem_view_profile))
+                    }
+                }
+            }
+        }
+
         selectedProvider?.let { provider ->
+            LaunchedEffect(provider.id) { onLoadWorkerPerformance(provider.id) }
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -327,77 +368,22 @@ fun InteractiveMapView(
                     .fillMaxWidth(0.9f)
                     .shadow(8.dp, RoundedCornerShape(8.dp)),
                 shape = RoundedCornerShape(8.dp),
-                color = Color.White,
-                border = androidx.compose.foundation.BorderStroke(1.5.dp, SignalBlue)
+                color = MaterialTheme.colorScheme.surface,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = provider.name,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                color = Slate900
-                            )
-                            if (provider.isVerifiedResident) {
-                                Icon(
-                                    imageVector = Icons.Default.CheckCircle,
-                                    contentDescription = "Verified",
-                                    tint = IndustrialEmerald,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = stringResource(R.string.interactivem_provider_tagline_provider_neighborhood),
-                            fontSize = 11.sp,
-                            color = Slate600
-                        )
-
-                        Row(
-                            modifier = Modifier.padding(top = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Star,
-                                    contentDescription = "Rating",
-                                    tint = AmberUrgent,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = stringResource(R.string.interactivem_provider_rating),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Slate900
-                                )
-                            }
-                            Text(
-                                text = stringResource(R.string.interactivem_provider_distancemiles_mi_away),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = SignalBlue
-                            )
-                            Text(
-                                text = stringResource(R.string.interactivem_currencyregion_format_provider_hourlyrate_active),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = IndustrialEmeraldDark
-                            )
-                        }
-                    }
-
+                    ProviderCardCanonicalFields(
+                        provider = provider,
+                        performanceState = workerPerformance[provider.id],
+                        activeRegion = activeRegion,
+                        compact = true,
+                        onRetryPerformance = { onRetryWorkerPerformance(provider.id) }
+                    )
                     Button(
                         onClick = { onSelectProvider(provider) },
                         colors = ButtonDefaults.buttonColors(containerColor = SignalBlue),
@@ -414,39 +400,5 @@ fun InteractiveMapView(
             }
         }
 
-        Surface(
-            modifier = Modifier
-                .padding(12.dp)
-                .align(Alignment.TopStart),
-            shape = RoundedCornerShape(6.dp),
-            color = Slate900.copy(alpha = 0.9f),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Slate700)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(SignalBlue)
-                )
-                Text(
-                    text = stringResource(R.string.interactivem_proximity_filter_radiusmiles_mi_providers_size),
-                    fontSize = 11.sp,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-
-        // M6 / B8: show a useful empty state over the blank map when no
-        // providers match the current filters/location, instead of leaving the
-        // user on an unexplained grey map.
-        if (providers.isEmpty()) {
-            MapEmptyProvidersOverlay(radiusMiles = radiusMiles)
-        }
     }
 }

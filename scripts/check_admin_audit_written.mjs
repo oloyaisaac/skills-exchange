@@ -215,6 +215,9 @@ const MUST_AUDIT_READ = [
   // the read is recorded per operator so "who looked at the safety queue" has an answer.
   "getSafetyAppealQueue",
   "getDisputesQueue",
+  // ADMIN-005: the detail opens guarantor names, NINs and private photo URLs for one worker. It requires
+  // both `verification.review` and `kyc.document.read`, and the audit names the subject worker.
+  "getGuarantorSubmission",
   // Scenario 3: the incapacity desk. The queue discloses that specific people had a medical emergency on a
   // specific job, and the detail view discloses the reporter's own words. Both are recorded through
   // `recordSensitiveRead` as `worker_incapacity`, so "who read this person's emergency report" has an answer.
@@ -279,11 +282,10 @@ const READ_ONLY = [
   // Reads one incident's dispatch status for the SOS console; unlike the full queue, it returns only
   // dispatch metadata and does not disclose the incident's location or personal emergency report.
   "getSosDispatchStatus",
-    // Found by widening the gate detection to `authorizeAdmin(context)`. These three only read, so
-    // they are classified rather than failing the guard vacuously.
-    "getGuarantorSubmission",
-    "getReportsQueue",
-    "getSafetyMetrics",
+  // Found by widening the gate detection to `authorizeAdmin(context)`. These two read-only callables
+  // remain classified here; only `getGuarantorSubmission` was escalated to an audited detail read.
+  "getReportsQueue",
+  "getSafetyMetrics",
   // Found by widening the gate detection to `checkAdminCaller` and `hasAdminClaim`. All read; none
   // returns bulk personal records, so they are classified rather than escalated to MUST_AUDIT_READ.
   // `getRefundStatus` and `readRefundStatus` disclose one refund's state by id; `getSmsMessagingOverview`

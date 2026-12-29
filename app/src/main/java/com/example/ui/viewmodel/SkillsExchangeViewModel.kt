@@ -48,6 +48,19 @@ import com.example.data.remote.PhoneVerificationService.VerificationResponse
 import com.example.data.remote.DeletionStep
 import com.example.data.remote.CollectionSettlementBus
 import com.example.data.remote.FirebaseService
+import com.example.data.remote.WorkerPerformanceCardState
+import com.example.data.remote.PublicProviderDirectoryState
+import com.example.data.remote.PublicProviderProfileState
+import com.example.data.remote.PublicProviderProfileDraft
+import com.example.data.remote.PublicProviderPhotoUploadState
+import com.example.data.remote.PublicProviderInboxState
+import com.example.data.remote.PublicProviderActionState
+import com.example.data.remote.PublicProviderContactThreadState
+import com.example.data.remote.PublicProviderServiceRequest
+import com.example.data.remote.PublicProviderContactThread
+import com.example.data.remote.PublicProviderContactMessage
+import com.example.data.remote.MyPublicProviderProfileState
+import com.example.data.remote.isFreshPublicOriginFix
 import com.example.data.remote.DisputeAppealSnapshot
 import com.example.data.remote.DisputePageCursor
 import com.example.data.remote.PartyDisputeRecord
@@ -112,16 +125,7 @@ import java.util.UUID
 
 data class FilterState(
     val district: String = "Current Location",
-    val radiusMiles: Double = 5.0,
     val category: String? = null,
-    // ACCURACY / N3: these were 20.0..120.0, which is a USD-looking range applied to a UGX field.
-    // Every real provider rate is 148,000-333,000 UGX per hour, so this predicate was false for
-    // every worker on every device and the browse feed could never show anybody. There is also no
-    // UI that calls setRateRange, so no user could widen it. The band is now a genuine upper bound
-    // that admits every seeded rate; minRate is 0 so it constrains nothing by default.
-    val minRate: Double = 0.0,
-    val maxRate: Double = 10_000_000.0,
-    val onlyVerified: Boolean = false,
     val urgency: String? = null,
     val searchQuery: String = ""
 )
@@ -134,6 +138,8 @@ data class GpsLocationState(
     val isUsingCurrentLocation: Boolean = false,
     val latitude: Double? = null,
     val longitude: Double? = null,
+    /** Monotonic receipt time for the actual fix; prevents a long-lived in-memory point being relabeled current. */
+    val locationFixElapsedRealtimeMillis: Long? = null,
     // Null means reverse geocoding did not identify a name; keep it distinct from a cached district.
     val detectedNeighborhood: String? = null,
     val accuracyMeters: Float = 12f,
@@ -316,6 +322,26 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     val filterState = MutableStateFlow(FilterState())
     val gpsLocationState = MutableStateFlow(GpsLocationState())
 
+    /** Live public-directory projection; never substituted with the Room cache on failure. */
+    val publicProviderDirectoryState = MutableStateFlow<PublicProviderDirectoryState>(PublicProviderDirectoryState.NotLoaded)
+    val publicProviderProfileState = MutableStateFlow<PublicProviderProfileState>(PublicProviderProfileState.NotLoaded)
+    val myPublicProviderProfileState = MutableStateFlow<MyPublicProviderProfileState>(MyPublicProviderProfileState.Idle)
+    val publicProviderPhotoUploadState = MutableStateFlow(PublicProviderPhotoUploadState())
+    val publicProviderInboxState = MutableStateFlow(PublicProviderInboxState())
+    val publicProviderRequestActionState = MutableStateFlow(PublicProviderActionState())
+    val publicProviderContactActionState = MutableStateFlow(PublicProviderActionState())
+    val publicProviderContactThreadState = MutableStateFlow(PublicProviderContactThreadState())
+    private var publicProviderInboxGeneration = 0L
+    private var publicProviderContactGeneration = 0L
+    private var publicProviderContactMessagesJob: kotlinx.coroutines.Job? = null
+    val reviewReportState = MutableStateFlow<ReviewReportUiState>(ReviewReportUiState.Idle)
+    private var reviewReportGeneration = 0L
+    private val publicDirectoryMutex = Mutex()
+    private var publicDirectoryGeneration = 0L
+    private var publicProfileGeneration = 0L
+    private var myPublicProviderProfileGeneration = 0L
+    private var publicProviderPhotoUploadGeneration = 0L
+
     // The request token is captured by each platform callback. The gate serializes begin/finish so
     // a superseded result cannot pass an identity check and then race a newer state update.
     private val gpsLocationRequestGate = GpsLocationRequestGate()
@@ -472,6 +498,42 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 throw cancelled
             } catch (error: Exception) {
                 android.util.Log.e(TAG, "Worker privilege account-scope collector stopped", error)
+            }
+        }
+        viewModelScope.launch {
+            var hasObservedUid = false
+            var lastUid: String? = null
+            try {
+                firebaseUser.map { it?.uid }.distinctUntilChanged().collect { uid ->
+                    if (hasObservedUid && lastUid == uid) return@collect
+                    hasObservedUid = true
+                    lastUid = uid
+                    publicDirectoryGeneration++
+                    publicProfileGeneration++
+                    myPublicProviderProfileGeneration++
+                    publicProviderPhotoUploadGeneration++
+                    publicProviderPhotoUploadState.value = PublicProviderPhotoUploadState()
+                    publicProviderInboxGeneration++
+                    publicProviderContactGeneration++
+                    publicProviderContactMessagesJob?.cancel()
+                    publicProviderInboxState.value = PublicProviderInboxState()
+                    publicProviderRequestActionState.value = PublicProviderActionState()
+                    publicProviderContactActionState.value = PublicProviderActionState()
+                    publicProviderContactThreadState.value = PublicProviderContactThreadState()
+                    publicProviderDirectoryState.value = if (uid == null) {
+                        PublicProviderDirectoryState.SignInRequired
+                    } else {
+                        PublicProviderDirectoryState.NotLoaded
+                    }
+                    publicProviderProfileState.value = PublicProviderProfileState.NotLoaded
+                    myPublicProviderProfileState.value = MyPublicProviderProfileState.Idle
+                    reviewReportGeneration++
+                    reviewReportState.value = ReviewReportUiState.Idle
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.e(TAG, "Public provider state account-scope collector stopped", error)
             }
         }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
@@ -899,48 +961,18 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
     val providers: StateFlow<List<ServiceProviderEntity>> = combine(
         repository.providers,
-        filterState,
-        gpsLocationState
-    ) { allProviders, filter, gps ->
-        allProviders
-            .map { provider ->
-                // B9 fix: compute the real straight-line distance from the user's
-                // current GPS location to the provider's coordinates, instead of
-                // trusting the static seeded `distanceMiles`. Falls back to the stored
-                // value when the user's location is unknown (GPS off/unavailable).
-                provider.copy(
-                    distanceMiles = DistanceUtil.effectiveDistanceMiles(
-                        providerLatitude = provider.latitude,
-                        providerLongitude = provider.longitude,
-                        userLatitude = gps.latitude,
-                        userLongitude = gps.longitude,
-                        fallbackMiles = provider.distanceMiles
-                    )
-                )
-            }
-            .filter { provider ->
-                // T11: the search box routes through `SpecialistSearch`, the only place the matching
-                // rules are defined and the only one with tests. Before this, the feed did its own
-                // three-field substring test, so typing "Plumbing" or "leak" found nothing that the
-                // catalogue could have reached -- the tested expander was never called.
-                val matchQuery = SpecialistSearch.matches(provider, filter.searchQuery)
-                val matchCategory = filter.category == null || provider.category.equals(filter.category, ignoreCase = true)
-                val matchDistance = provider.distanceMiles <= filter.radiusMiles
-                val minRateMinor = Money.toMinorUnitsExact(filter.minRate)
-                val maxRateMinor = Money.toMinorUnitsExact(filter.maxRate)
-                val providerRateMinor = provider.hourlyRateMinor
-                val matchRate = providerRateMinor != null && minRateMinor != null && maxRateMinor != null &&
-                    providerRateMinor >= minRateMinor && providerRateMinor <= maxRateMinor
-                val matchVerified = !filter.onlyVerified || (provider.isVerifiedResident && provider.isBackgroundChecked)
-                // N3: this gate used to be `provider.isActivated && kycStatus == "APPROVED"`.
-                // `isActivated` defaults to false and NOTHING in the app ever sets it, so combined
-                // with the rate band above the feed was empty by construction. Activation is not a
-                // concept the product actually maintains, so it must not gate discovery. KYC
-                // approval is the real, enforced trust signal and it is kept.
-                val matchActivated = provider.kycStatus == "APPROVED"
-
-                matchCategory && matchDistance && matchRate && matchVerified && matchActivated && matchQuery
-            }
+        filterState
+    ) { allProviders, filter ->
+        allProviders.filter { provider ->
+            // This transform narrows by taxonomy category and text only. Distance, rate, verification,
+            // availability, rating and completion do not come from current public evidence here. The
+            // upstream Room DAO still has a legacy cached-KYC gate; card UI deliberately does not treat
+            // that mirror as proof. Do not use the other cached columns to hide or rank providers.
+            val matchQuery = SpecialistSearch.matches(provider, filter.searchQuery)
+            val matchCategory = filter.category == null ||
+                provider.category.equals(filter.category, ignoreCase = true)
+            matchCategory && matchQuery
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val jobs: StateFlow<List<JobPostEntity>> = combine(
@@ -978,21 +1010,341 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         filterState.update { it.copy(category = category) }
     }
 
-    fun setRadius(radius: Double) {
-        filterState.update { it.copy(radiusMiles = radius) }
-    }
-
     fun setDistrict(district: String) {
         CurrencyRegion.currentRegion = CurrencyRegion.fromDistrictOrCountry(district)
         filterState.update { it.copy(district = district) }
     }
 
-    fun toggleOnlyVerified() {
-        filterState.update { it.copy(onlyVerified = !it.onlyVerified) }
+    /**
+     * Expose the caller's origin only while a genuinely acquired monotonic-clock fix is fresh.
+     * The server uses it transiently for rounded distance and never stores it.
+     */
+    fun currentPublicDistanceOrigin(): Pair<Double, Double>? {
+        val gps = gpsLocationState.value
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        if (!isFreshPublicOriginFix(gps.isUsingCurrentLocation, gps.locationFixElapsedRealtimeMillis, nowElapsed)) return null
+        val latitude = gps.latitude ?: return null
+        val longitude = gps.longitude ?: return null
+        return latitude to longitude
     }
 
-    fun setRateRange(min: Double, max: Double) {
-        filterState.update { it.copy(minRate = min, maxRate = max) }
+    /** Load the first bounded page from the authenticated, server-owned public projection. */
+    fun refreshPublicProviderDirectory() {
+        val generation = ++publicDirectoryGeneration
+        if (!isAuthenticated.value) {
+            publicProviderDirectoryState.value = PublicProviderDirectoryState.SignInRequired
+            return
+        }
+        val previousPage = publicProviderDirectoryState.value as? PublicProviderDirectoryState.Loaded
+        publicProviderDirectoryState.value = previousPage?.copy(
+            isRefreshing = true,
+            isLoadingMore = false,
+            errorMessage = null
+        ) ?: PublicProviderDirectoryState.Loading
+        viewModelScope.launch {
+            publicDirectoryMutex.withLock {
+                if (generation != publicDirectoryGeneration) return@withLock
+                val origin = currentPublicDistanceOrigin()
+                val page = repository.fetchPublicProviderDirectory(
+                    limit = 30,
+                    originLatitude = origin?.first,
+                    originLongitude = origin?.second
+                )
+                if (generation != publicDirectoryGeneration) return@withLock
+                publicProviderDirectoryState.value = if (page == null) {
+                    PublicProviderDirectoryState.Unavailable("The public provider directory could not be confirmed. Try again.")
+                } else {
+                    PublicProviderDirectoryState.Loaded(
+                        entries = page.providers,
+                        nextCursor = page.nextCursor,
+                        lastCheckedServerNowMillis = page.serverNowMillis
+                    )
+                }
+            }
+        }
+    }
+
+    /** Append one server-cursor page; no unbounded query or local cache fallback is used. */
+    fun loadMorePublicProviders() {
+        val current = publicProviderDirectoryState.value as? PublicProviderDirectoryState.Loaded ?: return
+        val cursor = current.nextCursor ?: return
+        if (current.isLoadingMore || current.isRefreshing || !isAuthenticated.value) return
+        val generation = publicDirectoryGeneration
+        publicProviderDirectoryState.value = current.copy(isLoadingMore = true, errorMessage = null)
+        viewModelScope.launch {
+            publicDirectoryMutex.withLock {
+                if (generation != publicDirectoryGeneration) return@withLock
+                val origin = currentPublicDistanceOrigin()
+                val page = repository.fetchPublicProviderDirectory(
+                    afterUid = cursor,
+                    limit = 30,
+                    originLatitude = origin?.first,
+                    originLongitude = origin?.second
+                )
+                if (generation != publicDirectoryGeneration) return@withLock
+                val latest = publicProviderDirectoryState.value as? PublicProviderDirectoryState.Loaded ?: return@withLock
+                if (page == null) {
+                    publicProviderDirectoryState.value = latest.copy(
+                        isLoadingMore = false,
+                        errorMessage = "More providers could not be loaded. Try again."
+                    )
+                } else {
+                    val known = latest.entries.mapTo(mutableSetOf()) { it.uid }
+                    publicProviderDirectoryState.value = latest.copy(
+                        entries = latest.entries + page.providers.filter { known.add(it.uid) },
+                        nextCursor = page.nextCursor,
+                        isLoadingMore = false,
+                        errorMessage = null,
+                        isRefreshing = false,
+                        lastCheckedServerNowMillis = page.serverNowMillis
+                    )
+                }
+            }
+        }
+    }
+
+    /** Open one public, allowlisted provider profile. */
+    fun loadPublicProviderProfile(providerUid: String) {
+        val generation = ++publicProfileGeneration
+        if (!isAuthenticated.value) {
+            publicProviderProfileState.value = PublicProviderProfileState.Unavailable("Sign in to view this provider profile.")
+            return
+        }
+        val priorProfile = when (val current = publicProviderProfileState.value) {
+            is PublicProviderProfileState.Loaded -> current.profile.takeIf { it.provider.uid == providerUid }
+            is PublicProviderProfileState.Refreshing -> current.profile.takeIf { it.provider.uid == providerUid }
+            else -> null
+        }
+        publicProviderProfileState.value = priorProfile?.let { PublicProviderProfileState.Refreshing(it) }
+            ?: PublicProviderProfileState.Loading
+        viewModelScope.launch {
+            val origin = currentPublicDistanceOrigin()
+            val profile = repository.fetchPublicProviderProfile(providerUid, origin?.first, origin?.second)
+            if (generation != publicProfileGeneration) return@launch
+            publicProviderProfileState.value = profile?.let { PublicProviderProfileState.Loaded(it) }
+                ?: PublicProviderProfileState.Unavailable("This provider profile is unavailable right now. Refresh and try again.")
+        }
+    }
+
+    fun closePublicProviderProfile() {
+        publicProfileGeneration++
+        publicProviderProfileState.value = PublicProviderProfileState.NotLoaded
+    }
+
+    fun loadMyPublicProviderProfile() {
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            myPublicProviderProfileGeneration++
+            myPublicProviderProfileState.value = MyPublicProviderProfileState.Unavailable("Sign in to edit your provider profile.")
+            return
+        }
+        val generation = ++myPublicProviderProfileGeneration
+        publicProviderPhotoUploadGeneration++
+        publicProviderPhotoUploadState.value = PublicProviderPhotoUploadState()
+        myPublicProviderProfileState.value = MyPublicProviderProfileState.Loading
+        viewModelScope.launch {
+            val result = repository.fetchMyPublicProviderProfile()
+            if (generation != myPublicProviderProfileGeneration || currentAuthenticatedUid() != actorUid) return@launch
+            myPublicProviderProfileState.value = result.fold(
+                onSuccess = { MyPublicProviderProfileState.Loaded(it) },
+                onFailure = { error ->
+                    MyPublicProviderProfileState.Unavailable(
+                        error.message?.takeIf { it.isNotBlank() }
+                            ?: "Your public profile could not be loaded. Check that this is a worker account and try again."
+                    )
+                }
+            )
+        }
+    }
+
+    fun saveMyPublicProviderProfile(draft: PublicProviderProfileDraft) {
+        if (myPublicProviderProfileState.value is MyPublicProviderProfileState.Saving) return
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            myPublicProviderProfileState.value = MyPublicProviderProfileState.Unavailable(
+                "Sign in to save your provider profile.", draft
+            )
+            return
+        }
+        val generation = ++myPublicProviderProfileGeneration
+        myPublicProviderProfileState.value = MyPublicProviderProfileState.Saving(draft)
+        viewModelScope.launch {
+            val saved = repository.saveMyPublicProviderProfile(draft)
+            if (generation != myPublicProviderProfileGeneration || currentAuthenticatedUid() != actorUid) return@launch
+            myPublicProviderProfileState.value = if (saved) {
+                MyPublicProviderProfileState.Saved(draft)
+            } else {
+                MyPublicProviderProfileState.Unavailable("The server did not confirm your profile change. Your edits are still here; try again.", draft)
+            }
+        }
+    }
+
+    fun uploadMyPublicProviderPhoto(uri: Uri) {
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            publicProviderPhotoUploadState.value = PublicProviderPhotoUploadState(errorMessage = "Sign in to upload a public profile photo.")
+            return
+        }
+        val generation = ++publicProviderPhotoUploadGeneration
+        publicProviderPhotoUploadState.value = PublicProviderPhotoUploadState(isUploading = true)
+        viewModelScope.launch {
+            val path = repository.uploadPublicProviderPhoto(actorUid, uri)
+            if (generation != publicProviderPhotoUploadGeneration || currentAuthenticatedUid() != actorUid) return@launch
+            publicProviderPhotoUploadState.value = if (path != null) {
+                PublicProviderPhotoUploadState(uploadedPath = path)
+            } else {
+                PublicProviderPhotoUploadState(errorMessage = "The photo was not uploaded. Choose a JPEG, PNG, or WebP image under 5 MB and try again.")
+            }
+        }
+    }
+
+    fun resetPublicProviderRequestActionState() {
+        publicProviderRequestActionState.value = PublicProviderActionState()
+    }
+
+    fun resetPublicProviderContactActionState() {
+        publicProviderContactActionState.value = PublicProviderActionState()
+    }
+
+    fun loadPublicProviderInbox() {
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            publicProviderInboxGeneration++
+            publicProviderInboxState.value = PublicProviderInboxState(errorMessage = "Sign in to view requests and conversations.")
+            return
+        }
+        val generation = ++publicProviderInboxGeneration
+        val prior = publicProviderInboxState.value
+        publicProviderInboxState.value = prior.copy(isLoading = true, errorMessage = null)
+        viewModelScope.launch {
+            val requests = repository.getMyPublicProviderServiceRequests()
+            val threads = repository.getMyPublicProviderContactThreads()
+            if (generation != publicProviderInboxGeneration || currentAuthenticatedUid() != actorUid) return@launch
+            if (requests.isSuccess && threads.isSuccess) {
+                publicProviderInboxState.value = PublicProviderInboxState(
+                    isLoading = false,
+                    requests = requests.getOrThrow(),
+                    threads = threads.getOrThrow()
+                )
+            } else {
+                publicProviderInboxState.value = prior.copy(
+                    isLoading = false,
+                    errorMessage = requests.exceptionOrNull()?.message
+                        ?: threads.exceptionOrNull()?.message
+                        ?: "Requests and conversations could not be refreshed."
+                )
+            }
+        }
+    }
+
+    fun submitPublicProviderServiceRequest(providerUid: String, serviceId: String, message: String) {
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            publicProviderRequestActionState.value = PublicProviderActionState(message = "Sign in before sending a service request.", isError = true)
+            return
+        }
+        publicProviderRequestActionState.value = PublicProviderActionState(isWorking = true)
+        viewModelScope.launch {
+            val result = repository.createPublicProviderServiceRequest(providerUid, serviceId, message)
+            if (currentAuthenticatedUid() != actorUid) return@launch
+            publicProviderRequestActionState.value = result.fold(
+                onSuccess = { requestId ->
+                    loadPublicProviderInbox()
+                    PublicProviderActionState(message = "Your request was sent to this provider.", completionRef = requestId)
+                },
+                onFailure = { error -> PublicProviderActionState(
+                    message = error.message?.takeIf(String::isNotBlank) ?: "The provider request was not sent. Refresh and try again.",
+                    isError = true
+                ) }
+            )
+        }
+    }
+
+    fun respondToPublicProviderServiceRequest(requestId: String, status: String) {
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) return
+        publicProviderRequestActionState.value = PublicProviderActionState(isWorking = true)
+        viewModelScope.launch {
+            val confirmed = repository.respondPublicProviderServiceRequest(requestId, status)
+            if (currentAuthenticatedUid() != actorUid) return@launch
+            publicProviderRequestActionState.value = if (confirmed) {
+                loadPublicProviderInbox()
+                PublicProviderActionState(message = "Your response was saved.", completionRef = requestId)
+            } else {
+                PublicProviderActionState(message = "The response was not confirmed. Refresh the inbox and try again.", isError = true)
+            }
+        }
+    }
+
+    fun startPublicProviderContact(providerUid: String?, serviceRequestId: String?, message: String) {
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            publicProviderContactActionState.value = PublicProviderActionState(message = "Sign in to send a message.", isError = true)
+            return
+        }
+        val generation = ++publicProviderContactGeneration
+        publicProviderContactActionState.value = PublicProviderActionState(isWorking = true)
+        viewModelScope.launch {
+            val result = repository.startPublicProviderContact(providerUid, serviceRequestId, message)
+            if (generation != publicProviderContactGeneration || currentAuthenticatedUid() != actorUid) return@launch
+            result.fold(
+                onSuccess = { threadId ->
+                    publicProviderContactActionState.value = PublicProviderActionState(message = "Message sent.", completionRef = threadId)
+                    openPublicProviderContactThread(threadId)
+                    loadPublicProviderInbox()
+                },
+                onFailure = { error ->
+                    publicProviderContactActionState.value = PublicProviderActionState(
+                        message = error.message?.takeIf(String::isNotBlank) ?: "The message was not sent. Try again.",
+                        isError = true
+                    )
+                }
+            )
+        }
+    }
+
+    fun openPublicProviderContactThread(threadId: String) {
+        if (threadId.isBlank()) return
+        val actorUid = currentAuthenticatedUid() ?: return
+        publicProviderContactMessagesJob?.cancel()
+        val generation = ++publicProviderContactGeneration
+        publicProviderContactThreadState.value = PublicProviderContactThreadState(threadId = threadId, isLoading = true)
+        publicProviderContactMessagesJob = viewModelScope.launch {
+            repository.streamPublicProviderContactMessages(threadId).collect { messages ->
+                if (generation != publicProviderContactGeneration || currentAuthenticatedUid() != actorUid) return@collect
+                publicProviderContactThreadState.value = PublicProviderContactThreadState(
+                    threadId = threadId,
+                    messages = messages,
+                    isLoading = false
+                )
+            }
+        }
+    }
+
+    fun closePublicProviderContactThread() {
+        publicProviderContactGeneration++
+        publicProviderContactMessagesJob?.cancel()
+        publicProviderContactMessagesJob = null
+        publicProviderContactThreadState.value = PublicProviderContactThreadState()
+        publicProviderContactActionState.value = PublicProviderActionState()
+    }
+
+    fun sendPublicProviderContactMessage(threadId: String, message: String) {
+        val actorUid = currentAuthenticatedUid() ?: return
+        publicProviderContactActionState.value = PublicProviderActionState(isWorking = true)
+        viewModelScope.launch {
+            val confirmed = repository.sendPublicProviderContactMessage(threadId, message)
+            if (currentAuthenticatedUid() != actorUid) return@launch
+            publicProviderContactActionState.value = if (confirmed) PublicProviderActionState(message = "Message sent.")
+            else PublicProviderActionState(message = "The message was not confirmed. Try again.", isError = true)
+        }
+    }
+
+    fun resetMyPublicProviderProfileState() {
+        myPublicProviderProfileGeneration++
+        publicProviderPhotoUploadGeneration++
+        publicProviderPhotoUploadState.value = PublicProviderPhotoUploadState()
+        myPublicProviderProfileState.value = MyPublicProviderProfileState.Idle
     }
 
     fun selectProvider(provider: ServiceProviderEntity?) {
@@ -2476,6 +2828,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 isUsingCurrentLocation = false,
                 latitude = null,
                 longitude = null,
+                locationFixElapsedRealtimeMillis = null,
                 detectedNeighborhood = null,
                 accuracyMeters = 0f
             )
@@ -2500,7 +2853,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
         lat: Double,
         lng: Double,
         neighborhood: String?,
-        accuracy: Float
+        accuracy: Float,
+        fixElapsedRealtimeNanos: Long
     ): Boolean = gpsLocationRequestGate.complete(requestId) {
         activeGpsLocationRequestHandle = null
         val permissionGranted = try {
@@ -2516,12 +2870,16 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     isUsingCurrentLocation = false,
                     latitude = null,
                     longitude = null,
+                    locationFixElapsedRealtimeMillis = null,
                     detectedNeighborhood = null,
                     accuracyMeters = 0f,
                     errorMessage = "Location permission was revoked. Your position is unknown."
                 )
             }
-        } else if (!isValidGpsFix(lat, lng, accuracy)) {
+        } else if (
+            !isValidGpsFix(lat, lng, accuracy) ||
+            !isFreshPublicOriginFix(true, fixElapsedRealtimeNanos / 1_000_000L, android.os.SystemClock.elapsedRealtime())
+        ) {
             gpsLocationState.update {
                 it.copy(
                     isLocating = false,
@@ -2529,6 +2887,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     isUsingCurrentLocation = false,
                     latitude = null,
                     longitude = null,
+                    locationFixElapsedRealtimeMillis = null,
                     detectedNeighborhood = null,
                     accuracyMeters = 0f,
                     errorMessage = "A valid current position could not be read. Your location is unknown."
@@ -2544,6 +2903,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     isUsingCurrentLocation = true,
                     latitude = lat,
                     longitude = lng,
+                    locationFixElapsedRealtimeMillis = fixElapsedRealtimeNanos / 1_000_000L,
                     detectedNeighborhood = neighborhood,
                     accuracyMeters = accuracy,
                     errorMessage = if (neighborhood == null) {
@@ -2572,6 +2932,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 isUsingCurrentLocation = false,
                 latitude = null,
                 longitude = null,
+                locationFixElapsedRealtimeMillis = null,
                 detectedNeighborhood = null,
                 accuracyMeters = 0f,
                 errorMessage = if (targetNeighborhood.isBlank()) {
@@ -2597,6 +2958,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                 isUsingCurrentLocation = false,
                 latitude = null,
                 longitude = null,
+                locationFixElapsedRealtimeMillis = null,
                 detectedNeighborhood = null,
                 accuracyMeters = 0f,
                 errorMessage = "Location permission is needed for live GPS neighborhood matching."
@@ -2616,6 +2978,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     isUsingCurrentLocation = false,
                     latitude = null,
                     longitude = null,
+                    locationFixElapsedRealtimeMillis = null,
                     detectedNeighborhood = null,
                     accuracyMeters = 0f,
                     errorMessage = "Location request cancelled. Your position is unknown. Try again or choose a district."
@@ -2638,6 +3001,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     isUsingCurrentLocation = false,
                     latitude = null,
                     longitude = null,
+                    locationFixElapsedRealtimeMillis = null,
                     detectedNeighborhood = null,
                     accuracyMeters = 0f,
                     errorMessage = "Location request cancelled. Your position is unknown. Try again or choose a district."
@@ -2659,6 +3023,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
                     isUsingCurrentLocation = false,
                     latitude = null,
                     longitude = null,
+                    locationFixElapsedRealtimeMillis = null,
                     detectedNeighborhood = null,
                     accuracyMeters = 0f,
                     errorMessage = null
@@ -3697,42 +4062,17 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     // ============ Requirement 41: structured discovery filters ============
 
     /**
-     * The discovery criteria, DERIVED from `filterState` rather than stored separately.
-     *
-     * The first version kept its own `MutableStateFlow<Criteria>` and its own view-model setter. That was
-     * wrong twice over: `FilterBar` already owns category, radius and verified and is rendered above the tab,
-     * so the screen ended up with two sets of the same switches writing two different pieces of state; and a
-     * second copy can disagree with the first, which is the defect class this codebase keeps finding (two
-     * freeze flags, two user stores). So the engine reads the state the real controls already write.
-     *
-     * What the engine adds is the part `FilterState` had no concept of: availability, a rating floor, a
-     * completed-job floor, and a sort order. Those are set from the empty-state relaxations and the sort
-     * control, so they live in `discoveryOnly` and merge over the shared state.
+     * Criteria derived from the supported discovery inputs only. The cached Room projection has no current
+     * public evidence for distance, identity approval, availability, ratings, completions, or published prices,
+     * so those selectable controls are inactive. The upstream DAO still applies its legacy cached-KYC gate;
+     * that mirror is not proof and is rendered as unconfirmed.
      */
-    private data class DiscoveryOnly(
-        val availableNowOnly: Boolean = false,
-        val minRating: Double? = null,
-        val minCompletedJobs: Int? = null,
-        val sort: com.example.data.WorkerFilter.Sort = com.example.data.WorkerFilter.Sort.RELEVANCE
-    )
-
-    private val discoveryOnly = MutableStateFlow(DiscoveryOnly())
-
-    /** Everything the screen needs, recomputed whenever either half changes. */
     val discoveryFilter: StateFlow<com.example.data.WorkerFilter.Criteria> =
-        kotlinx.coroutines.flow.combine(filterState, discoveryOnly) { shared, only ->
+        filterState.map { shared ->
             com.example.data.WorkerFilter.Criteria(
-                // A blank or sentinel category means "everything"; the bar uses null for that.
                 category = shared.category?.takeIf { it.isNotBlank() },
-                // `Current Location` is a placeholder, not a district name, so it must not become a filter
-                // that matches nobody.
                 district = shared.district.takeIf { it.isNotBlank() && it != "Current Location" },
-                verifiedOnly = shared.onlyVerified,
-                availableNowOnly = only.availableNowOnly,
-                minRating = only.minRating,
-                maxHourlyRate = shared.maxRate.takeIf { it in 1.0..9_999_999.0 },
-                minCompletedJobs = only.minCompletedJobs,
-                sort = only.sort
+                sort = com.example.data.WorkerFilter.Sort.RELEVANCE
             )
         }.stateIn(
             scope = viewModelScope,
@@ -3740,44 +4080,19 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             initialValue = com.example.data.WorkerFilter.Criteria()
         )
 
-    /** Apply a relaxation offered by the empty state. Writes whichever half owns that constraint. */
+    /** Only category and district relaxations can be offered by the safe discovery criteria. */
     fun relaxDiscovery(reason: com.example.data.WorkerFilter.Reason) {
         when (reason) {
-            com.example.data.WorkerFilter.Reason.PRICE ->
-                setRateRange(0.0, 10_000_000.0)
-            com.example.data.WorkerFilter.Reason.RATING ->
-                discoveryOnly.update { it.copy(minRating = null) }
-            com.example.data.WorkerFilter.Reason.UNAVAILABLE ->
-                discoveryOnly.update { it.copy(availableNowOnly = false) }
-            com.example.data.WorkerFilter.Reason.EXPERIENCE ->
-                discoveryOnly.update { it.copy(minCompletedJobs = null) }
-            com.example.data.WorkerFilter.Reason.UNVERIFIED ->
-                filterState.update { it.copy(onlyVerified = false) }
             com.example.data.WorkerFilter.Reason.LOCATION ->
                 filterState.update { it.copy(district = "Current Location") }
             com.example.data.WorkerFilter.Reason.CATEGORY ->
                 filterState.update { it.copy(category = null) }
+            else -> Unit
         }
-    }
-
-    /** Re-enable "available now" and a rating floor, which have no control in `FilterBar`. */
-    fun setAvailableNowOnly(enabled: Boolean) {
-        discoveryOnly.update { it.copy(availableNowOnly = enabled) }
-    }
-
-    // No setter for `minRating`: the rating floor is reachable only through the empty-state relaxation
-    // ("Show workers with any rating"). A control for a filter nobody has asked to apply is a switch that
-    // only ever makes the list worse.
-
-    fun setDiscoverySort(sort: com.example.data.WorkerFilter.Sort) {
-        discoveryOnly.update { it.copy(sort = sort) }
     }
 
     fun clearDiscoveryFilter() {
-        discoveryOnly.value = DiscoveryOnly()
-        filterState.update {
-            it.copy(category = null, onlyVerified = false, minRate = 0.0, maxRate = 10_000_000.0)
-        }
+        filterState.update { it.copy(category = null) }
     }
 
     // ============ Requirement 38: invite codes (foundation, no rewards payable) ============
@@ -6274,7 +6589,6 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     /** INCIDENT-01: the safety report flow, kept separate from [reportState] so a failed report does
      *  not overwrite the safety screen's message (or the reverse). */
     val incidentState = MutableStateFlow<IncidentUiState>(IncidentUiState.Idle)
-    val reviewReportState = MutableStateFlow<ReviewReportUiState>(ReviewReportUiState.Idle)
     /**
      * REM-128: the outcome of a MESSAGE report.
      *
@@ -6746,13 +7060,17 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
      */
     fun reportReviewForModeration(reviewId: String, reason: String) {
         if (reviewReportState.value is ReviewReportUiState.Filing) return
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            reviewReportState.value = ReviewReportUiState.Failed("Sign in to report a review.")
+            return
+        }
+        val generation = ++reviewReportGeneration
         viewModelScope.launch {
-            if (currentAuthenticatedUid() == null) {
-                reviewReportState.value = ReviewReportUiState.Failed("Sign in to report a review.")
-                return@launch
-            }
             reviewReportState.value = ReviewReportUiState.Filing
-            when (val outcome = repository.reportReviewForModeration(reviewId, reason)) {
+            val outcome = repository.reportReviewForModeration(reviewId, reason)
+            if (generation != reviewReportGeneration || currentAuthenticatedUid() != actorUid) return@launch
+            when (outcome) {
                 is ReviewReportOutcome.Filed ->
                     reviewReportState.value = ReviewReportUiState.Filed(outcome.message)
                 is ReviewReportOutcome.Rejected ->
@@ -6822,6 +7140,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
     /** REVIEW-MOD: clear a review-report outcome once the user has read it. */
     fun resetReviewReportState() {
+        reviewReportGeneration++
         reviewReportState.value = ReviewReportUiState.Idle
     }
 
@@ -7053,7 +7372,14 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
     // ==================== RATE-002/RATE-003: Rating Methods ====================
 
-    fun submitRating(jobId: String, toUserId: String, rating: Int, review: String, isFromClient: Boolean = true) {
+    fun submitRating(
+        jobId: String,
+        toUserId: String,
+        rating: Int,
+        review: String,
+        isFromClient: Boolean = true,
+        sharePublicly: Boolean = false
+    ) {
         viewModelScope.launch {
             ratingSubmissionState.value = RatingSubmissionState.Submitting
 
@@ -7064,7 +7390,7 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
             // This is what prevents rating an unrelated job, impersonating another user, and rating a
             // job whose escrow has not been released. No rating is claimed unless the insert succeeds.
             try {
-                val result = repository.submitJobRating(jobId, toUserId, rating, review, isFromClient)
+                val result = repository.submitJobRating(jobId, toUserId, rating, review, isFromClient, sharePublicly)
                 ratingSubmissionState.value = when (result) {
                     is com.example.data.repository.SkillsExchangeRepository.RatingResult.Success ->
                         RatingSubmissionState.Success
@@ -7112,40 +7438,32 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
 
 
     /**
-     * R10-P2-06: the reputation shown on a provider card, loaded from the server.
+     * Requirement 40: server-derived rating and completion evidence for provider cards and profiles.
      *
-     * Kept in a map keyed by uid rather than on the provider row: the row is seed catalogue data and
-     * the aggregate is server-owned, so mixing them in one object is how the seeded 4.9 came to be
-     * displayed as a review average in the first place. Absent from the map means "not loaded yet",
-     * and a null value means "loaded, no reviews" -- the card must distinguish them.
-     */
-    val workerStats = MutableStateFlow<Map<String, FirebaseService.WorkerStats?>>(emptyMap())
-
-    /** Fetch one worker's reputation. Safe to call per visible card; the map deduplicates display. */
-    fun loadWorkerStats(userId: String) {
-        if (userId.isBlank() || workerStats.value.containsKey(userId)) return
-        viewModelScope.launch {
-            val stats = repository.fetchWorkerStats(userId)
-            workerStats.value = workerStats.value + (userId to stats)
-        }
-    }
-
-    /**
-     * Requirement 40: the fuller record, for the detail sheet.
-     *
-     * A separate map from `workerStats` because the two are loaded at different moments for different
-     * reasons: the rating is needed for every card in a scrolling list, while completions and
-     * cancellations are only worth a server round-trip once somebody opens a worker's profile. Keeping
-     * them apart means opening a profile cannot slow down the feed.
+     * The result is intentionally separate from `ServiceProviderEntity`: its legacy rating, job-count,
+     * location and verification columns are catalogue/cache values and are not proof of a current
+     * server decision. A missing map entry means not requested yet; `Unavailable` means the request
+     * failed; a loaded response can truthfully contain zero jobs and zero reviews.
      */
     val workerPerformance =
-        MutableStateFlow<Map<String, FirebaseService.WorkerPerformance?>>(emptyMap())
+        MutableStateFlow<Map<String, WorkerPerformanceCardState>>(emptyMap())
 
-    fun loadWorkerPerformance(userId: String) {
-        if (userId.isBlank() || workerPerformance.value.containsKey(userId)) return
+    fun loadWorkerPerformance(userId: String) = requestWorkerPerformance(userId, force = false)
+
+    fun retryWorkerPerformance(userId: String) = requestWorkerPerformance(userId, force = true)
+
+    private fun requestWorkerPerformance(userId: String, force: Boolean) {
+        if (userId.isBlank()) return
+        val current = workerPerformance.value[userId]
+        if (current is WorkerPerformanceCardState.Loading) return
+        if (!force && current != null) return
+
+        workerPerformance.value = workerPerformance.value + (userId to WorkerPerformanceCardState.Loading)
         viewModelScope.launch {
-            val performance = firebaseService.getWorkerPerformance(userId)
-            workerPerformance.value = workerPerformance.value + (userId to performance)
+            val result = firebaseService.getWorkerPerformance(userId)
+            val state = result?.let { WorkerPerformanceCardState.Loaded(it) }
+                ?: WorkerPerformanceCardState.Unavailable
+            workerPerformance.value = workerPerformance.value + (userId to state)
         }
     }
 

@@ -69,6 +69,14 @@ test("retention: the hold catalog lists financial collections and surfaces sweep
   }
   assert.deepEqual(paymentHold.sweepConflicts, ["reconciliation_reports"]);
 
+  const deletionLocks = categoryById("account_deletion_locks");
+  assert.equal(deletionLocks.timestampField, "completedAt");
+  assert.equal(deletionLocks.retentionDays, 1095);
+  assert.equal(deletionLocks.action, "PURGE");
+  assert.equal(decideRetention("account_deletion_locks", undefined, NOW).action, "RETAIN",
+    "an incomplete erasure has no completion timestamp and its interaction fence must persist");
+  assert.equal(decideRetention("account_deletion_locks", NOW - 1096 * DAY, NOW).action, "PURGE");
+
   // This is a catalog consistency check only. The scheduled sweep reads RETENTION_POLICY, not
   // LEGAL_HOLDS; reconciliation_reports remains subject to its 400-day purge. No financial
   // pseudonymisation or seven-year expiry lifecycle is implemented by this assertion.

@@ -248,6 +248,63 @@ object CallableContracts {
             name = "getWorkerPerformance",
             required = mapOf("workerUid" to CallableValueType.STRING)
         ),
+        // T18/T19: a bounded, authenticated public directory. Per-field provenance and privacy metadata
+        // are produced server-side; the client never reads location-bearing provider or private KYC docs.
+        CallableContract(
+            name = "getPublicProviderDirectory",
+            optional = mapOf(
+                "afterUid" to CallableValueType.STRING,
+                "limit" to CallableValueType.NUMBER,
+                "originLatitude" to CallableValueType.NUMBER,
+                "originLongitude" to CallableValueType.NUMBER
+            )
+        ),
+        CallableContract(
+            name = "getPublicProviderProfile",
+            required = mapOf("providerUid" to CallableValueType.STRING),
+            optional = mapOf(
+                "originLatitude" to CallableValueType.NUMBER,
+                "originLongitude" to CallableValueType.NUMBER
+            )
+        ),
+        CallableContract(
+            name = "publishMyPublicProviderProfile",
+            required = mapOf(
+                "displayName" to CallableValueType.STRING,
+                "category" to CallableValueType.STRING,
+                "tagline" to CallableValueType.STRING,
+                "bio" to CallableValueType.STRING,
+                "serviceArea" to CallableValueType.LIST,
+                "services" to CallableValueType.LIST,
+                "showApproximateDistance" to CallableValueType.BOOLEAN,
+                "showApproximateMapLocation" to CallableValueType.BOOLEAN,
+                "photoStoragePath" to CallableValueType.STRING,
+                "publishPhoto" to CallableValueType.BOOLEAN,
+                "published" to CallableValueType.BOOLEAN
+            )
+        ),
+        CallableContract(name = "getMyPublicProviderProfile"),
+        CallableContract(name = "createPublicProviderServiceRequest", required = mapOf(
+            "providerUid" to CallableValueType.STRING,
+            "serviceId" to CallableValueType.STRING,
+            "message" to CallableValueType.STRING
+        )),
+        CallableContract(name = "getMyPublicProviderServiceRequests"),
+        CallableContract(name = "respondPublicProviderServiceRequest", required = mapOf(
+            "requestId" to CallableValueType.STRING,
+            "status" to CallableValueType.STRING
+        )),
+        CallableContract(name = "startPublicProviderContact", required = mapOf(
+            "message" to CallableValueType.STRING
+        ), optional = mapOf(
+            "providerUid" to CallableValueType.STRING,
+            "serviceRequestId" to CallableValueType.STRING
+        )),
+        CallableContract(name = "sendPublicProviderContactMessage", required = mapOf(
+            "threadId" to CallableValueType.STRING,
+            "message" to CallableValueType.STRING
+        )),
+        CallableContract(name = "getMyPublicProviderContactThreads"),
         CallableContract(
             name = "decideSafetyAppeal",
             required = mapOf(
@@ -618,7 +675,10 @@ object CallableContracts {
                 "subjectUid" to CallableValueType.STRING,
                 "stars" to CallableValueType.NUMBER
             ),
-            optional = mapOf("review" to CallableValueType.STRING)
+            optional = mapOf(
+                "review" to CallableValueType.STRING,
+                "sharePublicly" to CallableValueType.BOOLEAN
+            )
         ),
         // R10-P2-03: the sentence the app shows about an emergency alert comes from the server.
         CallableContract(

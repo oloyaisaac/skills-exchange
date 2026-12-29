@@ -266,11 +266,11 @@
     <string name="drawer_invite_sub">Shiriki namba yako na uone waliojiunga</string>
 
     <string name="empty_no_workers_title">Hatukupata fundi</string>
-    <string name="empty_no_workers_at_all">Bado hakuna wafanyakazi kwenye Skills Exchange. Tafadhali angalia tena hivi karibuni.</string>
-    <string name="empty_nothing_in_area">Kuna wafanyakazi, lakini hakuna katika eneo hili bado. Jaribu eneo la karibu.</string>
+    <string name="empty_no_workers_at_all">Kwa sasa hakuna wasifu wa watoa huduma kwenye orodha hii ya ndani.</string>
+    <string name="empty_nothing_in_area">Hakuna wasifu wa watoa huduma uliohifadhiwa unaolingana na wilaya hii. Jaribu wilaya nyingine; maeneo ya wasifu yanaweza kuwa ya zamani.</string>
     <string name="empty_none_available">Wafanyakazi wameorodheshwa, lakini hakuna anayepatikana sasa. Jaribu tena baadaye, au waangalie wote.</string>
-    <string name="empty_filters">Vichujio vyako ni finyu sana. Mojawapo ya chaguo hapa chini itakuonyesha mtu.</string>
-    <string name="empty_combination">Vichujio kadhaa kwa pamoja vinaficha kila mtu. Jaribu kuviondoa na kuanza tena.</string>
+    <string name="empty_filters">Hakuna wasifu wa watoa huduma uliohifadhiwa unaolingana na utafutaji, kundi au wilaya ya sasa. Jaribu kubadilisha chaguo.</string>
+    <string name="empty_combination">Kundi na wilaya ulizochagua kwa pamoja zinaficha wasifu wote kwenye orodha hii ya ndani. Jaribu kuondoa chaguo moja.</string>
     <string name="empty_clear_all">Ondoa vichujio vyote</string>
     <string name="empty_request_help">Tuombe msaada</string>
     <string name="relax_price">Onyesha wafanyakazi %1$d kwa bei yoyote</string>
@@ -294,11 +294,6 @@
     <string name="drawer_appeal_title">Kama akaunti yako ilizuiliwa</string>
     <string name="drawer_appeal_sub">Omba uamuzi uangaliwe tena</string>
 
-    <string name="filter_available">Wanapatikana sasa</string>
-    <string name="filter_sort_relevance">Bora zaidi</string>
-    <string name="filter_sort_rating">Walio na sifa nzuri</string>
-    <string name="filter_sort_price">Nafuu kwanza</string>
-    <string name="filter_sort_experience">Wenye uzoefu zaidi</string>
 
     <string name="appeal_queue_title">Rufaa za usalama</string>
     <string name="appeal_queue_loading">Inapakia...</string>
@@ -383,7 +378,7 @@
     <string name="announcement_compose_more_days">Siku zaidi</string>
 
     <string name="performance_completed">Kazi zilizokamilika</string>
-    <string name="performance_rate">{0}%% ya kukamilisha</string>
+    <string name="performance_rate">%1$d%% ya kukamilisha</string>
     <string name="performance_customer_cancelled">Zilizoghairiwa na mteja</string>
     <string name="performance_not_counted">Hazihesabiwi dhidi ya mfanyakazi</string>
     <string name="performance_worker_cancelled">Zilizoghairiwa na mfanyakazi</string>
@@ -898,24 +893,16 @@
     <string name="kanban_materials_reimbursed">Materials (reimbursed in full)</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="kanban_labor_only">🛠️ LABOR ONLY</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="provdet_currencyregion_format_provider_hourlyrate_active">${CurrencyRegion.format(provider.hourlyRate, activeRegion)}/hr</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="provdet_review_rating_5">${review.rating}/5</string>
+    <string name="provdet_review_rating_5">%1$d/5</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="provdet_about_neighbor_provider">ABOUT NEIGHBOR PROVIDER</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="provdet_active">ACTIVE</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="provdet_address_privacy_protected">Address Privacy Protected</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="provdet_community_skill_endorsements_provider_endorsemen">COMMUNITY SKILL ENDORSEMENTS (${provider.endorsementsCount})</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="provdet_cancel">Cancel</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="provdet_district_work_history_coverage">DISTRICT WORK HISTORY &amp; COVERAGE</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="provdet_labor_rate">Labor Rate</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="provdet_no_job_history_yet_in_records">No job history yet in records</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -923,15 +910,13 @@
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="provdet_submit_report">Submit Report</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="provdet_unlock">Unlock</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="provdet_verified_resident">Verified Resident</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="provdet_what_happened_required">What happened? (required)</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="provdet_why_are_you_reporting_provider_name">Why are you reporting ${provider.name}?</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="provdet_provider_neighborhood_provider_residenceyears_yr">📍 ${provider.neighborhood} • ${provider.residenceYears} yrs verified resident</string>
+    <string name="provdet_why_are_you_reporting_provider_name">Unaripoti %1$s kwa nini?</string>
+    <string name="provdet_provider_area">Eneo: %1$s</string>
+    <string name="provdet_area_unavailable">Eneo halijaorodheshwa</string>
+    <string name="provdet_verified_skills_title">UJUZI ULIOHAKIKIWA</string>
+    <string name="provdet_verified_skills_unavailable">Ujuzi uliothibitishwa haupatikani kwenye wasifu huu.</string>
+    <string name="provdet_contact_unavailable">Maelezo ya mawasiliano ya moja kwa moja hayapatikani kwenye wasifu huu.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="auth_step_ordinal_1">${step.ordinal + 1}</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -987,17 +972,11 @@
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="quote_e_g_i_can_complete_the">e.g. I can complete the repair today.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="search_currencyregion_format_provider_hourlyrate_hr">${CurrencyRegion.format(provider.hourlyRate)}/hr</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="search_provider_tagline_provider_neighborhood">${provider.tagline} • ${provider.neighborhood}</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="search_searchresults_size_matching_verified_service_pro">${searchResults.size} Matching Verified Service Providers</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="search_google_maps">Google Maps</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="search_no_places_found_on_google_maps">No places found on Google Maps. Try adjusting your search terms or check the spelling.</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="search_no_verified_service_providers_match_your">No verified service providers match your search criteria.\nTry adjusting your filters or browsing all providers.</string>
+    <string name="search_providers_matching_count">Watoa huduma wanaolingana na utafutaji wako (%1$d)</string>
+    <string name="search_no_providers_match">Hakuna watoa huduma wanaolingana na utafutaji wako. Jaribu kurekebisha vichujio au kuvinjari watoa huduma wote.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="search_open_in_google_maps">Open in Google Maps</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -1114,13 +1093,8 @@
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="chatdrawer_msg_message">🔔 Taarifa ya mfumo</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="filterbar_if_r_1_0_0_0">${if (r %% 1.0 == 0.0) r.toInt() else r} mi</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="filterbar_all_skills">All Skills</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="filterbar_radius">Radius:</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="filterbar_verified_only">Verified Only</string>
+    <string name="filter_live_filters_unavailable_short">Eneo hutumia wilaya iliyohifadhiwa, si ukaribu wa sasa. Vichujio vya umbali, uthibitishaji, upatikanaji, sifa na bei vimezimwa.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="freelancerda_job_district_resident_request">${job.district} • Resident Request</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -1148,19 +1122,9 @@
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="gpslocationb_select_your_current_operating_district_manually">Select your current operating district manually if GPS is inaccurate.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="interactivem_provider_rating"> ${provider.rating}</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="interactivem_currencyregion_format_provider_hourlyrate_active">${CurrencyRegion.format(provider.hourlyRate, activeRegion)}/hr</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="interactivem_provider_distancemiles_mi_away">${provider.distanceMiles} mi away</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="interactivem_provider_tagline_provider_neighborhood">${provider.tagline} • ${provider.neighborhood}</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="interactivem_map_view_unavailable">Map view unavailable</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="interactivem_no_providers_nearby">No providers nearby</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="interactivem_proximity_filter_radiusmiles_mi_providers_size">Proximity Filter: $radiusMiles mi • ${providers.size} Nearby Specialists</string>
+    <string name="interactivem_public_locations_unavailable_title">Maeneo ya watoa huduma kwenye ramani hayapatikani</string>
+    <string name="interactivem_public_locations_unavailable_body">Alama za ramani zitaonekana tu baada ya kuunganishwa kwa maeneo ya umma yanayolinda faragha. Viwianishi vilivyohifadhiwa havionyeshwi.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="interactivem_view_profile">View Profile</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -1194,17 +1158,7 @@
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="proofphotose_ground_proof_verification">GROUND PROOF VERIFICATION</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="providercard_provider_endorsementscount_endorsed">${provider.endorsementsCount} endorsed</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="providercard_stats_count">(${stats.count})</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="providercard_trust_profile">Trust Profile</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="providercard_verified_resident">VERIFIED RESIDENT</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="providercard_per_hour">per hour</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="providercard_provider_neighborhood_provider_residenceyears_yr">📍 ${provider.neighborhood} (${provider.residenceYears} yrs resident) • ${provider.distanceMiles} mi away</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="safetyreport_dismiss">Dismiss</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -1244,10 +1198,8 @@
     <string name="invitefriend_value">$value</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="mainscreen_google_sign_in">Google Sign-In</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="mainscreen_nearby_verified_specialists_providers_size">NEARBY VERIFIED SPECIALISTS (${providers.size})</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="mainscreen_no_verified_providers_match_current_filters">No verified providers match current filters</string>
+    <string name="mainscreen_providers_count">WATOA HUDUMA (%1$d)</string>
+    <string name="mainscreen_no_providers_match_current_filters">Hakuna watoa huduma wanaolingana na vichujio vya sasa.</string>
 
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="guar_notice_privacy">Guarantor National ID numbers are kept in an access-controlled record that only the verification reviewer can open. They are masked whenever they are displayed, never shown to clients, and used only to verify your account. You must ask each guarantor for permission before you file their details — we record that agreement, with its date, before anything is submitted — and take the photographs where the people are clearly visible.</string>
@@ -1262,8 +1214,6 @@
 
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="interactive_map_no_key">A Google Maps API key has not been configured.\nAdd MAPS_API_KEY to your .env file to enable the map.</string>
-    <!-- TODO(sw): translate; English fallback is deliberate. -->
-    <string name="interactive_map_no_matches">No specialists match within %1$d mi right now.\nTry widening your radius, adjusting filters, or switching to the List view.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
     <string name="quickreq_voice_review">Filled in from your recording. Check every field before posting: speech recognition can mishear names, amounts and addresses.</string>
     <!-- TODO(sw): translate; English fallback is deliberate. -->
@@ -1420,14 +1370,12 @@
     <string name="reviews_unrated">Amepimwa, hakuna maoni yaliyoandikwa</string>
     <string name="reviews_from_client">Mteja</string>
     <string name="reviews_from_worker">Mfanyakazi</string>
+    <string name="review_share_publicly">Onyesha maoni haya kwenye wasifu wa mtoa huduma</string>
+    <string name="review_public_sharing_privacy">Hiari. Maoni yataonekana bila jina au maelezo ya kazi; ukadiriaji wako utahesabiwa hata hivyo.</string>
     <!-- REG-007: the browse filter sheet. -->
     <string name="filter_sheet_title">VICHUJIO</string>
-    <string name="filter_rate_title">KIPIMO CHA BEI</string>
-    <string name="filter_rate_label">Hadi %1$s</string>
-    <string name="filter_rate_any">Bei yoyote</string>
-    <string name="filter_rate_hint">Watoa huduma wanaotoza zaidi ya kiasi hiki wanafichwa.</string>
-    <string name="filter_done">Onyesha matokeo</string>
-    <string name="filter_clear_rate">Ondoa kikomo cha bei</string>
+    <string name="filter_live_evidence_unavailable_title">Vichujio vya watoa huduma havipatikani</string>
+    <string name="filter_live_evidence_unavailable_body">Data ya sasa ya umma kuhusu umbali, uhakiki wa utambulisho, upatikanaji wa sasa, ukadiriaji, kazi zilizokamilika na bei zilizochapishwa haijaunganishwa. Vichujio na upangaji unaochaguliwa na mtumiaji kuhusu taarifa hizi vimezimwa; data iliyohifadhiwa haithibitishi hali ya sasa. Orodha ya ndani bado hutumia kizuizi cha zamani cha KYC kilichohifadhiwa na ulinganishaji wa wilaya iliyohifadhiwa, ambavyo vinaweza kuwa vya zamani; kuonekana kwenye orodha hakuthibitishi utambulisho wala ukaribu.</string>
     <!-- REVIEW-MOD: a review that should not be public. -->
     <string name="review_report_action">Ripoti maoni haya</string>
     <string name="review_report_sheet_title">RIPOTI MAONI</string>
@@ -1437,6 +1385,13 @@
     <string name="review_report_ok">Ripoti imepokelewa</string>
     <string name="review_report_failed">Ripoti haijatumwa</string>
     <string name="review_report_dismiss">Funga</string>
+    <string name="review_report_reason_required">Chagua sababu inayokaribiana zaidi kabla ya kutuma.</string>
+    <string name="review_report_reason_harassment">Unyanyasaji au tishio</string>
+    <string name="review_report_reason_hate_speech">Matamshi ya chuki</string>
+    <string name="review_report_reason_personal_information">Taarifa binafsi</string>
+    <string name="review_report_reason_spam">Barua taka au matangazo</string>
+    <string name="review_report_reason_off_topic">Maudhui yasiyohusiana</string>
+    <string name="public_provider_cached_reviews_withheld">Maandishi ya maoni yamefichwa kwenye wasifu huu wa zamani uliohifadhiwa kwa sababu hauwezi kuthibitisha ridhaa ya mwandishi ya kuyashiriki hadharani. Tumia wasifu wa sasa wa mtoa huduma wa umma kuona maoni yaliyoshirikiwa kwa ridhaa.</string>
     <!--
     REM-128: reporting one message in a job conversation. Swahili, matching the review-report block
     above. Flagged in the note below rather than silently machine-translated: the two strings that
@@ -1609,4 +1564,171 @@
     <string name="sms_preference_off">Chaguo la SMS za kazi limezimwa</string>
     <string name="sms_preference_unknown">Chaguo la SMS bado halijathibitishwa</string>
     <string name="sms_operations_circuit_open">Kizuizi cha usalama wa SMS kimewashwa. SMS mpya na OTP zimesimamishwa hadi uchunguzi ulioidhinishwa ukamilike. Kukiri tahadhari hakuruhusu utumaji tena.</string>
+    <string name="public_provider_directory_title">Orodha ya watoa huduma waliothibitishwa</string>
+    <string name="public_provider_directory_subtitle">Wasifu wa sasa na taarifa zilizothibitishwa na seva</string>
+    <string name="public_provider_search_hint">Tafuta watoa huduma waliopakiwa</string>
+    <string name="public_provider_search_loaded_page_only">Utafutaji unajumuisha kurasa zilizopakiwa pekee. Pakia watoa huduma zaidi ili kupanua matokeo.</string>
+    <string name="public_provider_last_checked">Seva ilikagua saa %1$s. Upatikanaji na umbali ni hali ya wakati huo, si ahadi ya uhakika.</string>
+    <string name="public_provider_refreshing">Inakagua hali ya sasa ya orodha…</string>
+    <string name="public_provider_profile_checked">Wasifu na ustahiki wa sasa vilikaguliwa saa %1$s.</string>
+    <string name="public_provider_profile_refreshing">Inakagua tena hali ya sasa…</string>
+    <string name="public_provider_directory_empty">Hakuna wasifu uliochapishwa unaokidhi masharti ya sasa.</string>
+    <string name="public_provider_search_no_matches">Hakuna wasifu uliopakiwa unaolingana na utafutaji huo.</string>
+    <string name="public_provider_sign_in_required">Ingia ili kuvinjari orodha ya watoa huduma.</string>
+    <string name="public_provider_sign_in">Ingia</string>
+    <string name="public_provider_retry">Jaribu tena</string>
+    <string name="public_provider_load_more">Pakia watoa huduma zaidi</string>
+    <string name="public_provider_refresh">Onyesha upya orodha</string>
+    <string name="public_provider_edit_profile">Wasifu wangu wa umma</string>
+    <string name="public_provider_view_profile">Tazama wasifu kamili</string>
+    <string name="public_provider_identity_verified">Utambulisho umeidhinishwa</string>
+    <string name="public_provider_identity_unconfirmed">Hali ya utambulisho haijathibitishwa</string>
+    <string name="public_provider_distance_km">km %1$s</string>
+    <string name="public_provider_completed_jobs">Kazi %1$d zimekamilika</string>
+    <string name="public_provider_count_unavailable">Idadi haipatikani</string>
+    <string name="public_provider_available_now">Anapatikana sasa</string>
+    <string name="public_provider_not_available_now">Hapatikani sasa</string>
+    <string name="public_provider_availability_unconfirmed">Upatikanaji haujathibitishwa</string>
+    <string name="public_provider_price_on_request">Bei kwa maombi</string>
+    <string name="public_provider_starting_price">Kuanzia %1$s %2$s</string>
+    <string name="public_provider_photo_description">Picha ya wasifu wa umma ya %1$s</string>
+    <string name="public_provider_back">Rudi</string>
+    <string name="public_provider_profile_title">Wasifu wa mtoa huduma</string>
+    <string name="public_provider_service_area">Maeneo ya huduma: %1$s</string>
+    <string name="public_provider_service_area_unavailable">Eneo la huduma halijathibitishwa</string>
+    <string name="public_provider_services_title">Huduma na uthibitishaji</string>
+    <string name="public_provider_services_unavailable">Huduma zilizochapishwa hazipatikani.</string>
+    <string name="public_provider_skill_family">Aina ya huduma: %1$s</string>
+    <string name="public_provider_skill_verified">Huduma hii ina rekodi ya sasa ya uthibitishaji mahususi wa huduma.</string>
+    <string name="public_provider_skill_not_verified">Huduma hii iliyochapishwa haina idhini ya sasa ya uthibitishaji wa huduma.</string>
+    <string name="public_provider_trade_licence_approved">Leseni tofauti ya kazi imeidhinishwa kwa sasa; hii si uthibitisho wa ujuzi wa huduma.</string>
+    <string name="public_provider_service_price">Bei iliyochapishwa: %1$s %2$s</string>
+    <string name="public_provider_service_price_not_published">Hakuna bei iliyochapishwa kwa huduma hii</string>
+    <string name="public_provider_rating_unavailable">Ukadiriaji haupatikani</string>
+    <string name="public_provider_rating_new">Mpya · maoni %1$d</string>
+    <string name="public_provider_rating_average">%1$s kutoka maoni %2$d</string>
+    <string name="public_provider_rating_breakdown">Mgawanyo wa ukadiriaji</string>
+    <string name="public_provider_breakdown_all">Ukadiriaji wote %1$d unaoonekana</string>
+    <string name="public_provider_breakdown_sample">Sampuli yenye kikomo; ukadiriaji %1$d unaoonekana kwa jumla</string>
+    <string name="public_provider_breakdown_unavailable">Mgawanyo wa ukadiriaji haupatikani</string>
+    <string name="public_provider_stars_label">Nyota %1$d</string>
+    <string name="public_provider_review_count">Maoni yaliyoandikwa %1$d</string>
+    <string name="public_provider_review_stars">Nyota %1$d kati ya 5</string>
+    <string name="public_provider_anonymous_review">Maoni yameshirikiwa kwa ruhusa ya mwandishi. Utambulisho wa mtoa maoni na maelezo ya kazi yamefichwa.</string>
+    <string name="public_provider_reviews_limited">Inaonyesha hadi maoni %1$d ya hivi karibuni yaliyoshirikiwa.</string>
+    <string name="public_provider_request_service">Omba huduma hii</string>
+    <string name="public_provider_request_marketplace_disclosure">Hii itachapisha ombi la huduma sokoni. Haimhakikishii mtoa huduma huyu kazi wala kumtumia ujumbe moja kwa moja.</string>
+    <string name="public_provider_request_context_disclosure">Ombi limejazwa kutoka kwenye wasifu wa %1$s. Litawafikia watoa huduma wanaokidhi masharti sokoni; halimhifadhi wala kumtumia mtoa huduma huyu ujumbe moja kwa moja.</string>
+    <string name="public_provider_message">Mtumie mtoa huduma ujumbe</string>
+    <string name="public_provider_message_authorization_required">Ingia ili kumtumia mtoa huduma huyu ujumbe.</string>
+    <string name="public_provider_request_targeted_disclosure">Ombi hili litatumwa kwa mtoa huduma huyu pekee. Halitaunda kazi wala kuhifadhi muda wake.</string>
+    <string name="public_provider_request_message_hint">Eleza huduma unayohitaji</string>
+    <string name="public_provider_request_privacy_note">Usiweke nambari ya simu, anwani halisi au taarifa za utambulisho. Endelea kwenye mazungumzo baada ya mtoa huduma kujibu.</string>
+    <string name="public_provider_request_submit">Tuma ombi kwa mtoa huduma huyu</string>
+    <string name="public_provider_request_sent">Ombi limetumwa</string>
+    <string name="public_provider_request_submitting">Ombi linatumwa…</string>
+    <string name="public_provider_request_inbox_title">Maombi ya huduma</string>
+    <string name="public_provider_request_acknowledge">Thibitisha kupokea</string>
+    <string name="public_provider_request_decline">Kataa</string>
+    <string name="public_provider_request_status_open">Linasubiri</string>
+    <string name="public_provider_request_status_acknowledged">Limepokelewa</string>
+    <string name="public_provider_request_status_declined">Limekataliwa</string>
+    <string name="public_provider_request_status_withdrawn">Limeondolewa</string>
+    <string name="public_provider_request_message_customer">Mtumie mteja ujumbe</string>
+    <string name="public_provider_request_message_provider">Mtumie mtoa huduma ujumbe</string>
+    <string name="public_provider_inbox">Kikasha</string>
+    <string name="public_provider_inbox_title">Maombi na ujumbe</string>
+    <string name="public_provider_inbox_requests">Maombi ya huduma</string>
+    <string name="public_provider_inbox_conversations">Mazungumzo</string>
+    <string name="public_provider_inbox_empty_requests">Bado hakuna maombi ya huduma yaliyotumwa kwa mtoa huduma.</string>
+    <string name="public_provider_inbox_empty_threads">Bado hakuna mazungumzo ya mawasiliano.</string>
+    <string name="public_provider_inbox_refresh">Onyesha upya kikasha</string>
+    <string name="public_provider_contact_new_title">Mtumie %1$s ujumbe</string>
+    <string name="public_provider_contact_message_hint">Andika ujumbe</string>
+    <string name="public_provider_contact_privacy_note">Ujumbe unaonekana kwako na kwa mtoa huduma huyu pekee. Epuka nambari za simu, anwani halisi na taarifa za utambulisho.</string>
+    <string name="public_provider_contact_send">Tuma ujumbe</string>
+    <string name="public_provider_contact_sending">Inatuma…</string>
+    <string name="public_provider_contact_thread_title">Mawasiliano na mtoa huduma</string>
+    <string name="public_provider_contact_thread_empty">Bado hakuna ujumbe.</string>
+    <string name="public_provider_contact_you">Wewe</string>
+    <string name="public_provider_contact_other">Mshiriki mwingine</string>
+    <string name="public_provider_editor_title">Wasifu wangu wa umma</string>
+    <string name="public_provider_editor_subtitle">Ni sehemu utakazochagua hapa pekee zitakazochapishwa.</string>
+    <string name="public_provider_editor_loading">Inapakia wasifu wako uliohifadhiwa…</string>
+    <string name="public_provider_editor_public_fields_note">Usiweke nambari za simu, anwani halisi, nambari za utambulisho au maelezo ya uthibitishaji wa faragha. Maandishi ya wasifu na maeneo yaliyochaguliwa huonekana hadharani ukichapisha; kushiriki picha na eneo la takriban kwenye ramani kunahitaji idhini tofauti kwa kila kimoja.</string>
+    <string name="public_provider_editor_name">Jina la umma au jina la biashara</string>
+    <string name="public_provider_editor_name_required">Weka jina la umma.</string>
+    <string name="public_provider_editor_category">Chagua aina kuu ya huduma</string>
+    <string name="public_provider_editor_category_help">Ukibadilisha kundi, huduma zilizochaguliwa zisizolingana na kundi jipya zitaondolewa.</string>
+    <string name="public_provider_editor_tagline">Utambulisho mfupi</string>
+    <string name="public_provider_editor_tagline_limit">Hadi herufi 160.</string>
+    <string name="public_provider_editor_bio">Kuhusu kazi yako</string>
+    <string name="public_provider_editor_bio_limit">Hadi herufi 1,000.</string>
+    <string name="public_provider_editor_service_area">Maeneo ya huduma, yakitenganishwa kwa koma</string>
+    <string name="public_provider_editor_service_area_help">Tumia majina ya vitongoji au wilaya pekee. Usiweke mtaa au anwani ya nyumbani.</string>
+    <string name="public_provider_editor_area_required">Chagua angalau eneo moja la huduma.</string>
+    <string name="public_provider_editor_services">Huduma unazotoa</string>
+    <string name="public_provider_editor_services_help">Chagua huduma moja hadi kumi kutoka kwenye orodha ya jukwaa. Chaguo hili si dai la uthibitishaji.</string>
+    <string name="public_provider_editor_service_search">Chuja huduma katika aina hii</string>
+    <string name="public_provider_editor_no_services">Chagua angalau huduma moja.</string>
+    <string name="public_provider_editor_service_required">Chagua angalau huduma moja.</string>
+    <string name="public_provider_editor_price_ugx">Bei kwa UGX</string>
+    <string name="currency_ugx_code">UGX</string>
+    <string name="public_provider_editor_choose_unit">Chagua kipimo</string>
+    <string name="public_provider_editor_price_optional">Si lazima. Acha wazi ili kutoonyesha bei. Bei inahitaji kipimo.</string>
+    <string name="public_provider_editor_price_invalid">Weka bei chanya ya shilingi kamili na uchague kipimo, au acha vyote wazi.</string>
+    <string name="public_provider_editor_remove_service">Ondoa huduma</string>
+    <string name="public_provider_editor_distance_title">Ruhusu umbali wa takriban</string>
+    <string name="public_provider_editor_distance_help">Programu inaweza kuhesabu umbali uliokadiriwa kwa kutumia eneo la sasa linalokidhi masharti. Viwianishi vyako havichapishwi.</string>
+    <string name="public_provider_editor_map_location_title">Onyesha eneo la takriban kwenye ramani</string>
+    <string name="public_provider_editor_map_location_help">Kwa idhini yako, ramani inaweza kuonyesha kitovu cha eneo la gridi la takriban kilomita 5.5 kulingana na kipimo cha sasa kinachokidhi masharti. Viwianishi na muda halisi havitolewi kamwe.</string>
+    <string name="public_provider_editor_photo_title">Picha ya wasifu wa umma</string>
+    <string name="public_provider_editor_photo_help">Pakia picha ya JPEG, PNG au WebP isiyozidi MB 5. Hii ni tofauti na picha ya akaunti yako na nyaraka za utambulisho.</string>
+    <string name="public_provider_editor_photo_upload">Chagua picha</string>
+    <string name="public_provider_editor_photo_selected">Picha imepakiwa. Itabaki ya faragha hadi uchague kuichapisha.</string>
+    <string name="public_provider_editor_photo_publish">Onyesha picha hii kwenye wasifu wangu wa umma</string>
+    <string name="public_provider_editor_photo_remove">Ondoa picha iliyochaguliwa</string>
+    <string name="public_provider_editor_photo_uploading">Picha inapakiwa…</string>
+    <string name="public_provider_editor_photo_upload_error">Picha haikupakiwa. Chagua picha ya JPEG, PNG au WebP isiyozidi MB 5 kisha ujaribu tena.</string>
+    <string name="public_provider_editor_publish_title">Chapisha wasifu wangu</string>
+    <string name="public_provider_editor_publish_help">Wasifu uliochapishwa huonekana kwa watumiaji walioingia ikiwa masharti ya sasa yametimizwa. Unaweza kuuondoa baadaye.</string>
+    <string name="public_provider_editor_publish_button">Chapisha wasifu</string>
+    <string name="public_provider_editor_save_draft">Hifadhi rasimu isiyochapishwa</string>
+    <string name="public_provider_editor_unpublish">Hifadhi na uondoe uchapishaji</string>
+    <string name="public_provider_editor_required_fields">Weka jina, angalau eneo moja la huduma na huduma moja.</string>
+    <string name="public_provider_saved_published">Seva imethibitisha: wasifu wako umechapishwa. Masharti ya kuonekana kwenye orodha hukaguliwa tena kwa mteja.</string>
+    <string name="public_provider_saved_draft">Seva imethibitisha: rasimu yako ambayo haijachapishwa imehifadhiwa.</string>
+    <!-- Server-derived legacy provider-card/performance labels. Keep number placeholders aligned with values/strings.xml. -->
+    <string name="performance_completed_bounded">Kazi zilizokamilika katika sampuli ya hadi 500</string>
+    <string name="performance_customer_cancelled_bounded">Kughairiwa na wateja katika sampuli</string>
+    <string name="performance_rate_bounded">Ukamilishaji wa %1$d%% katika sampuli</string>
+    <string name="performance_worker_cancelled_bounded">Kughairiwa na watoa huduma katika sampuli</string>
+    <string name="provider_card_availability_available">Anapatikana sasa</string>
+    <string name="provider_card_availability_unavailable">Hapatikani sasa</string>
+    <string name="provider_card_availability_unconfirmed">Upatikanaji haujathibitishwa</string>
+    <string name="provider_card_distance_miles">Umbali wa %1$s maili</string>
+    <string name="provider_card_distance_unavailable">Umbali haupatikani</string>
+    <string name="provider_card_jobs_bounded">Angalau kazi %1$d zimekamilika katika sampuli ya hadi 500</string>
+    <string name="provider_card_jobs_exact">Kazi %1$d zimekamilika</string>
+    <string name="provider_card_jobs_loading">Inapakia kazi zilizokamilika…</string>
+    <string name="provider_card_jobs_unavailable">Idadi ya kazi zilizokamilika haipatikani</string>
+    <string name="provider_card_main_skill">Ujuzi mkuu: %1$s</string>
+    <string name="provider_card_name_unavailable">Jina halipatikani</string>
+    <string name="provider_card_no_providers">Hakuna watoa huduma</string>
+    <string name="provider_card_photo_unavailable">Picha ya wasifu haipatikani; herufi za jina zinaonyeshwa</string>
+    <string name="provider_card_rating_count">%1$s · maoni %2$d</string>
+    <string name="provider_card_rating_loading">Inapakia ukadiriaji…</string>
+    <string name="provider_card_rating_new_count">Mpya · maoni %1$d</string>
+    <string name="provider_card_rating_new_no_reviews">Mpya · bado hakuna maoni</string>
+    <string name="provider_card_rating_new_one">Mpya · maoni 1</string>
+    <string name="provider_card_rating_one">%1$s · maoni 1</string>
+    <string name="provider_card_rating_unavailable">Ukadiriaji haupatikani</string>
+    <string name="provider_card_request_job">Omba kazi</string>
+    <string name="provider_card_retry_performance">Jaribu tena ukadiriaji na maelezo ya kazi</string>
+    <string name="provider_card_sign_in_to_hire">Ingia ili kukodi</string>
+    <string name="provider_card_skill_unavailable">Ujuzi mkuu haujaorodheshwa kwenye orodha ya huduma</string>
+    <string name="provider_card_starting_price">Kuanzia %1$s kwa saa</string>
+    <string name="provider_card_verification_confirmed">Imethibitishwa</string>
+    <string name="provider_card_verification_not_confirmed">Haijathibitishwa</string>
+    <string name="provider_card_verification_unconfirmed">Uthibitishaji haujathibitishwa</string>
 </resources>

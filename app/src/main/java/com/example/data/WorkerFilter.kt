@@ -4,26 +4,17 @@ import com.example.data.db.ServiceProviderEntity
 import com.example.util.Money
 
 /**
- * Requirement 41: meaningful, structured search and filtering.
+ * Requirement 41: pure predicates and explanations for provider discovery.
  *
- * WHY A PURE OBJECT RATHER THAN MORE PREDICATES IN THE COMPOSABLE.
+ * The production browse path currently supplies taxonomy category and cached district criteria only. The
+ * Room feed is not a current public directory; its legacy KYC gate and district field are not proof of
+ * current approval or proximity. Rate, verification, availability, rating and completion criteria remain
+ * in this legacy utility for isolated tests, but production must not activate them until an authorized,
+ * fresh public projection exists for each fact.
  *
- * Discovery already had a text search (`SpecialistSearch`), and it is good. What it did not have was a way
- * to narrow by anything other than a word: a resident could type "plumber" but could not say "verified,
- * available today, under 30,000, within my district". Every one of those is a field the platform already
- * holds, and a person choosing a worker they have never met needs to narrow by trust and by price far more
- * than by keyword.
- *
- * It lives here, with no Android imports, for the same reason `SpecialistSearch` does: the filtering rules
- * are the part a bug hides in, and they are testable on the JVM in milliseconds.
- *
- * THE EMPTY STATE IS PART OF THE ALGORITHM.
- *
- * The brief insists empty states are designed, and that no fake results are ever shown. A bare "no results"
- * is the single most common way a filter UI fails a first-time smartphone user: they cannot tell whether
- * there are no workers, whether their filter is too narrow, or whether the app is broken. So this object
- * returns not just the rows but WHY the result is empty, computed from the same predicate that removed
- * them -- the only way the explanation can be true.
+ * Keeping predicates outside Compose makes their behavior testable on the JVM. Empty-state explanations are
+ * computed by re-running the same predicate with one constraint relaxed; callers must pass the candidate list
+ * that corresponds to the displayed result and must not describe an empty local cache as global coverage.
  */
 object WorkerFilter {
 
@@ -50,28 +41,25 @@ object WorkerFilter {
     }
 
     enum class Sort {
-        /** Available first, then rating, then completed jobs. The default a person expects. */
+        /** Stable id order until current public availability and performance evidence can rank providers. */
         RELEVANCE,
 
-        /** Highest rating first. */
+        /** Legacy local-field sort; not wired to provider discovery without a current server aggregate. */
         RATING,
 
-        /** Cheapest first. */
+        /** Legacy local-field sort; not wired without a published-offer source. */
         PRICE_LOW,
 
-        /** Most experienced first, by completed jobs. */
+        /** Legacy local-field sort; not wired without a current completion aggregate. */
         EXPERIENCE
     }
 
-    /** A worker is "verified" only when KYC approved; a claim in a profile field is not verification. */
+    /** Legacy local mirror predicate only; it is not an authoritative public verification result. */
     fun isVerified(provider: ServiceProviderEntity): Boolean = provider.kycStatus == "APPROVED"
 
     /**
-     * A worker is "available now" only when they are activated AND not switched off.
-     *
-     * `isActivated` alone is not enough: a worker can be activated and still have turned availability off
-     * for the day, and telling a resident someone is available when they are not is the fastest way to
-     * lose their trust in the whole screen.
+     * Legacy approximation from local activation/KYC mirrors only; it is NOT live availability.
+     * Production discovery must use a current public availability projection before enabling this criterion.
      */
     fun isAvailableNow(provider: ServiceProviderEntity): Boolean =
         provider.isActivated && provider.kycStatus == "APPROVED"
@@ -123,12 +111,7 @@ object WorkerFilter {
     fun apply(providers: List<ServiceProviderEntity>, criteria: Criteria): List<ServiceProviderEntity> {
         val kept = providers.filter { matches(it, criteria) }
         return when (criteria.sort) {
-            Sort.RELEVANCE -> kept.sortedWith(
-                compareByDescending<ServiceProviderEntity> { isAvailableNow(it) }
-                    .thenByDescending { it.rating }
-                    .thenByDescending { it.completedJobsCount }
-                    .thenBy { it.id }
-            )
+            Sort.RELEVANCE -> kept.sortedBy { it.id }
             Sort.RATING -> kept.sortedWith(
                 compareByDescending<ServiceProviderEntity> { it.rating }.thenBy { it.id }
             )

@@ -156,11 +156,12 @@ class DoorstepPinAndScopeTest {
     }
 
     @Test
-    fun `only KYC-approved providers reach the browse feed`() = runBlocking {
+    fun `legacy KYC gate remains and browse feed order ignores cached rating`() = runBlocking {
         db.serviceProviderDao().insertProviders(
             listOf(
-                provider("approved", kycStatus = "APPROVED"),
+                provider("z-high", kycStatus = "APPROVED").copy(rating = 5.0),
                 provider("prov_1", kycStatus = "APPROVED"), // legacy synthetic fixture must stay hidden
+                provider("a-low", kycStatus = "APPROVED").copy(rating = 1.0),
                 provider("pending", kycStatus = "PENDING_REVIEW"),
                 provider("rejected", kycStatus = "REJECTED")
             )
@@ -168,7 +169,7 @@ class DoorstepPinAndScopeTest {
 
         val listed = db.serviceProviderDao().getApprovedProviders().first().map { it.id }
 
-        assertEquals(listOf("approved"), listed)
+        assertEquals(listOf("a-low", "z-high"), listed)
     }
 
     private fun provider(id: String, kycStatus: String) = ServiceProviderEntity(

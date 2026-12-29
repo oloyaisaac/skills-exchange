@@ -142,6 +142,14 @@ export const RETENTION_POLICY: readonly RetentionCategory[] = [
     action: "PURGE",
     basis: "Proof of erasure for three years, which is long enough to answer a regulator's question.",
   },
+  {
+    id: "account_deletion_locks",
+    collection: "account_deletion_locks",
+    timestampField: "completedAt",
+    retentionDays: 1095,
+    action: "PURGE",
+    basis: "A UID-only anti-resurrection fence is kept for three years after successful erasure; incomplete-purge locks have no completion timestamp and remain until retry succeeds.",
+  },
 ] as const;
 
 /**

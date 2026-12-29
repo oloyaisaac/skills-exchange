@@ -485,6 +485,9 @@ fun AddressDetailsRow(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QuickRequestDrawer(
+    initialTitle: String? = null,
+    initialCategory: String? = null,
+    requestContextName: String? = null,
     onPostJob: (
         title: String,
         category: String,
@@ -516,8 +519,8 @@ fun QuickRequestDrawer(
     onDismiss: () -> Unit
 ) {
     var step by remember { mutableIntStateOf(1) }
-    var category by remember { mutableStateOf("Plumbing") }
-    var title by remember { mutableStateOf("") }
+    var category by remember(initialCategory) { mutableStateOf(initialCategory ?: "Plumbing") }
+    var title by remember(initialTitle) { mutableStateOf(initialTitle.orEmpty()) }
     var description by remember { mutableStateOf("") }
     var urgency by remember { mutableStateOf("Today") }
     // ACCURACY: this used to default to "120", i.e. 120 UGX, for every request. A user who never
@@ -714,6 +717,14 @@ fun QuickRequestDrawer(
             }
 
             Spacer(Modifier.height(12.dp))
+            if (!requestContextName.isNullOrBlank()) {
+                Text(
+                    text = stringResource(R.string.public_provider_request_context_disclosure, requestContextName),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                )
+            }
 
             if (step == 1) {
                 VoiceCaptureBanner(

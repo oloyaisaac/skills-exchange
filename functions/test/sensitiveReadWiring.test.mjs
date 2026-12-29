@@ -177,3 +177,36 @@ test("sos_incident is a sensitive record mapped to incident.read", () => {
   assert.match(roles, /\|\s*"sos_incident"/, "sos_incident must be a SensitiveRecord member");
   assert.match(roles, /sos_incident:\s*"incident\.read"/, "reading an emergency requires incident.read");
 });
+
+test("getGuarantorSubmission is classified as an audited KYC detail read", () => {
+  const source = fs.readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  const checker = fs.readFileSync(new URL("../../scripts/check_admin_audit_written.mjs", import.meta.url), "utf8");
+  const auditReads = checker.match(/const MUST_AUDIT_READ = \[([\s\S]*?)\];/)?.[1] ?? "";
+  const readOnly = checker.match(/const READ_ONLY = \[([\s\S]*?)\];/)?.[1] ?? "";
+  const start = source.indexOf("export const getGuarantorSubmission =");
+  const end = source.indexOf("\nexport const reviewGuarantorSubmission", start);
+  const handler = source.slice(start, end);
+
+  assert.ok(auditReads.includes("\"getGuarantorSubmission\""));
+  assert.ok(!readOnly.includes("\"getGuarantorSubmission\""));
+  assert.match(handler, /requireCapability\(context, "verification\.review"\)/);
+  assert.match(handler, /requireCapability\(context, "kyc\.document\.read"\)/);
+  assert.match(handler, /recordType:\s*"kyc_document"/);
+  assert.match(handler, /purposeRef:\s*"verification:guarantor_review"/);
+  assert.match(handler, /subjectUid:\s*workerId/);
+  assert.match(handler, /outcome:\s*"DENIED"/);
+  assert.match(handler, /outcome:\s*"GRANTED"/);
+  assert.match(handler, /failClosed:\s*true/);
+  assert.match(handler, /failClosedMessage:\s*"The guarantor detail read could not be audited\. No sensitive data was returned\."/);
+  assert.ok((handler.match(/recordSensitiveRead\(/g) || []).length >= 3,
+    "purpose denial, not-found, and successful disclosure paths must be recorded");
+
+  const recorderStart = source.indexOf("async function recordSensitiveRead");
+  const recorder = source.slice(recorderStart, source.indexOf("async function recordCapabilityRefusal", recorderStart));
+  assert.match(recorder, /subjectUid\?:\s*string/);
+  assert.match(recorder, /subjectUid:\s*input\.subjectUid\?\.trim\(\)\s*\?\?\s*""/);
+
+  const roles = fs.readFileSync(new URL("../src/adminRoles.ts", import.meta.url), "utf8");
+  assert.match(roles, /\|\s*"kyc_document"/);
+  assert.match(roles, /kyc_document:\s*"kyc\.document\.read"/);
+});

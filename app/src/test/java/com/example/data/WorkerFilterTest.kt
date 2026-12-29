@@ -95,18 +95,9 @@ class WorkerFilterTest {
     }
 
     @Test
-    fun `default sort puts available workers first, then rating`() {
-        val sorted = WorkerFilter.apply(workers, WorkerFilter.Criteria())
-        // "f" has the second-highest rating but is switched off, so it must not be at the top.
-        assertEquals("a", sorted.first().id)
-        // Availability is not "approved": "e" is switched on but PENDING_REVIEW, so it is NOT available.
-        // Listing it as available here was wrong and made the assertion below pass for the wrong reason --
-        // "f" landed after "e", so the comparison held even though "e" had been misclassified.
-        val available = listOf("a", "b", "c", "d")
-        val lastAvailable = sorted.indexOfLast { it.id in available }
-        val firstUnavailable = sorted.indexOfFirst { it.id !in available }
-        assertTrue("an unavailable worker must sort below every available one", firstUnavailable > lastAvailable)
-        assertTrue("both unavailable workers come last", sorted.takeLast(2).map { it.id }.toSet() == setOf("e", "f"))
+    fun `default ordering is stable and does not trust cached availability ratings or job counts`() {
+        val sorted = WorkerFilter.apply(workers.reversed(), WorkerFilter.Criteria())
+        assertEquals(workers.map { it.id }.sorted(), sorted.map { it.id })
     }
 
     @Test

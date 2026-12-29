@@ -311,7 +311,7 @@ import type { ProviderRefundView } from "./refundStatus";
 import { commitConfirmedRefundReceipt } from "./refundReceiptCommit";
 import type { VerifiedRefundProviderEvidence } from "./paymentReceipt";
 import { PROVIDER_CALL, callable, providerCallable } from "./runtime";
-import { enforceRate, type RateRecord, type RateStore } from "./rateLimit";
+import { enforceRate, evaluateRate, type RateRecord, type RateStore } from "./rateLimit";
 import { withAppCheck } from "./appCheck";
 import { withProviderRetry } from "./providerRetry";
 import {
@@ -384,6 +384,7 @@ import {
   decideReviewReport as decideReport,
   fileReviewReport,
   recomputeAggregate,
+  recomputeRatingBreakdown,
   type ReviewRecord,
   type ReviewReport,
   type ReviewReportReason,
@@ -469,6 +470,8 @@ import {
   type AccessVerificationMethod,
 } from "./dataAccessRequest.js";
 import {
+  MAX_DECIDED_JOBS_FOR_PUBLIC_PERFORMANCE,
+  performanceScopeForResultSize,
   summarisePerformance,
   type JobOutcome,
 } from "./workerPerformance.js";
@@ -575,6 +578,29 @@ import { deserializeDispatchState } from "./matching/persistence";
 import { decideAcceptance, filledAttempt, losersToNotify } from "./matching/acceptance";
 import { currentAcceptanceExclusion } from "./matching/acceptanceEligibility";
 import { workerKycIsApproved, workerKycStatus } from "./matching/kycStatus";
+import {
+  approximateDistanceKm,
+  coarsePublicMapLocation,
+  isPublicProviderEligible,
+  normalizePublicDirectoryPage,
+  profileFreshness,
+  projectPublicProviderDirectoryEntry,
+  projectPublicReviews,
+  publicField,
+  validatePublishedProviderProfile,
+  type PublicProviderDirectoryEntry,
+  type PublicProfileSource,
+  type PublishedProviderProfile,
+} from "./publicProviderDirectory";
+import {
+  MAX_PROVIDER_SERVICE_REQUEST_MESSAGE_LENGTH,
+  normalizeProviderContactMessage,
+  publicContactParticipantsMatch,
+  publicServiceRequestStatus,
+  validPublicProviderUid,
+  validPublicServiceId,
+} from "./publicProviderContact";
+import { PUBLIC_SERVICE_BY_ID } from "./publicServiceTaxonomy";
 import { dispatchContactAllowed, loadMutualBlockedUids, withDispatchContactPermission } from "./matching/contactEligibility";
 import { planOpportunityFallback } from "./messaging/fallbackTiming";
 import { correctKycSubmission, fileKycSubmission, KycSubmissionError, readMyKycSubmissionState } from "./kycSubmission";
@@ -1960,21 +1986,23 @@ export const getOperationalStatus = functions.runWith(callable()).https.onCall(a
 /**
  * REM-017: the general per-callable rate limiter, backed by Firestore.
  *
- * One document per (callable, caller) in `callable_rate_limits`, advanced with a transaction so two
- * concurrent invocations cannot both read "one slot left". The collection is server-only: no rule in
- * `firestore.rules` grants a client read or write, because a caller who can reset their own counter is
- * not being limited.
+ * One document per (callable, caller) in `callable_rate_limits`, read and conditionally incremented in
+ * one transaction so two concurrent invocations cannot both spend "one slot left". The collection is
+ * server-only: no rule in `firestore.rules` grants a client read or write, because a caller who can reset
+ * their own counter is not being limited.
  *
- * The decision logic lives in `rateLimit.ts` as a pure function, so the boundaries are unit-tested and
- * this object only does I/O.
+ * The policy decision lives in `rateLimit.ts` as a pure function; this adapter runs that decision inside
+ * the transaction and commits only an allowed reservation.
  */
 const callableRateStore: RateStore = {
-  async read(key) {
-    const snap = await db.collection("callable_rate_limits").doc(key).get();
-    return snap.exists ? (snap.data() as RateRecord) : undefined;
-  },
-  async write(key, record) {
-    await db.collection("callable_rate_limits").doc(key).set(record, { merge: true });
+  async consume(key, now, policy) {
+    const ref = db.collection("callable_rate_limits").doc(key);
+    return db.runTransaction(async (transaction) => {
+      const snap = await transaction.get(ref);
+      const decision = evaluateRate(snap.exists ? (snap.data() as RateRecord) : undefined, now, policy);
+      if (decision.allowed) transaction.set(ref, decision.next);
+      return decision;
+    });
   },
 };
 
@@ -6319,12 +6347,12 @@ export const onSosIncidentCreated = functions.runWith({
  *
  * Scope, stated because the alternative is a false impression: this records the DISCLOSURE, not an
  * authorization decision. The callable separately enforces the actor's capability through
- * `requireCapability`; this trail records which sensitive record surface was opened and for what
- * server-derived purpose.
+ * `requireCapability`; this trail records which sensitive record surface was opened and the purpose
+ * reference the callable validated for that read.
  *
- * Existing readers keep the historical best-effort behavior, with a visible error log on failure. The
- * standalone dashboard opts into `failClosed`: it does not return queue data unless the audit append commits,
- * because its response contract promises an audited read before disclosure.
+ * Existing readers keep the historical best-effort behavior, with a visible error log on failure. A
+ * security-sensitive reader opts into `failClosed` so no private response is returned unless the audit
+ * append commits.
  */
 async function recordSensitiveRead(input: {
   actorUid: string;
@@ -6333,12 +6361,16 @@ async function recordSensitiveRead(input: {
   // type into a hash-chained trail -- an auditor reading "dispute_evidence" for an alarm raised at
   // gunpoint has been misled by the audit itself, which is worse than the silence it replaced.
   recordType: import("./adminRoles.js").SensitiveRecord;
+  /** The owner of an individual record read; list/queue reads intentionally leave this empty. */
+  subjectUid?: string;
   outcome: "GRANTED" | "DENIED";
   purposeRef: string;
   denialReason?: string;
   resultCount: number;
-  /** New dashboard reads fail closed if the audit append itself fails. */
+  /** A caller that requires an audit append before disclosure must set this. */
   failClosed?: boolean;
+  /** Optional caller-specific safe message; the historical queue message remains the default. */
+  failClosedMessage?: string;
 }): Promise<void> {
   const now = Date.now();
   try {
@@ -6357,7 +6389,7 @@ async function recordSensitiveRead(input: {
         actorUid: input.actorUid,
         action: "READ_SENSITIVE_RECORD",
         recordType: input.recordType,
-        subjectUid: "", // the queue discloses a set, not one subject
+        subjectUid: input.subjectUid?.trim() ?? "", // collections have no single subject; details supply one
         // The ledger refuses a blank purpose outright, which is right for a grant and impossible for a
         // denial -- the whole point of a refused read is that no purpose was given. `sensitiveAccess`
         // already has a convention for this ("(none supplied)"), and the denial reason carries the
@@ -6390,7 +6422,10 @@ async function recordSensitiveRead(input: {
       error: scrubForLog((error as Error).message),
     });
     if (input.failClosed) {
-      throw new functions.https.HttpsError("internal", "The queue read could not be audited. No queue data was returned.");
+      throw new functions.https.HttpsError(
+        "internal",
+        input.failClosedMessage ?? "The queue read could not be audited. No queue data was returned."
+      );
     }
   }
 }
@@ -6609,7 +6644,6 @@ function isAdmin(context: functions.https.CallableContext): boolean {
  * ledger is the only tamper-evident store that can, which is why a refusal is written as well as a
  * grant (the same reasoning as the sensitive-read ledger).
  */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars -- Existing policy helper; wiring is outside this gate task.
 async function requireAgeEligible(
   context: functions.https.CallableContext,
   purpose: string
@@ -7579,8 +7613,10 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
 
   // REM-094: one callable, two different powers, so one capability would be the wrong shape.
   //
-  // Activating is an APPROVAL -- the worker has passed KYC and training, and the decision releases
-  // their ability to bid and earn. Suspending is a SAFETY HOLD: it takes a working person's income
+  // Activation is an OPERATIONAL ELIGIBILITY decision -- the worker has passed KYC and training, and
+  // the decision releases their ability to bid and earn. It is separate from identity verification;
+  // activation alone is not evidence that a worker's identity is currently approved. Suspending is a
+  // SAFETY HOLD: it takes a working person's income
   // away immediately, and the grant matrix gives it to `safety_officer` through `user.suspend`
   // precisely because it is time-critical. Gating both on `verification.review` would have handed the
   // verification officer -- who approves documents and has no safety role -- the authority to suspend
@@ -7802,22 +7838,56 @@ async function mintPrivatePhotoUrls(
  * (the reviewer's detail screen is the only legitimate use), and a photo URL is attached
  * only to an object inside `users/{workerId}/guarantors/**` — never to another worker's
  * prefix, never to an absolute URL, and only for `PHOTO_URL_TTL_SECONDS`.
+ *
+ * Audit contract: the caller must send the approved workflow purpose `verification:guarantor_review`.
+ * The server records the subject worker, actor, purpose and disclosure count before returning the detail;
+ * an audit-write failure suppresses the response.
  */
 export const getGuarantorSubmission = functions.runWith(callable()).https.onCall(async (data, context) => {
-  authorizeAdmin(context);
+  const adminUid = authorizeAdmin(context);
 
-  // REM-096: `verification.review` for the queue and the decision. This one returns a masked NIN -- the
-  // reviewer has to identify the guarantor to rule on them -- so it is the review's evidence, not a
-  // general document read.
+  // Opening this detail reveals guarantor identities, masked or explicitly unmasked NINs, and private
+  // photographs. Require both the reviewer role and the separate identity-document capability.
   await requireCapability(context, "verification.review");
+  await requireCapability(context, "kyc.document.read");
+  if (data != null && (typeof data !== "object" || Array.isArray(data) ||
+      Object.keys(data).some(key => !["workerId", "includeFullNin", "purposeRef"].includes(key)))) {
+    throw new functions.https.HttpsError("invalid-argument", "Only a worker, NIN display choice, and approved purpose reference are accepted.");
+  }
   const workerIdResult = readWorkerId(data);
   if (!workerIdResult.ok) {
     throw new functions.https.HttpsError(workerIdResult.code, workerIdResult.message);
   }
   const workerId = workerIdResult.value;
+  const suppliedPurposeRef = typeof data?.purposeRef === "string" ? data.purposeRef.trim() : "";
+  if (suppliedPurposeRef !== "verification:guarantor_review") {
+    await recordSensitiveRead({
+      actorUid: adminUid,
+      recordType: "kyc_document",
+      subjectUid: workerId,
+      outcome: "DENIED",
+      purposeRef: "",
+      denialReason: suppliedPurposeRef ? "INVALID_PURPOSE" : "NO_PURPOSE",
+      resultCount: 0,
+      failClosed: true,
+      failClosedMessage: "The guarantor detail read could not be audited. No sensitive data was returned.",
+    });
+    throw new functions.https.HttpsError("permission-denied", "A valid purpose is required to open guarantor identity details.");
+  }
 
   const submissionDoc = await db.collection("guarantor_submissions").doc(workerId).get();
   if (!submissionDoc.exists) {
+    await recordSensitiveRead({
+      actorUid: adminUid,
+      recordType: "kyc_document",
+      subjectUid: workerId,
+      outcome: "DENIED",
+      purposeRef: "verification:guarantor_review",
+      denialReason: "SUBMISSION_NOT_FOUND",
+      resultCount: 0,
+      failClosed: true,
+      failClosedMessage: "The guarantor detail read could not be audited. No sensitive data was returned.",
+    });
     throw new functions.https.HttpsError(
       "not-found",
       "No guarantor submission is on file for this worker."
@@ -7847,7 +7917,7 @@ export const getGuarantorSubmission = functions.runWith(callable()).https.onCall
     PHOTO_URL_TTL_SECONDS
   );
 
-  return projectSubmissionForAdmin({
+  const detail = projectSubmissionForAdmin({
     workerId,
     submission,
     guarantorDocs,
@@ -7858,6 +7928,17 @@ export const getGuarantorSubmission = functions.runWith(callable()).https.onCall
     now: Date.now(),
     ttlSeconds: PHOTO_URL_TTL_SECONDS
   });
+  await recordSensitiveRead({
+    actorUid: adminUid,
+    recordType: "kyc_document",
+    subjectUid: workerId,
+    outcome: "GRANTED",
+    purposeRef: "verification:guarantor_review",
+    resultCount: 1,
+    failClosed: true,
+    failClosedMessage: "The guarantor detail read could not be audited. No sensitive data was returned.",
+  });
+  return detail;
 });
 
 /**
@@ -9859,6 +9940,10 @@ export const submitRating = functions.runWith(callable()).https.onCall(async (da
 
   const now = Date.now();
   const statsRef = db.collection("worker_stats").doc(subjectUid);
+  // Public review ids are unrelated to the job and rater ids stored on the private rating document.
+  // They are only written if the author explicitly shares non-empty review text on the public profile.
+  const publicReviewId = crypto.randomUUID();
+  const shareReviewPublicly = data?.sharePublicly === true;
 
   // AUDIT-R27: the duplicate check and the write must be one transaction.
   //
@@ -9889,19 +9974,39 @@ export const submitRating = functions.runWith(callable()).https.onCall(async (da
       decision.stars,
       now
     );
+    const priorCount = stats.exists && Number.isSafeInteger(stats.get("count")) ? Number(stats.get("count")) : 0;
+    const priorBreakdownRaw = stats.exists ? stats.get("breakdown") as Record<string, unknown> | undefined : undefined;
+    const priorBreakdownIsValid = priorBreakdownRaw && [1, 2, 3, 4, 5].every((star) =>
+      Number.isSafeInteger(priorBreakdownRaw[String(star)]) && Number(priorBreakdownRaw[String(star)]) >= 0
+    ) && [1, 2, 3, 4, 5].reduce((total, star) => total + Number(priorBreakdownRaw[String(star)]), 0) === priorCount;
+    const previousBreakdown = priorBreakdownIsValid
+      ? Object.fromEntries([1, 2, 3, 4, 5].map((star) => [String(star), Number(priorBreakdownRaw![String(star)])]))
+      : priorCount === 0
+        ? { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 }
+        : null;
+    const nextBreakdown = previousBreakdown
+      ? { ...previousBreakdown, [String(decision.stars)]: previousBreakdown[String(decision.stars)] + 1 }
+      : null;
+    const sharePublicly = shareReviewPublicly && decision.review.length > 0;
     transaction.create(ratingRef, {
       jobId,
       fromUid: raterUid,
       toUid: subjectUid,
       stars: decision.stars,
       review: decision.review,
+      sharePublicly,
+      ...(sharePublicly ? { publicReviewId } : {}),
       createdAt: now,
     });
-    transaction.set(
-      statsRef,
-      { count: aggregate.count, sum: aggregate.sum, average: aggregate.average, updatedAt: now },
-      { merge: true }
-    );
+    const statsUpdate: Record<string, unknown> = {
+      count: aggregate.count,
+      sum: aggregate.sum,
+      average: aggregate.average,
+      updatedAt: now,
+    };
+    if (nextBreakdown) statsUpdate.breakdown = nextBreakdown;
+    else if (priorBreakdownRaw !== undefined) statsUpdate.breakdown = admin.firestore.FieldValue.delete();
+    transaction.set(statsRef, statsUpdate, { merge: true });
     // AUDIT-R39: mirror the aggregate onto the provider row every screen actually reads.
     // `providers.rating` is what ProviderCard, ProviderDetailSheet and InteractiveMapView display,
     // and until now the ONLY writer of it was `syncProviderToFirestore` running on the worker's own
@@ -11080,21 +11185,31 @@ export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(asy
  * because the module's own rule is that the author cannot report their own review. Deciding it is
  * admin-only and must be somebody who is neither party.
  */
-export const reportReview = functions.runWith(callable()).https.onCall(async (data, context) => {
+export const reportReview = functions.runWith(callable()).https.onCall(rateLimited("reportReview", async (data, context) => {
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to report a review.");
   }
-  const reviewId = typeof data?.reviewId === "string" ? data.reviewId.trim() : "";
+  const requestedReviewId = typeof data?.reviewId === "string" ? data.reviewId.trim() : "";
   const reason = String(data?.reason || "").trim() as ReviewReportReason;
-  if (!reviewId) {
+  if (!requestedReviewId) {
     throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: reviewId.");
   }
 
-  const reviewDoc = await db.collection("ratings").doc(reviewId).get();
+  let reviewDoc = await db.collection("ratings").doc(requestedReviewId).get();
+  if (!reviewDoc.exists) {
+    // The public profile carries only a random opaque token, never `${jobId}_${raterUid}`. Resolve it
+    // on the server so reporting a public review does not reveal the reviewer's account identifier.
+    const byPublicId = await db.collection("ratings").where("publicReviewId", "==", requestedReviewId).limit(1).get();
+    reviewDoc = byPublicId.docs[0] ?? reviewDoc;
+  }
   if (!reviewDoc.exists) {
     throw new functions.https.HttpsError("not-found", "That review does not exist.");
   }
   const rating = reviewDoc.data()!;
+  if (requestedReviewId !== reviewDoc.id && (rating.sharePublicly !== true || rating.visibility === "HIDDEN")) {
+    throw new functions.https.HttpsError("not-found", "That review does not exist.");
+  }
+  const reviewId = reviewDoc.id;
   const review: ReviewRecord = {
     reviewId,
     jobId: String(rating.jobId || ""),
@@ -11135,7 +11250,7 @@ export const reportReview = functions.runWith(callable()).https.onCall(async (da
     message:
       "Your report is recorded. A moderator who is not a party to this job will review it; a review is hidden only if the report is upheld.",
   };
-});
+}));
 
 /**
  * GAP-010: submit a licence reference for a regulated trade.
@@ -11456,7 +11571,13 @@ export const decideReviewReport = functions.runWith(callable()).https.onCall(asy
     if (aggregate) {
       tx.set(
         statsRef,
-        { count: aggregate.count, sum: aggregate.sum, average: aggregate.average, updatedAt: Date.now() },
+        {
+          count: aggregate.count,
+          sum: aggregate.sum,
+          average: aggregate.average,
+          breakdown: recomputeRatingBreakdown(records, review.subjectUid),
+          updatedAt: Date.now(),
+        },
         { merge: true }
       );
     } else {
@@ -12923,7 +13044,7 @@ export const getWorkerPerformance = functions.runWith(callable()).https.onCall(a
       .collection("jobs")
       .where("assignedProviderUid", "==", workerUid)
       .where("status", "in", ["COMPLETED", "CANCELLED"])
-      .limit(500)
+      .limit(MAX_DECIDED_JOBS_FOR_PUBLIC_PERFORMANCE)
       .get(),
     db.collection("worker_stats").doc(workerUid).get(),
   ]);
@@ -12957,10 +13078,930 @@ export const getWorkerPerformance = functions.runWith(callable()).https.onCall(a
       count: summary.rating.count,
       isNew: summary.rating.isNew,
     },
-    // Said plainly, because a record computed from a bounded query is not the whole history.
-    scope: jobsSnap.size >= 500 ? "the most recent 500 decided jobs" : "every decided job",
+    // Said plainly, because a record computed from an unordered bounded query is not the whole history.
+    scope: performanceScopeForResultSize(jobsSnap.size),
   };
 });
+
+// ============ T18/T19: authorized, allowlisted public provider directory ============
+//
+// `providers/{uid}` cannot be client-readable: it contains a live location used by matching. The
+// directory is a separate server-owned publication, and its only read paths are these authenticated
+// callables. Per-field metadata names the source, source timestamp (when safe to expose), freshness,
+// visibility class and privacy rule. Exact coordinates, user avatars, phone numbers, KYC evidence,
+// licence references, reviewer ids and job/reviewer ids are never included in the response.
+
+function timestampMillis(value: unknown): number | null {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
+  if (value && typeof value === "object" && "toMillis" in value && typeof (value as { toMillis?: unknown }).toMillis === "function") {
+    try {
+      const millis = (value as { toMillis: () => number }).toMillis();
+      return Number.isSafeInteger(millis) && millis >= 0 ? millis : null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+async function setPublicProviderPhotoDownloadToken(path: string, enabled: boolean): Promise<boolean> {
+  const bucket = privatePhotoBucket();
+  if (!bucket) {
+    if (enabled) throw new functions.https.HttpsError("failed-precondition", "Photo storage is not available right now.");
+    console.error("Public provider photo token revocation unavailable");
+    return false;
+  }
+  try {
+    await bucket.file(path).setMetadata({
+      metadata: { firebaseStorageDownloadTokens: enabled ? crypto.randomUUID() : "" },
+    });
+    return true;
+  } catch (error: any) {
+    if (!enabled && (error?.code === 404 || error?.code === "404" || error?.code === "storage/object-not-found")) {
+      return true;
+    }
+    if (enabled) throw new functions.https.HttpsError("failed-precondition", "The public photo setting could not be applied. Try again.");
+    // Do not claim the withdrawal succeeded while a bearer URL may still work. The caller rejects the
+    // profile save so the owner can retry after Storage recovers.
+    console.error("Public provider photo token revocation failed");
+    return false;
+  }
+}
+
+async function validateOwnedPublicProviderPhoto(uid: string, photoStoragePath: string | null): Promise<void> {
+  if (!photoStoragePath) return;
+  if (!photoStoragePath.startsWith(`public_provider_photos/${uid}/`) ||
+      !/^public_provider_photos\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{20,80}\.(jpg|png|webp)$/.test(photoStoragePath)) {
+    throw new functions.https.HttpsError("invalid-argument", "Choose a photo uploaded to your public profile.");
+  }
+  const bucket = privatePhotoBucket();
+  if (!bucket) throw new functions.https.HttpsError("failed-precondition", "Photo storage is not available right now.");
+  try {
+    const [metadata] = await bucket.file(photoStoragePath).getMetadata();
+    const size = Number(metadata.size);
+    const contentType = String(metadata.contentType || "").toLowerCase();
+    if (!Number.isSafeInteger(size) || size < 1 || size > 5 * 1024 * 1024 ||
+        !["image/jpeg", "image/png", "image/webp"].includes(contentType)) {
+      throw new Error("invalid public photo metadata");
+    }
+  } catch {
+    throw new functions.https.HttpsError("failed-precondition", "The uploaded profile photo could not be verified. Choose it again.");
+  }
+}
+
+function parsePublishedProviderProfile(
+  data: FirebaseFirestore.DocumentData | undefined,
+  allowUnpublishedOwnerDraft = false
+): PublishedProviderProfile | null {
+  if (!data || (data.published !== true && !(allowUnpublishedOwnerDraft && data.published === false))) return null;
+  const publishedAt = timestampMillis(data.profilePublishedAt);
+  if (publishedAt === null) return null;
+  const validated = validatePublishedProviderProfile({
+    displayName: data.displayName,
+    category: data.category,
+    tagline: data.tagline,
+    bio: data.bio,
+    serviceArea: data.serviceArea,
+    services: data.services,
+    showApproximateDistance: data.showApproximateDistance,
+    showApproximateMapLocation: data.showApproximateMapLocation,
+    photoStoragePath: data.photoStoragePath,
+    publishPhoto: data.publishPhoto,
+    published: data.published,
+  });
+  return validated.ok ? { ...validated.profile, publishedAt } : null;
+}
+
+function currentAdminApproval(doc: FirebaseFirestore.QueryDocumentSnapshot, now: number): boolean {
+  if (doc.get("status") !== "APPROVED") return false;
+  const reviewedAt = timestampMillis(doc.get("reviewedAt"));
+  if (reviewedAt === null) return false;
+  const rawExpiry = doc.get("expiresAt");
+  if (rawExpiry === undefined || rawExpiry === null || rawExpiry === 0) return true;
+  const expiresAt = timestampMillis(rawExpiry);
+  return expiresAt !== null && expiresAt > now;
+}
+
+function publicOrigin(data: any): { latitude: number; longitude: number } | null {
+  const latitude = data?.originLatitude;
+  const longitude = data?.originLongitude;
+  if (typeof latitude !== "number" || typeof longitude !== "number") return null;
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+    return null;
+  }
+  // This is used only to compute a rounded caller-specific distance and is never persisted or logged.
+  return { latitude, longitude };
+}
+
+function publicProviderLocationIsUsable(row: FirebaseFirestore.DocumentData, now: number): boolean {
+  if (availabilityBlocker(row, { now }) !== null) return false;
+  // A missing device-reported accuracy is acceptable to matching but not enough evidence for a public
+  // distance. Requiring a current, bounded accuracy is stricter and still reveals no position.
+  return typeof row.accuracyMeters === "number" && Number.isFinite(row.accuracyMeters) &&
+    row.accuracyMeters >= 0 && row.accuracyMeters <= AVAILABILITY_DEFAULTS.maxAccuracyMeters;
+}
+
+function parseCurrentVerifiedSkill(doc: FirebaseFirestore.QueryDocumentSnapshot, workerUid: string, serviceId: string, now: number): number | null {
+  if (doc.get("workerUid") !== workerUid || doc.get("serviceId") !== serviceId || !currentAdminApproval(doc, now)) return null;
+  return timestampMillis(doc.get("reviewedAt"));
+}
+
+function parseCurrentTradeLicence(doc: FirebaseFirestore.QueryDocumentSnapshot, workerUid: string, trade: string, now: number): number | null {
+  if (doc.get("uid") !== workerUid || doc.get("trade") !== trade || !currentAdminApproval(doc, now)) return null;
+  return timestampMillis(doc.get("reviewedAt"));
+}
+
+interface LoadedPublicProvider {
+  entry: PublicProviderDirectoryEntry;
+  profile: PublishedProviderProfile;
+  provider: FirebaseFirestore.DocumentData;
+  stats: FirebaseFirestore.DocumentData;
+}
+
+async function loadPublicProvider(
+  uid: string,
+  rawProfile: FirebaseFirestore.DocumentData | undefined,
+  now: number,
+  origin: { latitude: number; longitude: number } | null
+): Promise<LoadedPublicProvider | null> {
+  const profile = parsePublishedProviderProfile(rawProfile);
+  if (!profile || profileFreshness(profile.publishedAt, now) !== "CURRENT") return null;
+
+  const [accountSnap, deletionLockSnap, providerSnap, kycSnap, statsSnap, completedCountSnap, verifiedSkillsSnap, tradeLicencesSnap] = await Promise.all([
+    db.collection("users").doc(uid).get(),
+    db.collection("account_deletion_locks").doc(uid).get(),
+    db.collection("providers").doc(uid).get(),
+    db.collection("worker_kyc").doc(uid).get(),
+    db.collection("worker_stats").doc(uid).get(),
+    db.collection("jobs")
+      .where("assignedProviderUid", "==", uid)
+      .where("status", "==", "COMPLETED")
+      .count()
+      .get(),
+    db.collection("verified_provider_skills").where("workerUid", "==", uid).limit(10).get(),
+    db.collection("trade_licences").where("uid", "==", uid).limit(10).get(),
+  ]);
+  if (!accountSnap.exists || deletionLockSnap.exists || !providerSnap.exists || !kycSnap.exists) return null;
+  const provider = providerSnap.data() ?? {};
+  const kyc = kycSnap.data() ?? {};
+  if (!isPublicProviderEligible({
+    profile,
+    now,
+    kycApproved: workerKycIsApproved(kyc),
+    providerActivated: provider.isActivated === true,
+    providerSuspended: provider.isSuspended === true,
+  })) return null;
+
+  const verifiedServiceIds = new Set<string>();
+  const serviceVerificationUpdatedAt = new Map<string, number>();
+  for (const doc of verifiedSkillsSnap.docs) {
+    const serviceId = typeof doc.get("serviceId") === "string" ? doc.get("serviceId") as string : "";
+    if (!PUBLIC_SERVICE_BY_ID.has(serviceId)) continue;
+    const reviewedAt = parseCurrentVerifiedSkill(doc, uid, serviceId, now);
+    if (reviewedAt === null) continue;
+    verifiedServiceIds.add(serviceId);
+    serviceVerificationUpdatedAt.set(serviceId, reviewedAt);
+  }
+
+  const approvedTradeFamilies = new Set<string>();
+  const tradeVerificationUpdatedAt = new Map<string, number>();
+  for (const doc of tradeLicencesSnap.docs) {
+    const trade = typeof doc.get("trade") === "string" ? doc.get("trade") as string : "";
+    const reviewedAt = parseCurrentTradeLicence(doc, uid, trade, now);
+    if (reviewedAt === null) continue;
+    approvedTradeFamilies.add(trade);
+    tradeVerificationUpdatedAt.set(trade, reviewedAt);
+  }
+
+  const availableNow = availabilityBlocker(provider, { now }) === null;
+  const currentPublicLocation = availableNow && publicProviderLocationIsUsable(provider, now)
+    ? { latitude: provider.latitude, longitude: provider.longitude }
+    : null;
+  const distance = origin && profile.showApproximateDistance && currentPublicLocation
+    ? approximateDistanceKm(origin, currentPublicLocation)
+    : null;
+  const approximateMapLocation = profile.showApproximateMapLocation && currentPublicLocation
+    ? coarsePublicMapLocation(currentPublicLocation)
+    : null;
+  const stats = statsSnap.exists ? (statsSnap.data() ?? {}) : {};
+  const rawCount = stats.count;
+  const reviewCount = typeof rawCount === "number" && Number.isSafeInteger(rawCount) && rawCount >= 0 ? rawCount : 0;
+  const rawAverage = stats.average;
+  const ratingAverage = typeof rawAverage === "number" && Number.isFinite(rawAverage) && rawAverage >= 1 && rawAverage <= 5
+    ? rawAverage
+    : null;
+  const completedJobs = completedCountSnap.data().count;
+  const identityReviewedAt = timestampMillis(kyc.reviewedAt) ?? timestampMillis(kyc.updatedAt) ?? timestampMillis(kycSnap.updateTime);
+  const statsUpdatedAt = timestampMillis(stats.updatedAt);
+  const source: PublicProfileSource = {
+    uid,
+    profile,
+    now,
+    identityVerified: true,
+    identityReviewedAt,
+    availableNow,
+    ratingAverage,
+    reviewCount,
+    ratingUpdatedAt: statsUpdatedAt,
+    completedJobs,
+    approximateDistanceKm: distance,
+    approximateMapLocation,
+    verifiedServiceIds,
+    approvedTradeFamilies,
+    serviceVerificationUpdatedAt,
+    tradeVerificationUpdatedAt,
+    profileFreshness: profileFreshness(profile.publishedAt, now),
+  };
+  return {
+    entry: projectPublicProviderDirectoryEntry(source),
+    profile,
+    provider,
+    stats,
+  };
+}
+
+/** The worker's authenticated, explicit profile-publication path. */
+export const publishMyPublicProviderProfile = functions.runWith(callable()).https.onCall(rateLimited(
+  "publishMyPublicProviderProfile",
+  async (data, context) => {
+    if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to publish a provider profile.");
+    const uid = context.auth.uid;
+    const [userSnap, deletionLock] = await Promise.all([
+      db.collection("users").doc(uid).get(),
+      db.collection("account_deletion_locks").doc(uid).get(),
+    ]);
+    if (!userSnap.exists || deletionLock.exists || userSnap.get("initialRole") !== "WORKER") {
+      throw new functions.https.HttpsError("failed-precondition", "A worker account is required to publish this profile.");
+    }
+    const validated = validatePublishedProviderProfile({
+      displayName: data?.displayName,
+      category: data?.category,
+      tagline: data?.tagline,
+      bio: data?.bio,
+      serviceArea: data?.serviceArea,
+      services: data?.services,
+      showApproximateDistance: data?.showApproximateDistance,
+      showApproximateMapLocation: data?.showApproximateMapLocation,
+      photoStoragePath: data?.photoStoragePath,
+      publishPhoto: data?.publishPhoto,
+      published: data?.published,
+    });
+    if (!validated.ok) {
+      throw new functions.https.HttpsError("invalid-argument", validated.errors.join(" "), { errors: validated.errors });
+    }
+
+    const profileRef = db.collection("provider_directory").doc(uid);
+    const previousProfile = await profileRef.get();
+    const previousPhotoPath = previousProfile.get("photoStoragePath");
+    const validPreviousPhotoPath = typeof previousPhotoPath === "string" &&
+      previousPhotoPath.startsWith(`public_provider_photos/${uid}/`) &&
+      /^public_provider_photos\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{20,80}\.(jpg|png|webp)$/.test(previousPhotoPath)
+      ? previousPhotoPath
+      : null;
+    const photoWillBePublic = validated.profile.published && validated.profile.publishPhoto &&
+      validated.profile.photoStoragePath !== null;
+    if (photoWillBePublic && validated.profile.photoStoragePath) {
+      await validateOwnedPublicProviderPhoto(uid, validated.profile.photoStoragePath);
+    }
+    if (photoWillBePublic && validated.profile.photoStoragePath) {
+      if (validPreviousPhotoPath && validPreviousPhotoPath !== validated.profile.photoStoragePath) {
+        const revoked = await setPublicProviderPhotoDownloadToken(validPreviousPhotoPath, false);
+        if (!revoked) throw new functions.https.HttpsError("failed-precondition", "The previous public photo could not be withdrawn. Try again.");
+      }
+      // Rotate the bearer token on each publication/save; withdrawing the photo invalidates old URLs.
+      await setPublicProviderPhotoDownloadToken(validated.profile.photoStoragePath, true);
+    } else {
+      // A Storage upload may already have created a bearer download token before consent was given.
+      // Revoke both the previously published object and the current draft object, if any, before
+      // writing an unpublished/withdrawn profile. Never let the draft's token outlive its consent.
+      const pathsToRevoke = new Set<string>();
+      if (validPreviousPhotoPath) pathsToRevoke.add(validPreviousPhotoPath);
+      if (validated.profile.photoStoragePath) pathsToRevoke.add(validated.profile.photoStoragePath);
+      for (const path of pathsToRevoke) {
+        const revoked = await setPublicProviderPhotoDownloadToken(path, false);
+        if (!revoked) throw new functions.https.HttpsError("failed-precondition", "The profile photo could not be withdrawn. Try again.");
+      }
+    }
+
+    const now = Date.now();
+    // This is a server-owned PUBLIC-PROFILE PROJECTION, not the location-bearing providers document.
+    // Photo publication has a separate explicit opt-in and uses only an owner-uploaded public-photo
+    // path. Map locations are never stored here: they are computed per response from a current eligible
+    // provider fix and reduced to a coarse grid cell only when the owner opts in.
+    await db.runTransaction(async (transaction) => {
+      await assertPublicProviderAccountsAvailableInTransaction(transaction, [uid]);
+      transaction.set(profileRef, {
+        ownerUid: uid,
+        published: validated.profile.published,
+        displayName: validated.profile.displayName,
+        category: validated.profile.category,
+        tagline: validated.profile.tagline,
+        bio: validated.profile.bio,
+        serviceArea: validated.profile.serviceArea,
+        services: validated.profile.services,
+        showApproximateDistance: validated.profile.showApproximateDistance,
+        showApproximateMapLocation: validated.profile.showApproximateMapLocation,
+        photoStoragePath: validated.profile.photoStoragePath,
+        publishPhoto: validated.profile.publishPhoto,
+        profilePublishedAt: now,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        schemaVersion: 1,
+      }, { merge: false });
+    });
+    return { saved: true, published: validated.profile.published, profileUpdatedAt: now };
+  }
+));
+
+/** The owner can load their own draft; no public caller can query this path directly. */
+export const getMyPublicProviderProfile = functions.runWith(callable()).https.onCall(rateLimited("getMyPublicProviderProfile", async (_data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to edit your provider profile.");
+  const uid = context.auth.uid;
+  const [userSnap, deletionLock] = await Promise.all([
+    db.collection("users").doc(uid).get(),
+    db.collection("account_deletion_locks").doc(uid).get(),
+  ]);
+  if (!userSnap.exists || deletionLock.exists || userSnap.get("initialRole") !== "WORKER") {
+    throw new functions.https.HttpsError("failed-precondition", "A worker account is required to edit this profile.");
+  }
+  const snapshot = await db.collection("provider_directory").doc(uid).get();
+  if (!snapshot.exists) return { profile: null };
+  const data = snapshot.data() ?? {};
+  // Unlike public loading, the owner path accepts a valid saved draft whose published flag is false.
+  // No public endpoint calls this mode; it remains owner-only and the strict profile parser still
+  // validates every profile field and taxonomy id.
+  const profile = parsePublishedProviderProfile(data, true);
+  if (!profile) return { profile: null };
+  return {
+    profile: {
+      displayName: profile.displayName,
+      category: profile.category,
+      tagline: profile.tagline,
+      bio: profile.bio,
+      serviceArea: profile.serviceArea,
+      services: profile.services,
+      showApproximateDistance: profile.showApproximateDistance,
+      showApproximateMapLocation: profile.showApproximateMapLocation,
+      photoStoragePath: profile.photoStoragePath,
+      publishPhoto: profile.publishPhoto,
+      published: profile.published,
+      profileUpdatedAt: profile.publishedAt,
+    },
+  };
+}));
+
+/**
+ * Bounded public directory page. A page scans at most 30 published profile documents and returns only
+ * entries that still pass today's canonical KYC, activation and dispatch-availability source checks.
+ * `providers` is never client-readable; only this field-level projection crosses the boundary.
+ */
+export const getPublicProviderDirectory = functions.runWith(callable()).https.onCall(rateLimited(
+  "getPublicProviderDirectory",
+  async (data, context) => {
+    if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to browse providers.");
+    const pageRequest = normalizePublicDirectoryPage({ limit: data?.limit, afterUid: data?.afterUid });
+    if (!pageRequest.cursorValid) {
+      throw new functions.https.HttpsError("invalid-argument", "The directory cursor is invalid.");
+    }
+    const pageSize = pageRequest.pageSize;
+    const afterUid = pageRequest.afterUid;
+    const origin = publicOrigin(data);
+    const collection = db.collection("provider_directory");
+    let query = collection.where("published", "==", true).orderBy(admin.firestore.FieldPath.documentId()).limit(pageSize);
+    if (afterUid) {
+      const cursor = await collection.doc(afterUid).get();
+      if (!cursor.exists) throw new functions.https.HttpsError("invalid-argument", "Refresh the directory before loading more providers.");
+      query = collection.where("published", "==", true).orderBy(admin.firestore.FieldPath.documentId()).startAfter(cursor).limit(pageSize);
+    }
+    const snapshot = await query.get();
+    const now = Date.now();
+    const candidateRows = await Promise.all(snapshot.docs.map(async (doc) => ({
+      uid: doc.id,
+      profile: doc.data(),
+      loaded: await loadPublicProvider(doc.id, doc.data(), now, origin),
+    })));
+    const providers = candidateRows.flatMap((row) => row.loaded ? [row.loaded.entry] : []);
+    const lastDocumentId = snapshot.docs.at(-1)?.id ?? null;
+    return {
+      providers,
+      nextCursor: snapshot.size === pageSize ? lastDocumentId : null,
+      serverNow: now,
+      scanned: snapshot.size,
+      returned: providers.length,
+      pageLimit: pageSize,
+    };
+  }
+));
+
+/**
+ * Full public profile projection. Review text is included only when its author explicitly consented to
+ * publication, is not hidden by moderation, and has a server-generated opaque public id. Aggregates
+ * remain anonymous and are never joined to a customer account or job in the response.
+ */
+export const getPublicProviderProfile = functions.runWith(callable()).https.onCall(rateLimited(
+  "getPublicProviderProfile",
+  async (data, context) => {
+    if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to view a provider profile.");
+    const uid = typeof data?.providerUid === "string" ? data.providerUid.trim() : "";
+    if (!uid || uid.length > 128 || uid.includes("/")) {
+      throw new functions.https.HttpsError("invalid-argument", "Choose a valid provider profile.");
+    }
+    const rawProfile = await db.collection("provider_directory").doc(uid).get();
+    if (!rawProfile.exists) throw new functions.https.HttpsError("not-found", "This provider profile is not published.");
+    const now = Date.now();
+    const loaded = await loadPublicProvider(uid, rawProfile.data(), now, publicOrigin(data));
+    if (!loaded) throw new functions.https.HttpsError("not-found", "This provider is not currently listed.");
+
+    const [ratingsSnap] = await Promise.all([
+      db.collection("ratings").where("toUid", "==", uid).orderBy("createdAt", "desc").limit(500).get(),
+    ]);
+    const ratingRows = ratingsSnap.docs.map((doc) => ({
+      doc,
+      stars: doc.get("stars"),
+      // Legacy ratings have no visibility field and historically behaved as visible. Any explicit
+      // future moderation state must be exactly VISIBLE to enter a public profile; unknown states fail closed.
+      visible: doc.get("visibility") === undefined || doc.get("visibility") === null || doc.get("visibility") === "VISIBLE",
+      createdAt: timestampMillis(doc.get("createdAt")),
+    })).filter((row) => row.visible && typeof row.stars === "number" && Number.isInteger(row.stars) && row.stars >= 1 && row.stars <= 5);
+
+    const storedBreakdown = loaded.stats.breakdown as Record<string, unknown> | undefined;
+    const statsCount = loaded.entry.reviewCount.value ?? 0;
+    let starCounts: Record<string, number> | null = null;
+    let breakdownScope: "ALL_VISIBLE_RATINGS" | "LATEST_500_VISIBLE_SAMPLE" | "UNAVAILABLE" = "UNAVAILABLE";
+    if (storedBreakdown && [1, 2, 3, 4, 5].every((star) => Number.isSafeInteger(storedBreakdown[String(star)]) && Number(storedBreakdown[String(star)]) >= 0)) {
+      const sum = [1, 2, 3, 4, 5].reduce((total, star) => total + Number(storedBreakdown[String(star)]), 0);
+      if (sum === statsCount) {
+        starCounts = Object.fromEntries([1, 2, 3, 4, 5].map((star) => [String(star), Number(storedBreakdown[String(star)])]));
+        breakdownScope = "ALL_VISIBLE_RATINGS";
+      }
+    }
+    if (!starCounts) {
+      const sampled: Record<string, number> = { "1": 0, "2": 0, "3": 0, "4": 0, "5": 0 };
+      for (const row of ratingRows) sampled[String(row.stars)] += 1;
+      if (ratingsSnap.size < 500 && ratingRows.length === statsCount) {
+        starCounts = sampled;
+        breakdownScope = "ALL_VISIBLE_RATINGS";
+      } else if (ratingRows.length > 0 || statsCount === 0) {
+        starCounts = sampled;
+        breakdownScope = ratingsSnap.size >= 500 ? "LATEST_500_VISIBLE_SAMPLE" : "UNAVAILABLE";
+      }
+    }
+    const breakdownFields = Object.fromEntries([1, 2, 3, 4, 5].map((star) => [
+      String(star),
+      publicField({
+        value: starCounts?.[String(star)] ?? null,
+        source: breakdownScope === "ALL_VISIBLE_RATINGS" && loaded.stats.breakdown
+          ? "worker_stats.breakdown"
+          : "bounded ratings query (visibility excludes moderated-hidden rows)",
+        sourceUpdatedAt: timestampMillis(loaded.stats.updatedAt),
+        freshness: starCounts ? "CURRENT" as const : "UNKNOWN" as const,
+        visibility: starCounts ? "PUBLIC_AGGREGATE" as const : "NOT_PUBLISHED" as const,
+        privacy: breakdownScope === "LATEST_500_VISIBLE_SAMPLE"
+          ? "A bounded sample only; the UI must label it as such. No rater, job or address identifiers are returned."
+          : "Anonymous star counts only; no rater, job or address identifiers are returned.",
+      }),
+    ]));
+    const ratingBreakdown = {
+      stars: breakdownFields,
+      total: loaded.entry.reviewCount,
+      scope: breakdownScope,
+    };
+
+    const reviews = projectPublicReviews(ratingsSnap.docs.map((doc) => ({
+      publicReviewId: doc.get("publicReviewId"),
+      sharePublicly: doc.get("sharePublicly"),
+      visibility: doc.get("visibility"),
+      stars: doc.get("stars"),
+      text: doc.get("review"),
+      createdAt: timestampMillis(doc.get("createdAt")),
+    })), 20);
+
+    return {
+      provider: loaded.entry,
+      performance: {
+        completedJobs: loaded.entry.completedJobs,
+        ratingAverage: loaded.entry.ratingAverage,
+        reviewCount: loaded.entry.reviewCount,
+      },
+      ratingBreakdown,
+      reviews,
+      reviewsLimitedTo: 20,
+      reviewsSourceLimit: 500,
+      serverNow: now,
+      privacy: {
+        exactProviderCoordinatesReturned: false,
+        accountAvatarRead: false,
+        reviewerIdentityReturned: false,
+        privateKycOrLicenceEvidenceReturned: false,
+      },
+    };
+  }
+));
+
+/** Check the operator's live maintenance switch before accepting new public-provider interactions. */
+async function assertPublicProviderCapabilityOpen(capability: "NEW_WORK" | "MESSAGING"): Promise<void> {
+  const active = (await openMaintenanceWindows(Date.now())).find((window) => window.capability === capability);
+  if (active) {
+    throw new functions.https.HttpsError("failed-precondition", active.reason || "This action is temporarily unavailable.");
+  }
+}
+
+function publicProviderAccountUnavailable(): functions.https.HttpsError {
+  return new functions.https.HttpsError("failed-precondition", "This account is unavailable for provider-directory actions.");
+}
+
+async function unavailablePublicProviderAccounts(uids: readonly string[]): Promise<Set<string>> {
+  const participants = [...new Set(uids.filter(validPublicProviderUid))];
+  const states = await Promise.all(participants.map(async (uid) => {
+    const [account, lock] = await Promise.all([
+      db.collection("users").doc(uid).get(),
+      db.collection("account_deletion_locks").doc(uid).get(),
+    ]);
+    return !account.exists || lock.exists ? uid : null;
+  }));
+  return new Set(states.filter((uid): uid is string => uid !== null));
+}
+
+async function assertPublicProviderAccountAvailable(uid: string): Promise<void> {
+  if ((await unavailablePublicProviderAccounts([uid])).has(uid)) throw publicProviderAccountUnavailable();
+}
+
+/** Read all participant fences inside the same transaction as a provider-contact/request write. */
+async function assertPublicProviderAccountsAvailableInTransaction(
+  transaction: FirebaseFirestore.Transaction,
+  uids: readonly string[]
+): Promise<void> {
+  const participants = [...new Set(uids)];
+  const [accounts, locks] = await Promise.all([
+    Promise.all(participants.map((uid) => transaction.get(db.collection("users").doc(uid)))),
+    Promise.all(participants.map((uid) => transaction.get(db.collection("account_deletion_locks").doc(uid)))),
+  ]);
+  if (accounts.some((snapshot) => !snapshot.exists) || locks.some((snapshot) => snapshot.exists)) {
+    throw publicProviderAccountUnavailable();
+  }
+}
+
+async function assertPublicContactPairNotBlocked(uidA: string, uidB: string): Promise<void> {
+  const [forward, reverse] = await Promise.all([
+    db.collection("blocked_users").doc(blockIdFor(uidA, uidB)).get(),
+    db.collection("blocked_users").doc(blockIdFor(uidB, uidA)).get(),
+  ]);
+  if (forward.exists || reverse.exists) {
+    throw new functions.https.HttpsError("permission-denied", "This contact is unavailable.");
+  }
+}
+
+interface PublicContactThreadSeed {
+  requesterUid: string;
+  providerUid: string;
+  providerDisplayName: string;
+}
+
+async function appendPublicProviderContactMessage(
+  threadId: string,
+  actorUid: string,
+  body: string,
+  seed?: PublicContactThreadSeed
+): Promise<{ threadId: string; recipientUid: string }> {
+  const threadRef = db.collection("provider_contact_threads").doc(threadId);
+  const messageRef = threadRef.collection("messages").doc();
+  const now = Date.now();
+  const recipientUid = await db.runTransaction(async (transaction) => {
+    const threadSnap = await transaction.get(threadRef);
+    const thread = threadSnap.exists ? (threadSnap.data() ?? {}) : null;
+    if (thread?.deletionStatus === "PURGING") {
+      throw new functions.https.HttpsError("failed-precondition", "This contact thread is being removed with an account.");
+    }
+    const requesterUid = thread?.requesterUid ?? seed?.requesterUid;
+    const providerUid = thread?.providerUid ?? seed?.providerUid;
+    const participants = thread?.participantUids ?? [requesterUid, providerUid];
+    if (!validPublicProviderUid(requesterUid) || !validPublicProviderUid(providerUid) || requesterUid === providerUid ||
+        !publicContactParticipantsMatch({ requesterUid, providerUid, participantUids: participants }, actorUid)) {
+      throw new functions.https.HttpsError("permission-denied", "You cannot send a message in this contact thread.");
+    }
+    await assertPublicProviderAccountsAvailableInTransaction(transaction, [requesterUid, providerUid]);
+    const [forward, reverse] = await Promise.all([
+      transaction.get(db.collection("blocked_users").doc(blockIdFor(actorUid, actorUid === requesterUid ? providerUid : requesterUid))),
+      transaction.get(db.collection("blocked_users").doc(blockIdFor(actorUid === requesterUid ? providerUid : requesterUid, actorUid))),
+    ]);
+    if (forward.exists || reverse.exists) {
+      throw new functions.https.HttpsError("permission-denied", "This contact is unavailable.");
+    }
+    if (!threadSnap.exists && !seed) {
+      throw new functions.https.HttpsError("not-found", "This contact thread is unavailable.");
+    }
+    const canonicalParticipants = [requesterUid, providerUid].sort();
+    const preview = body.length > 160 ? `${body.slice(0, 157)}…` : body;
+    if (!threadSnap.exists) {
+      transaction.create(threadRef, {
+        requesterUid,
+        providerUid,
+        participantUids: canonicalParticipants,
+        providerDisplayName: seed!.providerDisplayName.slice(0, 100),
+        createdAt: now,
+        updatedAt: now,
+        lastMessageAt: now,
+        lastMessagePreview: preview,
+        schemaVersion: 1,
+      });
+    } else {
+      if (!publicContactParticipantsMatch(thread!, actorUid)) {
+        throw new functions.https.HttpsError("permission-denied", "This contact thread is malformed.");
+      }
+      transaction.update(threadRef, { updatedAt: now, lastMessageAt: now, lastMessagePreview: preview });
+    }
+    transaction.create(messageRef, { authorUid: actorUid, body, createdAt: now });
+    return actorUid === requesterUid ? providerUid : requesterUid;
+  });
+  return { threadId, recipientUid };
+}
+
+async function notifyPublicProviderContact(recipientUid: string, threadId: string, kind: "PUBLIC_PROVIDER_REQUEST" | "PUBLIC_PROVIDER_MESSAGE"): Promise<void> {
+  const message = kind === "PUBLIC_PROVIDER_REQUEST"
+    ? "A customer sent a service request from a provider profile."
+    : "You have a new message in a provider conversation.";
+  try {
+    await db.collection("notifications").add({
+      userId: recipientUid,
+      type: kind,
+      providerContactThreadId: threadId,
+      message,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      read: false,
+    });
+  } catch (error: any) {
+    console.warn("Provider contact notification record failed", { code: error?.code ?? "unknown" });
+  }
+  await sendUserPush(recipientUid, kind === "PUBLIC_PROVIDER_REQUEST" ? "New service request" : "New message", message, {
+    type: kind,
+    providerContactThreadId: threadId,
+    expiresAt: String(Date.now() + 60 * 60_000),
+  });
+}
+
+/** Create a service request for exactly the provider whose current public profile the caller opened. */
+export const createPublicProviderServiceRequest = functions.runWith(callable()).https.onCall(rateLimited(
+  "createPublicProviderServiceRequest",
+  async (data, context) => {
+    if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to request this service.");
+    const requesterUid = context.auth.uid;
+    const providerUid = typeof data?.providerUid === "string" ? data.providerUid.trim() : "";
+    const serviceId = typeof data?.serviceId === "string" ? data.serviceId.trim() : "";
+    const message = normalizeProviderContactMessage(data?.message, MAX_PROVIDER_SERVICE_REQUEST_MESSAGE_LENGTH);
+    if (!validPublicProviderUid(providerUid) || !validPublicServiceId(serviceId) || !message) {
+      throw new functions.https.HttpsError("invalid-argument", "Choose a listed service and enter a message of up to 2,000 characters.");
+    }
+    if (providerUid === requesterUid) throw new functions.https.HttpsError("failed-precondition", "You cannot request your own service.");
+    await requireAgeEligible(context, "public provider service request");
+    await assertPublicProviderCapabilityOpen("NEW_WORK");
+    await assertPublicContactPairNotBlocked(requesterUid, providerUid);
+
+    const profileRef = db.collection("provider_directory").doc(providerUid);
+    const profileSnapshot = await profileRef.get();
+    const loaded = await loadPublicProvider(providerUid, profileSnapshot.data(), Date.now(), null);
+    const service = loaded?.profile.services.find((row) => row.serviceId === serviceId);
+    const taxonomy = PUBLIC_SERVICE_BY_ID.get(serviceId);
+    if (!loaded || !service || !taxonomy) {
+      throw new functions.https.HttpsError("failed-precondition", "This provider or service is no longer listed. Refresh the directory.");
+    }
+    const now = Date.now();
+    const ref = db.collection("public_provider_service_requests").doc();
+    await db.runTransaction(async (transaction) => {
+      await assertPublicProviderAccountsAvailableInTransaction(transaction, [requesterUid, providerUid]);
+      const liveProfile = await transaction.get(profileRef);
+      const currentProfile = liveProfile.exists ? parsePublishedProviderProfile(liveProfile.data()) : null;
+      if (!currentProfile || !currentProfile.services.some((row) => row.serviceId === serviceId)) {
+        throw new functions.https.HttpsError("failed-precondition", "This provider or service is no longer listed. Refresh the directory.");
+      }
+      transaction.create(ref, {
+        requesterUid,
+        providerUid,
+        participantUids: [requesterUid, providerUid].sort(),
+        serviceId,
+        serviceName: taxonomy.name,
+        message,
+        status: "OPEN",
+        createdAt: now,
+        updatedAt: now,
+        schemaVersion: 1,
+      });
+    });
+    const notificationText = "A customer sent a service request from your public profile.";
+    try {
+      await db.collection("notifications").add({
+        userId: providerUid,
+        type: "PUBLIC_PROVIDER_REQUEST",
+        providerServiceRequestId: ref.id,
+        message: notificationText,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        read: false,
+      });
+    } catch (error: any) {
+      console.warn("Provider service request notification record failed", { code: error?.code ?? "unknown" });
+    }
+    await sendUserPush(providerUid, "New service request", notificationText, {
+      type: "PUBLIC_PROVIDER_REQUEST",
+      providerServiceRequestId: ref.id,
+      expiresAt: String(now + 60 * 60_000),
+    });
+    return { requestId: ref.id, providerUid, serviceId, createdAt: now, status: "OPEN" };
+  }
+));
+
+/** Private, bounded inbox for only this caller's provider-targeted requests. */
+export const getMyPublicProviderServiceRequests = functions.runWith(callable()).https.onCall(rateLimited(
+  "getMyPublicProviderServiceRequests",
+  async (_data, context) => {
+    if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to view service requests.");
+    const uid = context.auth.uid;
+    await assertPublicProviderAccountAvailable(uid);
+    const [asProvider, asRequester] = await Promise.all([
+      db.collection("public_provider_service_requests").where("providerUid", "==", uid).limit(50).get(),
+      db.collection("public_provider_service_requests").where("requesterUid", "==", uid).limit(50).get(),
+    ]);
+    const rows = new Map<string, FirebaseFirestore.QueryDocumentSnapshot>();
+    [...asProvider.docs, ...asRequester.docs].forEach((doc) => rows.set(doc.id, doc));
+    const participantUids = [...new Set([...rows.values()].flatMap((doc) => {
+      const row = doc.data();
+      return validPublicProviderUid(row.requesterUid) && validPublicProviderUid(row.providerUid)
+        ? [row.requesterUid, row.providerUid]
+        : [];
+    }))];
+    const unavailable = await unavailablePublicProviderAccounts([uid, ...participantUids]);
+    if (unavailable.has(uid)) throw publicProviderAccountUnavailable();
+    const requests = [...rows.values()].map((doc) => {
+      const row = doc.data();
+      if (!Array.isArray(row.participantUids) || !row.participantUids.includes(uid) ||
+          !validPublicProviderUid(row.requesterUid) || !validPublicProviderUid(row.providerUid) ||
+          unavailable.has(row.requesterUid) || unavailable.has(row.providerUid) ||
+          !validPublicServiceId(row.serviceId) || typeof row.message !== "string" || row.message.length > MAX_PROVIDER_SERVICE_REQUEST_MESSAGE_LENGTH) return null;
+      const createdAt = Number(row.createdAt);
+      if (!Number.isSafeInteger(createdAt) || createdAt <= 0) return null;
+      return {
+        requestId: doc.id,
+        requesterUid: row.requesterUid,
+        providerUid: row.providerUid,
+        serviceId: row.serviceId,
+        serviceName: typeof row.serviceName === "string" ? row.serviceName : "",
+        message: row.message,
+        status: ["OPEN", "ACKNOWLEDGED", "DECLINED", "WITHDRAWN"].includes(row.status) ? row.status : "OPEN",
+        createdAt,
+        viewerRole: row.providerUid === uid ? "PROVIDER" : "REQUESTER",
+      };
+    }).filter((row): row is NonNullable<typeof row> => row !== null)
+      .sort((a, b) => b.createdAt - a.createdAt).slice(0, 50);
+    return { requests, serverNow: Date.now() };
+  }
+));
+
+/** Provider acknowledges or declines a request; only the named provider account can decide. */
+export const respondPublicProviderServiceRequest = functions.runWith(callable()).https.onCall(rateLimited(
+  "respondPublicProviderServiceRequest",
+  async (data, context) => {
+    if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to respond to a service request.");
+    const uid = context.auth.uid;
+    const requestId = typeof data?.requestId === "string" ? data.requestId.trim() : "";
+    const nextStatus = publicServiceRequestStatus(data?.status);
+    if (!requestId || requestId.length > 128 || requestId.includes("/") || !nextStatus) {
+      throw new functions.https.HttpsError("invalid-argument", "Choose a valid request response.");
+    }
+    await assertPublicProviderCapabilityOpen("MESSAGING");
+    const ref = db.collection("public_provider_service_requests").doc(requestId);
+    const result = await db.runTransaction(async (transaction) => {
+      const snap = await transaction.get(ref);
+      if (!snap.exists || snap.get("providerUid") !== uid) {
+        throw new functions.https.HttpsError("permission-denied", "This service request is not addressed to your account.");
+      }
+      const requesterUid = snap.get("requesterUid");
+      if (!validPublicProviderUid(requesterUid)) {
+        throw new functions.https.HttpsError("failed-precondition", "This service request is unavailable.");
+      }
+      await assertPublicProviderAccountsAvailableInTransaction(transaction, [uid, requesterUid]);
+      const status = snap.get("status");
+      if (status !== "OPEN") return { status: String(status || "UNKNOWN"), requesterUid: String(snap.get("requesterUid") || ""), changed: false };
+      transaction.update(ref, { status: nextStatus, updatedAt: Date.now() });
+      return { status: nextStatus, requesterUid: String(snap.get("requesterUid") || ""), changed: true };
+    });
+    if (result.changed && result.status === nextStatus && validPublicProviderUid(result.requesterUid)) {
+      const text = nextStatus === "ACKNOWLEDGED" ? "A provider acknowledged your service request." : "A provider declined your service request.";
+      try {
+        await db.collection("notifications").add({
+          userId: result.requesterUid,
+          type: "PUBLIC_PROVIDER_REQUEST_UPDATE",
+          providerServiceRequestId: requestId,
+          message: text,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          read: false,
+        });
+      } catch (error: any) {
+        console.warn("Provider service request update notification failed", { code: error?.code ?? "unknown" });
+      }
+      await sendUserPush(result.requesterUid, "Service request update", text, {
+        type: "PUBLIC_PROVIDER_REQUEST_UPDATE",
+        providerServiceRequestId: requestId,
+        expiresAt: String(Date.now() + 60 * 60_000),
+      });
+    }
+    return { requestId, status: result.status };
+  }
+));
+
+/** Create the first contact message from a live public profile or from an existing targeted request. */
+export const startPublicProviderContact = functions.runWith(callable()).https.onCall(rateLimited(
+  "startPublicProviderContact",
+  async (data, context) => {
+    if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to message this provider.");
+    await assertPublicProviderCapabilityOpen("MESSAGING");
+    const actorUid = context.auth.uid;
+    const body = normalizeProviderContactMessage(data?.message);
+    if (!body) throw new functions.https.HttpsError("invalid-argument", "Enter a message of up to 1,500 characters.");
+    const requestId = typeof data?.serviceRequestId === "string" ? data.serviceRequestId.trim() : "";
+    let requesterUid = actorUid;
+    let providerUid = typeof data?.providerUid === "string" ? data.providerUid.trim() : "";
+    let providerDisplayName = "";
+    if (requestId) {
+      if (requestId.length > 128 || requestId.includes("/")) throw new functions.https.HttpsError("invalid-argument", "This request is invalid.");
+      const requestSnap = await db.collection("public_provider_service_requests").doc(requestId).get();
+      if (!requestSnap.exists) throw new functions.https.HttpsError("not-found", "This service request is no longer available.");
+      const row = requestSnap.data() ?? {};
+      requesterUid = String(row.requesterUid || "");
+      providerUid = String(row.providerUid || "");
+      if (actorUid !== requesterUid && actorUid !== providerUid) throw new functions.https.HttpsError("permission-denied", "You cannot contact the parties to this request.");
+      providerDisplayName = typeof row.providerDisplayName === "string" ? row.providerDisplayName : "Provider";
+    } else {
+      if (!validPublicProviderUid(providerUid) || providerUid === actorUid) throw new functions.https.HttpsError("invalid-argument", "Choose a listed provider.");
+      const profileSnapshot = await db.collection("provider_directory").doc(providerUid).get();
+      const loaded = await loadPublicProvider(providerUid, profileSnapshot.data(), Date.now(), null);
+      if (!loaded) throw new functions.https.HttpsError("failed-precondition", "This provider is no longer listed. Refresh the directory.");
+      providerDisplayName = loaded.profile.displayName;
+    }
+    if (!validPublicProviderUid(requesterUid) || !validPublicProviderUid(providerUid) || requesterUid === providerUid) {
+      throw new functions.https.HttpsError("failed-precondition", "This contact is unavailable.");
+    }
+    await assertPublicContactPairNotBlocked(requesterUid, providerUid);
+    const existing = await db.collection("provider_contact_threads").where("requesterUid", "==", requesterUid).limit(100).get();
+    const existingThread = existing.docs.find((doc) => doc.get("providerUid") === providerUid && publicContactParticipantsMatch(doc.data(), actorUid));
+    const threadId = existingThread?.id ?? db.collection("provider_contact_threads").doc().id;
+    const { recipientUid } = await appendPublicProviderContactMessage(threadId, actorUid, body, existingThread ? undefined : {
+      requesterUid,
+      providerUid,
+      providerDisplayName,
+    });
+    await notifyPublicProviderContact(recipientUid, threadId, "PUBLIC_PROVIDER_MESSAGE");
+    return { threadId, recipientUid, createdAt: Date.now() };
+  }
+));
+
+/** Append-only, participant-checked message send for a contact thread independent of any job. */
+export const sendPublicProviderContactMessage = functions.runWith(callable()).https.onCall(rateLimited(
+  "sendPublicProviderContactMessage",
+  async (data, context) => {
+    if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to send this message.");
+    await assertPublicProviderCapabilityOpen("MESSAGING");
+    const actorUid = context.auth.uid;
+    const threadId = typeof data?.threadId === "string" ? data.threadId.trim() : "";
+    const body = normalizeProviderContactMessage(data?.message);
+    if (!threadId || threadId.length > 128 || threadId.includes("/") || !body) {
+      throw new functions.https.HttpsError("invalid-argument", "Enter a message and choose a valid contact thread.");
+    }
+    const result = await appendPublicProviderContactMessage(threadId, actorUid, body);
+    await notifyPublicProviderContact(result.recipientUid, threadId, "PUBLIC_PROVIDER_MESSAGE");
+    return { threadId, sent: true, createdAt: Date.now() };
+  }
+));
+
+/** Private, bounded inbox of provider-contact conversations for the authenticated participant. */
+export const getMyPublicProviderContactThreads = functions.runWith(callable()).https.onCall(rateLimited(
+  "getMyPublicProviderContactThreads",
+  async (_data, context) => {
+    if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to view conversations.");
+    const uid = context.auth.uid;
+    await assertPublicProviderAccountAvailable(uid);
+    const snapshot = await db.collection("provider_contact_threads").where("participantUids", "array-contains", uid).limit(100).get();
+    const participantUids = [...new Set(snapshot.docs.flatMap((doc) => {
+      const row = doc.data();
+      return publicContactParticipantsMatch(row, uid) ? [row.requesterUid, row.providerUid] : [];
+    }))];
+    const unavailable = await unavailablePublicProviderAccounts([uid, ...participantUids]);
+    if (unavailable.has(uid)) throw publicProviderAccountUnavailable();
+    const threads = snapshot.docs.flatMap((doc) => {
+      const row = doc.data();
+      if (row.deletionStatus === "PURGING" || !publicContactParticipantsMatch(row, uid) ||
+          unavailable.has(row.requesterUid) || unavailable.has(row.providerUid)) return [];
+      const providerDisplayName = typeof row.providerDisplayName === "string" ? row.providerDisplayName.slice(0, 100) : "Provider";
+      const lastMessageAt = Number(row.lastMessageAt);
+      return [{
+        threadId: doc.id,
+        requesterUid: row.requesterUid,
+        providerUid: row.providerUid,
+        providerDisplayName,
+        lastMessagePreview: typeof row.lastMessagePreview === "string" ? row.lastMessagePreview.slice(0, 160) : "",
+        lastMessageAt: Number.isSafeInteger(lastMessageAt) && lastMessageAt > 0 ? lastMessageAt : 0,
+        viewerRole: row.providerUid === uid ? "PROVIDER" : "REQUESTER",
+      }];
+    }).sort((a, b) => b.lastMessageAt - a.lastMessageAt);
+    return { threads, serverNow: Date.now() };
+  }
+));
 
 /**
  * Requirement 49: the announcements showing to THIS caller.
@@ -16764,6 +17805,16 @@ async function purgeStoragePrefix(
   try {
     const [files] = await bucket.getFiles({ prefix, autoPaginate: true });
     for (const file of files) {
+      if (prefix.startsWith("public_provider_photos/")) {
+        try {
+          // Rotate/revoke any bearer URL before attempting deletion. If the delete fails, the next
+          // account-deletion retry lists the same object and retries this revocation even if its
+          // provider_directory document was already removed.
+          await file.setMetadata({ metadata: { firebaseStorageDownloadTokens: "" } });
+        } catch {
+          pending += 1;
+        }
+      }
       try {
         await file.delete({ ignoreNotFound: true });
         deleted += 1;
@@ -16889,8 +17940,59 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
     }
   }
 
+  // This marker is the Firestore transaction fence for provider-profile saves, targeted requests, and
+  // contact creation/sends: a concurrent backend write either commits before this marker and is then
+  // included in cleanup, or retries and sees the lock. Storage create rules also consult the marker,
+  // but a direct Storage upload is not part of a Firestore transaction; any already-authorized upload
+  // racing the prefix sweep still requires emulator/deployed verification. Do not start destructive
+  // cleanup if the fence itself could not be written.
+  const deletionLockRef = db.collection("account_deletion_locks").doc(uid);
+  try {
+    await db.runTransaction(async (transaction) => {
+      const existing = await transaction.get(deletionLockRef);
+      if (!existing.exists) {
+        transaction.create(deletionLockRef, { uid, status: "PURGING", startedAt: Date.now() });
+      }
+    });
+  } catch {
+    throw new functions.https.HttpsError(
+      "unavailable",
+      "Account deletion could not be safely started. No account data was removed; please try again.",
+      { code: "PURGE_LOCK_FAILED" }
+    );
+  }
+
   let storageDeleted = 0;
   let storagePending = 0;
+  let firestoreDocsDeleted = 0;
+  let firestorePending = 0;
+  const deleteRef = async (ref: FirebaseFirestore.DocumentReference) => {
+    try {
+      await ref.delete();
+      firestoreDocsDeleted += 1;
+    } catch {
+      firestorePending += 1;
+    }
+  };
+
+  // Withdraw the public projection before cleaning its Storage object so fresh directory reads and
+  // rule-authorized photo fetches stop immediately. The token revocation and object deletion below
+  // also cover cached bearer URLs; if either stage fails, the auth account is kept for a retry.
+  try {
+    const publicProfileRef = db.collection("provider_directory").doc(uid);
+    const publicProfile = await publicProfileRef.get();
+    if (publicProfile.exists) {
+      await publicProfileRef.update({
+        published: false,
+        publishPhoto: false,
+        profileWithdrawnAt: Date.now(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+  } catch {
+    firestorePending += 1;
+  }
+
   try {
     const bucket = privatePhotoBucket();
     if (bucket) {
@@ -16906,16 +18008,6 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
     storagePending += 1;
   }
 
-  let firestoreDocsDeleted = 0;
-  let firestorePending = 0;
-  const deleteRef = async (ref: FirebaseFirestore.DocumentReference) => {
-    try {
-      await ref.delete();
-      firestoreDocsDeleted += 1;
-    } catch {
-      firestorePending += 1;
-    }
-  };
   const deleteMatches = async (collection: string, field: string) => {
     try {
       const snapshot = await db.collection(collection).where(field, "==", uid).get();
@@ -17036,6 +18128,51 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
       firestorePending += 1;
     }
   }
+  // Public-provider contact threads are shared private conversations. Mark each parent as purging in a
+  // transaction first: message senders re-read the parent in their own transaction and refuse a thread
+  // marked PURGING, so a concurrent send cannot create an orphan after the subcollection scan.
+  try {
+    const threads = await db.collection("provider_contact_threads")
+      .where("participantUids", "array-contains", uid)
+      .get();
+    for (const thread of threads.docs) {
+      let canPurgeThread = false;
+      try {
+        canPurgeThread = await db.runTransaction(async (transaction) => {
+          const current = await transaction.get(thread.ref);
+          if (!current.exists) return false;
+          transaction.update(thread.ref, { deletionStatus: "PURGING", updatedAt: Date.now() });
+          return true;
+        });
+      } catch {
+        firestorePending += 1;
+      }
+      if (!canPurgeThread) continue;
+
+      let messagesDeleted = true;
+      try {
+        const messages = await thread.ref.collection("messages").get();
+        for (const message of messages.docs) {
+          try {
+            await message.ref.delete();
+            firestoreDocsDeleted += 1;
+          } catch {
+            firestorePending += 1;
+            messagesDeleted = false;
+          }
+        }
+      } catch {
+        firestorePending += 1;
+        messagesDeleted = false;
+      }
+      // Keep the PURGING parent if any child could not be removed. A retry can still find it by the
+      // participant array; deleting the parent would hide, not erase, a surviving message subcollection.
+      if (messagesDeleted) await deleteRef(thread.ref);
+    }
+  } catch {
+    firestorePending += 1;
+  }
+
   for (const rule of QUERY_DELETIONS) {
     await deleteMatches(rule.collection, rule.field);
   }
@@ -17088,7 +18225,21 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
     disputesRedacted,
     disputesRedactionPending,
   };
-  const complete = mayDeleteAuthUser(progress);
+  let complete = mayDeleteAuthUser(progress);
+  if (complete) {
+    // Keep the UID-only tombstone through the ID-token lifetime and the published audit retention
+    // window, so a client that has not yet completed Auth deletion cannot recreate a profile or send a
+    // final contact/request after the data purge has finished. Incomplete locks intentionally have no
+    // completion timestamp and therefore do not age out in the retention sweep.
+    try {
+      await deletionLockRef.set({ status: "PURGED", completedAt: Date.now() }, { merge: true });
+    } catch (error) {
+      console.warn("Account deletion lock completion marker could not be written", { code: (error as any)?.code ?? "unknown" });
+      firestorePending += 1;
+      progress.firestorePending = firestorePending;
+      complete = false;
+    }
+  }
   const retained = retainedRecords();
   const notice = buildErasureNotice({
     deletedRecords: firestoreDocsDeleted,

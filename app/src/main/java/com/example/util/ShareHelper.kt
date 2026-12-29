@@ -36,25 +36,23 @@ object ShareHelper {
         context.startActivity(shareIntent)
     }
 
-    fun shareProviderProfile(context: Context, name: String, trade: String, rating: Double, endorsements: Int, district: String) {
-        val shareText = """
-            ⭐ Recommended Verified Craftsman on Skills Exchange:
-            👤 Name: $name
-            🔧 Trade / Skill: $trade
-            🌟 Rating: $rating/5.0 ($endorsements Endorsements)
-            📍 District: $district
-            
-            🛡️ Verified with National ID & Secure Mobile Money Escrow.
-        """.trimIndent()
+    fun shareProviderProfile(context: Context, name: String, skill: String?, district: String?) {
+        val displayName = name.trim().ifEmpty { "Provider" }
+        val details = buildList {
+            add("Name: $displayName")
+            skill?.trim()?.takeIf { it.isNotEmpty() }?.let { add("Main skill: $it") }
+            district?.trim()?.takeIf { it.isNotEmpty() }?.let { add("Area: $it") }
+        }
+        val shareText = "Skills Exchange provider profile:\n${details.joinToString("\n")}"
 
         val sendIntent = Intent().apply {
             action = Intent.ACTION_SEND
             putExtra(Intent.EXTRA_TEXT, shareText)
-            putExtra(Intent.EXTRA_TITLE, "Recommend $name ($trade)")
+            putExtra(Intent.EXTRA_TITLE, "$displayName on Skills Exchange")
             type = "text/plain"
         }
 
-        val shareIntent = Intent.createChooser(sendIntent, "Recommend Craftsman via")
+        val shareIntent = Intent.createChooser(sendIntent, "Share provider profile")
         shareIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(shareIntent)
     }

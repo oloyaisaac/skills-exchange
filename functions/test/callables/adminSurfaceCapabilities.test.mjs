@@ -57,6 +57,21 @@ function withBackend() {
   return { fake, load: () => loadBackendWithFakeFirestore(fake) };
 }
 
+function sensitiveEntries(fake) {
+  return [...fake.rows("sensitive_access_ledger").values()].flatMap(row => row.entries ?? []);
+}
+
+function failSensitiveReadAudit(fake) {
+  const original = fake.runTransaction.bind(fake);
+  fake.runTransaction = (callback, ...args) => original(tx => callback({
+    ...tx,
+    get: async ref => {
+      if (ref.collectionPath === "sensitive_access_ledger") throw new Error("injected sensitive-read audit failure");
+      return tx.get(ref);
+    },
+  }), ...args);
+}
+
 async function refusal(promise) {
   try {
     await promise;
@@ -95,19 +110,22 @@ test("a support officer cannot read the SMS overview, and a safety officer can",
 
 test("a payment administrator cannot review a worker's KYC or guarantors", async () => {
   // The role the matrix keeps away from identity documents.
-  const { load } = withBackend();
+  const { fake, load } = withBackend();
   const { lib } = await load();
 
   for (const [name, args] of [
     ["reviewWorkerApplication", { userId: WORKER, decision: "APPROVE" }],
     ["getPendingVerificationQueue", {}],
-    ["getGuarantorSubmission", { workerId: WORKER }],
+    ["getGuarantorSubmission", { workerId: WORKER, purposeRef: "verification:guarantor_review" }],
     ["reviewGuarantorSubmission", { workerId: WORKER, decision: "APPROVE", guarantors: [] }],
   ]) {
     const refused = await refusal(lib[name].run(args, PAYMENTS));
     assert.equal(refused.code, "permission-denied", `${name} must refuse a payment administrator`);
     assert.match(refused.message, /verification\.review/, `${name} must name the capability`);
   }
+  assert.equal(fake.reads.some(read => read.doc === `guarantor_submissions/${WORKER}` ||
+    read.collection === "guarantors" || read.collection === "worker_kyc"), false,
+  "the refused role must not read any worker identity details");
 });
 
 test("a verification officer can work the KYC queue and decide", async () => {
@@ -128,6 +146,131 @@ test("a verification officer can work the KYC queue and decide", async () => {
   );
   assert.equal(decided.success, true);
   assert.equal(fake.rows("worker_kyc").get(WORKER).status, "APPROVED");
+});
+
+test("guarantor detail disclosure is audited to the subject before the callable returns", async () => {
+  const { fake, load } = withBackend();
+  fake.seedCollection("guarantors", {
+    guarantor_1: {
+      workerKycId: WORKER,
+      fullName: "Guarantor Test",
+      nationalIdNumber: "CM90012345678AB",
+      phoneNumber: "+256700000000",
+    },
+  });
+  const { lib } = await load();
+
+  const detail = await lib.getGuarantorSubmission.run({
+    workerId: WORKER,
+    includeFullNin: true,
+    purposeRef: "verification:guarantor_review",
+  }, VERIFIER);
+
+  assert.equal(detail.workerId, WORKER);
+  assert.equal(detail.guarantors[0].nationalIdNumber, "CM90012345678AB");
+  const entries = sensitiveEntries(fake);
+  assert.equal(entries.length, 1);
+  assert.deepEqual(
+    {
+      actorUid: entries[0].actorUid,
+      action: entries[0].action,
+      recordType: entries[0].recordType,
+      subjectUid: entries[0].subjectUid,
+      purposeRef: entries[0].purposeRef,
+      outcome: entries[0].outcome,
+      resultCount: entries[0].resultCount,
+    },
+    {
+      actorUid: "verifier_1",
+      action: "READ_SENSITIVE_RECORD",
+      recordType: "kyc_document",
+      subjectUid: WORKER,
+      purposeRef: "verification:guarantor_review",
+      outcome: "GRANTED",
+      resultCount: 1,
+    }
+  );
+});
+
+test("guarantor detail with no approved purpose is refused, subject-attributed, and does not read KYC", async () => {
+  const { fake, load } = withBackend();
+  const { lib } = await load();
+
+  for (const data of [
+    { workerId: WORKER },
+    { workerId: WORKER, purposeRef: "unapproved:curiosity" },
+  ]) {
+    const refused = await refusal(lib.getGuarantorSubmission.run(data, VERIFIER));
+    assert.equal(refused.code, "permission-denied");
+    assert.match(refused.message, /purpose/i);
+  }
+  assert.equal(fake.reads.some(read => read.doc === `guarantor_submissions/${WORKER}`), false);
+  const entries = sensitiveEntries(fake);
+  assert.equal(entries.length, 2);
+  assert.ok(entries.every(entry => entry.recordType === "kyc_document" && entry.subjectUid === WORKER &&
+    entry.purposeRef === "(none supplied)" && entry.outcome === "DENIED" && entry.resultCount === 0));
+  assert.deepEqual(entries.map(entry => entry.denialReason), ["NO_PURPOSE", "INVALID_PURPOSE"]);
+  assert.equal(JSON.stringify(entries).includes("unapproved:curiosity"), false,
+    "untrusted purpose text must never reach the audit trail");
+});
+
+test("a missing guarantor submission is recorded as a subject-attributed denial", async () => {
+  const { fake, load } = withBackend();
+  const { lib } = await load();
+  const missingWorker = "worker_missing_submission";
+
+  await assert.rejects(
+    lib.getGuarantorSubmission.run({
+      workerId: missingWorker,
+      purposeRef: "verification:guarantor_review",
+    }, VERIFIER),
+    error => {
+      assert.equal(error.code, "not-found");
+      return true;
+    }
+  );
+
+  const entries = sensitiveEntries(fake);
+  assert.equal(entries.length, 1);
+  assert.deepEqual(
+    {
+      recordType: entries[0].recordType,
+      subjectUid: entries[0].subjectUid,
+      purposeRef: entries[0].purposeRef,
+      outcome: entries[0].outcome,
+      denialReason: entries[0].denialReason,
+      resultCount: entries[0].resultCount,
+    },
+    {
+      recordType: "kyc_document",
+      subjectUid: missingWorker,
+      purposeRef: "verification:guarantor_review",
+      outcome: "DENIED",
+      denialReason: "SUBMISSION_NOT_FOUND",
+      resultCount: 0,
+    }
+  );
+  assert.equal(fake.reads.some(read => read.collection === "guarantors" || read.collection === "worker_kyc"), false,
+    "missing submissions must not fan out to dependent identity records");
+});
+
+test("guarantor detail fails closed if the sensitive-read audit append fails", async () => {
+  const { fake, load } = withBackend();
+  failSensitiveReadAudit(fake);
+  const { lib } = await load();
+
+  await assert.rejects(
+    lib.getGuarantorSubmission.run({
+      workerId: WORKER,
+      purposeRef: "verification:guarantor_review",
+    }, VERIFIER),
+    error => {
+      assert.equal(error.code, "internal");
+      assert.match(error.message, /No sensitive data was returned/);
+      return true;
+    }
+  );
+  assert.equal(fake.rows("sensitive_access_ledger").size, 0);
 });
 
 test("a support officer cannot read the dispute queue, and a dispute investigator can", async () => {
