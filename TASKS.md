@@ -3293,12 +3293,15 @@ movement was performed.
 ## 2026-11-24 — Revalidation and focused audit-classification task
 
 This is a continuation of the pilot overlay, not a new PRD story. Current branch `arena/15535ed2-skills-exchange`
-is pinned by the session; current local `HEAD` is `48a914ce9080e5288e1fadbbf1163c8c3f5cb647`. Latest
-`origin/main` is `aac20b26c63d399c28040f12a249f8e10b7c43e2`; local `48a914ce` is not its ancestor. GitHub reports
+is pinned by the session. The source/test snapshot for this revalidation was code commit
+`48a914ce9080e5288e1fadbbf1163c8c3f5cb647`; the tracker/readiness documentation was initially committed as
+`04f55ab71384bcdab36c9d802b633756f98fe05a`. Latest `origin/main` is `aac20b26c63d399c28040f12a249f8e10b7c43e2`;
+local `48a914ce` is not its ancestor. GitHub reports
 PR #289 MERGED at that commit, even though the current session note describes `pr_open`; the API `mergedAt`
 (2026-12-29) is future-dated relative to this audit clock, so the timestamp is not used as chronology. No PR
-state change was attempted. The code commit is local and not pushed; no new integration PR exists. The 75 absent
-tracked `functions/coverage/tmp` files were left untouched.
+state change was attempted. At the initial tracker commit, code `48a914ce` and documentation `04f55ab` were
+local and unpushed; no new integration PR exists. The 75 absent tracked `functions/coverage/tmp` files were
+left untouched.
 
 ### Per-task record
 

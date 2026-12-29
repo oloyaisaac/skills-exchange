@@ -4426,12 +4426,15 @@ There are 90 days to the proposed 22 February implementation cutoff and 28 days 
 
 ## 2026-11-24 — Fresh source revalidation and focused audit-classification fix
 
-Current branch `arena/15535ed2-skills-exchange` is pinned by the session. The latest fetched `origin/main` is
+Current branch `arena/15535ed2-skills-exchange` is pinned by the session. The source/test snapshot for this
+revalidation was code commit `48a914ce9080e5288e1fadbbf1163c8c3f5cb647`; the tracker/readiness documentation
+was initially committed as `04f55ab71384bcdab36c9d802b633756f98fe05a`. The latest fetched `origin/main` is
 `aac20b26c63d399c28040f12a249f8e10b7c43e2`; local `48a914ce` is not an ancestor of it. GitHub reports PR #289
 **MERGED** at that commit, despite the latest session note saying `pr_open`. The API's `mergedAt` value is
 2026-12-29, future-dated against the 2026-11-24 audit clock; use the reported state and SHA, not that timestamp,
 for chronology. No merge/reopen/revert was attempted in this cycle. A separate clean integration worktree was
-not created. The focused code commit is local and unpushed; no new integration PR was opened.
+not created. At the initial tracker commit, code `48a914ce` and documentation `04f55ab` were local/unpushed;
+no new integration PR was opened.
 
 Current PRD census, computed from `prd.json` story objects: **403 unique stories, 235 DONE, 168 non-DONE**;
 raw statuses are 22 IN_PROGRESS, 15 IMPLEMENTING, 15 TESTING, 31 VERIFICATION_PENDING, 8 UNVERIFIED,

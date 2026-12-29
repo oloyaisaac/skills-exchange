@@ -2,7 +2,8 @@
 
 Added `docs/triage/KAMPALA_PILOT_EXECUTION_TRACKER_2026-11-24.md`, an inventory of every existing non-DONE
 PRD story (168 rows; no duplicate/new PRD IDs) with priority, category, source status, dependencies, files,
-implementation notes, executed tests, evidence, SHA, blocker and next action. Recomputed `prd.json`: 403
+implementation notes, executed tests, evidence, SHA, blocker and next action. The initial tracker/readiness
+commit is `04f55ab71384bcdab36c9d802b633756f98fe05a` (parent: source/test snapshot `48a914ce9080e5288e1fadbbf1163c8c3f5cb647`). Recomputed `prd.json`: 403
 unique stories, 235 DONE, 168 non-DONE, with a 113-ID `completed_stories` list that disagrees with object
 statuses. The reciprocal `GAP-002`/`GAP-003` dependency remains unchanged.
 
