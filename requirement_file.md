@@ -10,7 +10,7 @@ The current repository scope has two native Android experiences:
 1. **Client Experience (Android App)**: Search nearby specialists, post jobs, receive and compare multiple quotes, hire workers, negotiate recurring contracts, fund Mobile Money escrow, verify doorstep arrivals, chat, and review workers.
 2. **Worker Experience (Android App)**: Separate worker dashboard gated by identity verification and training activation. Allows workers to toggle availability, browse job requests, submit quotes, request material advances, submit ground proof photos, and receive Mobile Money payouts.
 
-Administrative capabilities are a requested product area, not a third surface selected for this branch. The requirements describe verification, activation, dispute, and support operations; the current Android app has no native operator destinations, and no separate web dashboard architecture has been approved. Server callables remain capability-gated and audited. See §10 and §14 Q10; this scope does not choose web.
+Administrative capabilities are a requested product area, not a third native Android surface. The user selected a separate web dashboard as the product/platform direction (`D-2026-11-24-87`; its date label is inferred from session metadata and was not explicitly confirmed); the current Android app remains customer/worker-only with no native operator destinations. This direction is not an approved technical architecture, access model, or implementation authorization. Server callables remain capability-gated and audited. See §10 and §14 Q10 for the remaining approval gates.
 
 ### Unified Account Model
 A user creates a single account during registration and selects an initial mode (`Client` or `Worker`).
@@ -36,7 +36,7 @@ A user creates a single account during registration and selects an initial mode 
 9. **Dual Marketplace Discovery**: Support both direct nearby worker selection and open job multi-quote bidding.
 10. **One-Time & Recurring Contracts**: Support single jobs and recurring contract schedules (Daily, Weekly, Bi-weekly, Monthly, Custom) with negotiated pricing.
 11. **Escrow Payments & Doorstep Security**: Mobile Money (MTN MoMo / Airtel Money) escrow lock, dynamic 4-digit doorstep PIN generation, and emergency SOS alerts.
-12. **Administrative Operations Architecture (DEFERRED; platform unresolved)**: §10 records a requested separate-web target, not an approved architecture. Resolve the product/platform decision and approve specification/access before implementation; do not infer web from the proposal or historical in-app direction.
+12. **Administrative Operations Architecture (DEFERRED; web platform selected, technical gates pending)**: The user selected a separate web dashboard (`D-2026-11-24-87`; its date label is inferred from session metadata and was not explicitly confirmed). Approve the technical specification/access model and named operator authorization before implementation; this selection does not approve a framework, domain, hosting model, or deployment.
 
 ---
 
@@ -79,7 +79,7 @@ A user creates a single account during registration and selects an initial mode 
 
 ### Permission Matrix
 
-| Operation / Feature | Client Mode | Unverified Worker | Active Worker | Authorized Operator (platform unresolved) | Guest |
+| Operation / Feature | Client Mode | Unverified Worker | Active Worker | Authorized Operator (web selected; access pending) | Guest |
 |---|---|---|---|---|---|
 | Browse nearby workers | ✅ | ✅ | ✅ | ✅ | ✅ |
 | Search 125-service catalog | ✅ | ✅ | ✅ | ✅ | ✅ |
@@ -378,9 +378,9 @@ Client-facing worker profiles display public trust indicators without leaking se
 
 ## 10. Administrative Web Dashboard Specification
 
-**Status and scope:** This section records a requested target, not evidence of an implemented, approved, or deployed portal. §14 Q10 remains unresolved, and the historical in-app direction in `D-2026-10-15-2` conflicts with this separate-web target. The current task scope keeps Android customer/worker-only and removes native operator destinations; it does not select a web architecture. PRD `ADMIN-001` remains `UNVERIFIED`. Do not implement, deploy, or provision a dashboard until the product owner resolves the platform, approves the architecture/spec and access, and authorizes named operator provisioning. No dashboard is established in this repository.
+**Status and scope:** The user selected a separate web dashboard as the product/platform direction (`D-2026-11-24-87`; its date label is inferred from session metadata and was not explicitly confirmed). This section remains a requested functional target, not an approved technical architecture/access model or evidence of a complete, approved, or deployed portal. A limited read-only dashboard prototype and queue callables now exist on this branch for engineering review; they do not satisfy ADMIN-001 or authorize operational use. Android remains customer/worker-only and native operator destinations remain removed. PRD `ADMIN-001` remains `UNVERIFIED`; related operator-console audits remain `BLOCKED`; `REM-132` remains `IN_PROGRESS`. The limited read-only prototype is not an approved operational dashboard. Do not expand it into an operational surface, deploy it, or provision operators until the technical specification/access model is approved and named operator authorization is recorded. No approved operational dashboard or deployed operator surface is established in this repository.
 
-A dedicated web-based operational portal (`admin.skillsexchange.app`) is recorded as a requested functional target only, not an approved architecture or platform decision:
+A dedicated separate web operational portal is the selected product/platform direction, and the user requested a Vercel-generated URL. A filtered search found no existing Skills Exchange project; the unconnected `skills-exchange-operator-preview` project now exists with static notice-preview build settings. It has no source connection, deployment, alias, or URL. Vercel reports the notice-only file deployment is missing the required `projectSettings` object; the connector accepts `project_settings` only as a string or null, and rejects an object before sending it. No page is live. The approved notice-only preview does not satisfy or relax the operational dashboard gates. The limited read-only prototype in `admin-dashboard/` is a local engineering artifact, not an approved or deployed operator portal; its narrow queue surface does not implement the requested review, activation, dispute-resolution, or support-management workflows. The existing `admin.skillsexchange.app` reference is a requested name only; custom domain, framework, and access-protection design remain unapproved:
 
 ```text
 Admin Web Dashboard
@@ -420,7 +420,7 @@ Admin Web Dashboard
 - **KYC-01 (NEW REQUIREMENT)**: Missing 2-guarantor data model and National ID photo upload pipeline.
 - **KYC-02 (NEW REQUIREMENT)**: Missing verification state machine (`UNDER_REVIEW`, `CHANGES_REQUIRED`, `APPROVED`) and 48h SLA tracking timestamps.
 - **TRAIN-01 (NEW REQUIREMENT)**: Missing 2-3 day training tracking and admin activation gate.
-- **ADMIN-01 (REQUESTED; PLATFORM UNRESOLVED)**: The operator surface and its architecture are not approved for implementation; resolve the product/platform decision before specifying or building a dashboard.
+- **ADMIN-01 (SEPARATE WEB PLATFORM SELECTED; SPEC/ACCESS PENDING)**: The user selected a separate web operator surface (`D-2026-11-24-87`; its date label is inferred from session metadata and was not explicitly confirmed). The technical architecture and access model are not approved; obtain approved specification/access and named operator authorization before operational implementation.
 - **SKILL-01 (NEW REQUIREMENT)**: 125-service taxonomy data catalog and related-skill validation logic missing.
 - **AUTH-01 (CONFIRMED)**: Phone authentication and Google Sign-In are simulated with local state flags.
 - **PAY-01 (CONFIRMED)**: Mobile Money collection relies on coroutine `delay()` calls instead of live gateway API.
@@ -439,7 +439,7 @@ The project backlog is organized into **15 Logical Implementation Phases**:
 6. Phase 6: Worker KYC Verification & Guarantor Engine (2 Guarantors + Document Upload)
 7. Phase 7: Verification Lifecycle, Changes-Required & 48h SLA Tracking
 8. Phase 8: Worker Training Tracking & Activation Gating
-9. Phase 9: Administrative Operations Surface & Verification Queue (DEFERRED; platform unresolved)
+9. Phase 9: Administrative Operations Surface & Verification Queue (DEFERRED; web platform selected, spec/access pending)
 10. Phase 10: Core Marketplace, Quotes & Job Types (One-Time & Recurring)
 11. Phase 11: Mobile Money Payments & Escrow Engine
 12. Phase 12: Location Privacy, Google Maps & AI Services
@@ -755,7 +755,7 @@ The following questions remain unresolved and should be answered before implemen
 7. **MAP-003:** Is the COMM-001 masked-chat mechanism already reachable from the active-job context?
 8. **Worker Bidding UX:** When a worker taps "Submit Quote", should the UI present a bottom sheet modal capturing hourly rate, estimated hours, and notes, and update the existing JobQuoteEntity immediately?
 9. **Cancellation Policy:** When a client cancels a job after worker selection but before work starts, should there be an automated callout fee deduction ($5.00/UGX equivalent) to compensate the worker for travel?
-10. **Admin Portal Architecture (UNRESOLVED):** Should the Admin Operations Console be an internal Android debug drawer/screen or a separate web portal (Next.js/React) connecting to existing Cloud Functions? Section 10 records the requested separate-web target; `D-2026-10-15-2` records an earlier in-app direction. The current branch keeps Android customer/worker-only but does not choose the web option. Keep PRD `ADMIN-001` `UNVERIFIED`; no dashboard implementation, deployment, or provisioning is authorized without an explicit product decision, approved spec/access, and named operator approvals.
+10. **Admin Portal Platform (SELECTED; technical architecture pending):** The user selected a separate web dashboard as the product/platform direction (`D-2026-11-24-87`; its date label is inferred from session metadata and was not explicitly confirmed), while keeping Android customer/worker-only. This resolves the Android-vs-web platform choice only; it does not select a framework, hosting/auth design, or authorize an operational dashboard or operator provisioning. The separately approved notice-only Vercel preview project is configured but undeployed because the connector cannot supply Vercel's required first-deployment settings object. Keep PRD `ADMIN-001` `UNVERIFIED` until the approved technical specification/access model and named operator authorization are recorded.
 
 ---
 
@@ -770,7 +770,7 @@ The project backlog is organized into **17 Logical Implementation Phases**:
 6. Phase 6: Worker KYC Verification & Guarantor Engine (2 Guarantors + Document Upload)
 7. Phase 7: Verification Lifecycle, Changes-Required & 48h SLA Tracking
 8. Phase 8: Worker Training Tracking & Activation Gating
-9. Phase 9: Administrative Operations Surface & Verification Queue (DEFERRED; platform unresolved)
+9. Phase 9: Administrative Operations Surface & Verification Queue (DEFERRED; web platform selected, spec/access pending)
 10. Phase 10: Core Marketplace, Quotes & Job Types (One-Time & Recurring)
 11. Phase 11: Mobile Money Payments & Escrow Engine
 12. Phase 12: Location Privacy, Google Maps & AI Services
@@ -824,9 +824,9 @@ The project backlog is organized into **17 Logical Implementation Phases**:
    - Add a "Re-Hire Specialist" shortcut on `JobHistorySheet`.
    - Provide an optional tip field (e.g. 5%, 10%, or custom UGX) during final escrow release.
 
-### 15.3 Platform Administrator Experience Requirements (REQUESTED; platform unresolved)
+### 15.3 Platform Administrator Experience Requirements (REQUESTED; web direction selected, approval pending)
 
-**Status:** The following are requested operational capabilities, not evidence of a current operator UI or approval to build one. The current Android app is customer/worker-only; §14 Q10 and PRD `ADMIN-001` remain unresolved/unverified. Preserve server-side capability checks and audits. Do not implement, deploy, or provision an operator surface without an explicit product/platform decision, approved specification/access, and named operator authorization.
+**Status:** The following are requested operational capabilities, not evidence of a complete or approved operator UI, or approval to expand the current prototype. A limited read-only prototype and server queue callables exist for engineering review; review, activation, dispute resolution, and ticket-update workflows remain unwired, and no production/deployed operator surface is established. The user selected a separate web dashboard (`D-2026-11-24-87`; its date label is inferred from session metadata and was not explicitly confirmed); the current Android app remains customer/worker-only. PRD `ADMIN-001` remains `UNVERIFIED`, related audits remain `BLOCKED`, and `REM-132` remains `IN_PROGRESS`. The Vercel notice-only preview project is not an operator surface and has no deployment. Preserve server-side capability checks and audits. Do not expand the prototype into an operational surface, deploy it, or provision operators until the technical specification/access model is approved and named operator authorization is recorded.
 
 1. **Administrative Operations Surface**:
    - If an operator surface is approved, it should connect to the server-authorized verification operations (`getPendingVerificationQueue`, `reviewWorkerApplication`, and `setWorkerActivationStatus`).
@@ -855,11 +855,11 @@ This addendum does not replace or amend the requirements above. It records the r
 | Requirement (section) | Observed state | Reviewer |
 |---|---|---|
 | §5 Worker KYC document privacy and retention | Private storage rules exist; erasure of Storage objects on account deletion is absent | R09 |
-| §5/§15.3 Admin review of National ID and guarantor evidence | Capability-gated callables exist; the current branch has no native operator UI or web portal, and no named operator access/provisioning approval is established | R06/R15 |
+| §5/§15.3 Admin review of National ID and guarantor evidence | Capability-gated callables exist; native operator destinations are removed and a limited read-only web prototype exists for engineering review, but it does not implement document review and is not approved for operations. Named operator access/provisioning approval is not established | R06/R15 |
 | §9 Escrow lock and verified payout | Server collection/confirmation core exists; release/payout paths have no client caller; refunds absent | R08 |
 | §9 Doorstep 4-digit PIN | Plaintext Room field with default `4829`, displayed in clear text, verification accepts a client-supplied expected value and has no attempt limit | R10/R07 |
 | §9 Emergency SOS alerts | Incident record and authorization exist; SMS dispatch is a logging stub returning "SENT" | R10 |
-| §10 Admin web dashboard | Not present; current native operator destinations are removed and web-vs-Android architecture remains unresolved | R15 |
+| §10 Admin web dashboard | A limited read-only prototype and scoped queue callables exist for engineering review; no approved operational portal or approved architecture/access model exists. Native operator destinations remain removed and the separate web platform direction is selected | R15 |
 | §14 Notifications (job/quote/payment) | Client receive path exists; no server-side FCM send found | R03 |
 | §15.2 Scheduling, address details, cancellation/refund, re-hire/gratuity | Partial or absent; see TASKS/prd notes | R02/R15 |
 | §15.3 Live SOS desk, financial reconciliation, remote fee configuration | Not implemented | R10/R08/R15 |
@@ -947,7 +947,7 @@ REM-001, which still needs a JDK and Android SDK to verify.
 
 ### 18.4 Wave 1b: server-side operator authorization and claim provisioning
 
-**Current branch scope:** `getAdminAccess` and capability-gated callables are backend contracts, not evidence of a composed Android operator UI or an approved separate dashboard. The native app is customer/worker-only; the platform decision and PRD `ADMIN-001` remain unresolved/unverified. No dashboard provisioning occurred.
+**Current branch scope:** `getAdminAccess` and capability-gated callables remain backend contracts. A limited read-only web prototype and scoped queue callables now exist for engineering review; they do not constitute an approved or deployed operational dashboard, nor do they establish the requested technical architecture/access specification. The user selected a separate web dashboard (`D-2026-11-24-87`; its date label is inferred from session metadata and was not explicitly confirmed); Android remains customer/worker-only. PRD `ADMIN-001` remains `UNVERIFIED` pending approved technical specification/access and named operator authorization. The notice-only Vercel project exists but is undeployed; no operator accounts/roles or production dashboard were provisioned.
 
 - **REM-023 / SEC-011:** the backend access response is provided by `getAdminAccess`. There are exactly
   **two** known writers of the administrative custom claims, and neither may produce a legacy-only
@@ -975,7 +975,7 @@ REM-001, which still needs a JDK and Android SDK to verify.
 
 ### 18.6 Wave 1d: README accuracy
 
-- **REM-071:** the README no longer claims an Airtel Money integration or an implemented admin dashboard. It now states that the current Android app has no native operator UI, no separate web dashboard is established, and the platform decision is unresolved. A checker enforces the caveat and links.
+- **REM-071:** the README no longer claims an Airtel Money integration or a completed/approved operational admin dashboard. It identifies the limited local read-only prototype and states that approved technical specification/access and named operator authorization remain pending. A checker enforces the caveat and links.
 
 ### 18.7 Wave 1e: money path
 
@@ -2084,8 +2084,7 @@ capability without gaining payment, KYC-document or private-message authority. D
 tickets, messages, operator actions, idempotency records and reference sequences is denied by Firestore
 rules. Composite customer-list and operator-queue indexes are declared. The Android typed client and customer
 support centre remain connected; the former capability-gated operator queue/detail sheet is no longer
-composed on the current customer/worker-only branch. Operator callables remain capability-gated and audited;
-no separate dashboard platform has been selected or established.
+composed on the current customer/worker-only branch. Operator callables remain capability-gated and audited. The separate web direction is selected, and a limited read-only prototype now surfaces a minimized support queue for engineering review; ticket-update workflows, approved architecture/access, and named operator authorization remain pending. REM-132 stays IN_PROGRESS.
 
 **Workflow rules:** statuses are `OPEN`, `IN_PROGRESS`, `WAITING_FOR_USER` and terminal `CLOSED`. A
 customer reply may move a non-closed ticket to `OPEN`; it is refused for closed or malformed statuses.

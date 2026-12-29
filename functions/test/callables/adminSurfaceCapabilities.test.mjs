@@ -19,7 +19,7 @@ import assert from "node:assert/strict";
 
 import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from "../support/fakeFirestore.mjs";
 
-const TOKEN = (uid, roles) => ({ auth: { uid, token: { admin: true, uid, adminRoles: roles } } });
+const TOKEN = (uid, roles) => ({ auth: { uid, token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid, adminRoles: roles } } });
 
 const VERIFIER = TOKEN("verifier_1", ["verification_officer"]);
 const DISPUTES = TOKEN("disputes_1", ["dispute_investigator"]);
@@ -196,7 +196,7 @@ test("the pre-migration admin claim still passes every newly gated callable", as
   // LEGACY_ADMIN_ROLES. If this fails, the deployment order is wrong, not the test.
   const { load } = withBackend();
   const { lib } = await load();
-  const LEGACY = { auth: { uid: "legacy_1", token: { admin: true, uid: "legacy_1" } } };
+  const LEGACY = { auth: { uid: "legacy_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "legacy_1" } } };
 
   const results = await Promise.all([
     lib.getSmsMessagingOverview.run({}, LEGACY),

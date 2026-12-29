@@ -88,7 +88,7 @@ test("every role the rules name is a real role", () => {
   for (const candidate of looksLikeRole) {
     assert.ok(
       ADMIN_ROLES.includes(candidate),
-      `firestore.rules names '${candidate}', which is not one of the seven server roles. ` +
+      `firestore.rules names '${candidate}', which is not one of the server's declared roles. ` +
         `If it is a new role, add it to functions/src/adminRoles.ts first.`
     );
   }

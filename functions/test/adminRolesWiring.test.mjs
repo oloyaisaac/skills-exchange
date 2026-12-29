@@ -1,7 +1,7 @@
 /**
  * Least privilege for administrators, and the migration boundary that makes it safe to ship.
  *
- * `adminRoles.ts` held a complete role matrix — seven roles, twenty-one capabilities, a grant table,
+ * `adminRoles.ts` held a complete role matrix — eight backend roles, twenty-eight capabilities, a grant table,
  * purpose-based evidence access — and **nothing called it**. Every administrative callable used the flat
  * `admin: true` claim, so a support officer and a payment administrator held identical power, and a
  * read-only auditor could refund escrow.

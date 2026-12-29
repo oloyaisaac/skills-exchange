@@ -8,9 +8,9 @@ import { commitDisputeAppealTransition } from "../../lib/disputeAppeal.js";
 const CLIENT = { auth: { uid: "client_01", token: {} } };
 const WORKER = { auth: { uid: "worker_01", token: {} } };
 const STRANGER = { auth: { uid: "stranger_01", token: {} } };
-const DECIDER = { auth: { uid: "decider_01", token: { admin: true, uid: "decider_01", adminRoles: ["dispute_investigator"] } } };
-const ORIGINAL_DECIDER = { auth: { uid: "original_1", token: { admin: true, uid: "original_1", adminRoles: ["dispute_investigator"] } } };
-const OTHER_DECIDER = { auth: { uid: "reviewer_02", token: { admin: true, uid: "reviewer_02", adminRoles: ["dispute_investigator"] } } };
+const DECIDER = { auth: { uid: "decider_01", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "decider_01", adminRoles: ["dispute_investigator"] } } };
+const ORIGINAL_DECIDER = { auth: { uid: "original_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "original_1", adminRoles: ["dispute_investigator"] } } };
+const OTHER_DECIDER = { auth: { uid: "reviewer_02", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "reviewer_02", adminRoles: ["dispute_investigator"] } } };
 const NOW = Date.now();
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -254,7 +254,7 @@ test("GAP-015 admin decision requires the dispute.decide capability", async () =
   const store = seed();
   const { lib } = await callable(store);
   await lib.appealDispute.run(raisePayload(), CLIENT);
-  const support = { auth: { uid: "support_01", token: { admin: true, uid: "support_01", adminRoles: ["support_officer"] } } };
+  const support = { auth: { uid: "support_01", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "support_01", adminRoles: ["support_officer"] } } };
   await assert.rejects(
     () => lib.appealDispute.run({ disputeId: "dispute_01", action: "decide", outcome: "UPHELD", requestId: "appeal_no_cap_1" }, support),
     assertCode("permission-denied"),

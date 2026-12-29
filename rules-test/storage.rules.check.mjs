@@ -326,8 +326,9 @@ check(!/allow write: if isAuthenticated\(\);/.test(source), "no block may allow 
 
 // 10. SEC-010 (Storage half): the identity-role list must MATCH `firestore.rules`.
 //
-// This is the drift guard. SEC-010 narrowed `firestore.rules` to seven roles and left this file gating
-// identity documents on the flat admin claim, so a `read_only_auditor` could read any worker's national ID
+// This is the drift guard. The original SEC-010 snapshot used seven roles; the current backend has eight,
+// and a later Storage/Firestore drift would leave this file gating identity documents on the flat admin
+// claim, so a `read_only_auditor` could read any worker's national ID
 // photograph while the corresponding DOCUMENT was correctly denied. Two rule sets answering "who may read
 // identity documents" differently is a defect whichever way the difference runs, and nothing compared
 // them. Now something does.

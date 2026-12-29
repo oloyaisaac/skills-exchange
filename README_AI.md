@@ -129,10 +129,10 @@ At that time, the roadmap recorded findings from the **2026-10-15 Multi-Perspect
    - `AUDIT-C-PHOTO` & `AUDIT-C-SCHEDULE` (P1): Photo attachment picker and appointment date/time picker in `QuickRequestDrawer`.
    - `AUDIT-W-NAV` (P1): Turn-by-turn navigation intent on active job cards.
 
-2. **Phase 2: Operations & Admin Console (DEFERRED; platform decision unresolved)**
+2. **Phase 2: Operations & Admin Console (DEFERRED; separate web direction selected, gates pending)**
    - These are back-office backlog items, not evidence of a currently available operator UI. Capability-gated and audited Cloud Functions exist; this repository currently has neither a native operator destination nor a separate web dashboard.
-   - `requirement_file.md` §10 describes a separate web portal, while §14 Q10 leaves Android-vs-web open. `D-2026-10-15-1` is a roadmap, and `D-2026-10-15-2` records the earlier in-app implementation direction; neither resolves the current conflict.
-   - Current branch scope keeps Android customer/worker-only and removes native operator destinations. This does not select a web architecture. Keep PRD `ADMIN-001` `UNVERIFIED`; do not implement, deploy, or provision a dashboard until the product owner resolves the platform and approves its spec, access, and named operator provisioning. Do not invent an `OPERATIONS_MANAGER` role alias.
+   - The user selected a separate web dashboard as the product/platform direction on 2026-11-24 (`D-2026-11-24-87`). `D-2026-10-15-1` remains a roadmap, and `D-2026-10-15-2` records the earlier in-app direction.
+   - Android remains customer/worker-only and native operator destinations remain removed. Keep PRD `ADMIN-001` `UNVERIFIED` and related audits `BLOCKED` until an approved technical specification/access model and named operator authorization are recorded. Do not implement, deploy, provision, or invent an `OPERATIONS_MANAGER` role alias before those gates.
 
 
 ---

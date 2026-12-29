@@ -38,7 +38,7 @@ deployment, or production acceptance is claimed. The audit remains 168 canonical
 the requested 169, with no invented story; the authorized A/B inventory still has 18 A and 2 B
 full-story-startable records. The existing 75 deletions under `functions/coverage/tmp/` remain untouched.
 
-**Current-scope reconciliation (2026-11-24):** this entry records the earlier Android operator-desk implementation, not a currently available operator surface. The active branch has since removed the native operator destination and MainScreen composition; the `getSosQueue` backend callable remains, and no separate dashboard platform has been selected.
+**Current-scope reconciliation (2026-11-24):** this entry records the earlier Android operator-desk implementation, not a currently available operator surface. The active branch has removed the native operator destination and MainScreen composition; the `getSosQueue` backend callable remains. The user subsequently selected a separate web direction, and a limited read-only prototype now exists for engineering review, but it is not an approved or deployed operational portal; the technical specification/access model and named operator authorization remain pending.
 
 ## 2026-11-24 — INT-008 additive dispute fields and legacy status guards (verified; PR #280 merged)
 

@@ -330,6 +330,7 @@ test("a read_only_auditor cannot read a National ID, and an identity role can", 
     "support_officer",
     "dispute_investigator",
     "safety_officer",
+    "operations_manager",
   ]) {
     const outsider = clientFor(`outsider_${role}_uid`, { admin: true, adminRoles: [role] });
     await assertRefusedByRules(

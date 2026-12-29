@@ -4,7 +4,7 @@
  * Before this test file, `actorFromToken` computed
  *
  *     const declared = Array.isArray(t.adminRoles) ? t.adminRoles.filter(isString) : [];
- *     const roles    = declared.length > 0 ? declared : LEGACY_ADMIN_ROLES;   // all seven
+ *     const roles    = declared.length > 0 ? declared : LEGACY_ADMIN_ROLES;   // all backend roles
  *
  * so every malformed shape fell into the legacy branch and became a SUPERUSER. That was found by
  * executing the function, not by reading it, and these cases are the ones that were wrong.
@@ -19,7 +19,7 @@ import { actorFromToken, readAdminRolesClaim, ADMIN_ROLES } from "../lib/adminRo
 
 const tok = (claims) => ({ admin: true, uid: "admin-1", ...claims });
 
-test("an ABSENT claim keeps the legacy fallback: all seven roles", () => {
+test("an ABSENT claim keeps the legacy fallback: every backend role", () => {
   const actor = actorFromToken(tok({}));
   assert.ok(actor, "a bare admin:true token must still resolve");
   assert.deepEqual([...actor.roles].sort(), [...ADMIN_ROLES].sort());
@@ -38,7 +38,7 @@ test("a VALID role array is honoured exactly, with no legacy widening", () => {
   const actor = actorFromToken(tok({ adminRoles: ["support_officer"] }));
   assert.ok(actor);
   assert.deepEqual(actor.roles, ["support_officer"]);
-  assert.equal(actor.roles.length, 1, "a provisioned role must never be widened to seven");
+  assert.equal(actor.roles.length, 1, "a provisioned role must never be widened to every backend role");
 });
 
 test("a multi-role array is preserved in order without duplicates", () => {
@@ -47,7 +47,7 @@ test("a multi-role array is preserved in order without duplicates", () => {
   assert.deepEqual(actor.roles, ["support_officer", "safety_officer"]);
 });
 
-test("MALFORMED shapes are refused, never widened to seven roles", () => {
+test("MALFORMED shapes are refused, never widened to every backend role", () => {
   // Each of these previously produced an actor holding every capability.
   const malformed = [
     ["a string instead of an array", "support_officer"],

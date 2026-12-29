@@ -193,7 +193,7 @@ test("FULL-043 callable: same-day request retry cannot reset verification, deadl
 
 test("FULL-043 callable: operator verification audit is atomic and terminal requests cannot be reopened", async () => {
   const { store, lib, produce, ack } = await fixture({}, request({ status: "RECEIVED", verifiedBy: "", verifiedAt: 0 }));
-  const officer = { auth: { uid: "officer_1", token: { admin: true, adminRoles: ["support_officer"] } } };
+  const officer = { auth: { uid: "officer_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, adminRoles: ["support_officer"] } } };
   const collection = store.collection.bind(store);
   store.collection = path => {
     const ref = collection(path);

@@ -4,7 +4,7 @@
  *
  * This was the second of the two claims writers, and it wrote `admin` ONLY. `adminRoles` was never
  * touched, so every administrator provisioned this way carried no roles -- which the server resolves to
- * LEGACY_ADMIN_ROLES, all seven roles. The most convenient provisioning path was therefore the one that
+ * LEGACY_ADMIN_ROLES, every backend role. The most convenient provisioning path was therefore the one that
  * granted the most power, and nothing recorded the difference. This version writes both claims, refuses
  * to produce a legacy-only administrator unless explicitly asked, validates role names against the
  * server's own list, confirms before writing, reads back after writing, and audits.

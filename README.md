@@ -110,7 +110,7 @@ An independent review programme (2026-11-19) defines 15 specialist reviewers cov
 6. Worker KYC Verification & Guarantor Engine
 7. Verification Lifecycle, Changes-Required & 48h SLA Tracking
 8. Worker Training Tracking & Activation Gating
-9. Administrative operations (deferred): capability-gated, audited server callables exist, but this repository has no native operator UI or separate admin dashboard; the platform decision remains unresolved
+9. Administrative operations (not approved for operational use): the selected web direction has a limited local read-only prototype and scoped queue callables for engineering review; they do not constitute an approved or deployed operator portal and do not include review, activation, dispute-resolution, or ticket-update workflows. The approved technical specification/access model and named operator authorization remain pending.
 10. Core Marketplace, Quotes & Job Types
 11. Future Mobile Money Payments & Escrow (deferred for the current Kampala pilot)
 12. Location Privacy, Google Maps & AI Services

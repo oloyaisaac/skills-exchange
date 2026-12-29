@@ -147,7 +147,7 @@ service cloud.firestore {
     /**
      * Count distinct, recognized admin role literals present in a non-empty role list.
      *
-     * Firestore Rules has no iteration or duplicate-removal primitive for lists. Summing the seven
+     * Firestore Rules has no iteration or duplicate-removal primitive for lists. Summing the eight
      * membership checks gives us the unique known-role count; a role claim is valid only when that
      * count equals the original list size. This rejects unknown values, non-strings, and duplicates
      * without accepting a valid role merely because it appears beside malformed entries. Keep this
@@ -161,7 +161,8 @@ service cloud.firestore {
         (roles.hasAny(['payment_administrator']) ? 1 : 0) +
         (roles.hasAny(['safety_officer']) ? 1 : 0) +
         (roles.hasAny(['support_officer']) ? 1 : 0) +
-        (roles.hasAny(['read_only_auditor']) ? 1 : 0);
+        (roles.hasAny(['read_only_auditor']) ? 1 : 0) +
+        (roles.hasAny(['operations_manager']) ? 1 : 0);
     }
 
     /** Absent and empty claims are the documented legacy state; non-empty lists must be exact sets. */
@@ -179,7 +180,7 @@ service cloud.firestore {
      * file gave a `read_only_auditor` and a `super_admin` identical access to KYC documents, recovery
      * requests, dispute evidence and the audit trail.
      *
-     * The server has modelled the seven roles and their capabilities since `functions/src/adminRoles.ts`
+     * The server has modelled the backend roles and their capabilities since `functions/src/adminRoles.ts`
      * was written; these helpers bring the rules to the same model. They are deliberately a PARALLEL
      * encoding, not a shared one -- rules are a separate language and cannot import TypeScript -- so the
      * pairing is pinned by `functions/test/firestoreRulesRoleParity.test.mjs`, which reads this file and
@@ -187,7 +188,7 @@ service cloud.firestore {
      *
      * Two properties matter more than the mapping itself:
      *
-     *   - A token with NO `adminRoles` claim is the LEGACY administrator, and resolves to all seven
+     *   - A token with NO `adminRoles` claim is the LEGACY administrator, and resolves to all backend
      *     roles -- exactly what `actorFromToken` does. The migration is not complete; refusing the
      *     legacy shape here would lock every existing administrator out of the console the moment this
      *     deployed, which is a production outage dressed as a security fix.
@@ -208,7 +209,7 @@ service cloud.firestore {
       // broken. The `isAdmin()` precondition is preserved, just folded into the expression.
       //
       // `[]` IS THE LEGACY STATE, not a denial. The server's `readAdminRolesClaim` maps an empty array
-      // to `{ kind: "absent" }`, and `actorFromToken` turns absent into all seven roles. For every
+      // to `{ kind: "absent" }`, and `actorFromToken` turns absent into every backend role. For every
       // non-empty claim, `hasValidAdminRoles()` requires each element to be one known role and rejects
       // duplicates; otherwise a valid role beside a typo or malformed item used to pass `hasAll` here
       // while the server rejected the same token.
@@ -240,7 +241,7 @@ service cloud.firestore {
     function isAnyAdminRole() {
       return hasAnyRole([
         'super_admin', 'verification_officer', 'dispute_investigator', 'payment_administrator',
-        'safety_officer', 'support_officer', 'read_only_auditor'
+        'safety_officer', 'support_officer', 'read_only_auditor', 'operations_manager'
       ]);
     }
 
@@ -284,7 +285,7 @@ service cloud.firestore {
     // ---- SEC-010 / GAP-006: the capabilities that had a helper and no caller ----------------------
     //
     // `canReadPayments()` above existed, was documented, and was called by NOTHING: every money
-    // collection was gated on the flat `isAdmin()`. So all seven roles could read the full money books,
+    // collection was gated on the flat `isAdmin()`. So every role could read the full money books,
     // including `support_officer` and `read_only_auditor`, where the brief says `super_admin` and
     // `payment_administrator` alone. The helpers below are the rest of that set. Each one either maps to
     // a `RECORD_CAPABILITY` entry in functions/src/adminRoles.ts or to the capability its guarding
@@ -336,7 +337,7 @@ service cloud.firestore {
     /** Job oversight: the job itself, its quotes, its agreement, its dispatch telemetry and the provider
      *  rows it runs against. `job.monitor`. */
     function canMonitorJobs() {
-      return hasAnyRole(['super_admin', 'dispute_investigator']);
+      return hasAnyRole(['super_admin', 'dispute_investigator', 'operations_manager']);
     }
 
     /** Role-scoped authorization for payout records (`momo_payouts`); the transaction ledger is Admin-SDK-only. */

@@ -26,7 +26,7 @@ const FILES = ["firestore.rules", "storage.rules"];
  * Each of these is a role restriction (or, for `isPrivatePhotoPath`, a path scoping) that is defined,
  * documented in `docs/security/SEC_010_RULES_VERIFICATION.md`, and called by no rule -- so it enforces
  * nothing. They are listed rather than fixed because wiring them in narrows who can read real
- * collections: `canReadPayments()` would revoke the money books from five of the seven roles the moment
+ * collections: `canReadPayments()` would revoke the money books from six of the eight backend roles the moment
  * it deployed, and that is a change with a blast radius, not a tidy-up during a verification pass.
  *
  * The ratchet is the point. A fifth dead helper fails this guard. Wiring one of these into its rule, or

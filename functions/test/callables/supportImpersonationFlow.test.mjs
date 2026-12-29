@@ -20,8 +20,8 @@ import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from
 
 const USER = { auth: { uid: "worker_1" } };
 const OTHER = { auth: { uid: "resident_1" } };
-const SAFETY = { auth: { uid: "safety_1", token: { admin: true, uid: "safety_1", adminRoles: ["safety_officer"] } } };
-const SUPPORT = { auth: { uid: "support_1", token: { admin: true, uid: "support_1", adminRoles: ["support_officer"] } } };
+const SAFETY = { auth: { uid: "safety_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "safety_1", adminRoles: ["safety_officer"] } } };
+const SUPPORT = { auth: { uid: "support_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "support_1", adminRoles: ["support_officer"] } } };
 const NOBODY = { auth: null };
 
 /** The configured contact. `+256` because the product targets Uganda. */

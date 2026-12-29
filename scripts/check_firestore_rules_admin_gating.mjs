@@ -4,11 +4,11 @@
  * The finding this exists for is specific and was invisible to every other test. `firestore.rules`
  * defined nine role helpers, documented them in `docs/security/SEC_010_RULES_VERIFICATION.md`, and
  * called four of them from NOTHING. Every money collection was gated on `isAdmin()`, which answers
- * "is this person an administrator at all" -- so all seven roles could read the whole ledger,
+ * "is this person an administrator at all" -- so every role could read the whole ledger,
  * including `support_officer` and `read_only_auditor`, where the brief says `super_admin` and
  * `payment_administrator` alone. The 174-assertion emulator suite cannot see it: it exercises exactly
- * one administrator shape, `{ admin: true }`, which is the legacy branch that resolves to all seven
- * roles by design.
+ * one administrator shape, `{ admin: true }`, which is the legacy branch that resolves to every backend role
+ * by design.
  *
  * A one-shape suite cannot distinguish "this role may read" from "every role may read". This guard asks
  * the question directly instead:

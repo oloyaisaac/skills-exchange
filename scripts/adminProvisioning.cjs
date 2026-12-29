@@ -3,7 +3,7 @@
  *
  * The script wrote `admin: true` and nothing else. `adminRoles` was never touched, so a script-driven
  * grant produced an administrator whose token carries no roles -- which `actorFromToken` resolves to
- * LEGACY_ADMIN_ROLES, i.e. ALL SEVEN ROLES. The more privileged provisioning path was silently the
+ * LEGACY_ADMIN_ROLES, i.e. EVERY BACKEND ROLE. The more privileged provisioning path was silently the
  * less least-privilege one, and nothing said so.
  *
  * This module is pure: it decides what the next claim object should be, given the current one and what
@@ -13,7 +13,7 @@
  *
  * Three rules it enforces, matching the server's own model in `functions/src/adminRoles.ts`:
  *
- *   1. A role name must be one of the seven. An unknown name is REFUSED, not dropped: dropping it
+ *   1. A role name must be one of the server's backend roles. An unknown name is REFUSED, not dropped: dropping it
  *      would provision a different set than the operator asked for.
  *   2. The legacy-only state is refused unless the operator explicitly asks for it. `admin: true` with
  *      no `adminRoles` grants everything; reaching it by accident is the defect this closes.
@@ -30,6 +30,7 @@ const ADMIN_ROLES = Object.freeze([
   "safety_officer",
   "support_officer",
   "read_only_auditor",
+  "operations_manager",
 ]);
 
 /** Roles that must not be combined with others, and why. Empty today: the matrix is additive. */
@@ -111,7 +112,7 @@ function computeNextClaims({ currentClaims, mode, roles, allowLegacy }) {
   if (mode === "revoke") {
     // `admin: false` is what `actorFromToken` checks (`source.admin !== true` -> null). `adminRoles` is
     // DELETED rather than set to `[]`, because `[]` is deliberately treated as the legacy state -- an
-    // empty array would leave a revoked administrator resolving to all seven roles.
+    // empty array would leave a revoked administrator resolving to every backend role.
     //
     // `changed` is about MEANING, not about key presence: an account with no `admin` claim resolves to
     // "not an administrator" exactly as one with `admin: false` does, so revoking it changes nothing and
@@ -168,7 +169,7 @@ function describeChange(currentClaims, nextClaims) {
   lines.push(`  admin       : ${String(current.admin ?? false)}  ->  ${String(nextClaims.admin ?? false)}`);
   lines.push(`  adminRoles  : ${before}  ->  ${after}`);
   if (!("adminRoles" in nextClaims)) {
-    lines.push("  NOTE: no adminRoles claim means ALL SEVEN ROLES if admin is true.");
+    lines.push("  NOTE: no adminRoles claim means EVERY BACKEND ROLE if admin is true.");
   }
   return lines.join("\n");
 }

@@ -20,7 +20,7 @@
  * `hasRole('x')`, `hasMalformedRoles()`, `hasValidAdminRoles()`,
  * `knownAdminRoleCount(request.auth.token.adminRoles)`, `request.auth.token.keys().hasAny([...])`,
  * `request.auth.token.adminRoles is list`, `.size()`, `.hasAny([...])`, `.hasAll([...])`, `==`, `!`, `&&`, `||`
- * and parentheses. The known-role count is evaluated against the same seven literals from this file. Anything
+ * and parentheses. The known-role count is evaluated against the same eight literals from this file. Anything
  * outside that vocabulary FAILS the test rather than being silently skipped,
  * so the day a helper grows a construct this cannot model, this file says so instead of lying.
  */
@@ -30,7 +30,7 @@ import { readFileSync } from "node:fs";
 
 const RULES = readFileSync(new URL("../../firestore.rules", import.meta.url), "utf8");
 
-/** The seven administrative roles, in the order the server's matrix declares them. */
+/** The eight backend administrative roles, in the order the server's matrix declares them. */
 const ROLES = [
   "super_admin",
   "verification_officer",
@@ -39,6 +39,7 @@ const ROLES = [
   "safety_officer",
   "support_officer",
   "read_only_auditor",
+  "operations_manager",
 ];
 
 /**
@@ -208,6 +209,7 @@ const SHAPES = {
   "safety_officer": token({ admin: true, adminRoles: ["safety_officer"] }),
   "support_officer": token({ admin: true, adminRoles: ["support_officer"] }),
   "read_only_auditor": token({ admin: true, adminRoles: ["read_only_auditor"] }),
+  "operations_manager": token({ admin: true, adminRoles: ["operations_manager"] }),
   "EMPTY role list": token({ admin: true, adminRoles: [] }),
   "malformed: string claim": token({ admin: true, adminRoles: "support_officer" }),
   "malformed: numeric list": token({ admin: true, adminRoles: [1, 2] }),
@@ -243,7 +245,7 @@ test("a legacy administrator resolves to every role, which is the pre-migration 
 });
 
 test("identity documents are readable ONLY by the two identity roles", () => {
-  // SEC-010's whole point. Before it, all seven roles could read a national ID.
+  // SEC-010's whole point. Before it, every role could read a national ID.
   const allowed = new Set(["super_admin", "verification_officer"]);
   for (const role of ROLES) {
     const claims = SHAPES[role].auth.token;
@@ -274,7 +276,7 @@ test("the other narrowed predicates each admit exactly their role", () => {
   }
 });
 
-test("every one of the seven roles can read the audit trail, and nobody else can", () => {
+test("every backend role can read the audit trail, and nobody else can", () => {
   for (const role of ROLES) {
     assert.equal(evaluate("canReadAudit", SHAPES[role].auth.token), true, `${role} must read the audit trail`);
     assert.equal(evaluate("isAnyAdminRole", SHAPES[role].auth.token), true, `${role} must count as an admin role`);
@@ -301,7 +303,7 @@ test("an EMPTY role list is the LEGACY state, exactly as the server reads it", (
   // The first version of this test asserted that `adminRoles: []` denies everything, reasoning that an
   // empty set of roles is no capability. That is a reasonable reading of the token and the WRONG reading
   // of this system: `readAdminRolesClaim` maps an empty array to `{ kind: "absent" }`, and
-  // `actorFromToken` turns absent into all seven roles, so the API treats `adminRoles: []` as a FULL
+  // `actorFromToken` turns absent into every backend role, so the API treats `adminRoles: []` as a FULL
   // administrator. `buildAdminClaims` pairs a non-empty role set with `admin: true`, and a revocation
   // writes `admin: false` alongside `[]` -- so a token that is `admin: true` with `[]` did not come from
   // the revocation path.

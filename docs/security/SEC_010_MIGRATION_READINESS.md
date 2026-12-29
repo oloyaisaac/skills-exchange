@@ -13,7 +13,7 @@ already exist, and what must be true before they can?**
 | Assumption | Basis | Confidence |
 |---|---|---|
 | Production and staging hold administrators with **unknown** claims | Neither project is reachable from any environment this work ran in (no credentials, no `gcloud`, no `firebase` CLI). Recorded in `ADMIN_ROLE_PROVISIONING.md` §1. | **Unknown, not assumed empty** |
-| A token with `admin: true` and **no** `adminRoles` claim resolves to **all seven roles** | `readAdminRolesClaim` returns `{ kind: "absent" }` for `undefined`, and `actorFromToken` maps absent to `LEGACY_ADMIN_ROLES`. Exercised by `rulesRoleMatrix.test.mjs` and the emulator suite. | **Verified** (server + rules + emulator) |
+| A token with `admin: true` and **no** `adminRoles` claim resolves to **all eight backend roles** | `readAdminRolesClaim` returns `{ kind: "absent" }` for `undefined`, and `actorFromToken` maps absent to `LEGACY_ADMIN_ROLES`. Exercised by `rulesRoleMatrix.test.mjs`; the Firebase rules emulator was not run for this integration. | **Verified by server and static rules tests; emulator not run for this integration** |
 | A token with `adminRoles: []` is the **same legacy state** | `readAdminRolesClaim` maps `raw.length === 0` to `absent`. This was the milestone's own inversion bug — the rules briefly denied it. | **Verified** (fixed, then re-verified) |
 | A token with a **malformed** `adminRoles` is refused **every** capability | `readAdminRolesClaim` returns `{ kind: "malformed" }`; `hasRole`/`hasAnyRole` reject when the list is not a list of known strings. | **Verified** (rules unit tests) |
 | Role assignment exists and refuses the legacy shape by default | `scripts/adminProvisioning.cjs` (SEC-011), with `FORMAL` rules; refuses `admin: true` without roles unless explicitly asked. | **Verified** (unit tests) |
@@ -33,17 +33,24 @@ For a **legacy** token (`admin: true`, no `adminRoles`) nothing changes: every h
 A **role-scoped** token is where behaviour changes. The table is the answer to "would an existing
 administrator lose necessary access":
 
-| Role | KYC & identity docs | Disputes & evidence | Money / ledger | Safety & SOS | Accounts | Audit |
-|---|---|---|---|---|---|---|
-| `super_admin` | **read** | **read** | **read + settle** | **read + investigate** | read | read |
-| `verification_officer` | **read** | ✗ | ✗ | ✗ | read | read |
-| `dispute_investigator` | ✗ | **read + decide** | ✗ | ✗ | read | read |
-| `payment_administrator` | ✗ | ✗ | **read + settle** | ✗ | read | read |
-| `safety_officer` | ✗ | ✗ | ✗ | **read + investigate** | read | read |
-| `support_officer` | ✗ | ✗ | ✗ | ✗ | read | read |
-| `read_only_auditor` | ✗ | ✗ | ✗ | ✗ | read | read |
+| Role | KYC & identity docs | Disputes & evidence | Money / ledger | Safety & SOS | Job oversight | Accounts | Audit |
+|---|---|---|---|---|---|---|---|
+| `super_admin` | **read** | **read** | **read + settle** | **read + investigate** | read | read | read |
+| `verification_officer` | **read** | ✗ | ✗ | ✗ | ✗ | read | read |
+| `dispute_investigator` | ✗ | **read + decide** | ✗ | ✗ | read | read | read |
+| `payment_administrator` | ✗ | ✗ | **read + settle** | ✗ | ✗ | read | read |
+| `safety_officer` | ✗ | ✗ | ✗ | **read + investigate** | ✗ | read | read |
+| `support_officer` | ✗ | ✗ | ✗ | ✗ | ✗ | read | read |
+| `read_only_auditor` | ✗ | ✗ | ✗ | ✗ | ✗ | read | read |
+| `operations_manager` | ✗ | ✗ | ✗ | ✗ | **read** | read | read |
 
 ✗ = **denied by the rules**, where before it was allowed to every administrator.
+
+`job.monitor` is present in the server/rules role model for `dispute_investigator`, `operations_manager`,
+and `super_admin`, but the limited read-only web prototype does not expose a job-monitoring callable. The
+prototype currently uses only the KYC, training, dispute, and support read-only queue calls; it adds no
+review/activation writes, worker directory, audit-reader endpoint, or settlement surface. It remains an
+engineering artifact, not an approved or deployed operational portal.
 
 **The migration risk is therefore one of these two, never both:**
 
@@ -61,7 +68,7 @@ There is no third case in which deployment silently *grants* anything. Narrowing
 ## 3. Excessive privilege that exists today
 
 For a **legacy** administrator, the narrower rules do not reduce their server-side power at all: the
-callables were already capability-gated, and `absent` still resolves to all seven roles. The rules layer
+callables were already capability-gated, and `absent` still resolves to all eight backend roles. The rules layer
 stops leaking the *data* to roles that should not see it, but a legacy token is still a super user.
 
 So "does any administrator have excessive privileges?" has an uncomfortable answer: **every legacy

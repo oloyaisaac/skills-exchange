@@ -27,6 +27,7 @@ const SHAPES = [
   { admin: true, adminRoles: ["support_officer"] },
   { admin: true, adminRoles: ["super_admin"] },
   { admin: true, adminRoles: ["super_admin", "support_officer"] },
+  { admin: true, adminRoles: ["operations_manager"] },
   { admin: true, adminRoles: ["cto"] },          // unknown role
   { admin: true, adminRoles: "x" },              // not a list
   { admin: true, adminRoles: null },
@@ -52,7 +53,7 @@ test("an empty adminRoles list is the LEGACY grant in the inventory, not a denia
   // Stated on its own because it is the exact defect the rules had: the tool must not repeat it.
   const result = classify({ admin: true, adminRoles: [] });
   assert.equal(result.risk, "legacy");
-  assert.equal(result.resolved.length, 7, "an empty list grants all seven roles, as the server does");
+  assert.equal(result.resolved.length, 8, "an empty list grants every backend role, as the server does");
 });
 
 test("a malformed claim resolves to NO capability, and is flagged rather than silently empty", () => {

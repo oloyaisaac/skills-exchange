@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   ADMIN_CAPABILITIES,
   ADMIN_ROLES,
+  INITIAL_DASHBOARD_ROLES,
   authorize,
   can,
   canAccessEvidence,
@@ -13,8 +14,58 @@ import {
 
 const actor = (roles, extra = {}) => ({ uid: "admin-uid-1", roles, ...extra });
 
-test("every role name is known and yields at least one capability", () => {
-  assert.equal(ADMIN_ROLES.length, 7);
+// Independent policy fixture: every declared capability is checked against every backend role.
+const EXPECTED_CAPABILITY_ROLES = {
+  "user.read": ["super_admin", "verification_officer", "dispute_investigator", "payment_administrator", "safety_officer", "support_officer", "read_only_auditor", "operations_manager"],
+  "user.suspend": ["super_admin", "safety_officer"],
+  "verification.review": ["super_admin", "verification_officer"],
+  "verification.licence": ["super_admin", "verification_officer"],
+  "kyc.document.read": ["super_admin", "verification_officer"],
+  "job.monitor": ["super_admin", "dispute_investigator", "operations_manager"],
+  "dispute.read": ["super_admin", "dispute_investigator"],
+  "dispute.decide": ["super_admin", "dispute_investigator"],
+  "payment.read": ["super_admin", "payment_administrator"],
+  "payment.refund": ["super_admin", "payment_administrator"],
+  "commission.manage": ["super_admin", "payment_administrator"],
+  "incident.read": ["super_admin", "safety_officer"],
+  "incident.investigate": ["super_admin", "safety_officer"],
+  "evidence.read": ["super_admin", "dispute_investigator", "safety_officer"],
+  "message.read": ["super_admin", "dispute_investigator", "safety_officer"],
+  "review.moderate": ["super_admin"],
+  "appeal.decide": ["super_admin", "dispute_investigator"],
+  "privacy.request.read": ["super_admin", "support_officer"],
+  "retention.manage": ["super_admin"],
+  "audit.read": ["super_admin", "verification_officer", "dispute_investigator", "payment_administrator", "safety_officer", "support_officer", "read_only_auditor", "operations_manager"],
+  "audit.reconcile": ["super_admin"],
+  "role.assign": ["super_admin"],
+  "recovery.review": ["super_admin", "support_officer"],
+  "recovery.decide": ["super_admin", "safety_officer"],
+  "bug.triage": ["super_admin", "support_officer"],
+  "support.ticket.manage": ["super_admin", "support_officer"],
+  "announcement.publish": ["super_admin"],
+  "platform.maintenance": ["super_admin"],
+};
+
+test("every declared capability has exact allow and deny behavior for every backend role", () => {
+  assert.deepEqual(Object.keys(EXPECTED_CAPABILITY_ROLES).sort(), [...ADMIN_CAPABILITIES].sort());
+  for (const capability of ADMIN_CAPABILITIES) {
+    const expected = new Set(EXPECTED_CAPABILITY_ROLES[capability]);
+    assert.ok(expected.has("super_admin"), `${capability} must remain explicitly privileged`);
+    for (const role of ADMIN_ROLES) {
+      assert.equal(can(actor([role]), capability), expected.has(role), `${role} ${expected.has(role) ? "should hold" : "must not hold"} ${capability}`);
+    }
+  }
+});
+
+test("every backend role name is known and yields at least one capability", () => {
+  assert.equal(ADMIN_ROLES.length, 8);
+  assert.deepEqual(INITIAL_DASHBOARD_ROLES, [
+    "super_admin",
+    "verification_officer",
+    "support_officer",
+    "dispute_investigator",
+    "operations_manager",
+  ]);
   for (const role of ADMIN_ROLES) {
     assert.ok(capabilitiesFor([role]).size >= 1, `${role} has no capability`);
   }
@@ -54,6 +105,24 @@ test("a dispute investigator can read evidence but cannot move money", () => {
   assert.equal(can(a, "evidence.read"), true);
   assert.equal(can(a, "message.read"), true);
   assert.equal(can(a, "payment.refund"), false);
+});
+
+test("Operations Manager is limited to account, job, and audit metadata", () => {
+  const operations = actor(["operations_manager"]);
+  for (const capability of ["user.read", "job.monitor", "audit.read"]) {
+    assert.equal(can(operations, capability), true, `operations_manager must have ${capability}`);
+  }
+  for (const capability of [
+    "verification.review",
+    "kyc.document.read",
+    "dispute.read",
+    "support.ticket.manage",
+    "payment.read",
+    "payment.refund",
+    "role.assign",
+  ]) {
+    assert.equal(can(operations, capability), false, `operations_manager must not have ${capability}`);
+  }
 });
 
 test("a read-only auditor cannot act", () => {

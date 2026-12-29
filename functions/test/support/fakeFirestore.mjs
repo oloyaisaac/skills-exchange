@@ -127,6 +127,15 @@ function getFieldPath(data, dottedPath) {
   return node;
 }
 
+function projectSelectedFields(data, fieldPaths) {
+  const projected = {};
+  for (const fieldPath of fieldPaths) {
+    const value = getFieldPath(data, fieldPath);
+    if (value !== undefined) setFieldPath(projected, fieldPath, value);
+  }
+  return projected;
+}
+
 function makeDocSnap(id, value, version = 0, path = id, ref) {
   const exists = value !== undefined && value !== null;
   const data = exists ? value : undefined;
@@ -184,6 +193,7 @@ class Query {
     this.filters = filters;
     this.limitCount = limit;
     this.order = order;
+    this.selectedFields = null;
     this.cursor = null;
   }
 
@@ -193,6 +203,13 @@ class Query {
 
   limit(n) {
     return this._derive(this.filters, n, this.order);
+  }
+
+  select(...fieldPaths) {
+    if (fieldPaths.length === 0 || fieldPaths.some((field) => typeof field !== "string" || field.trim() === "")) {
+      throw new Error("FakeFirestore: select requires at least one non-empty field path");
+    }
+    return this._derive(this.filters, this.limitCount, this.order, fieldPaths);
   }
 
   orderBy(field, direction = "asc") {
@@ -222,8 +239,9 @@ class Query {
    * query would then read one literal collection instead of every collection with that name. That is
    * a fake returning a plausible wrong answer, which is worse than throwing.
    */
-  _derive(filters, limitCount, order) {
+  _derive(filters, limitCount, order, selectedFields = this.selectedFields) {
     const next = new Query(this.store, this.collectionPath, filters, limitCount, order);
+    next.selectedFields = selectedFields;
     next.cursor = this.cursor;
     return next;
   }
@@ -277,6 +295,7 @@ class Query {
       limit: this.limitCount,
       order: this.order,
       cursor: this.cursor,
+      ...(this.selectedFields ? { selectedFields: [...this.selectedFields] } : {}),
     });
     const entries = this._matchingEntries();
     const docs = entries.map(({ collectionPath, id }) => {
@@ -286,9 +305,13 @@ class Query {
       // those was unreachable from this suite, because the stand-in's ref had none of them. The
       // retention sweep was the first caller to notice: it reported `ref.delete is not a function` and
       // the whole feature looked broken while the bug was in the fake.
+      const source = this.store.collections.get(collectionPath).get(id);
+      const data = this.selectedFields
+        ? projectSelectedFields(source, this.selectedFields)
+        : { ...source };
       return makeDocSnap(
         id,
-        { ...this.store.collections.get(collectionPath).get(id) },
+        data,
         this.store.versionOf({ collectionPath, id }),
         `${collectionPath}/${id}`,
         new DocRef(this.store, collectionPath, id)
@@ -323,11 +346,12 @@ class CollectionGroup extends Query {
     this.groupId = groupId;
   }
 
-  _derive(filters, limitCount, order) {
+  _derive(filters, limitCount, order, selectedFields = this.selectedFields) {
     const next = new CollectionGroup(this.store, this.groupId);
     next.filters = filters;
     next.limitCount = limitCount;
     next.order = order;
+    next.selectedFields = selectedFields;
     next.cursor = this.cursor;
     return next;
   }

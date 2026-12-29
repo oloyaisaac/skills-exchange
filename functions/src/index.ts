@@ -370,6 +370,17 @@ import {
   type AdminCapability,
 } from "./adminRoles.js";
 import {
+  ADMIN_DASHBOARD_QUEUE_KINDS,
+  dashboardStatus,
+  dashboardTimestamp,
+  isDashboardRoleSetAllowlisted,
+  projectDashboardDisputeRow,
+  projectDashboardKycRow,
+  projectDashboardSupportRow,
+  projectDashboardTrainingRow,
+  type AdminDashboardQueueKind,
+} from "./adminDashboard.js";
+import {
   decideReviewReport as decideReport,
   fileReviewReport,
   recomputeAggregate,
@@ -4262,7 +4273,7 @@ export const readRefundStatus = functions.runWith(callable()).https.onCall(async
   // `payment.read`. A caller who is neither the requester nor the job's owner and does not hold the
   // capability is refused, which is the behaviour a read-only auditor should have had all along.
   let allowed =
-    actorCan(context.auth.token, "payment.read", adminUidOrUndefined(context)) ||
+    adminCan(context, "payment.read") ||
     String(refund.requestedBy || "") === callerUid;
   if (!allowed && refund.jobId) {
     const jobSnap = await db.collection("jobs").doc(String(refund.jobId)).get();
@@ -4498,7 +4509,7 @@ export const readJobRefundStatus = functions.runWith(callable()).https.onCall(as
   if (!jobSnap.exists) throw new functions.https.HttpsError("not-found", "Job not found.");
   const callerUid = context.auth.uid;
   const allowed =
-    actorCan(context.auth.token, "payment.read", adminUidOrUndefined(context)) ||
+    adminCan(context, "payment.read") ||
     String(jobSnap.get("postedByUid") || "") === callerUid;
   if (!allowed) {
     throw new functions.https.HttpsError("permission-denied", "You may not view this job's refund.");
@@ -4543,9 +4554,10 @@ export const getRefundStatus = functions.runWith(callable()).https.onCall(async 
   // This callable is party-scoped: the requester and the job's owner reach it without any administrative
   // claim at all, and that is unchanged. But the third path -- "I am an administrator, show me this
   // person's refund" -- disclosed a payment record to a verification officer or a safety officer who have
-  // no payment role. `actorCan` is the additive check the rest of this file uses: a legacy token (no
-  // `adminRoles`) keeps every capability, and a role-bearing token is held to its roles immediately.
-  const isAdmin = actorCan(context.auth.token, "payment.read", adminUidOrUndefined(context));
+  // no payment role. `adminCan` first requires the signed MFA claim, then applies the role check: a legacy
+  // token (no `adminRoles`) keeps the documented capability fallback, and a role-bearing token is held to
+  // its roles immediately.
+  const isAdmin = adminCan(context, "payment.read");
   let allowed = isAdmin || String(refund.requestedBy || "") === callerUid;
   if (!allowed && refund.jobId) {
     const jobSnap = await db.collection("jobs").doc(String(refund.jobId)).get();
@@ -4635,7 +4647,7 @@ export const getMyPaymentReceipt = functions.runWith(callable()).https.onCall(
     const snapshot = await db.collection("payment_receipts").doc(receiptId).get();
     if (!snapshot.exists) throw new functions.https.HttpsError("not-found", "Receipt not found.");
     const receipt = snapshot.data() || {};
-    const isAdmin = actorCan(context.auth.token, "payment.read", adminUidOrUndefined(context));
+    const isAdmin = adminCan(context, "payment.read");
     const isOwner = receipt.payerUid === context.auth.uid;
     const allowed = isAdmin || isOwner;
     if (!allowed) {
@@ -6310,9 +6322,9 @@ export const onSosIncidentCreated = functions.runWith({
  * `requireCapability`; this trail records which sensitive record surface was opened and for what
  * server-derived purpose.
  *
- * Best-effort on the write, deliberate on the consequence: a failed audit write is logged as an
- * `AUDIT_WRITE_FAILED` line and never turns a granted read into an exception, because failing the read
- * would not restore the confidentiality that was already lost -- but the trail gap is never silent.
+ * Existing readers keep the historical best-effort behavior, with a visible error log on failure. The
+ * standalone dashboard opts into `failClosed`: it does not return queue data unless the audit append commits,
+ * because its response contract promises an audited read before disclosure.
  */
 async function recordSensitiveRead(input: {
   actorUid: string;
@@ -6325,6 +6337,8 @@ async function recordSensitiveRead(input: {
   purposeRef: string;
   denialReason?: string;
   resultCount: number;
+  /** New dashboard reads fail closed if the audit append itself fails. */
+  failClosed?: boolean;
 }): Promise<void> {
   const now = Date.now();
   try {
@@ -6375,6 +6389,9 @@ async function recordSensitiveRead(input: {
       resultCount: input.resultCount,
       error: scrubForLog((error as Error).message),
     });
+    if (input.failClosed) {
+      throw new functions.https.HttpsError("internal", "The queue read could not be audited. No queue data was returned.");
+    }
   }
 }
 
@@ -6706,9 +6723,10 @@ function currentOperationName(): string {
 }
 
 /**
- * ADMIN-005: authorize a callable as an administrator and return that administrator's
- * uid, which is what a review gets attributed to. Unauthenticated callers are rejected as
- * such; an authenticated caller without the claim gets `permission-denied`.
+ * ADMIN-005: authorize a callable as an administrator with a verified second-factor session
+ * and return that administrator's uid, which is what a review gets attributed to. Unauthenticated
+ * callers are rejected as such; callers missing the admin claim are denied, and admin sessions
+ * missing Firebase's signed second-factor claim fail the precondition.
  */
 function authorizeAdmin(context: functions.https.CallableContext): string {
   const caller = checkAdminCaller(context);
@@ -6719,18 +6737,14 @@ function authorizeAdmin(context: functions.https.CallableContext): string {
 }
 
 /**
- * SEC-010/I: the administrator's uid, or `undefined` -- without throwing for a non-administrator.
- *
- * `authorizeAdmin` above is the right gate for a callable whose ONLY callers are administrators. It is
- * the wrong one for a PARTY-SCOPED callable, where the same body must serve "the requester", "the job's
- * owner" and "an administrator", and a throw on the third path would refuse the other two.
- *
- * Returns `undefined` for an anonymous caller too: `actorCan` treats a missing uid as "no claim", and
- * the party checks below are what decide access in that case.
+ * A party-scoped callable may grant an administrator an additional path, but its party path must remain
+ * available to ordinary signed-in users. Gate the admin alternative with the full verified admin check
+ * before asking the role model: Firebase's decoded token itself carries `uid`, so passing an undefined
+ * fallback to `actorCan` is NOT enough to reject an admin session that did not complete MFA.
  */
-function adminUidOrUndefined(context: functions.https.CallableContext): string | undefined {
+function adminCan(context: functions.https.CallableContext, capability: AdminCapability): boolean {
   const caller = checkAdminCaller(context);
-  return caller.ok ? caller.value : undefined;
+  return caller.ok && actorCan(context.auth?.token, capability, caller.value);
 }
 
 
@@ -9958,7 +9972,7 @@ export const getSosDispatchStatus = functions.runWith(callable()).https.onCall(a
   const isParty =
     snapshot.get("postedByUid") === uid ||
     snapshot.get("assignedProviderUid") === uid ||
-    actorCan(context.auth.token, "incident.read", adminUidOrUndefined(context));
+    adminCan(context, "incident.read");
   if (!isParty) {
     throw new functions.https.HttpsError("permission-denied", "This alert is not yours.");
   }
@@ -15918,8 +15932,200 @@ export const exportMyData = functions.runWith(callable()).https.onCall(async (da
 });
 
 // =====================================================================================
-// REM-023: server-verified operator access.
+// REM-023: server-verified operator access and the standalone web dashboard's read-only queues.
 // =====================================================================================
+
+const ADMIN_DASHBOARD_QUEUE_CAPABILITY: Readonly<Record<AdminDashboardQueueKind, AdminCapability>> = {
+  kyc: "verification.review",
+  training: "verification.review",
+  disputes: "dispute.read",
+  support: "support.ticket.manage",
+};
+
+const DASHBOARD_QUEUE_PURPOSE: Readonly<Record<Exclude<AdminDashboardQueueKind, "disputes">, string>> = {
+  kyc: "operator_dashboard:kyc_queue",
+  training: "operator_dashboard:training_queue",
+  support: "operator_dashboard:support_queue",
+};
+
+const DASHBOARD_DISPUTE_PURPOSE_CODES = [
+  "DAILY_TRIAGE",
+  "ESCALATION_REVIEW",
+  "RESPONSE_DEADLINE_REVIEW",
+] as const;
+
+/**
+ * Read-only dashboard contract. Each queue query uses a Firestore field mask, then every response is a
+ * server allowlist projection: no worker UID, legal name, NIN, object path, support subject/message,
+ * dispute statement/evidence, party UID, or money field is included in a projected response or crosses the
+ * callable boundary. Firestore document IDs are used only internally to merge duplicate KYC/guarantor rows.
+ * This is separate from the legacy operator queues so Android/customer contracts are not silently changed;
+ * the portal never calls those broader endpoints.
+ */
+export const getOperatorDashboardQueue = functions.runWith(callable()).https.onCall(async (data, context) => {
+  if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in to view operator queues.");
+  if (data == null || typeof data !== "object" || Array.isArray(data) ||
+      Object.keys(data).some((key) => !["kind", "limit", "purposeRef"].includes(key))) {
+    throw new functions.https.HttpsError("invalid-argument", "Only a queue kind, optional limit, and disputes purpose reference are accepted.");
+  }
+
+  const rawKind = data.kind;
+  if (typeof rawKind !== "string" || !(ADMIN_DASHBOARD_QUEUE_KINDS as readonly string[]).includes(rawKind)) {
+    throw new functions.https.HttpsError("invalid-argument", "Choose a supported read-only queue.");
+  }
+  const kind = rawKind as AdminDashboardQueueKind;
+  const rawLimit = data.limit;
+  if (rawLimit !== undefined && (!Number.isInteger(rawLimit) || rawLimit < 1 || rawLimit > 100)) {
+    throw new functions.https.HttpsError("invalid-argument", "Queue limit must be an integer from 1 to 100.");
+  }
+  const limit = rawLimit === undefined ? 50 : rawLimit as number;
+
+  const rawPurposeRef = data.purposeRef;
+  let purposeRef: string;
+  let disputeCaseReference: string | null = null;
+  if (kind === "disputes") {
+    const normalizedPurpose = typeof rawPurposeRef === "string" ? rawPurposeRef.trim().toUpperCase() : "";
+    const caseReference = normalizeCaseReference(normalizedPurpose, "DSP");
+    const purposeCode = (DASHBOARD_DISPUTE_PURPOSE_CODES as readonly string[]).includes(normalizedPurpose)
+      ? normalizedPurpose
+      : null;
+    if (!caseReference && !purposeCode) {
+      throw new functions.https.HttpsError(
+        "invalid-argument",
+        "Use a DSP case reference or an approved purpose code; names, identifiers, and free text are not accepted."
+      );
+    }
+    // Never persist caller free text in the sensitive-read ledger. Only a server-approved code or a
+    // canonical opaque dispute reference may accompany this queue read. A case reference narrows the
+    // result to that case; the fixed purpose codes authorize the bounded operational queue.
+    disputeCaseReference = caseReference;
+    purposeRef = `operator_dashboard:disputes:${caseReference ?? purposeCode}`;
+  } else {
+    if (rawPurposeRef !== undefined) {
+      throw new functions.https.HttpsError("invalid-argument", "A purpose reference is accepted only for the disputes queue.");
+    }
+    purposeRef = DASHBOARD_QUEUE_PURPOSE[kind];
+  }
+
+  const actorUid = await requireCapability(context, ADMIN_DASHBOARD_QUEUE_CAPABILITY[kind]);
+  const token = context.auth.token as Record<string, unknown> | undefined;
+  const declaredRoles = readAdminRolesClaim(token?.adminRoles);
+  if (declaredRoles.kind !== "roles" || !isDashboardRoleSetAllowlisted(declaredRoles.roles)) {
+    await recordCapabilityRefusal({
+      actorUid,
+      capability: ADMIN_DASHBOARD_QUEUE_CAPABILITY[kind],
+      operation: "getOperatorDashboardQueue",
+      reason: "NOT_GRANTED",
+    });
+    throw new functions.https.HttpsError("permission-denied", "This role set is not enabled for the standalone operator dashboard.");
+  }
+
+  if (kind === "kyc") {
+    // Reuse the authoritative merge/SLA ordering, but give it only the two status/timestamp fields needed
+    // for a queue summary. Names, NINs, user IDs, review notes, and Storage paths are never projected.
+    const [kycSnapshot, submissionSnapshot] = await Promise.all([
+      db.collection("worker_kyc")
+        .where("status", "in", ["SUBMITTED", "UNDER_REVIEW"])
+        .orderBy("submittedAt", "asc")
+        .select("status", "submittedAt")
+        .limit(limit)
+        .get(),
+      db.collection("guarantor_submissions")
+        .where("status", "in", GUARANTOR_REVIEWABLE_STATUSES)
+        .orderBy("submittedAt", "asc")
+        .select("status", "submittedAt")
+        .limit(limit)
+        .get(),
+    ]);
+    const kycDocs = kycSnapshot.docs.map((doc) => ({
+      id: doc.id,
+      body: {
+        status: dashboardStatus(doc.get("status")),
+        submittedAt: dashboardTimestamp(doc.get("submittedAt")) ?? 0,
+      },
+    }));
+    const submissionDocs = submissionSnapshot.docs.map((doc) => ({
+      id: doc.id,
+      body: {
+        status: dashboardStatus(doc.get("status")),
+        submittedAt: dashboardTimestamp(doc.get("submittedAt")) ?? 0,
+      },
+    }));
+    const applications = buildQueueRows({ kycDocs, submissionDocs, namesByWorkerId: Object.create(null), now: Date.now(), limit });
+    const rows = applications.map((row) => projectDashboardKycRow({
+      status: row.guarantorsAwaitingReview ? row.guarantorStatus : row.status,
+      createdAt: row.sortTimestamp || row.submittedAt || row.guarantorSubmittedAt || null,
+      deadline: row.slaDeadline > 0 ? row.slaDeadline : null,
+      guarantorsAwaitingReview: row.guarantorsAwaitingReview,
+    }));
+    await recordSensitiveRead({ actorUid, recordType: "admin_dashboard_kyc_queue", outcome: "GRANTED", purposeRef, resultCount: rows.length, failClosed: true });
+    return { kind, count: rows.length, hasMore: kycSnapshot.size === limit || submissionSnapshot.size === limit, rows };
+  }
+
+  if (kind === "training") {
+    const snapshot = await db.collection("worker_training")
+      .where("reviewStatus", "==", "PENDING_REVIEW")
+      .select("status", "reviewRequestedAt")
+      .limit(limit)
+      .get();
+    const rows = snapshot.docs.map((doc) => projectDashboardTrainingRow({
+      status: doc.get("status"),
+      reviewRequestedAt: doc.get("reviewRequestedAt"),
+    }));
+    await recordSensitiveRead({ actorUid, recordType: "admin_dashboard_training_queue", outcome: "GRANTED", purposeRef, resultCount: rows.length, failClosed: true });
+    return { kind, count: rows.length, hasMore: snapshot.size === limit, rows };
+  }
+
+  if (kind === "disputes") {
+    const disputes = db.collection("disputes");
+    const disputeFields = [
+      "reference",
+      "status",
+      "workflowStatus",
+      "createdAt",
+      "submittedAt",
+      "updatedAt",
+      "responseDeadline",
+      "appeal.submittedAt",
+      "appeal.outcome",
+    ];
+    const snapshot = disputeCaseReference
+      ? await disputes.where("reference", "==", disputeCaseReference).select(...disputeFields).limit(limit).get()
+      : await disputes.orderBy("createdAt", "desc").select(...disputeFields).limit(limit).get();
+    const rows = snapshot.docs.map((doc) => projectDashboardDisputeRow({
+      reference: doc.get("reference"),
+      status: doc.get("status"),
+      workflowStatus: doc.get("workflowStatus"),
+      createdAt: doc.get("createdAt"),
+      submittedAt: doc.get("submittedAt"),
+      updatedAt: doc.get("updatedAt"),
+      responseDeadline: doc.get("responseDeadline"),
+      appeal: {
+        submittedAt: doc.get("appeal.submittedAt"),
+        outcome: doc.get("appeal.outcome"),
+      },
+    }));
+    await recordSensitiveRead({ actorUid, recordType: "admin_dashboard_dispute_queue", outcome: "GRANTED", purposeRef, resultCount: rows.length, failClosed: true });
+    return { kind, count: rows.length, hasMore: disputeCaseReference ? false : snapshot.size === limit, rows };
+  }
+
+  const snapshot = await db.collection("support_tickets")
+    .where("status", "in", ["OPEN", "IN_PROGRESS", "WAITING_FOR_USER"])
+    .orderBy("updatedAt", "asc")
+    .select("reference", "status", "createdAt", "updatedAt", "ownerUid")
+    .limit(limit)
+    .get();
+  const rows = snapshot.docs
+    .filter((doc) => doc.get("ownerUid") !== actorUid)
+    .map((doc) => projectDashboardSupportRow({
+      reference: doc.get("reference"),
+      status: doc.get("status"),
+      createdAt: doc.get("createdAt"),
+      updatedAt: doc.get("updatedAt"),
+    }));
+  await recordSensitiveRead({ actorUid, recordType: "admin_dashboard_support_queue", outcome: "GRANTED", purposeRef, resultCount: rows.length, failClosed: true });
+  return { kind, count: rows.length, hasMore: snapshot.size === limit, rows };
+});
 
 export const getAdminAccess = functions.runWith(callable()).https.onCall(async (_data, context) => {
   const decision = evaluateAdminAccess(context);

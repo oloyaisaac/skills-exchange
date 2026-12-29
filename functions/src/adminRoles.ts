@@ -21,8 +21,9 @@
 // Pure: no Firestore, no clock, no I/O. The caller supplies the actor.
 
 /**
- * The seven roles named in brief §21. `read_only_auditor` is intentionally last: it can read audit
- * evidence and do nothing else.
+ * Backend authorization roles. The three historical payment, safety, and audit-only roles remain
+ * recognized for compatibility with existing server callables; the dashboard's current technical
+ * role allowlist is defined below. Its approval status is not established by this module.
  */
 export const ADMIN_ROLES = [
   "super_admin",
@@ -32,9 +33,24 @@ export const ADMIN_ROLES = [
   "safety_officer",
   "support_officer",
   "read_only_auditor",
+  "operations_manager",
 ] as const;
 
 export type AdminRole = (typeof ADMIN_ROLES)[number];
+
+/**
+ * The initial standalone-dashboard allowlist implemented for this engineering-review prototype. The
+ * repository does not record product-owner approval for this exact set. Existing backend role IDs are
+ * retained where their capability meaning is explicit; Operations Manager is a distinct least-privilege
+ * role and is never an alias for Super Admin. The dashboard rejects tokens containing any other role.
+ */
+export const INITIAL_DASHBOARD_ROLES = [
+  "super_admin",
+  "verification_officer",
+  "support_officer",
+  "dispute_investigator",
+  "operations_manager",
+] as const satisfies readonly AdminRole[];
 
 /**
  * Capabilities, one per administrative module in brief §21's list of twenty. Grouped by the data they
@@ -125,6 +141,8 @@ export type AdminCapability = (typeof ADMIN_CAPABILITIES)[number];
  *     not settling, and a decision is reviewed by an actor with `payment.refund`.
  *   - `safety_officer` has `user.suspend` (a safety hold is time-critical) but no refunds.
  *   - `read_only_auditor` has only read capabilities and no `role.assign`.
+ *   - `operations_manager` has only account/job/audit metadata reads; it has no KYC, support, dispute,
+ *     safety, or financial capability.
  *   - `super_admin` has everything. It is the only role that may assign roles, so role changes are
  *     always attributable to the most privileged account.
  */
@@ -176,6 +194,9 @@ export const GRANTS: Readonly<Record<AdminRole, readonly AdminCapability[]>> = {
   // make the dual-approval rule a formality one role can perform alone.
   support_officer: ["user.read", "privacy.request.read", "audit.read", "recovery.review", "bug.triage", "support.ticket.manage"],
   read_only_auditor: ["user.read", "audit.read"],
+  // Initial-dashboard Operations Manager: operational metadata only. `job.monitor` is declared for the
+  // role, but this dashboard release does not yet expose a job-read callable.
+  operations_manager: ["user.read", "job.monitor", "audit.read"],
 };
 
 export interface AdminActor {
@@ -297,7 +318,13 @@ export type SensitiveRecord =
   // GAP-006 §3: an authorization refusal. Not a record that was read -- nothing was disclosed -- but the
   // ledger is the only tamper-evident store the console has, and an attempt to use a capability an actor
   // does not hold is exactly the event an insider-threat review goes looking for.
-  | "admin_capability";
+  | "admin_capability"
+  // Standalone operator-dashboard queue summaries. These types distinguish status-only disclosures from
+  // opening the underlying identity documents, dispute evidence, or private ticket thread.
+  | "admin_dashboard_kyc_queue"
+  | "admin_dashboard_training_queue"
+  | "admin_dashboard_dispute_queue"
+  | "admin_dashboard_support_queue";
 
 const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   kyc_document: "kyc.document.read",
@@ -331,6 +358,12 @@ const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   // A refusal is not a read, so this mapping is never consulted for an access decision -- same
   // reasoning as `admin_capability` below. It exists because the union must stay total.
   age_eligibility: "user.read",
+  // Status-only dashboard queues are distinct from opening their underlying records and are still
+  // capability-scoped to the role that owns each queue.
+  admin_dashboard_kyc_queue: "verification.review",
+  admin_dashboard_training_queue: "verification.review",
+  admin_dashboard_dispute_queue: "dispute.read",
+  admin_dashboard_support_queue: "support.ticket.manage",
   // NOTE: the invoice view reuses `payment_record` rather than adding a type. An invoice IS a payment
   // record, and a second type for the same fact would split the trail an auditor reads.
 
@@ -435,11 +468,11 @@ export function actorFromToken(token: unknown, fallbackUid?: string): AdminActor
   const uid = typeof source.uid === "string" && source.uid.trim() !== "" ? source.uid : fallbackUid;
   if (typeof uid !== "string" || uid.trim() === "") return null;
 
-  // SEC-012: ABSENT is not MALFORMED, and the difference decides who gets all seven roles.
+  // SEC-012: ABSENT is not MALFORMED, and the difference decides who gets every backend role.
   //
   // The previous line was `Array.isArray(...) ? filter(...) : []`, followed by
   // `declared.length > 0 ? declared : LEGACY_ADMIN_ROLES`. Every malformed shape therefore landed in the
-  // legacy branch and resolved to ALL SEVEN ROLES: a claim of `"support_officer"` (a string, not an
+  // legacy branch and resolved to EVERY BACKEND ROLE: a claim of `"support_officer"` (a string, not an
   // array), `5`, `{}`, `[1,2,3]`, or a typo'd `null`. Verified by executing the real function, not by
   // reading it. A token minted by a buggy provisioner, a hand edit, or a partial write became a
   // superuser rather than a refused request.

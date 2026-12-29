@@ -399,19 +399,24 @@ failure was a console message. For an attribution control, that is backwards.
 
 | Item | Status | Evidence |
 |---|---|---|
-| Admin authentication | **IMPLEMENTED** | claim-based, `getAdminAccess` |
-| **Role-based access** | **NOT IMPLEMENTED** | one boolean; all 15 gated callables check the same claim |
-| Admin permissions | **NOT IMPLEMENTED** | no capability matrix in use |
+| Admin authentication | **IMPLEMENTED, MFA-GATED** | `getAdminAccess` and privileged callable checks require Firebase's signed second-factor claim |
+| **Role-based access** | **WIRED; LIVE CLAIM ROLLOUT UNVERIFIED** | 47 callable surfaces use 22 capabilities; zero administrative callables remain on the flat claim; five party-scoped reads keep ordinary party paths and gate the administrative alternative through `adminCan` |
+| Admin permissions | **PARTIAL COVERAGE** | backend defines 28 capabilities; 22 are used by callable gates; role assignments in a live project are not verified |
 | Worker verification | **BROKEN** | see §B |
 | Dispute management | **IMPLEMENTED** | queue + resolve |
-| Refund management | **IMPLEMENTED (unaudited)** | §L.1 |
+| Refund management | **CAPABILITY-GATED; ACTIONS AUDITED** | `payment.refund` gate and mutation attribution are enforced; provider/production operation remains unverified |
 | User suspension | **PARTIALLY** | boolean |
 | Incident investigation | **PARTIALLY** | reports queue exists |
 | Audit logs | **PARTIAL AND BYPASSABLE** | §L.1–L.3 |
-| Sensitive data access | **PARTIALLY AUDITED** | reads of KYC/evidence leave no trace |
-| Admin action history | **PARTIAL** | only 3 of 6 mutating callables |
+| Sensitive data access | **AUDIT CLASSIFICATION ENFORCED; OPERATIONAL REVIEW OPEN** | guard requires sensitive-read records for 18 disclosing callables, pins four fail-closed queue branches, and explicitly classifies 12 read-only callables |
+| Admin action history | **AUDIT ATTRIBUTION ENFORCED** | 17 mutating admin callables are classified with required audit records |
 | Security monitoring | **NOT IMPLEMENTED** | no anomaly detection, no alerting |
-| **Admin web dashboard** | **NOT IMPLEMENTED** | in-app sheets only; §16 gap |
+| **Admin web dashboard** | **LIMITED ENGINEERING PROTOTYPE; OPERATIONAL GAP OPEN** | read-only prototype and scoped queue callables only; no approved operational architecture/access model, named operator authorization, or deployment |
+
+The backend authorization model recognizes eight roles. The dashboard independently allows only its five
+initial roles; that allowlist does not replace the server's full role model. Keep `ADMIN-001`
+**UNVERIFIED**, `AUDIT-ADMIN-WEB` **BLOCKED**, and `REM-132` **IN_PROGRESS**. No emulator acceptance,
+deployment, or live role provisioning is established by this audit.
 
 ## M. Android application and production readiness
 

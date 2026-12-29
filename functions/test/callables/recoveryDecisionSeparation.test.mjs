@@ -15,13 +15,13 @@ import assert from "node:assert/strict";
 
 import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from "../support/fakeFirestore.mjs";
 
-const TOKEN = (uid, roles) => ({ auth: { uid, token: { admin: true, uid, adminRoles: roles } } });
+const TOKEN = (uid, roles) => ({ auth: { uid, token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid, adminRoles: roles } } });
 const SAFETY_A = TOKEN("safety_a", ["safety_officer"]);
 const SAFETY_B = TOKEN("safety_b", ["safety_officer"]);
 const SUPPORT = TOKEN("support_1", ["support_officer"]);
 const INVESTIGATOR = TOKEN("investigator_1", ["dispute_investigator"]);
 const SUPER = TOKEN("super_1", ["super_admin"]);
-const LEGACY = { auth: { uid: "legacy_1", token: { admin: true, uid: "legacy_1" } } };
+const LEGACY = { auth: { uid: "legacy_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "legacy_1" } } };
 const NOT_ADMIN = { auth: { uid: "worker_1", token: {} } };
 /** A caller with no auth context: what the framework hands a callable from a signed-out client. */
 const ANONYMOUS = { auth: undefined };

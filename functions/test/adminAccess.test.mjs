@@ -36,8 +36,17 @@ test("an authenticated caller without the claim is answered 'not an admin'", () 
   assert.equal(decision.admin, false);
 });
 
-test("an authenticated caller holding admin:true is answered 'admin'", () => {
+test("an authenticated administrator without an MFA second-factor claim is refused", () => {
   const decision = evaluateAdminAccess({ auth: { token: { admin: true } } });
+  assert.equal(decision.ok, false);
+  assert.equal(decision.code, "failed-precondition");
+  assert.match(decision.message, /multi-factor/i);
+});
+
+test("an authenticated caller with admin:true and verified MFA is answered 'admin'", () => {
+  const decision = evaluateAdminAccess({
+    auth: { token: { admin: true, firebase: { sign_in_second_factor: "totp" } } },
+  });
   assert.equal(decision.ok, true);
   assert.equal(decision.admin, true);
 });
@@ -71,13 +80,18 @@ test("the answer carries no claims dump, only the administration claims", () => 
   // no-leak property is unchanged and is what this asserts: `email` and `role` never appear, and the
   // key set is exactly the five the contract names.
   const decision = evaluateAdminAccess({
-    auth: { token: { admin: true, email: "ops@example.com", role: "superuser" } },
+    auth: { token: {
+      admin: true,
+      email: "ops@example.com",
+      role: "superuser",
+      firebase: { sign_in_second_factor: "phone" },
+    } },
   });
   assert.deepEqual(Object.keys(decision).sort(), ["admin", "capabilities", "malformed", "ok", "provisioned", "roles"]);
   const serialised = JSON.stringify(decision);
   assert.equal(serialised.includes("ops@example.com"), false, "the email must not be echoed");
   assert.equal(serialised.includes("superuser"), false, "an unrelated claim must not be echoed");
-  // A legacy token (no adminRoles) holds all seven roles. That is the documented pre-migration state.
+  // A legacy token (no adminRoles) holds every backend role. The dashboard separately rejects this state.
   assert.equal(decision.provisioned, false);
-  assert.equal(decision.roles.length, 7);
+  assert.equal(decision.roles.length, 8);
 });

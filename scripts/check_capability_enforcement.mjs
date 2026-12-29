@@ -167,7 +167,7 @@ const PINNED_PARTY_SCOPED = {
   getSosDispatchStatus: "the reporter, the assigned provider, or an administrator",
 };
 
-const FLAT_GATE = /(isAdmin|authorizeAdmin)\s*\(\s*context\s*\)|checkAdminCaller\s*\(|hasAdminClaim\s*\(\s*context|actorCan\s*\([^)]*"[a-z.]+"/;
+const FLAT_GATE = /(isAdmin|authorizeAdmin)\s*\(\s*context\s*\)|checkAdminCaller\s*\(|hasAdminClaim\s*\(\s*context|adminCan\s*\(\s*context\s*,\s*"[a-z.]+"|actorCan\s*\([^)]*"[a-z.]+"/;
 
 /**
  * What makes a pinned callable still party-scoped: the admin test is a DISJUNCT, not the whole gate.
@@ -182,27 +182,23 @@ const FLAT_GATE = /(isAdmin|authorizeAdmin)\s*\(\s*context\s*\)|checkAdminCaller
  * OR the party". That is stricter, and it is still only a shape test -- `test/callables` carries the
  * behavioural proof that a requester can read their own refund and a stranger cannot.
  */
-const PARTY_ADMIN_TEST = String.raw`(?:\bisAdmin\b|hasAdminClaim\s*\(|actorCan\s*\([^)]*"[a-z.]+")`;
+const PARTY_ADMIN_TEST = String.raw`(?:\bisAdmin\b|hasAdminClaim\s*\(|adminCan\s*\(\s*context\s*,\s*"[a-z.]+"|actorCan\s*\([^)]*"[a-z.]+")`;
 const PARTY_DISJUNCTION = new RegExp(
   `${PARTY_ADMIN_TEST}[^;]{0,120}\\|\\||\\|\\|[^;]{0,120}${PARTY_ADMIN_TEST}`
 );
 
 /**
- * A capability-scoped admin test, e.g. `actorCan(token, "payment.read", adminUidOrUndefined(context))`.
+ * A capability-scoped admin test may be direct (`actorCan(token, "payment.read", fallbackUid)`) or use
+ * `adminCan(context, "payment.read")`. The wrapper requires the full caller/MFA check before applying
+ * the role capability; a party path remains an independent disjunct.
  *
- * Recognised as an admin test for a party-scoped callable because it is STRICTLY NARROWER than the flat
- * claim: it admits only an administrator whose token carries the named capability. A party-scoped
- * callable that uses one still admits the requester and the job's owner through its other disjuncts, so
- * the shape the pin exists to protect -- "an administrator, OR the party" -- is intact and the
- * administrator branch is now held to a role.
+ * Both forms are recognized as admin alternatives in a party-scoped disjunction. The ordinary party
+ * path must remain intact, preserving the shape these pins protect: "an administrator, OR the party".
  *
- * Added when `getRefundStatus`, `readRefundStatus` and `getSosDispatchStatus` were narrowed from
- * `isAdmin`/`hasAdminClaim` to `payment.read`/`incident.read` (item I of the milestone). The pin fired,
- * correctly: it could not see the new spelling. Deleting the pin would have removed the only check that
- * these three still serve a party; widening it keeps that check and adds the narrower spelling to what
- * it accepts.
+ * This pattern was added when refund and SOS party-scoped reads were narrowed from flat claim checks.
+ * It recognizes direct and wrapped capability tests so the pins cannot disappear during refactoring.
  */
-const CAPABILITY_SCOPED_ADMIN_TEST = /actorCan\s*\([^)]*"[a-z.]+"/;
+const CAPABILITY_SCOPED_ADMIN_TEST = /(?:adminCan\s*\(\s*context\s*,\s*"[a-z.]+"|actorCan\s*\([^)]*"[a-z.]+")/;
 
 /** The body of one `export const name = ... https.onCall(...)` declaration. */
 function callableBody(source, name) {
@@ -370,6 +366,20 @@ function selftest() {
     fail("an unpinned capability-scoped party callable must be reported as flat", flat.includes("cap_party"));
   }
 
+  // The shared `adminCan` wrapper is a full-check, capability-scoped alternative, not a party-path gate.
+  {
+    const source = wrap(
+      "admin_can_party",
+      '  const allowed = adminCan(context, "payment.read") ||\n' +
+        '    String(refund.requestedBy || "") === callerUid;'
+    );
+    const { flat } = measure(source);
+    fail("adminCan must be recognized as an admin test", FLAT_GATE.test(source));
+    fail("adminCan must be treated as capability-scoped", CAPABILITY_SCOPED_ADMIN_TEST.test(source));
+    fail("adminCan must remain part of the party disjunction", PARTY_DISJUNCTION.test(source));
+    fail("an unpinned adminCan party callable must be reported", flat.includes("admin_can_party"));
+  }
+
   // The regression the widening must not introduce: a capability-scoped test with NO party disjunct is
   // an admin surface, and must not be mistaken for a party-scoped one.
   {
@@ -396,7 +406,7 @@ function selftest() {
     for (const error of errors) console.error(`  - ${error}`);
     process.exit(1);
   }
-  console.log("check_capability_enforcement --selftest OK (6 cases)");
+  console.log("check_capability_enforcement --selftest OK (7 cases)");
 }
 
 /**

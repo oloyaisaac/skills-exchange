@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { hasAdminClaim, buildAdminAuditRecord } from "../lib/admin.js";
+import { hasAdminClaim, hasMfaSecondFactorClaim, buildAdminAuditRecord } from "../lib/admin.js";
 
 test("only a boolean true admin claim grants access", () => {
   assert.equal(hasAdminClaim({ admin: true }), true);
@@ -10,6 +10,25 @@ test("only a boolean true admin claim grants access", () => {
   assert.equal(hasAdminClaim({ admin: false }), false);
   assert.equal(hasAdminClaim({}), false);
   assert.equal(hasAdminClaim(undefined), false);
+});
+
+test("MFA is proven only by a non-empty reserved Firebase sign_in_second_factor claim", () => {
+  assert.equal(hasMfaSecondFactorClaim({ firebase: { sign_in_second_factor: "phone" } }), true);
+  assert.equal(hasMfaSecondFactorClaim({ firebase: { sign_in_second_factor: "totp" } }), true);
+  for (const token of [
+    undefined,
+    null,
+    [],
+    { firebase: { sign_in_provider: "password" } },
+    { firebase: { sign_in_second_factor: "" } },
+    { firebase: { sign_in_second_factor: "   " } },
+    { firebase: { sign_in_second_factor: true } },
+    { firebase: { sign_in_second_factor: ["phone"] } },
+    { firebase: "phone" },
+    { sign_in_second_factor: "phone" },
+  ]) {
+    assert.equal(hasMfaSecondFactorClaim(token), false, `must reject ${JSON.stringify(token)}`);
+  }
 });
 
 test("audit records bind action, target, actor and resulting claim", () => {

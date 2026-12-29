@@ -2,9 +2,9 @@
  * SEC-010 / GAP-006: what each ROLE actually gets on each administrative collection.
  *
  * This is the test the 174-assertion emulator suite structurally cannot be: that suite exercises exactly
- * one administrator shape, `{ admin: true }`, which is the legacy branch and resolves to all seven roles.
+ * one administrator shape, `{ admin: true }`, which is the legacy branch and resolves to every backend role.
  * A one-shape suite cannot tell "this role may read" from "every role may read", so the finding that nine
- * money collections were readable by all seven roles was invisible to it.
+ * money collections were readable by every role was invisible to it.
  *
  * This test asks the question for every (collection, role) pair. It does not need the emulator: it
  * evaluates the same predicates with the same semantics, reading the role lists out of `firestore.rules`
@@ -50,7 +50,7 @@ function rolesOf(helper, depth = 0) {
 }
 
 /**
- * The legacy branch: a token with no `adminRoles` claim resolves to all seven roles, in the rules AND in
+ * The legacy branch: a token with no `adminRoles` claim resolves to every backend role, in the rules AND in
  * `actorFromToken`. This is the single fact that makes the whole change safe for existing administrators,
  * so it is asserted rather than assumed.
  */
@@ -165,7 +165,7 @@ test("a NON-admin is refused everything, whatever role list is involved", () => 
 });
 
 test("a role-scoped token gets exactly its own capabilities on the money books", () => {
-  // The headline finding: before this change, every one of these was readable by all seven roles because
+  // The headline finding: before this change, every one of these was readable by every role because
   // the gate was flat `isAdmin()`. `canReadPayments()` existed and was called by nothing.
   const money = [
     "payouts",

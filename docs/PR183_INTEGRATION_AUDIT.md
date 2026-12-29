@@ -552,3 +552,25 @@ but PR #280 CI executed them successfully, along with the other required checks;
 “no field is deleted” to migration/backfill preservation of existing collections and legacy/schema fields;
 targeted appeal-overturn cleanup of transient resolution fields remains allowed. No historic row backfill,
 payout behavior, deployment, or financial action was performed in this follow-up.
+
+## Follow-up — limited admin web integration on the active branch (2026-11-24)
+
+The original audit's statement that an admin dashboard “does not exist” describes its earlier baseline. The
+current tree contains a limited, read-only web prototype and scoped queue callables for engineering review;
+this supersedes that statement only as to source existence. It is not an approved or deployed operational
+portal. The approved technical architecture/access model and named operator authorization remain pending;
+no live operator claims were provisioned. Preserve `ADMIN-001` as **UNVERIFIED**, `AUDIT-ADMIN-WEB` as
+**BLOCKED**, and `REM-132` as **IN_PROGRESS**.
+
+Backend authorization recognizes eight roles; the separate dashboard callable allowlist accepts five. The
+queue callable is read-only, applies Firestore field masks and response projections, requires an approved
+purpose for dispute reads, and records sensitive reads fail-closed before returning data. The five pinned
+party-scoped reads retain requester/job-owner/payer/SOS-party access; their administrative alternatives run
+`checkAdminCaller` (including the signed Firebase MFA claim) before `actorCan` evaluates the capability.
+
+Current static results: the capability guard finds 47 callable surfaces across 22 capabilities, zero flat-
+claim administrative gates, and five party-scoped callables; the audit guard reports 17 mutating callables,
+18 disclosing reads, 12 classified read-only callables, and 53 admin-gated callables. Both self-test suites
+pass. The PRD parses and the documentation/status/traceability/index/rules-admin-gating checks pass.
+Emulator verification and deployment were not performed; these results do not establish operational or
+production acceptance.

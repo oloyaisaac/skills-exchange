@@ -11,7 +11,7 @@ const REFERENCE = "SUP-261124-222";
 const NOW = Date.now();
 const USER = (uid = OWNER_UID) => ({ auth: { uid, token: { uid, auth_time: Math.floor(Date.now() / 1000) } } });
 const OPERATOR = (uid = SUPPORT_UID, role = "support_officer") => ({
-  auth: { uid, token: { uid, admin: true, adminRoles: [role], auth_time: Math.floor(Date.now() / 1000) } },
+  auth: { uid, token: { uid, admin: true, firebase: { sign_in_second_factor: "phone" }, adminRoles: [role], auth_time: Math.floor(Date.now() / 1000) } },
 });
 const OPENING = {
   requestId: "request_key_123456",

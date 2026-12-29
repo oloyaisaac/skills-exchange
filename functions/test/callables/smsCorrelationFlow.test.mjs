@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFirestore.mjs";
 import { computeSignature } from "../../lib/messaging/webhookSignature.js";
-const OPERATOR={auth:{uid:"operator",token:{admin:true,adminRoles:["safety_officer"]}}};
+const OPERATOR={auth:{uid:"operator",token:{admin:true, firebase: { sign_in_second_factor: "phone" },adminRoles:["safety_officer"]}}};
 
 // This executes the business event, HTTP adapter, signed webhook and operator callable with fake
 // boundaries. It proves software correlation only, NEVER live UgaText/carrier/handset delivery.

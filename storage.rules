@@ -30,7 +30,8 @@ service firebase.storage {
         (roles.hasAny(['payment_administrator']) ? 1 : 0) +
         (roles.hasAny(['safety_officer']) ? 1 : 0) +
         (roles.hasAny(['support_officer']) ? 1 : 0) +
-        (roles.hasAny(['read_only_auditor']) ? 1 : 0);
+        (roles.hasAny(['read_only_auditor']) ? 1 : 0) +
+        (roles.hasAny(['operations_manager']) ? 1 : 0);
     }
 
     function hasValidAdminRoles() {

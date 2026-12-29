@@ -1279,7 +1279,7 @@ compilation is still unverified in this environment, so R01 cannot be declared c
 
 **Consequences.** Non-admin devices see a locked console and an empty queue (backend returns no rows); a field operator can unlock the viewer on a provisioned device, but every decision still passes the backend claim check. Future admin work (`AUDIT-A-ARBITRATE`, `AUDIT-A-SOS`) should reuse this sheet pattern and the explicit-unlock posture.
 
-**Current-scope reconciliation (2026-11-24; not a new platform decision).** This entry records a historical in-app direction and must not be read as evidence that an operator console is currently present or approved. On the current branch, the explicit task scope is customer/worker-only Android, so native operator destinations and MainScreen operator-sheet compositions are removed. This does **not** select a separate web dashboard. `requirement_file.md` §10 describes that target while §14 Q10 remains unresolved; PRD `ADMIN-001` remains `UNVERIFIED`. `D-2026-10-15-1` is a Phase 1/Phase 2 prioritization roadmap, not a platform selection. No dashboard project, deployment, named operator roster, or provisioning approval is established. Do not claim, deploy, or provision a dashboard until the product owner resolves the platform and approves its specification, access, and named operator provisioning. Server-side capability authorization and auditing remain in force.
+**Current-scope reconciliation (2026-11-24; not a new platform decision).** This entry records a historical in-app direction and must not be read as evidence that an operator console is currently present or approved. On the current branch, the explicit task scope is customer/worker-only Android, so native operator destinations and MainScreen operator-sheet compositions are removed. At the time of this reconciliation, the platform was not selected. The user subsequently selected a separate web dashboard; that direction is recorded in `D-2026-11-24-87` (the ID date is inferred from session metadata and not explicitly user-confirmed). `D-2026-10-15-1` remains a Phase 1/Phase 2 prioritization roadmap, not a platform selection. A limited read-only web prototype now exists in the repository for engineering review; it is not an approved operational dashboard. No deployment, named operator roster, or provisioning approval is established. The only Vercel resource is the undeployed notice-only `skills-exchange-operator-preview` project; it is not an operator console. Do not claim, deploy, or provision an operational dashboard until an approved specification/access model and named operator authorization are recorded. Server-side capability authorization and auditing remain in force.
 
 ### D-2026-10-15-1 - Multi-Perspective Persona Gap Remediation Roadmap: Prioritizing Mobile Operational Loops (Phase 1) and Operations Console (Phase 2)
 
@@ -4666,3 +4666,32 @@ holding, automated collection verification, refunds, and payouts are postponed.
 change D-48, enable a provider, escrow, refund, or payout path, establish legal compliance, or authorize a
 provider request, deployment, activation, or money movement. If a later pilot changes these constraints, it
 requires a new explicit owner decision.
+
+### D-2026-11-24-87 — Select a separate web operator surface; keep Android customer/worker-only
+
+**Context.** Native operator destinations and operator-sheet compositions were removed to keep the
+Android app customer/worker-only. The backend capability-gated callables and auditing remain. The prior
+product record left the platform open between native Android and a separate web surface. In the Arena
+conversation, the user selected the separate web dashboard option. The `2026-11-24` date in this decision
+ID was inferred from session metadata and was not explicitly confirmed by the user. The user's name and
+formal product-owner authority were not captured in this record.
+
+**Decision.** Record the separate web dashboard as the selected product/platform direction and Vercel as
+the requested host for a generated URL. Keep the native Android app customer/worker-only; do not restore
+native operator destinations. Preserve all server-side capability checks and audit requirements. This
+selects no framework, identity/access model, domain, production plan, or operator permissions.
+
+**Limits.** A filtered Vercel search found no existing Skills Exchange project. At the user's request, the
+unconnected project `skills-exchange-operator-preview` was created and configured for a static notice-only
+build (`mkdir -p public && cp index.html public/index.html`, output directory `public`). Vercel has no
+source connection, deployment, alias, or URL for it. The attempted notice-only HTML deployment failed:
+Vercel reports that its first-deployment `projectSettings` object is missing, while the connector schema
+accepts `project_settings` only as a string or null and rejects an object before sending the request. No
+page is live. A limited read-only dashboard prototype and scoped queue callables now exist in the repository
+for engineering review; they are not an approved or deployed operational portal and do not supply the
+approved technical specification or access/protection model. Those approvals and named operator
+authorization remain outstanding; neither the prototype nor the notice-only placeholder satisfies the
+operational gates or authorizes operator provisioning. PRD `ADMIN-001` remains `UNVERIFIED`;
+`AUDIT-ADMIN-WEB` and related operator-console audits remain `BLOCKED`; `REM-132` remains `IN_PROGRESS`.
+Named operator authorization must identify the person/account, role, permitted actions, environment, and
+approving authority. No credentials belong in this decision log.

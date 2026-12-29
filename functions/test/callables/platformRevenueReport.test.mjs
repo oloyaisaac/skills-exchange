@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from "../support/fakeFirestore.mjs";
 import { Timestamp } from "firebase-admin/firestore";
 
-const ADMIN = { auth: { uid: "admin_1", token: { uid: "admin_1", admin: true, roles: ["admin"] } } };
+const ADMIN = { auth: { uid: "admin_1", token: { uid: "admin_1", admin: true, firebase: { sign_in_second_factor: "phone" }, roles: ["admin"] } } };
 const NOBODY = { auth: { uid: "resident_1", token: { uid: "resident_1" } } };
 
 const refused = (p) => p.then(() => null, (e) => e);
