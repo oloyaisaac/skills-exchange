@@ -63,6 +63,8 @@ function contextWith(token, uid = "caller-uid") {
   return { auth: { uid, token } };
 }
 
+const mfaToken = (token) => ({ ...token, firebase: { sign_in_second_factor: "phone" } });
+
 function privatePhotoPath(name, workerId = WORKER_ID) {
   return `users/${workerId}/guarantors/${name}`;
 }
@@ -101,9 +103,16 @@ test("gate: a client-supplied role or admin flag is never read", () => {
   assert.equal(validateGuarantorReviewInput(spoofedPayload, "").value.adminUid, "");
 });
 
-test("gate: only the boolean true admin claim is accepted on a verified token", () => {
-  assert.equal(checkAdminCaller(contextWith({ admin: true })).ok, true);
-  assert.equal(checkAdminCaller(contextWith({ admin: true })).value, "caller-uid");
+test("gate: an administrator without a verified second factor is refused", () => {
+  const result = checkAdminCaller(contextWith({ admin: true }));
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "failed-precondition");
+  assert.match(result.message, /multi-factor/i);
+});
+
+test("gate: only the boolean true admin claim plus a verified second factor is accepted", () => {
+  assert.equal(checkAdminCaller(contextWith(mfaToken({ admin: true }))).ok, true);
+  assert.equal(checkAdminCaller(contextWith(mfaToken({ admin: true }))).value, "caller-uid");
   for (const token of [
     { admin: "true" },
     { admin: 1 },

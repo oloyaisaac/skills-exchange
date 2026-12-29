@@ -18,10 +18,10 @@ import assert from "node:assert/strict";
 import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFirestore.mjs";
 
 const SUPER = {
-  auth: { uid: "super_admin_1", token: { admin: true, uid: "super_admin_1", adminRoles: ["super_admin"] } },
+  auth: { uid: "super_admin_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "super_admin_1", adminRoles: ["super_admin"] } },
 };
 const SUPPORT = {
-  auth: { uid: "support_1", token: { admin: true, uid: "support_1", adminRoles: ["support_officer"] } },
+  auth: { uid: "support_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "support_1", adminRoles: ["support_officer"] } },
 };
 const NOT_ADMIN = { auth: { uid: "worker_1", token: {} } };
 

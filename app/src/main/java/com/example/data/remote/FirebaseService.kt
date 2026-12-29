@@ -383,6 +383,46 @@ class FirebaseService(private val context: Context? = null) {
         }
 
         /**
+         * Decode the maintenance callable's response without turning a missing or malformed pause list
+         * into a successful empty list. Empty is a meaningful "no active interruptions" response only
+         * when the server supplied the expected list shape.
+         */
+        internal fun parseMaintenanceStatusResponse(data: Any?): MaintenanceView {
+            val payload = data as? Map<*, *>
+                ?: throw IllegalStateException("Invalid maintenance status response")
+            val rawRows = payload["paused"] as? List<*>
+                ?: throw IllegalStateException("Maintenance status response has no pause list")
+            val canManage = payload["canManage"] as? Boolean
+                ?: throw IllegalStateException("Maintenance status response has no management state")
+            val rows = rawRows.map { raw ->
+                val row = raw as? Map<*, *>
+                    ?: throw IllegalStateException("Maintenance status contains an invalid pause")
+                val capability = (row["capability"] as? String)?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("Maintenance status pause has no capability")
+                val reason = (row["reason"] as? String)?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("Maintenance status pause has no reason")
+                val rawExpectedEndAt = (row["expectedEndAt"] as? Number)?.toDouble()
+                    ?.takeIf {
+                        it.isFinite() && it >= 0.0 && it < Long.MAX_VALUE.toDouble() && it % 1.0 == 0.0
+                    }
+                    ?: throw IllegalStateException("Maintenance status pause has no valid expected return time")
+                val expectedEndAt = rawExpectedEndAt.toLong()
+                val overdue = row["overdue"] as? Boolean
+                    ?: throw IllegalStateException("Maintenance status pause has no overdue state")
+                MaintenancePause(
+                    // The server omits window ids for customer accounts. The native service-status sheet
+                    // is read-only and never displays or uses this optional operator handle.
+                    windowId = row["windowId"] as? String ?: "",
+                    capability = capability,
+                    reason = reason,
+                    expectedEndAt = expectedEndAt,
+                    overdue = overdue
+                )
+            }
+            return MaintenanceView(rows, canManage)
+        }
+
+        /**
          * F-14.1: the 10 MB ceiling `storage.rules` enforces on `avatars/{userId}` and `jobs/{jobId}`.
          * Kept in one place so the client check and the rule cannot disagree silently.
          */
@@ -2073,29 +2113,14 @@ class FirebaseService(private val context: Context? = null) {
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
             val result = functions.getHttpsCallable(callable).call(CallableContracts.payload(callable)).await()
-            val data = result.data as? Map<*, *>
-            val canManage = data?.get("canManage") as? Boolean ?: false
-            val rows = (data?.get("paused") as? List<*>).orEmpty().mapNotNull { raw ->
-                val row = raw as? Map<*, *> ?: return@mapNotNull null
-                MaintenancePause(
-                    // The status callable deliberately does not return window ids to the public view --
-                    // naming them would let anyone probe individual windows. The operator screen that
-                    // needs one gets it from the enter call and from the audit trail.
-                    windowId = row["windowId"] as? String ?: "",
-                    capability = row["capability"] as? String ?: "",
-                    reason = row["reason"] as? String ?: "",
-                    expectedEndAt = (row["expectedEndAt"] as? Number)?.toLong() ?: 0L,
-                    overdue = row["overdue"] as? Boolean ?: false
-                )
-            }
-            Result.success(MaintenanceView(rows, canManage))
+            Result.success(parseMaintenanceStatusResponse(result.data))
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (e: Exception) {
-            // Quiet: the status banner is ambient, and a person opening the app to book a plumber must not
-            // be shown an error because a status call failed.
+            // A missing status response is not proof that the platform is clear. Keep it as a failure so
+            // the read-only status screen can show "unknown" rather than an unsafe false all-clear.
             Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
-            Result.success(MaintenanceView(emptyList(), canManage = false))
+            Result.failure(e)
         }
     }
 

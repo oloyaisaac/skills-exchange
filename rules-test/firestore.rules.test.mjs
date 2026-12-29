@@ -959,6 +959,7 @@ test("the MoMo ledger is server-only, including for settlement administrators", 
       "safety_officer",
       "support_officer",
       "read_only_auditor",
+      "operations_manager",
     ].map((role) => ({ uid: `ledger_${role}`, token: roleAuth(role) })),
   ];
 
@@ -985,6 +986,7 @@ test("FULL-003: collection-reference registry claims are Admin-SDK-only", async 
       "safety_officer",
       "support_officer",
       "read_only_auditor",
+      "operations_manager",
     ].map(role => ({ uid: `reference_${role}`, token: roleAuth(role) })),
   ];
 
@@ -4218,7 +4220,7 @@ test("support_impersonation_reports: no client may read, create, update or delet
 // as a `super_admin` to identity documents, dispute files, safety records, recovery requests and the
 // kill switch. These cases are written in the SERVER's vocabulary: a role token is
 // `{ admin: true, adminRoles: [...] }`, and an absent `adminRoles` is the legacy administrator who
-// resolves to all seven (the pre-migration state, preserved deliberately until the migration flag is
+// resolves to all eight (the pre-migration state, preserved deliberately until the migration flag is
 // set). Each pair asserts the permit AND the denial, because a rule that says yes to everything passes
 // half a test.
 // ---------------------------------------------------------------------------------------------------
@@ -4243,13 +4245,17 @@ test("SEC-010: the legacy administrator still reads KYC (absent adminRoles)", as
   await assertSucceeds(getDoc(doc(as(ADMIN, roleAuth()), "worker_kyc", OWNER)));
 });
 
-test("SEC-010: a malformed adminRoles claim is refused, not widened", async () => {
-  // `readAdminRolesClaim` refuses these shapes. If the rules treated them as legacy they would be a
-  // superuser in the console while the API refused them -- the two layers disagreeing about who exists.
+test("SEC-010: malformed, mixed, duplicate and non-string adminRoles are refused in full", async () => {
+  // `readAdminRolesClaim` rejects every listed shape. The Rules layer must also reject the WHOLE claim:
+  // before the strict validator, a known role beside an unknown, duplicate or non-string item still
+  // passed `hasRole`/`hasAnyRole` and could read KYC while the server refused the same token.
   const malformed = [
     { admin: true, adminRoles: "verification_officer", auth_time: nowSeconds() },
     { admin: true, adminRoles: 5, auth_time: nowSeconds() },
     { admin: true, adminRoles: { role: "super_admin" }, auth_time: nowSeconds() },
+    { admin: true, adminRoles: ["verification_officer", "not_a_real_role"], auth_time: nowSeconds() },
+    { admin: true, adminRoles: ["verification_officer", "verification_officer"], auth_time: nowSeconds() },
+    { admin: true, adminRoles: ["verification_officer", 7], auth_time: nowSeconds() },
   ];
   for (const [index, token] of malformed.entries()) {
     await assertFails(getDoc(doc(as(`malformed_${index}`, token), "worker_kyc", OWNER)));
@@ -4281,6 +4287,7 @@ test("SEC-010: the audit trail is readable by every role and writable by none", 
   for (const role of [
     "super_admin", "verification_officer", "dispute_investigator",
     "payment_administrator", "safety_officer", "support_officer", "read_only_auditor",
+    "operations_manager",
   ]) {
     await assertSucceeds(getDoc(doc(as(`auditor_${role}`, roleAuth(role)), "admin_audit", "a1")));
   }
@@ -4715,7 +4722,7 @@ test("FULL-037: clients cannot forge or erase protected KYC correction history",
 const providerRoleClaims = [
   {}, { admin: true },
   ...["super_admin", "verification_officer", "dispute_investigator", "safety_officer",
-    "support_officer", "payment_administrator", "read_only_auditor"]
+    "support_officer", "payment_administrator", "read_only_auditor", "operations_manager"]
     .map(role => ({ admin: true, adminRoles: [role] })),
 ];
 
@@ -4824,7 +4831,7 @@ test("retention sweep checkpoints are unreadable and unwritable by every client 
 test("quote updates are denied to legacy and every role-scoped administrator", async () => {
   const claims = [adminAuth(), roleAuth(), ...[
     "super_admin", "verification_officer", "dispute_investigator", "payment_administrator",
-    "safety_officer", "support_officer", "read_only_auditor",
+    "safety_officer", "support_officer", "read_only_auditor", "operations_manager",
   ].map(role => roleAuth(role))];
   for (const token of claims) {
     const ref = doc(as(ADMIN, token), "job_quotes", QUOTE);
@@ -4840,7 +4847,7 @@ test("pending and accepted quotes cannot be deleted by any client actor", async 
   const clients = [anon(), as(STRANGER, freshAuth()), as(OWNER, freshAuth()), as(WORKER, freshAuth()),
     as(ADMIN, adminAuth()), as(ADMIN, roleAuth()), ...[
       "super_admin", "verification_officer", "dispute_investigator", "payment_administrator",
-      "safety_officer", "support_officer", "read_only_auditor",
+      "safety_officer", "support_officer", "read_only_auditor", "operations_manager",
     ].map(role => as(ADMIN, roleAuth(role)))];
   for (const status of ["PENDING", "ACCEPTED"]) {
     await env.withSecurityRulesDisabled(ctx => updateDoc(doc(ctx.firestore(), "job_quotes", QUOTE), { status }));
@@ -5011,6 +5018,7 @@ test("FULL-039: nested verification keeps owner and identity-reviewer reads with
   }
   for (const db of [anon(), as(STRANGER, freshAuth()), ...[
     "dispute_investigator", "payment_administrator", "safety_officer", "support_officer", "read_only_auditor",
+    "operations_manager",
   ].map(role => as(ADMIN, roleAuth(role))), ...[
     "verification_officer", 42, {}, ["unknown_role"],
   ].map(adminRoles => as(ADMIN, { ...adminAuth(), adminRoles }))]) await assertFails(getDoc(target(db)));

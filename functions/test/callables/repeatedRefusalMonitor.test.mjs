@@ -214,7 +214,7 @@ test("an operator's overview actually RETURNS the repeated-refusal alerts", asyn
   const { lib } = await loadBackendWithFakeFirestore(fake);
   const nowSeconds = Math.floor(Date.now() / 1000);
   const operator = {
-    auth: { uid: "auditor_1", token: { admin: true, uid: "auditor_1", adminRoles: ["read_only_auditor"], auth_time: nowSeconds } },
+    auth: { uid: "auditor_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "auditor_1", adminRoles: ["read_only_auditor"], auth_time: nowSeconds } },
   };
 
   const overview = await lib.getSmsMessagingOverview.run({}, operator);

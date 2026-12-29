@@ -53,11 +53,14 @@ real accounts, and so the test suite's role coverage is visible.
 | `payments_1` | `payment_administrator` | `adminSurfaceCapabilities.test.mjs` |
 | `a1` | `read_only_auditor` | `adminRolesWiring.test.mjs:56` |
 | `admin-2` | `dispute_investigator` | `adminRoles.test.mjs:140` |
+| `admin-uid-1` | `operations_manager` (grant-matrix case) | `adminRoles.test.mjs:67-84` |
 
-**Role coverage: all seven roles appear somewhere in the test suite.** Five have emulator-level fixtures
-(`super_admin`, `support_officer`, `verification_officer`, `safety_officer`, `payment_administrator`);
-`read_only_auditor` and `dispute_investigator` appear only as unit-level `AdminActor` objects. That
-coverage is what makes T-04 testable before any real account exists.
+**Role coverage: the backend recognizes eight roles.** The `functions` role tests and Firestore/Storage
+rule fixtures include `operations_manager`; those fixtures are synthetic, not real operator identities.
+The Firebase rules emulator was not run for this dashboard integration, so fixture coverage is not
+runtime rules verification. The five initial dashboard roles are `super_admin`, `verification_officer`,
+`support_officer`, `dispute_investigator`, and `operations_manager`; the other three backend roles remain
+recognized by existing backend workflows but are not accepted by this dashboard.
 
 **(c) Documented but unverified accounts — NONE.**
 No email, uid or handle for a real administrator appears anywhere in `docs/` or the root Markdown. The
@@ -84,16 +87,16 @@ Empty by design. One row per administrator, six mandatory fields, and a row miss
 | Field | Required form | Reject if |
 |---|---|---|
 | **Account identifier** | Firebase UID (preferred) or the account email that resolves to one at provisioning time | Anything that is not resolvable to exactly one account; a display name; a placeholder |
-| **Intended role** | Exactly one of the seven role names, spelled as in `ADMIN_ROLES` | A made-up role; two roles on one row without a stated reason; blank |
+| **Intended role** | Exactly one of the eight backend role names, spelled as in `ADMIN_ROLES` | A made-up role; two roles on one row without a stated reason; blank |
 | **Business justification** | One sentence naming the job the person does | "admin", "needs access", "as requested", or blank |
 | **Approving authority** | A named person, not a team alias, with the date | `TBD`, a role title alone, the same person who requested it where a second approver is required |
 | **Verification status** | One of: `UNVERIFIED` / `CLAIMS_MATCH_ROSTER` / `MISMATCH` | Any other value; blank |
 | **Provisioning status** | One of: `NOT_PROVISIONED` / `PROVISIONED_AWAITING_REFRESH` / `PROVISIONED_VERIFIED` / `FAILED` | Any other value; `PROVISIONED_VERIFIED` without a read-back date |
 
-### 2.2 The seven roles, for the approver's reference
+### 2.2 The eight backend roles, for the approver's reference
 
-Quoted from `functions/src/adminRoles.ts:135-171`. An approver should read the omissions, not only the
-grants — they are the decisions that matter.
+Read from the current `GRANTS` matrix in `functions/src/adminRoles.ts`. An approver should read the
+omissions, not only the grants — they are the decisions that matter.
 
 | Role | Holds | Notably does **not** hold |
 |---|---|---|
@@ -102,8 +105,38 @@ grants — they are the decisions that matter.
 | `dispute_investigator` | `user.read`, `job.monitor`, `dispute.read`, `dispute.decide`, `evidence.read`, `message.read`, `appeal.decide`, `audit.read` | any money |
 | `payment_administrator` | `user.read`, `payment.read`, `payment.refund`, `commission.manage`, `audit.read` | `kyc.document.read` |
 | `safety_officer` | `user.read`, `user.suspend`, `incident.read`, `incident.investigate`, `evidence.read`, `message.read`, `recovery.decide`, `audit.read` | refunds |
-| `support_officer` | `user.read`, `privacy.request.read`, `audit.read`, `recovery.review`, `bug.triage` | `kyc.document.read`, `message.read`, `payment.*`, `recovery.decide` |
+| `support_officer` | `user.read`, `privacy.request.read`, `audit.read`, `recovery.review`, `bug.triage`, `support.ticket.manage` | `kyc.document.read`, `message.read`, `payment.*`, `recovery.decide` |
 | `read_only_auditor` | `user.read`, `audit.read` | anything that writes, including `role.assign` |
+| `operations_manager` | `user.read`, `job.monitor`, `audit.read` | KYC, support, disputes, safety, or financial capabilities |
+
+**Overlap and high-impact review (source-level, not product authorization).** `user.read` and `audit.read`
+are shared across the eight backend roles. Among non-super-admin roles, `job.monitor` is shared by
+`dispute_investigator` and `operations_manager`; `evidence.read` and `message.read` are shared by
+`dispute_investigator` and `safety_officer` (the `super_admin` has all capabilities). Other grants are
+workflow-specific in the current matrix. `super_admin` is deliberately
+all-capable and can assign roles; `safety_officer` can suspend users and decide the first step of account
+recovery; `dispute_investigator` can decide disputes/appeals and read evidence/messages; and
+`payment_administrator` can refund and manage commissions. These are high-impact boundaries, not evidence
+of product-owner approval. Existing tests pin least-privilege refusals. Approval of the five-role dashboard
+allowlist and operational access is not recorded. Do not broaden roles or provision operators based on this
+inventory.
+
+**Dashboard and MFA boundary.** The prototype's current technical dashboard allowlist contains the Super Admin,
+KYC Reviewer, Support Agent, Dispute Officer, and Operations Manager role IDs shown above. The repository
+records no product-owner approval of this exact allowlist. `payment_administrator`,
+`safety_officer`, and `read_only_auditor` remain valid backend roles but the standalone dashboard rejects
+them. Dashboard v1 exposes only audited, read-only KYC, training, dispute, and support queue calls plus
+its access-capability call; it does not expose job monitoring, worker-directory, audit-reader, review or
+activation writes, settlement, collections, refunds, or payouts. `operations_manager` has `job.monitor` in
+the role/rules model, but no job-monitoring dashboard endpoint is wired yet.
+
+Server access requires the signed Firebase `firebase.sign_in_second_factor` claim on the current session;
+account enrollment or a client-side MFA flag alone does not pass. The dashboard completes an enrolled
+Firebase phone or authenticator challenge before requesting access, and the backend checks the claim again
+on every admin callable. Dispute-read audit purpose accepts only a canonical `DSP` reference or one of the
+fixed purpose codes `DAILY_TRIAGE`, `ESCALATION_REVIEW`, and `RESPONSE_DEADLINE_REVIEW`; names, phone
+numbers, NINs, and free text are rejected. Real operator identities and provisioning remain blocked on
+owner-supplied identities and approval.
 
 ### 2.3 Two rules the roster must enforce
 
@@ -156,14 +189,14 @@ What the script enforces, and why each is a control rather than a convenience:
 
 | Behaviour | Control it provides |
 | --- | --- |
-| Writes `admin` **and** `adminRoles` | The old script wrote only the boolean, whose absence of roles resolves to **all seven**. The documented provisioning path was the least-privilege *failure*. |
+| Writes `admin` **and** `adminRoles` | The old script wrote only the boolean, whose absence of roles resolves to **all eight**. The documented provisioning path was the least-privilege *failure*. |
 | Refuses a bare grant with no `--roles` | An all-roles administrator must be a decision somebody typed, not a default. `--allow-legacy-roles` is the explicit override. |
-| Validates names against the server's own seven | A drift between the script's list and `functions/src/adminRoles.ts` would write a claim the server reads as malformed. A test asserts the two lists are identical. |
+| Validates names against the server's own eight | A drift between the script's list and `functions/src/adminRoles.ts` would write a claim the server reads as malformed. A test asserts the two lists are identical. |
 | Refuses `super_admin` without `--i-understand-super-admin` | Conceding that a local CLI cannot enforce two people. It refuses to be *silent*, and the completion procedure (§2.6 of the authorization spec) requires independent verification. |
 | Prints a before/after diff and requires the target uid typed back | Confirmation is against what will be written, not against what the operator meant. `--dry-run` for a rehearsal, `--yes` only in a rehearsed runbook step. |
 | Reads the claims back after writing | `setCustomUserClaims` resolving means "accepted", not "landed". A mismatch exits non-zero and says **not complete**. |
 | Writes the audit row only after the read-back | The trail must never claim a state the account is not in. The row carries before/after role sets, the actor, and the reason. |
-| Deletes `adminRoles` on `--revoke` | `[]` is treated as the legacy state, so writing `[]` would leave a revoked administrator holding all seven roles. |
+| Deletes `adminRoles` on `--revoke` | `[]` is treated as the legacy state, so writing `[]` would leave a revoked administrator holding all eight roles. |
 
 `--role-only` changes `adminRoles` without touching `admin`, for repairing a role set on an account that
 is already an administrator. It refuses to create one, so it cannot be used to acquire a role set without

@@ -132,6 +132,19 @@ export function hasAdminClaim(token: unknown): boolean {
 }
 
 /**
+ * Firebase sets this reserved, signed token field only after the current sign-in completed a second
+ * factor. An enrollment on the account, a client-side MFA flag, or `sign_in_provider` alone is not proof
+ * that this session used MFA.
+ */
+export function hasMfaSecondFactorClaim(token: unknown): boolean {
+  if (typeof token !== "object" || token === null || Array.isArray(token)) return false;
+  const firebase = (token as Record<string, unknown>).firebase;
+  if (typeof firebase !== "object" || firebase === null || Array.isArray(firebase)) return false;
+  const factor = (firebase as Record<string, unknown>).sign_in_second_factor;
+  return typeof factor === "string" && factor.trim().length > 0;
+}
+
+/**
  * REM-023: the decision half of `getAdminAccess`, exported so it can be tested.
  *
  * Same reason as `dispatchSosIncident`: an `.onCall` handler takes a runtime context that no unit
@@ -170,6 +183,9 @@ export function hasAdminClaim(token: unknown): boolean {
  *                              every capability check refuses it. Reporting `admin: true` with an empty
  *                              capability list is the honest answer, and the client shows an error rather
  *                              than a console that fails button by button.
+ *
+ * Admin access details are returned only after Firebase's signed second-factor claim is present on the
+ * current session; the client cannot assert MFA by sending a local flag.
  */
 export function evaluateAdminAccess(context: { auth?: { token?: unknown } } | null | undefined):
   | {
@@ -180,7 +196,7 @@ export function evaluateAdminAccess(context: { auth?: { token?: unknown } } | nu
       capabilities: string[];
       roles: string[];
     }
-  | { ok: false; code: "unauthenticated"; message: string } {
+  | { ok: false; code: "unauthenticated" | "failed-precondition"; message: string } {
   if (!context || !context.auth) {
     return { ok: false, code: "unauthenticated", message: "Sign in to check operator access" };
   }
@@ -191,6 +207,13 @@ export function evaluateAdminAccess(context: { auth?: { token?: unknown } } | nu
     // capability vocabulary from a probe -- the list would tell them what an administrator can do and
     // which roles exist, which is reconnaissance, not a feature.
     return { ok: true, admin: false, provisioned: false, malformed: false, capabilities: [], roles: [] };
+  }
+  if (!hasMfaSecondFactorClaim(token)) {
+    return {
+      ok: false,
+      code: "failed-precondition",
+      message: "A verified Firebase multi-factor sign-in is required for operator access.",
+    };
   }
 
   const declared = readAdminRolesClaim((token as Record<string, unknown> | undefined)?.adminRoles);

@@ -23,7 +23,7 @@
  *   adminRoles     the claim as found: absent / empty / a list / malformed
  *   resolved       what the SERVER will do with it, using the same three-case model as
  *                  `readAdminRolesClaim` in functions/src/adminRoles.ts
- *   risk           the migration reading: legacy (all seven roles), scoped, malformed, or not an admin
+ *   risk           the migration reading: legacy (every backend role), scoped, malformed, or not an admin
  *
  * The `resolved` column duplicates a decision the server makes. It is duplicated on purpose and the
  * duplication is the reason `classify()` is exported: `--selftest` proves this script and the server
@@ -49,14 +49,15 @@ const ADMIN_ROLES = Object.freeze([
   "safety_officer",
   "support_officer",
   "read_only_auditor",
+  "operations_manager",
 ]);
 
 /**
  * Classify one account's claims into what the SERVER will resolve them to.
  *
  * Mirrors `readAdminRolesClaim` + `actorFromToken`:
- *   undefined      -> absent  -> LEGACY_ADMIN_ROLES (all seven)
- *   []             -> absent  -> LEGACY_ADMIN_ROLES (all seven)
+ *   undefined      -> absent  -> LEGACY_ADMIN_ROLES (every backend role)
+ *   []             -> absent  -> LEGACY_ADMIN_ROLES (every backend role)
  *   array of known -> roles   -> exactly those
  *   anything else  -> malformed -> refused every capability
  */
@@ -88,8 +89,8 @@ function selftest() {
   const cases = [
     [{}, "not-an-admin", 0],
     [{ admin: false }, "not-an-admin", 0],
-    [{ admin: true }, "legacy", 7],
-    [{ admin: true, adminRoles: [] }, "legacy", 7],
+    [{ admin: true }, "legacy", 8],
+    [{ admin: true, adminRoles: [] }, "legacy", 8],
     [{ admin: true, adminRoles: ["support_officer"] }, "scoped", 1],
     [{ admin: true, adminRoles: ["super_admin", "verification_officer"] }, "scoped", 2],
     [{ admin: true, adminRoles: "support_officer" }, "malformed", 0],
@@ -206,7 +207,7 @@ async function main() {
   }
 
   console.log(`project ${summary.project} — ${summary.totalAdmins} administrator(s)`);
-  console.log(`  legacy (all seven roles): ${summary.legacy}`);
+  console.log(`  legacy (all backend roles): ${summary.legacy}`);
   console.log(`  scoped:                   ${summary.scoped}`);
   console.log(`  malformed (all refused):  ${summary.malformed}`);
   for (const a of accounts) {

@@ -1,3 +1,5 @@
+import { hasMfaSecondFactorClaim } from "./admin";
+
 /**
  * ADMIN-005 (REG-002 recovery, gap G2): pure core of the admin guarantor review path.
  *
@@ -8,8 +10,9 @@
  * different caller in `index.ts`.
  *
  * Threat model implemented by this file:
- *  - Only a caller holding the `admin: true` Firebase custom claim may read or decide a
- *    guarantor submission (workers, clients and anonymous callers may not).
+ *  - Only a caller holding the `admin: true` Firebase custom claim and a signed, current-session
+ *    second-factor claim may read or decide a guarantor submission (workers, clients, anonymous
+ *    callers, and admin sessions without MFA may not).
  *  - A NIN is a third party's identifier: it is masked in every list/queue payload and
  *    masked by default in the admin detail response too; the unmasked value is released
  *    only when an authorised admin detail call explicitly asks for it.
@@ -213,10 +216,10 @@ export function maskIdentifier(value: unknown): string {
 }
 
 /**
- * ADMIN-005: the single authorization gate for the guarantor review endpoints.
- * Same trust anchor as the existing `isAdmin()` helper and the `isAdmin()` rule in
- * `firestore.rules`: the `admin` claim of the *verified* ID token. A role supplied by
- * the client is never read, so a caller cannot choose their own authorization level.
+ * ADMIN-005: the single authorization gate for operator callables.
+ * Requires the `admin` claim and Firebase's signed `firebase.sign_in_second_factor` claim
+ * from the current verified ID token. A role supplied by the client is never read, so a
+ * caller cannot choose their own authorization level.
  */
 export function checkAdminCaller(
   context: AdminCheckContext | null | undefined
@@ -227,6 +230,13 @@ export function checkAdminCaller(
   }
   if (!hasAdminClaim(auth.token)) {
     return { ok: false, code: "permission-denied", message: "Admin access required." };
+  }
+  if (!hasMfaSecondFactorClaim(auth.token)) {
+    return {
+      ok: false,
+      code: "failed-precondition",
+      message: "A verified Firebase multi-factor sign-in is required for operator access.",
+    };
   }
   return { ok: true, value: auth.uid };
 }

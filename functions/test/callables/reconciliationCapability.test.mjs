@@ -25,7 +25,7 @@ import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from
 const TOKEN = (uid, roles) => ({
   auth: {
     uid,
-    token: { admin: true, uid, adminRoles: roles, auth_time: Math.floor(Date.now() / 1000) },
+    token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid, adminRoles: roles, auth_time: Math.floor(Date.now() / 1000) },
   },
 });
 
@@ -35,7 +35,7 @@ const VERIFIER = TOKEN("verifier_1", ["verification_officer"]);
 const SUPPORT = TOKEN("support_1", ["support_officer"]);
 /** Pre-migration administrator: fresh auth, no role list. */
 const LEGACY = {
-  auth: { uid: "legacy_1", token: { admin: true, uid: "legacy_1", auth_time: Math.floor(Date.now() / 1000) } },
+  auth: { uid: "legacy_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "legacy_1", auth_time: Math.floor(Date.now() / 1000) } },
 };
 
 // `validateNewReconciliationCase` is strict: a UUID-v4 request id, a fixed subject-type vocabulary and

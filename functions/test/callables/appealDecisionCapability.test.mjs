@@ -14,13 +14,13 @@ import assert from "node:assert/strict";
 
 import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from "../support/fakeFirestore.mjs";
 
-const TOKEN = (uid, roles) => ({ auth: { uid, token: { admin: true, uid, adminRoles: roles } } });
+const TOKEN = (uid, roles) => ({ auth: { uid, token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid, adminRoles: roles } } });
 const SAFETY = TOKEN("safety_1", ["safety_officer"]);
 const INVESTIGATOR = TOKEN("investigator_1", ["dispute_investigator"]);
 const SUPPORT = TOKEN("support_1", ["support_officer"]);
 const AUDITOR = TOKEN("auditor_1", ["read_only_auditor"]);
 const SUPER = TOKEN("super_1", ["super_admin"]);
-const LEGACY = { auth: { uid: "legacy_1", token: { admin: true, uid: "legacy_1" } } };
+const LEGACY = { auth: { uid: "legacy_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "legacy_1" } } };
 const NOT_ADMIN = { auth: { uid: "worker_1", token: {} } };
 
 /** The sanction an appeal is about, plus the appeal itself, both seeded in the fake store. */

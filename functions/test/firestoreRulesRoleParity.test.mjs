@@ -23,6 +23,7 @@ import { readFileSync } from "node:fs";
 import { ADMIN_ROLES, GRANTS } from "../lib/adminRoles.js";
 
 const RULES = readFileSync(new URL("../../firestore.rules", import.meta.url), "utf8");
+const STORAGE_RULES = readFileSync(new URL("../../storage.rules", import.meta.url), "utf8");
 const RULES_CODE = RULES.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, " ");
 
 /** The body of a named collection rule block, or null. */
@@ -46,6 +47,37 @@ function roleLiteralsIn(name) {
   return [...new Set(found)].filter((value) => ADMIN_ROLES.includes(value) || value.includes("_"));
 }
 
+function storageRuleFunction(name) {
+  const pattern = new RegExp(`function ${name}\\([^)]*\\) \\{([\\s\\S]*?)\\n    \\}`);
+  return STORAGE_RULES.match(pattern)?.[1] ?? null;
+}
+
+test("Firestore and Storage reject the same malformed role lists as the server", () => {
+  // This is a structural guard, not a substitute for the Firebase Rules emulator. It ensures the
+  // exact-set check (known unique roles count == list length) is present in both rule languages,
+  // and that every role-gated helper actually applies it before granting access.
+  for (const [name, source, getFunction] of [
+    ["firestore.rules", RULES, ruleFunction],
+    ["storage.rules", STORAGE_RULES, storageRuleFunction],
+  ]) {
+    const count = getFunction("knownAdminRoleCount");
+    const validator = getFunction("hasValidAdminRoles");
+    assert.ok(count, `${name} must define knownAdminRoleCount`);
+    assert.ok(validator, `${name} must define hasValidAdminRoles`);
+    const literals = [...count.matchAll(/'([a-z_]+)'/g)].map((match) => match[1]);
+    assert.equal(literals.length, ADMIN_ROLES.length, `${name} validator must count each role literal exactly once`);
+    assert.deepEqual([...literals].sort(), [...ADMIN_ROLES].sort(), `${name} validator role set must match the server`);
+    assert.match(validator, /adminRoles is list/);
+    assert.match(validator, /adminRoles\.size\(\)\s*==\s*knownAdminRoleCount/);
+    assert.match(getFunction("hasAnyRole") ?? "", /hasValidAdminRoles\(\)/);
+    if (name === "firestore.rules") {
+      assert.match(getFunction("hasRole") ?? "", /hasValidAdminRoles\(\)/);
+      assert.match(getFunction("hasMalformedRoles") ?? "", /!hasValidAdminRoles\(\)/);
+    }
+    assert.ok(source.includes("adminRoles"), `${name} must gate the same custom claim`);
+  }
+});
+
 test("every role the rules name is a real role", () => {
   // A typo in a rules list would narrow access to nothing, silently: `hasAny(['superadmin'])` is false
   // for every token ever minted.
@@ -56,7 +88,7 @@ test("every role the rules name is a real role", () => {
   for (const candidate of looksLikeRole) {
     assert.ok(
       ADMIN_ROLES.includes(candidate),
-      `firestore.rules names '${candidate}', which is not one of the seven server roles. ` +
+      `firestore.rules names '${candidate}', which is not one of the server's declared roles. ` +
         `If it is a new role, add it to functions/src/adminRoles.ts first.`
     );
   }
@@ -189,12 +221,16 @@ test("the legacy administrator is preserved: an absent adminRoles claim is not r
   }
 });
 
-test("a malformed claim is not legacy", () => {
-  // `readAdminRolesClaim` refuses a present-but-not-a-list value rather than widening it. The rules must
-  // agree, or a broken provisioner becomes a superuser in the console while the API refuses it.
+test("malformed claims are refused while empty claims retain legacy semantics", () => {
+  // `readAdminRolesClaim` refuses a present malformed or mixed list rather than widening it. The rules
+  // delegate whole-claim validation to one helper so known-plus-unknown, duplicate, and non-string
+  // entries cannot pass just because an authorized role is also present.
   const body = ruleFunction("hasRole");
-  assert.match(body, /adminRoles is list/, "hasRole must check the claim is a list");
-  assert.match(body, /\.size\(\) > 0/, "an empty array is the legacy state, not a role set");
+  const validator = ruleFunction("hasValidAdminRoles");
+  assert.match(body, /hasValidAdminRoles\(\)/, "hasRole must validate the whole present claim");
+  assert.match(validator, /adminRoles is list/, "the validator must reject non-list claims");
+  assert.match(validator, /adminRoles\.size\(\)\s*==\s*knownAdminRoleCount/);
+  assert.match(body, /adminRoles\.size\(\) == 0/, "an empty array is the legacy state, not a role set");
 });
 
 test("no rule grants a sensitive collection on the flat isAdmin() alone", () => {

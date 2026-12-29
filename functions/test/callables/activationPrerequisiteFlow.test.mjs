@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFirestore.mjs";
-const VERIFIER = { auth: { uid: "verifier", token: { admin: true, adminRoles: ["verification_officer"] } } };
-const SAFETY = { auth: { uid: "safety", token: { admin: true, adminRoles: ["safety_officer"] } } };
+const VERIFIER = { auth: { uid: "verifier", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, adminRoles: ["verification_officer"] } } };
+const SAFETY = { auth: { uid: "safety", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, adminRoles: ["safety_officer"] } } };
 const request = { userId: "worker", activate: true, reason: "KYC and training verified by the operator" };
 async function fixture(options = {}) {
   const store = new FakeFirestore({ users: { worker: {} }, worker_kyc: { worker: { status: "APPROVED" } },

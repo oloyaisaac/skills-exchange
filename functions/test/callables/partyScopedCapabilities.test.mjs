@@ -20,12 +20,15 @@ import assert from "node:assert/strict";
 
 import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from "../support/fakeFirestore.mjs";
 
-const TOKEN = (uid, roles) => ({ auth: { uid, token: { admin: true, uid, adminRoles: roles } } });
+const MFA = { firebase: { sign_in_second_factor: "phone" } };
+const TOKEN = (uid, roles) => ({ auth: { uid, token: { admin: true, uid, adminRoles: roles, ...MFA } } });
 const PAYMENT = TOKEN("pay_1", ["payment_administrator"]);
+const PAYMENT_NO_MFA = { auth: { uid: "pay_no_mfa", token: { admin: true, uid: "pay_no_mfa", adminRoles: ["payment_administrator"] } } };
 const SAFETY = TOKEN("safety_1", ["safety_officer"]);
+const SAFETY_NO_MFA = { auth: { uid: "safety_no_mfa", token: { admin: true, uid: "safety_no_mfa", adminRoles: ["safety_officer"] } } };
 const AUDITOR = TOKEN("auditor_1", ["read_only_auditor"]);
 const SUPPORT = TOKEN("support_1", ["support_officer"]);
-const LEGACY = { auth: { uid: "legacy_1", token: { admin: true, uid: "legacy_1" } } };
+const LEGACY = { auth: { uid: "legacy_1", token: { admin: true, uid: "legacy_1", ...MFA } } };
 const REQUESTER = { auth: { uid: "requester_1", token: { uid: "requester_1" } } };
 const JOB_OWNER = { auth: { uid: "owner_1", token: { uid: "owner_1" } } };
 const STRANGER = { auth: { uid: "stranger_1", token: { uid: "stranger_1" } } };
@@ -75,9 +78,11 @@ test("readRefundStatus: the job's owner still reads it (party path intact)", asy
   assert.equal(result.status, "NEEDS_RECONCILIATION");
 });
 
-test("readRefundStatus: a payment_administrator reaches the admin branch", async () => {
+test("readRefundStatus: a payment_administrator reaches the MFA-gated admin branch", async () => {
   const result = await run("readRefundStatus", PAYMENT, { refundRef: "REF-1" });
   assert.equal(result.status, "NEEDS_RECONCILIATION");
+  const noMfa = await refused(run("readRefundStatus", PAYMENT_NO_MFA, { refundRef: "REF-1" }));
+  assert.equal(errorCodeAndDetails(noMfa).code, "permission-denied");
 });
 
 test("readRefundStatus: a legacy administrator keeps access (migration not complete)", async () => {
@@ -113,11 +118,14 @@ test("readRefundStatus: an unauthenticated caller is refused as unauthenticated"
 
 /* -------------------------------------------------------- getRefundStatus */
 
-test("getRefundStatus: a support_officer is REFUSED a refund read", async () => {
+test("getRefundStatus: role scope and MFA both gate the admin refund path", async () => {
   // support holds recovery.review and bug.triage, not payment.read.
-  const error = await refused(run("getRefundStatus", SUPPORT, { refundRef: "REF-1" }));
-  assert.ok(error, "support must not read a refund");
-  assert.match(errorCodeAndDetails(error).code, /permission-denied/);
+  const supportError = await refused(run("getRefundStatus", SUPPORT, { refundRef: "REF-1" }));
+  assert.ok(supportError, "support must not read a refund");
+  assert.match(errorCodeAndDetails(supportError).code, /permission-denied/);
+  const noMfa = await refused(run("getRefundStatus", PAYMENT_NO_MFA, { refundRef: "REF-1" }));
+  assert.ok(noMfa, "a payment role without a signed second-factor claim must not use the admin path");
+  assert.match(errorCodeAndDetails(noMfa).code, /permission-denied/);
 });
 
 test("getRefundStatus: the party path still admits the requester", async () => {
@@ -141,9 +149,12 @@ test("getSosDispatchStatus: the assigned provider still reads it", async () => {
   assert.equal(result.incidentId, "SOS-1");
 });
 
-test("getSosDispatchStatus: a safety_officer reaches the admin branch", async () => {
+test("getSosDispatchStatus: a safety_officer reaches the MFA-gated admin branch", async () => {
   const result = await run("getSosDispatchStatus", SAFETY, { incidentId: "SOS-1" });
   assert.equal(result.incidentId, "SOS-1");
+  const noMfa = await refused(run("getSosDispatchStatus", SAFETY_NO_MFA, { incidentId: "SOS-1" }));
+  assert.ok(noMfa, "a safety role without a signed second-factor claim must not use the admin path");
+  assert.match(errorCodeAndDetails(noMfa).code, /permission-denied/);
 });
 
 test("getSosDispatchStatus: a payment_administrator is REFUSED a live SOS alert", async () => {
@@ -215,9 +226,13 @@ test("readJobRefundStatus: the job's owner reads it, a stranger does not", async
   assert.match(errorCodeAndDetails(error).code, /permission-denied/);
 });
 
-test("readJobRefundStatus: a payment_administrator reads it; a safety officer does not", async () => {
+test("readJobRefundStatus: role scope and MFA both gate the admin refund path", async () => {
   const ok = await runOn(SEED_SINGLE, "readJobRefundStatus", PAYMENT, { jobId: "JOB-1" });
   assert.ok(ok.refundRef);
+
+  const noMfa = await refused(runOn(SEED_SINGLE, "readJobRefundStatus", PAYMENT_NO_MFA, { jobId: "JOB-1" }));
+  assert.ok(noMfa, "a payment role without a signed second-factor claim must not use the admin path");
+  assert.match(errorCodeAndDetails(noMfa).code, /permission-denied/);
 
   const error = await refused(runOn(SEED_MULTI, "readJobRefundStatus", SAFETY, { jobId: "JOB-1" }));
   assert.ok(error);

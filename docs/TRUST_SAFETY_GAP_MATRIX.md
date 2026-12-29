@@ -73,11 +73,13 @@ wrong. What is true on 2026-11-24, measured:
   `safety_officer` was enforced nowhere and the two-person recovery rule described in §2.3 lived only
   in prose. **0** admin callables still authorise on the flat
   `admin: true` claim: every administrative callable now names the capability it needs.
-- Three further callables — `getRefundStatus`, `readRefundStatus`, `getSosDispatchStatus` — took the
-  admin claim as **one of several admitted parties**: the requester, the job owner or the reporter can
-  each read their own record. Those are not admin surfaces, and an earlier count of "15 remaining"
-  wrongly included them. That distinction matters because the obvious fix for "an un-gated admin
-  callable" is to gate it, and gating these would lock a resident out of checking their own refund.
+- Five party-scoped reads — `getRefundStatus`, `readRefundStatus`, `readJobRefundStatus`,
+  `getMyPaymentReceipt`, and `getSosDispatchStatus` — preserve ordinary requester, job-owner, payer,
+  reporter, or assigned-provider access without an admin role. Their separate administrative alternatives
+  use `adminCan`, which performs `checkAdminCaller` (including Firebase's signed second-factor check)
+  before applying the required role capability. Those are not admin-only surfaces, and an earlier count
+  wrongly treated party reads as un-gated admin callables. Gating the whole callable would lock people out
+  of their own refund, receipt, or SOS status.
 - There was **no callable that assigns roles at all** — `canChangeRoles`, which encodes
   "no self-edit, only a super_admin confers super_admin", was tested and called by nothing. Roles
   could only be created by hand in the Firebase console, with no audit row.
@@ -189,11 +191,14 @@ so none has been wired, and this row stays UNWIRED until one is.
 
 **Before:** one flat `isAdmin()` boolean. Any administrator could do anything.
 
-**Now:** 7 roles against 22 capabilities. An unknown role name grants **nothing** (a typo in a
-hand-edited admin document must not grant everything, and must not fail open). A revoked actor keeps no
-capability whatever roles it still lists. Reading a sensitive record
-(`kyc_document`, `private_message`, `dispute_evidence`, `payment_record`) needs both the capability
-**and** a purpose reference, and an administrator cannot read their own record through an
+**Now:** eight backend roles against 28 capabilities. The standalone dashboard prototype is a limited,
+read-only engineering-review artifact, not an approved or deployed operational portal; its callable
+allowlist accepts only the five initial dashboard roles. The three historical payment, safety, and
+audit-only roles remain valid for their existing backend workflows but cannot enter that dashboard. An
+unknown role name grants **nothing** (a typo in a hand-edited admin document must not grant everything,
+and must not fail open). A revoked actor keeps no capability whatever roles it still lists. Reading a
+sensitive record (`kyc_document`, `private_message`, `dispute_evidence`, `payment_record`) needs both the
+capability **and** a purpose reference, and an administrator cannot read their own record through an
 administrative path.
 
 **Not true any more:** this paragraph used to end "no callable consults the matrix yet, so today's

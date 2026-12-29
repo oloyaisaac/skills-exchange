@@ -28,7 +28,7 @@ const TOKEN = (uid, roles, ageSeconds = 0) => ({
   auth: {
     uid,
     token: {
-      admin: true,
+      admin: true, firebase: { sign_in_second_factor: "phone" },
       uid,
       adminRoles: roles,
       auth_time: Math.floor(Date.now() / 1000) - ageSeconds,
@@ -103,7 +103,7 @@ test("a token with NO auth_time is refused on an administrative path", async () 
     new FakeFirestore(REVOCATION_SEED("super_1", Date.now()))
   );
 
-  const undatable = { auth: { uid: "super_1", token: { admin: true, uid: "super_1", adminRoles: ["super_admin"] } } };
+  const undatable = { auth: { uid: "super_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "super_1", adminRoles: ["super_admin"] } } };
   const outcome = await callListQueue(backend, undatable);
   assert.equal(outcome.ok, false, "an undatable token must not authorise an administrative act");
   assert.equal(outcome.code, "unauthenticated");
@@ -116,7 +116,7 @@ test("a legacy administrator (no roles) is subject to the same revocation check"
     new FakeFirestore(REVOCATION_SEED("legacy_1", (NOW_S - 60) * 1000))
   );
 
-  const legacyOld = { auth: { uid: "legacy_1", token: { admin: true, uid: "legacy_1", auth_time: NOW_S - 3600 } } };
+  const legacyOld = { auth: { uid: "legacy_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "legacy_1", auth_time: NOW_S - 3600 } } };
   const outcome = await callListQueue(backend, legacyOld);
   assert.equal(outcome.ok, false);
   assert.equal(outcome.code, "unauthenticated");

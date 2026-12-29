@@ -24,14 +24,14 @@ import assert from "node:assert/strict";
 
 import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from "../support/fakeFirestore.mjs";
 
-const TOKEN = (uid, roles) => ({ auth: { uid, token: { admin: true, uid, adminRoles: roles } } });
+const TOKEN = (uid, roles) => ({ auth: { uid, token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid, adminRoles: roles } } });
 
 const SAFETY = TOKEN("safety_1", ["safety_officer"]);
 const SUPPORT = TOKEN("support_1", ["support_officer"]);
 const PAYMENTS = TOKEN("payments_1", ["payment_administrator"]);
 const AUDITOR = TOKEN("auditor_1", ["read_only_auditor"]);
 /** Pre-migration administrator: verified admin claim, no role list. */
-const LEGACY = { auth: { uid: "legacy_admin_1", token: { admin: true, uid: "legacy_admin_1" } } };
+const LEGACY = { auth: { uid: "legacy_admin_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "legacy_admin_1" } } };
 const NOT_ADMIN = { auth: { uid: "worker_1", token: {} } };
 
 const INCIDENT = {

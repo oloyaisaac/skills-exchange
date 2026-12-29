@@ -11,7 +11,7 @@ The single most important fact, and the reason this change is safe to make at al
 
 | Token shape | `isAdmin()` | `hasAnyRole(['super_admin'])` | Effect of this change |
 | --- | --- | --- | --- |
-| `{ admin: true }` (no `adminRoles`) | true | **true** — legacy branch resolves to all seven roles | **none** |
+| `{ admin: true }` (no `adminRoles`) | true | **true** — legacy branch resolves to all eight backend roles | **none** |
 | `{ admin: true, adminRoles: ['super_admin'] }` | true | true | none |
 | `{ admin: true, adminRoles: ['payment_administrator'] }` | true | true where the capability is held | **narrowed** |
 | malformed claim (`"support_officer"`, `[1,2]`) | true | **false** | **narrowed** (matches the server) |
@@ -142,6 +142,9 @@ already documented that way.
 | `dispatch_attempts` | `job.monitor` | dispatch telemetry |
 | `providers` | `job.monitor` | provider rows are the supply side of the marketplace |
 | `jobs` | `job.monitor` | the job itself |
+
+`job.monitor` is held by `super_admin`, `dispute_investigator`, and `operations_manager`. It does not
+imply a job-monitoring dashboard surface in v1; the dashboard has no job-monitoring callable.
 
 ## What is deliberately NOT changed
 

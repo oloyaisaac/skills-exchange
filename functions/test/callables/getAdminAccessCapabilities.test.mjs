@@ -18,8 +18,9 @@ import assert from "node:assert/strict";
 
 import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFirestore.mjs";
 
-const TOKEN = (uid, roles) => ({ auth: { uid, token: { admin: true, uid, adminRoles: roles } } });
-const LEGACY = { auth: { uid: "legacy_1", token: { admin: true, uid: "legacy_1" } } };
+const MFA = { firebase: { sign_in_second_factor: "totp" } };
+const TOKEN = (uid, roles) => ({ auth: { uid, token: { admin: true, uid, adminRoles: roles, ...MFA } } });
+const LEGACY = { auth: { uid: "legacy_1", token: { admin: true, uid: "legacy_1", ...MFA } } };
 const NOT_ADMIN = { auth: { uid: "worker_1", token: {} } };
 
 /**
@@ -45,6 +46,17 @@ async function access(caller) {
   const { lib } = await loadBackendWithFakeFirestore(store);
   return lib.getAdminAccess.run({}, caller);
 }
+
+test("an admin without the reserved Firebase second-factor claim is refused", async () => {
+  await assert.rejects(
+    () => access({ auth: { uid: "no_mfa", token: { admin: true, adminRoles: ["super_admin"] } } }),
+    (error) => {
+      assert.equal(String(error.code).replace("functions/", ""), "failed-precondition");
+      assert.match(error.message, /multi-factor/i);
+      return true;
+    }
+  );
+});
 
 test("a super_admin is told every capability", async () => {
   const result = await access(TOKEN("super_1", ["super_admin"]));
@@ -84,7 +96,16 @@ test("a safety_officer cannot decide an appeal", async () => {
 test("the capability list equals capabilitiesFor(roles) exactly", async () => {
   // Not a paraphrase of the table: the real function, over every role.
   const { capabilitiesFor } = await import("../../lib/adminRoles.js");
-  for (const role of ["super_admin", "verification_officer", "payment_administrator", "support_officer"]) {
+  for (const role of [
+    "super_admin",
+    "verification_officer",
+    "dispute_investigator",
+    "payment_administrator",
+    "safety_officer",
+    "support_officer",
+    "read_only_auditor",
+    "operations_manager",
+  ]) {
     const result = await access(TOKEN(`op_${role}`, [role]));
     assert.deepEqual(
       result.capabilities,
@@ -100,21 +121,21 @@ test("multiple roles union their capabilities", async () => {
   assert.equal(result.capabilities.includes("recovery.review"), true);
 });
 
-test("a legacy administrator is reported as NOT provisioned, holding all seven", async () => {
+test("a legacy administrator is reported as NOT provisioned, holding every backend role", async () => {
   // The console must be able to say "you are on legacy access" rather than implying a role set was
   // chosen. The migration flag is not set, so this state is real and must not be hidden.
   const result = await access(LEGACY);
   assert.equal(result.admin, true);
   assert.equal(result.provisioned, false);
   assert.equal(result.malformed, false);
-  assert.equal(result.roles.length, 7);
+  assert.equal(result.roles.length, 8);
   assert.equal(result.capabilities.length, 28);
 });
 
 test("an empty adminRoles array is the legacy state, not a provisioned empty role set", async () => {
   const result = await access(TOKEN("emptied_1", []));
   assert.equal(result.provisioned, false);
-  assert.equal(result.roles.length, 7);
+  assert.equal(result.roles.length, 8);
 });
 
 test("a MALFORMED claim reports admin true with NO capabilities", async () => {
@@ -122,7 +143,7 @@ test("a MALFORMED claim reports admin true with NO capabilities", async () => {
   // check for the token (`actorFromToken` returns null). The client must render an error, not a console
   // whose buttons each fail in turn.
   for (const bad of ["support_officer", 5, { role: "super_admin" }, ["wizard"], ["super_admin", "super_admin"]]) {
-    const result = await access({ auth: { uid: "broken_1", token: { admin: true, uid: "broken_1", adminRoles: bad } } });
+    const result = await access({ auth: { uid: "broken_1", token: { admin: true, uid: "broken_1", adminRoles: bad, ...MFA } } });
     assert.equal(result.admin, true, `admin reflects the claim for ${JSON.stringify(bad)}`);
     assert.equal(result.malformed, true, `${JSON.stringify(bad)} must be reported as malformed`);
     assert.deepEqual(result.capabilities, [], `${JSON.stringify(bad)} must yield no capabilities`);
@@ -152,7 +173,7 @@ test("the response never leaks the full claim object", async () => {
     auth: {
       uid: "op_1",
       token: {
-        admin: true, uid: "op_1", adminRoles: ["support_officer"],
+        admin: true, uid: "op_1", adminRoles: ["support_officer"], ...MFA,
         tenantId: "t-secret", internalStaffFlag: true, email: "someone@example.com",
       },
     },

@@ -12,8 +12,9 @@
  *   - a dispute resolution that can move money recorded `resolvedBy` on the dispute and nothing on
  *     the audit trail.
  *
- * This guard requires every admin-gated MUTATING callable to write an audit record. Read-only admin
- * callables (queues, lookups) are exempt -- they change nothing, so there is nothing to attribute.
+ * This guard requires every admin-gated MUTATING callable to write an audit record. Read-only callables
+ * that disclose another person's private data must record the read itself; only non-sensitive read-only
+ * callables (queues, lookups, aggregates) may be classified without a sensitive-read event.
  *
  * The classification below is explicit per callable. A new admin callable that is not listed fails
  * the build, which forces the author to decide whether it mutates.
@@ -236,6 +237,9 @@ const MUST_AUDIT_READ = [
   // REM-132: the subject/reference queue and full private thread are recorded as support_ticket reads.
   "getSupportTicketQueue",
   "getSupportTicketDetails",
+  // REM-023: each dashboard queue branch discloses minimized records about other people. The four
+  // read branches each append a fail-closed sensitive-read row before returning any queue data.
+  "getOperatorDashboardQueue",
   // T43: the queue returns other people's reports -- a screen name, a job id, and a free-text account of
   // what the person was doing when the app broke. It omits `reporterUid` from the rows, but the CONTENT is
   // still someone else's, so the read is recorded.
@@ -253,9 +257,12 @@ const MUST_AUDIT_READ = [
 ];
 
 // A queue authorization refusal is recorded by `requireCapability` in capability_refusal_counts; no
-// ticket query runs until the capability succeeds. The one sensitive-read row is therefore the granted
-// queue disclosure itself, while the denied capability attempt remains counter-audited separately.
-const SENSITIVE_READ_CALL_FLOORS = new Map([["getSupportTicketQueue", 1]]);
+// query runs until the capability succeeds. These floors pin the granted-path disclosure audit rows,
+// including one explicit fail-closed audit site for each branch of the multi-kind dashboard callable.
+const SENSITIVE_READ_CALL_FLOORS = new Map([
+  ["getSupportTicketQueue", 1],
+  ["getOperatorDashboardQueue", 4],
+]);
 
 /** Admin-gated callables that only READ, and disclose nothing private. Listed so the set is closed. */
 const READ_ONLY = [
@@ -439,20 +446,16 @@ for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\
       /\b(isAdmin|authorizeAdmin)\s*\(\s*context\s*\)/.test(body)
     ) gated.add(match[1]);
     if (body && /\brequireCapability\s*\(\s*context\s*,/.test(body)) gated.add(match[1]);
-    // The remaining two spellings. `checkAdminCaller(context)` returns the operator's uid or a refusal;
-    // `hasAdminClaim(context.auth?.token)` is the raw claim test. `acknowledgeSos` and `resolveSosIncident`
-    // gate with the first, and `getRefundStatus` with the second. Every one of these four spellings means
-    // "administrator only", and a guard that knows some of them reports a set that LOOKS complete.
+    // The remaining direct spellings. `checkAdminCaller(context)` returns the operator's uid or a
+    // refusal; `hasAdminClaim(context.auth?.token)` is the raw claim test. Every one is admin-gated.
     if (body && /\bcheckAdminCaller\s*\(/.test(body)) gated.add(match[1]);
     if (body && /\bhasAdminClaim\s*\(\s*context\s*\.?\s*auth/.test(body)) gated.add(match[1]);
-    // A CAPABILITY-SCOPED admin test, e.g.
-    //   `actorCan(context.auth.token, "payment.read", adminUidOrUndefined(context))`
-    // It is the narrowest spelling of "administrator" in the file -- it admits only an administrator
-    // whose token carries the named capability -- and it entered the codebase when `getRefundStatus`,
-    // `readRefundStatus` and `getSosDispatchStatus` were narrowed from the flat claim (item I of the
-    // milestone). All three are already classified here as disclosing READ surfaces; adding the
-    // spelling keeps the guard's detection complete rather than letting the set silently shrink, which
-    // is the failure it warns about -- the callable it cannot see is the one that was just gated.
+    // `adminCan(context, capability)` is the shared full-verification wrapper for the administrative
+    // alternative on a party-scoped read. It requires the complete admin caller check before applying
+    // the role capability. Count it as an admin gate without changing the independent party path.
+    if (body && /\badminCan\s*\(\s*context\s*,/.test(body)) gated.add(match[1]);
+    // Direct capability-scoped admin tests are also recognized. The guard must detect every spelling,
+    // or a gate can disappear from the census while the remaining classifications still look complete.
     if (body && /\bactorCan\s*\([^)]*"[a-z.]+"/.test(body)) gated.add(match[1]);
   void start;
 }
@@ -715,7 +718,9 @@ for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\
 // action audit and queue/detail reads are classified above. Re-pinned deliberately, not by inference.
 // GAP-011: getMyPaymentReceipt adds one admin-gated detail read (payment.read), classified as a sensitive
 // payment-record disclosure rather than an unaudited read-only exception.
-const EXPECTED_GATED_TOTAL = 52;
+// REM-023: getOperatorDashboardQueue adds one callable; all four queue-kind branches are sensitive reads
+// with explicit fail-closed audit sites above. `adminCan` party alternatives remain in this census too.
+const EXPECTED_GATED_TOTAL = 53;
 if (gated.size !== EXPECTED_GATED_TOTAL) {
   errors.push(
     `the guard detects ${gated.size} admin-gated callables, but ${EXPECTED_GATED_TOTAL} were expected. ` +

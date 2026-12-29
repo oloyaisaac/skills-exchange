@@ -20,7 +20,7 @@ import { readFileSync } from "node:fs";
 
 import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from "../support/fakeFirestore.mjs";
 
-const ADMIN = { auth: { uid: "admin_1", token: { admin: true } } };
+const ADMIN = { auth: { uid: "admin_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" } } } };
 const WORKER = "worker_1";
 const AUDIT = "admin_audit";
 

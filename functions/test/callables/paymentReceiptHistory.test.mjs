@@ -4,8 +4,12 @@ import assert from "node:assert/strict";
 
 import { FakeFirestore, errorCodeAndDetails, loadBackendWithFakeFirestore } from "../support/fakeFirestore.mjs";
 
+const MFA = { firebase: { sign_in_second_factor: "phone" } };
 const PAYMENT_ADMIN = { auth: { uid: "payment_admin_01", token: {
-  admin: true, uid: "payment_admin_01", adminRoles: ["payment_administrator"],
+  admin: true, uid: "payment_admin_01", adminRoles: ["payment_administrator"], ...MFA,
+} } };
+const PAYMENT_ADMIN_NO_MFA = { auth: { uid: "payment_admin_no_mfa", token: {
+  admin: true, uid: "payment_admin_no_mfa", adminRoles: ["payment_administrator"],
 } } };
 
 function receipt(payerUid, historyAtMillis, extra = {}) {
@@ -94,14 +98,18 @@ test("GAP-011 receipt detail hides guessed receipts owned by another payer", asy
   await assert.rejects(() => lib.getMyPaymentReceipt.run({ receiptId: "other" }, stranger), assertCode("not-found"));
   await assert.rejects(() => lib.getMyPaymentReceipt.run({ receiptId: "missing" }, owner), assertCode("not-found"));
   assert.equal((await lib.getMyPaymentReceipt.run({ receiptId: "other" }, PAYMENT_ADMIN)).receiptId, "other");
+  await assert.rejects(() => lib.getMyPaymentReceipt.run({ receiptId: "other" }, PAYMENT_ADMIN_NO_MFA), assertCode("not-found"));
 
   const auditEntries = [...(store.collections.get("sensitive_access_ledger")?.values() ?? [])]
     .flatMap(row => row.entries ?? []);
-  assert.equal(auditEntries.length, 2, "owner reads stay private; cross-payer attempts are recorded");
+  assert.equal(auditEntries.length, 3, "owner reads stay private; cross-payer and non-MFA admin attempts are recorded");
   assert.ok(auditEntries.some(entry =>
     entry.actorUid === "payer_03" && entry.recordType === "payment_record" &&
     entry.outcome === "DENIED" && entry.purposeRef === "payment_receipt:other" && entry.resultCount === 0));
   assert.ok(auditEntries.some(entry =>
     entry.actorUid === "payment_admin_01" && entry.recordType === "payment_record" &&
     entry.outcome === "GRANTED" && entry.purposeRef === "payment_receipt:other" && entry.resultCount === 1));
+  assert.ok(auditEntries.some(entry =>
+    entry.actorUid === "payment_admin_no_mfa" && entry.recordType === "payment_record" &&
+    entry.outcome === "DENIED" && entry.purposeRef === "payment_receipt:other" && entry.resultCount === 0));
 });

@@ -9,10 +9,10 @@ const NOW = Date.now();
 const FILER = { auth: { uid: "filer_fixture", token: {} } };
 const RESPONDENT = { auth: { uid: "respondent_fixture", token: {} } };
 const ORIGINAL_RESOLVER = {
-  auth: { uid: "original_fixture", token: { admin: true, uid: "original_fixture", adminRoles: ["dispute_investigator"] } },
+  auth: { uid: "original_fixture", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "original_fixture", adminRoles: ["dispute_investigator"] } },
 };
 const INDEPENDENT_REVIEWER = {
-  auth: { uid: "reviewer_fixture", token: { admin: true, uid: "reviewer_fixture", adminRoles: ["dispute_investigator"] } },
+  auth: { uid: "reviewer_fixture", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "reviewer_fixture", adminRoles: ["dispute_investigator"] } },
 };
 const UNRELATED = { auth: { uid: "unrelated_fixture", token: {} } };
 

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFirestore.mjs";
 
 const OWNER = { auth: { uid: "worker", token: {} } };
-const REVIEWER = { auth: { uid: "reviewer", token: { admin: true, adminRoles: ["verification_officer"] } } };
+const REVIEWER = { auth: { uid: "reviewer", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, adminRoles: ["verification_officer"] } } };
 
 async function fixture(seed = {}) {
   const store = new FakeFirestore({

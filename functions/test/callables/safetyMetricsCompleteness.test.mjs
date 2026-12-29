@@ -22,7 +22,7 @@ import assert from "node:assert/strict";
 import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFirestore.mjs";
 
 const DAY = 24 * 60 * 60 * 1000;
-const ADMIN = { auth: { uid: "admin_1", token: { admin: true } } };
+const ADMIN = { auth: { uid: "admin_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" } } } };
 
 function incidentRow(raisedAt, { status = "OPEN", acknowledgedAt, dispatchStatus = "SENT" } = {}) {
   return {

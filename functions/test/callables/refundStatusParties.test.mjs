@@ -22,7 +22,9 @@ import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from
 const REQUESTER = { auth: { uid: "resident_1", token: { uid: "resident_1" } } };
 const STRANGER = { auth: { uid: "resident_2", token: { uid: "resident_2" } } };
 const OWNER = { auth: { uid: "owner_1", token: { uid: "owner_1" } } };
-const ADMIN = { auth: { uid: "admin_1", token: { admin: true, uid: "admin_1" } } };
+const MFA = { firebase: { sign_in_second_factor: "phone" } };
+const ADMIN = { auth: { uid: "admin_1", token: { admin: true, uid: "admin_1", ...MFA } } };
+const ADMIN_NO_MFA = { auth: { uid: "admin_no_mfa", token: { admin: true, uid: "admin_no_mfa" } } };
 
 function seeded(requestedBy = "resident_1") {
   return {
@@ -64,18 +66,20 @@ test("the job's owner can read the status of a refund on their own job", async (
   }
 });
 
-test("an administrator can read any refund, and a stranger can read none", async () => {
+test("an MFA-verified administrator can read any refund, while other callers cannot", async () => {
   const { load } = withBackend();
   const { lib } = await load();
   for (const name of ["getRefundStatus", "readRefundStatus"]) {
     const asAdmin = await lib[name].run({ refundRef: "refund_1" }, ADMIN);
-    assert.equal(asAdmin.refundRef, "refund_1", `${name} must answer an administrator`);
+    assert.equal(asAdmin.refundRef, "refund_1", `${name} must answer an MFA-verified administrator`);
 
-    try {
-      await lib[name].run({ refundRef: "refund_1" }, STRANGER);
-      assert.fail(`${name} answered a stranger`);
-    } catch (error) {
-      assert.equal(errorCodeAndDetails(error).code, "permission-denied", `${name} must refuse a stranger`);
+    for (const [caller, label] of [[ADMIN_NO_MFA, "an administrator without MFA"], [STRANGER, "a stranger"]]) {
+      try {
+        await lib[name].run({ refundRef: "refund_1" }, caller);
+        assert.fail(`${name} answered ${label}`);
+      } catch (error) {
+        assert.equal(errorCodeAndDetails(error).code, "permission-denied", `${name} must refuse ${label}`);
+      }
     }
   }
 });

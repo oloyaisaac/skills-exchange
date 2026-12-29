@@ -399,8 +399,17 @@
     <string name="maintenance_title">Simamisha sehemu ya jukwaa</string>
     <string name="maintenance_loading">Inakagua…</string>
     <string name="maintenance_explainer">Simamisha kitu kimoja kwa wakati. Unachoandika hapa kinaonyeshwa kwa yeyote anayekataliwa.</string>
-    <string name="maintenance_none">Kila kitu kinaenda kawaida.</string>
+    <string name="maintenance_none">Hakuna usumbufu wa huduma unaoripotiwa.</string>
     <string name="maintenance_overdue">Imepita muda ilipopaswa kurudi</string>
+    <string name="service_status_title">Hali ya huduma</string>
+    <string name="service_status_intro">Ikiwa huduma imesimamishwa, ona kilichoathiriwa na muda unaotarajiwa wa kurejea.</string>
+    <string name="service_status_checking">Inakagua hali ya huduma…</string>
+    <string name="service_status_unknown">Hali bado haipatikani. Sasisha ili kuangalia tena.</string>
+    <string name="service_status_unavailable">Hatukuweza kuthibitisha hali ya huduma. Angalia muunganisho wako kisha ujaribu tena.</string>
+    <string name="service_status_refresh_failed">Imeshindikana kusasisha. Taarifa zinazoonyeshwa zinaweza kuwa zimepitwa na wakati.</string>
+    <string name="service_status_expected_end">Inatarajiwa kurejea: %1$s</string>
+    <string name="service_status_time_unknown">Muda wa kurejea haupatikani.</string>
+    <string name="service_status_other">Huduma nyingine ya jukwaa</string>
     <string name="maintenance_reopen">Iwashe tena</string>
     <string name="maintenance_no_permission">Ni msimamizi wa jukwaa pekee anayeweza kubadilisha hili. Unaweza kuona kilichosimamishwa.</string>
     <string name="maintenance_pause_label">Nini kipaswe kusimama?</string>
@@ -416,8 +425,8 @@
     <string name="maintenance_hours">Saa {0}</string>
     <string name="maintenance_saving">Inahifadhi…</string>
     <string name="maintenance_pause_now">Simamisha sasa</string>
-    <string name="drawer_maintenance_title">Matengenezo ya jukwaa</string>
-    <string name="drawer_maintenance_sub">Simamisha sehemu moja ya jukwaa inapotengenezwa</string>
+    <string name="drawer_service_status_title">Hali ya huduma</string>
+    <string name="drawer_service_status_sub">Ona usumbufu wa huduma na muda unaotarajiwa wa kurejea</string>
 
     <string name="account_delete_purge_intro">Kwa kuzingatia sera za faragha za App Store na Google Play, kufuta akaunti kutafuta kabisa:</string>
     <string name="account_delete_purge_jobs">• Kazi zilizotangazwa na zabuni zinazotumika</string>
@@ -1275,7 +1284,6 @@
 
     <string name="drawer_section_help">MSAADA NA USAAIDIZI</string>
     <string name="drawer_section_activity">SHUGHULI ZANGU</string>
-    <string name="drawer_section_operator">ZANA ZA MTOA HUDUMA</string>
     <string name="drawer_section_settings">MIPANGILIO NA FARAGHA</string>
     <string name="drawer_bug_title">Ripoti Hitilafu</string>
     <string name="drawer_bug_sub">Tuambie kilichovunjika na tutakutumia namba ya kumbukumbu</string>

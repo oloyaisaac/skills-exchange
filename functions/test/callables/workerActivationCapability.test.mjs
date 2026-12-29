@@ -24,12 +24,12 @@ import assert from "node:assert/strict";
 
 import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from "../support/fakeFirestore.mjs";
 
-const TOKEN = (uid, roles) => ({ auth: { uid, token: { admin: true, uid, adminRoles: roles } } });
+const TOKEN = (uid, roles) => ({ auth: { uid, token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid, adminRoles: roles } } });
 
 const VERIFIER = TOKEN("verifier_1", ["verification_officer"]);
 const SAFETY = TOKEN("safety_1", ["safety_officer"]);
 const SUPPORT = TOKEN("support_1", ["support_officer"]);
-const LEGACY = { auth: { uid: "legacy_admin_1", token: { admin: true, uid: "legacy_admin_1" } } };
+const LEGACY = { auth: { uid: "legacy_admin_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "legacy_admin_1" } } };
 
 const WORKER = "worker_1";
 

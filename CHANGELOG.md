@@ -1,3 +1,25 @@
+## 2026-11-24 — Native operator destinations decommissioned; dashboard decision remains open
+
+Current checkout: branch `arena/15535ed2-skills-exchange`, HEAD `6eb585e2`. The Android drawer and
+`MainScreen` no longer expose or compose operator destinations. Customer/worker self-service, announcements,
+and the read-only service-status view remain; maintenance responses now fail closed on malformed data and
+an unavailable refresh is not rendered as an all-clear. Firestore and Storage role helpers now reject
+unknown, duplicate, mixed-type, or malformed non-empty role claims while preserving the documented absent/
+empty legacy shape. Server capability authorization and auditing remain unchanged.
+
+Reconciled the dashboard records without selecting a platform: PRD `ADMIN-001` remains `UNVERIFIED`,
+`AUDIT-ADMIN-WEB` and the currently unavailable operator UI backlog are `BLOCKED`, and the stale README
+claim of an Android operator console was removed. `requirement_file.md` §10 is labeled a proposed target;
+§14 Q10 remains unresolved. `D-2026-10-15-2` is preserved as historical in-app direction; the current task
+scope does not choose a web portal. No approved implementation architecture, separate dashboard project/deployment, named operator roster,
+or provisioning approval is established. No `OPERATIONS_MANAGER` alias was introduced.
+
+Verification: Functions build/lint/full Node suite passed (3,052/3,052); focused Firestore/Storage role-parity
+source tests passed (29/29); root CI-integrity/workflow/catalog guards passed; admin capability, auditing, sheet gating,
+Rules structure, story-status/coverage, documentation, XML and `git diff --check` checks passed. Android
+compile/JUnit and Firestore/Storage Rules emulator execution were not run: JDK/Android SDK and Firebase
+emulator tooling are unavailable locally. No deployment, provisioning, merge, or release occurred.
+
 ## 2026-11-24 — REM-082 server-backed SOS operator queue (Android tests pending)
 
 Registered the Android `getSosQueue` contract and Firebase callable wrapper with required purpose reference
@@ -15,6 +37,8 @@ before startup because no JDK/`java` is available. REM-082 remains `IN_PROGRESS`
 deployment, or production acceptance is claimed. The audit remains 168 canonical unfinished stories versus
 the requested 169, with no invented story; the authorized A/B inventory still has 18 A and 2 B
 full-story-startable records. The existing 75 deletions under `functions/coverage/tmp/` remain untouched.
+
+**Current-scope reconciliation (2026-11-24):** this entry records the earlier Android operator-desk implementation, not a currently available operator surface. The active branch has removed the native operator destination and MainScreen composition; the `getSosQueue` backend callable remains. The user subsequently selected a separate web direction, and a limited read-only prototype now exists for engineering review, but it is not an approved or deployed operational portal; the technical specification/access model and named operator authorization remain pending.
 
 ## 2026-11-24 — INT-008 additive dispute fields and legacy status guards (verified; PR #280 merged)
 

@@ -31,8 +31,11 @@ see, and the rules used it for both. Consequences, by collection:
 | `account_recovery_requests` | `isAdmin()` read; `isAdmin()` update/delete | A payment administrator could advance an account takeover. |
 | `platform_config` | `isAdmin()` write | **Any** administrator, including a `read_only_auditor`, could flip a kill switch, end a maintenance window, or switch off a fraud check — from the client SDK. This is the highest-privilege write in the product and it was a property of holding any admin claim. |
 
-The server had modelled the seven roles and their capabilities since `functions/src/adminRoles.ts` was
-written. The rules had not been brought to that model.
+The original SEC-010 snapshot modelled seven roles. The current backend recognizes eight: the configured
+`operations_manager` role adds only `user.read`, `job.monitor`, and `audit.read`. The rules and provisioning
+allowlists now include that eighth role, while the dashboard separately restricts access to its five role
+IDs in the current technical allowlist. The repository records no product-owner approval of that dashboard
+allowlist.
 
 ## 2. What was changed
 
@@ -42,19 +45,19 @@ written. The rules had not been brought to that model.
 | --- | --- | --- |
 | `hasRole(role)` | one named role | `GRANTS[role]` |
 | `hasAnyRole(roles)` | any of a literal list | — |
-| `isAnyAdminRole()` | all seven | — |
+| `isAnyAdminRole()` | all eight | — |
 | `canReadKyc()` | `super_admin`, `verification_officer` | `kyc.document.read` |
 | `canReadDisputes()` | `super_admin`, `dispute_investigator` | `dispute.read` |
 | `canReadSafety()` | `super_admin`, `safety_officer` | `incident.read` |
 | `canReadRecovery()` | `super_admin`, `safety_officer` | `recovery.decide` — deliberately **narrower** than `recovery.review`, which support holds |
 | `canReadPayments()` | `super_admin`, `payment_administrator` | `payment.read` |
-| `canReadAudit()` | all seven | — |
-| `canReadAccounts()` | all seven | — |
+| `canReadAudit()` | all eight | — |
+| `canReadAccounts()` | all eight | — |
 | `hasMalformedRoles()` | — | `readAdminRolesClaim`'s malformed branch |
 
 ### 2.2 Two semantics carried over from the server, deliberately
 
-**An absent `adminRoles` claim is the legacy administrator and resolves to all seven roles.**
+**An absent `adminRoles` claim is the legacy administrator and resolves to all eight backend roles.**
 `actorFromToken` does exactly this, and so do the rules:
 
 ```
@@ -81,7 +84,7 @@ for the present policy.
   `canReadDisputes()`; resolutions used the `resolveDispute` Admin-SDK path.
 - `account_recovery_requests` update/delete: `isAdmin()` → `canReadRecovery()`.
 - `platform_config` write and its `history` create: `isAdmin()` → `hasRole('super_admin')`.
-- `platform_config` read and `history` read: `isAdmin()` → `canReadAudit()`, i.e. all seven, unchanged
+- `platform_config` read and `history` read: `isAdmin()` → `canReadAudit()`, i.e. all eight, unchanged
   in effect but stated in the role vocabulary so a later narrowing is one edit.
 
 ### 2.4 What was NOT changed by the original SEC-010 slice, and why
@@ -269,7 +272,7 @@ The four dead helpers are dealt with, each differently and for a stated reason:
 
 | Helper | Outcome |
 | --- | --- |
-| `canReadPayments()` | Wired to 9 money statements. Was the headline gap: all seven roles could read the ledger. |
+| `canReadPayments()` | Wired to 9 money statements. Before narrowing, every admin claim-holder (all seven named roles then; eight now) could read the ledger. |
 | `canReadAccounts()` | Wired to `users`, `consents`, `guarantor_consents`. |
 | `hasMalformedRoles()` | Wired to the `platform_config` write -- the one statement where "legacy token" and "corrupt token" must differ. |
 | `isPrivatePhotoPath()` | **Deleted.** The collections whose paths it validated are `allow write: if false`; the Admin SDK writes them and bypasses these rules, so a path predicate there could never run. The real check is server-side (`submitGuarantorVerification`) and in `storage.rules` (object keys). |
@@ -284,7 +287,7 @@ from the role names rather than read from the table. `firestoreRulesRoleParity.t
 ### 6.1 Why the legacy administrator loses nothing
 
 Every helper falls through to `!request.auth.token.keys().hasAny(['adminRoles'])`, which is true for a
-token with no `adminRoles` claim. So `{ admin: true }` still resolves to all seven roles in the rules,
+token with no `adminRoles` claim. So `{ admin: true }` still resolves to all eight backend roles in the rules,
 exactly as `actorFromToken` does on the server. The blast radius is confined to role-scoped tokens --
 the ones the provisioning CLI writes. `rulesCollectionRoleMatrix.test.mjs` asserts this for all 28
 collections individually rather than trusting the argument.
@@ -294,7 +297,7 @@ collections individually rather than trusting the argument.
 **Proved, by execution:**
 
 - `functions/test/rulesCollectionRoleMatrix.test.mjs` -- 10 tests over every (collection, role) pair, for
-  all 28 wired collections and all 7 roles. It reads the role lists out of `firestore.rules` rather than
+  all 28 wired collections and all 8 roles. It reads the role lists out of `firestore.rules` rather than
   restating them, and asserts the rules' answer equals the server's `GRANTS` for every pair.
 - `functions/test/firestoreRulesRoleParity.test.mjs` -- 15 tests, including that each new helper's role
   list equals the grantees of the capability it enforces.

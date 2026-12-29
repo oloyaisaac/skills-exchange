@@ -24,10 +24,10 @@ import assert from "node:assert/strict";
 import { buildAdminAuditRecord, sanitizeReason, REASON_MIN_LENGTH, REASON_MAX_LENGTH } from "../../lib/admin.js";
 import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from "../support/fakeFirestore.mjs";
 
-const ADMIN = { auth: { uid: "admin_1", token: { admin: true, uid: "admin_1" } } };
-const VERIFIER = { auth: { uid: "verifier_1", token: { admin: true, uid: "verifier_1", adminRoles: ["verification_officer"] } } };
-const SAFETY = { auth: { uid: "safety_1", token: { admin: true, uid: "safety_1", adminRoles: ["safety_officer"] } } };
-const SUPPORT = { auth: { uid: "support_1", token: { admin: true, uid: "support_1", adminRoles: ["support_officer"] } } };
+const ADMIN = { auth: { uid: "admin_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "admin_1" } } };
+const VERIFIER = { auth: { uid: "verifier_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "verifier_1", adminRoles: ["verification_officer"] } } };
+const SAFETY = { auth: { uid: "safety_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "safety_1", adminRoles: ["safety_officer"] } } };
+const SUPPORT = { auth: { uid: "support_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "support_1", adminRoles: ["support_officer"] } } };
 const NOBODY = { auth: { uid: "random_1", token: { uid: "random_1" } } };
 
 const WORKER = "worker_1";

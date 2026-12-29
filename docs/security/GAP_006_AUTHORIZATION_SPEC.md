@@ -1,6 +1,6 @@
 # GAP-006 — Role-based operator authorization: implementation specification
 
-**Status: DESIGN. No source change has been made. Nothing here is implemented.**
+**Status: HISTORICAL DESIGN SNAPSHOT. Source has since progressed; current authorization and dashboard scope are documented in `ADMIN_ROLE_PROVISIONING.md`, `SEC_010_RULES_VERIFICATION.md`, and `SEC_010_MIGRATION_READINESS.md`.**
 
 | | |
 |---|---|
@@ -15,7 +15,7 @@
 
 The role system is **built, tested, and inert for every real administrator**.
 
-`functions/src/adminRoles.ts` defines 7 roles and 28 capabilities with a defensible grant matrix.
+`functions/src/adminRoles.ts` defines 8 backend roles and 28 capabilities with a defensible grant matrix.
 `requireCapability` gates **38 callables across 17 capabilities**, and `scripts/check_capability_enforcement.mjs`
 pins that (it passes: *"38 callables gated on 17 capabilities … 0 admin callables still on the flat
 claim"*).
@@ -27,7 +27,7 @@ That number is true and it proves less than it appears to. `actorFromToken`
 const roles = declared.length > 0 ? declared : LEGACY_ADMIN_ROLES;   // :404
 ```
 
-with `LEGACY_ADMIN_ROLES = [...ADMIN_ROLES]` — **all seven roles** (`:373`). So an administrator whose
+with `LEGACY_ADMIN_ROLES = [...ADMIN_ROLES]` — **all eight backend roles** (`:373`). So an administrator whose
 token carries `admin: true` but no `adminRoles` array is authorized for *every* capability. Since no
 administrator is provisioned in any real project (`docs/SKILLS_EXCHANGE_IMPLEMENTATION_STATUS.md:403`:
 *"one boolean; all 15 gated callables check the same claim"*), **the 38 capability checks currently
@@ -92,11 +92,12 @@ capability and the roles held. It writes **no audit record** (`index.ts:5059-507
 sites wrap it to record a refusal: `assignAdminRole` (`:3902`), `reviewAccountRecovery` (`:714`),
 `enterMaintenanceMode` (`:10072`).
 
-**Roles → capabilities** (`adminRoles.ts:135-171`). Notable deliberate omissions, quoted from the file:
+**Roles → capabilities** (current `GRANTS` in `functions/src/adminRoles.ts`). Notable deliberate omissions:
 `verification_officer` has no `payment.*`; `support_officer` has no `kyc.document.read`, no
 `message.read`, no `payment.*`; `payment_administrator` has no `kyc.document.read`;
 `dispute_investigator` has `message.read`/`evidence.read` but no money; `read_only_auditor` has read
-only and no `role.assign`; `super_admin` holds everything and is the only role that may assign roles.
+only and no `role.assign`; `operations_manager` has only `user.read`, `job.monitor`, and `audit.read`;
+`super_admin` holds everything and is the only role that may assign roles.
 
 **Provisioning — CORRECTED during T-01: there are TWO writers, not one.**
 
@@ -116,7 +117,7 @@ second writer is the one a human actually uses.
 
    **SEC-011, resolved in this milestone.** As written for T-01 the script wrote `admin` and *never*
    `adminRoles` (`grant-admin.js:53-54`), so an operator following REM-023 exactly produced
-   `admin: true` with no roles, which the fallback resolves to **all seven roles**. The documented
+   `admin: true` with no roles, which the fallback resolves to **all eight backend roles**. The documented
    provisioning path restricted nobody. Worse, the file **could not execute**: the repo root is
    `"type": "module"` and the script used `require`, so Node threw
    `ReferenceError: require is not defined` before reading an argument. Had the file been runnable, it
@@ -137,7 +138,7 @@ second writer is the one a human actually uses.
    - deletes `adminRoles` on revoke rather than writing `[]`, which the parser treats as the legacy state.
 
    It is otherwise as it was: it revokes refresh tokens and fails loudly without `ADMIN_ACTOR`
-   (`ADMIN_REASON` is now required for a change). 28 tests in `scripts/test/adminProvisioning.test.mjs`
+   (`ADMIN_REASON` is now required for a change). 33 tests in `scripts/test/adminProvisioning.test.mjs`
    cover the decision without touching a Firebase project, and one cross-checks every claim the script
    can produce against the real `actorFromToken`.
 
@@ -150,7 +151,7 @@ second writer is the one a human actually uses.
 
 ## 2. Safe role migration design
 
-The migration's one non-negotiable property: **it must never grant all seven roles by accident, and it
+The migration's one non-negotiable property: **it must never grant all eight backend roles by accident, and it
 must never report completion before it is true.**
 
 ### 2.1 Inventory
@@ -168,7 +169,7 @@ credentials.
 ### 2.2 Intended roles
 
 - The inventory is reviewed by the owner, and each UID is assigned exactly one primary role from the
-  seven. A UID with no assignment is **blocked from provisioning** — it is not given a default.
+  eight backend roles. A UID with no assignment is **blocked from provisioning** — it is not given a default.
 - **Default is not `super_admin` and not "all".** An unassigned operator keeps the legacy fallback
   (all capabilities) only while the completion flag is unset; once the flag is set they are refused,
   which is the safe failure direction.

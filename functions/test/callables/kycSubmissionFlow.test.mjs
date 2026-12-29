@@ -29,7 +29,7 @@ test("FULL-036/FULL-054 production callable: initial receipt writes server-owned
   assert.equal(row.reviewedBy, undefined);
   assert.equal(store.rows("providers").size, 0);
   // Real operator queue query must discover this writer's status/submittedAt shape.
-  const queue = await lib.getPendingVerificationQueue.run({}, { auth: { uid: "verifier", token: { admin: true, adminRoles: ["verification_officer"] } } });
+  const queue = await lib.getPendingVerificationQueue.run({}, { auth: { uid: "verifier", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, adminRoles: ["verification_officer"] } } });
   assert.ok(JSON.stringify(queue).includes("worker"));
 });
 

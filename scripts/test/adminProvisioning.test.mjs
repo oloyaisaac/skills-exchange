@@ -5,7 +5,7 @@
  * it with I/O. Testing the decision exhaustively here is what lets the script stay thin enough to read.
  *
  * The defect being pinned: the script wrote `admin: true` and nothing else, and `actorFromToken` resolves
- * an absent `adminRoles` to LEGACY_ADMIN_ROLES -- all seven roles. The "least effort" provisioning path
+ * an absent `adminRoles` to LEGACY_ADMIN_ROLES -- every backend role. The "least effort" provisioning path
  * was the one that granted the most power.
  */
 import test from "node:test";
@@ -36,12 +36,13 @@ const {
 
 /* ------------------------------------------------------------------ the role list */
 
-test("the script's role list is exactly the server's seven", () => {
+test("the script's role list matches the server's complete role list", () => {
   // A drift here is a script that writes a role the server refuses -- the account would be an
   // administrator whose token `actorFromToken` returns null for, which reads as "permission denied"
   // with no explanation.
   const { ADMIN_ROLES: SERVER_ROLES } = require("../../functions/lib/adminRoles.js");
   assert.deepEqual([...ADMIN_ROLES].sort(), [...SERVER_ROLES].sort());
+  assert.equal(ADMIN_ROLES.length, 8, "the backend role vocabulary has eight entries");
 });
 
 test("no forbidden combinations are declared today, and the check is still exercised", () => {
@@ -239,7 +240,7 @@ test("the printed diff calls out the all-roles state by name", () => {
 
 test("the printed diff warns when the RESULT would be the all-roles state", () => {
   const text = describeChange({}, { admin: true });
-  assert.match(text, /ALL SEVEN ROLES/);
+  assert.match(text, /EVERY BACKEND ROLE/);
 });
 
 /* ------------------------------------------------- every produced claim is valid */

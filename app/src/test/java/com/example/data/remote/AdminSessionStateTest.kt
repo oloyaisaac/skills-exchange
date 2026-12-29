@@ -10,9 +10,10 @@ import org.junit.Test
  * `isAdminVerified` WAS a plain `MutableStateFlow(false)` that flipped only inside `verifyAdminAccess`.
  * GAP-006 replaced it with `adminAccess`, a model carrying the capability set and role names, and
  * `isAdminVerified` is now derived from it -- so there is no settable flag left that logout could forget.
- * `logoutUser` cleared seventeen other state holders and not this one, so after an administrator
- * signed out the flag stayed true. The next account to sign in on that device saw the "Operator"
- * badge in the navigation drawer and an unlocked console:
+ * `logoutUser` originally cleared seventeen other state holders and not this one, so after an administrator
+ * signed out the flag stayed true. The native operator destinations have since been decommissioned; keep
+ * the regression guard so a future authorized client cannot inherit stale capability state or queue data.
+ * Before those native routes were removed, the stale state meant:
  *
  *   - `AdminQueueBanner` told them decisions were enabled and hid the unlock button;
  *   - the verification queue still held the previous operator's rows -- masked national IDs and

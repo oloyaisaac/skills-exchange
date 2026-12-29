@@ -21,9 +21,9 @@ import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from
 const RESIDENT = { auth: { uid: "resident_1" } };
 const WORKER = { auth: { uid: "worker_1" } };
 const STRANGER = { auth: { uid: "stranger_1" } };
-const SUPPORT = { auth: { uid: "support_1", token: { admin: true, uid: "support_1", adminRoles: ["support_officer"] } } };
-const SAFETY = { auth: { uid: "safety_1", token: { admin: true, uid: "safety_1", adminRoles: ["safety_officer"] } } };
-const PAYMENTS = { auth: { uid: "payments_1", token: { admin: true, uid: "payments_1", adminRoles: ["payment_administrator"] } } };
+const SUPPORT = { auth: { uid: "support_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "support_1", adminRoles: ["support_officer"] } } };
+const SAFETY = { auth: { uid: "safety_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "safety_1", adminRoles: ["safety_officer"] } } };
+const PAYMENTS = { auth: { uid: "payments_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "payments_1", adminRoles: ["payment_administrator"] } } };
 
 const NOW = Date.now();
 

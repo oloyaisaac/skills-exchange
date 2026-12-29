@@ -52,7 +52,7 @@ test("FULL-037: current changes-required correction atomically preserves review 
   assert.deepEqual(history[0].previousReview.reviewedAt, original.reviewedAt);
   assert.equal(history[0].photos, undefined);
   assert.equal(history[0].dateOfBirth, undefined);
-  const queue = await lib.getPendingVerificationQueue.run({}, { auth: { uid: "verifier", token: { admin: true, adminRoles: ["verification_officer"] } } });
+  const queue = await lib.getPendingVerificationQueue.run({}, { auth: { uid: "verifier", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, adminRoles: ["verification_officer"] } } });
   assert.ok(JSON.stringify(queue).includes("worker"));
 });
 
