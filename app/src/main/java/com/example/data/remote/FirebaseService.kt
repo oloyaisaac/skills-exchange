@@ -2563,23 +2563,24 @@ class FirebaseService(private val context: Context? = null) {
                     "priceUnit" to offer.priceUnit
                 )
             }
-            val payload = CallableContracts.payload(
-                callable,
-                "displayName" to draft.displayName,
-                "category" to draft.category,
-                "tagline" to draft.tagline,
-                "bio" to draft.bio,
-                "serviceArea" to draft.serviceArea,
-                "services" to services,
-                "showApproximateDistance" to draft.showApproximateDistance,
-                "showApproximateMapLocation" to draft.showApproximateMapLocation,
-                "photoStoragePath" to draft.photoStoragePath.orEmpty(),
-                "publishPhoto" to draft.publishPhoto,
-                "published" to draft.published
-            )
             val result = com.google.firebase.functions.FirebaseFunctions.getInstance()
                 .getHttpsCallable(callable)
-                .call(payload)
+                .call(
+                    CallableContracts.payload(
+                        callable,
+                        "displayName" to draft.displayName,
+                        "category" to draft.category,
+                        "tagline" to draft.tagline,
+                        "bio" to draft.bio,
+                        "serviceArea" to draft.serviceArea,
+                        "services" to services,
+                        "showApproximateDistance" to draft.showApproximateDistance,
+                        "showApproximateMapLocation" to draft.showApproximateMapLocation,
+                        "photoStoragePath" to draft.photoStoragePath.orEmpty(),
+                        "publishPhoto" to draft.publishPhoto,
+                        "published" to draft.published
+                    )
+                )
                 .await()
             val data = result.data as? Map<*, *> ?: return false
             data["saved"] == true && data["published"] == draft.published && publicLong(data["profileUpdatedAt"]) != null

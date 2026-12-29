@@ -360,9 +360,9 @@ test("callable wiring protects owner drafts, bounded public reads, review report
       index.fields.some((candidate) => candidate.fieldPath === field)
     )
   );
-  assert.equal(fields("provider_directory", ["published", "__name__"]), true);
+  // The directory filter and job-summary queries no longer need their former redundant composites;
+  // the live index guard checks actual query coverage and rejects unused declarations.
   assert.equal(fields("ratings", ["toUid", "createdAt"]), true);
-  assert.equal(fields("jobs", ["assignedProviderUid", "status"]), true);
   assert.equal(RATE_POLICIES.reportReview.limit <= 10, true);
   assert.equal(RATE_POLICIES.getPublicProviderDirectory.limit, 12);
   assert.equal(RATE_POLICIES.getPublicProviderProfile.limit, 24);
