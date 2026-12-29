@@ -2,8 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  EXACT_DECIDED_JOBS_SCOPE,
+  MAX_DECIDED_JOBS_FOR_PUBLIC_PERFORMANCE,
   MIN_JOBS_FOR_RATE,
+  SAMPLED_DECIDED_JOBS_SCOPE,
   completionRate,
+  performanceScopeForResultSize,
   presentRating,
   summarisePerformance,
   tallyJobOutcomes,
@@ -198,4 +202,21 @@ test("completions and rating counts are independent numbers and may differ", () 
   const summary = summarisePerformance(times(4), WORKER, { count: 2, average: 4.5 });
   assert.equal(summary.completed, 4);
   assert.equal(summary.rating.count, 2);
+});
+
+test("an under-cap query is described as the full decided-job set", () => {
+  assert.equal(performanceScopeForResultSize(0), EXACT_DECIDED_JOBS_SCOPE);
+  assert.equal(performanceScopeForResultSize(MAX_DECIDED_JOBS_FOR_PUBLIC_PERFORMANCE - 1), EXACT_DECIDED_JOBS_SCOPE);
+});
+
+test("an at-cap or over-cap result is described as an unordered sample, not the latest jobs", () => {
+  assert.equal(performanceScopeForResultSize(MAX_DECIDED_JOBS_FOR_PUBLIC_PERFORMANCE), SAMPLED_DECIDED_JOBS_SCOPE);
+  assert.equal(performanceScopeForResultSize(MAX_DECIDED_JOBS_FOR_PUBLIC_PERFORMANCE + 1), SAMPLED_DECIDED_JOBS_SCOPE);
+  assert.doesNotMatch(SAMPLED_DECIDED_JOBS_SCOPE, /latest|most recent/i);
+});
+
+test("invalid result sizes do not receive an exact or sampled scope", () => {
+  for (const size of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(() => performanceScopeForResultSize(size), RangeError);
+  }
 });

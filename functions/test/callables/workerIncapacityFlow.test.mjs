@@ -159,11 +159,20 @@ test("filing revalidates job status and every participant before writing a repor
     const { fake, load } = withBackend();
     const { lib } = await load();
     const original = fake.runTransaction.bind(fake);
-    fake.runTransaction = async fn => {
-      const ref = fake.collection("jobs").doc("job_1");
-      if (scenario.remove) await ref.delete(); else await ref.update(scenario.patch);
-      return original(fn);
-    };
+    let injected = false;
+    fake.runTransaction = fn => original(async tx => {
+      const get = tx.get.bind(tx);
+      tx.get = async ref => {
+        // The callable rate-limit reservation is also transactional; inject only at the business
+        // transaction's job read so this still tests revalidation after the handler's preflight.
+        if (!injected && ref.collectionPath === "jobs" && ref.id === "job_1") {
+          injected = true;
+          if (scenario.remove) await ref.delete(); else await ref.update(scenario.patch);
+        }
+        return get(ref);
+      };
+      return fn(tx);
+    });
     const refused = await refusal(lib.reportWorkerIncapacity.run({ jobId: "job_1", note: "The worker fell" }, scenario.actor));
     assert.equal(refused.code, scenario.code, JSON.stringify(scenario));
     assert.equal((await fake.collection("worker_incapacity_reports").get()).size, 0);
@@ -588,10 +597,13 @@ test("closed transactional incapacity query restarts all checks and commits evid
   const { fake, load } = withBackend();const { lib } = await load();const original = fake.runTransaction.bind(fake);
   let attempts = 0;let injected = false;
   fake.runTransaction = fn => original(async tx => {
-    attempts++;const get = tx.get.bind(tx);
+    const get = tx.get.bind(tx);
     tx.get = async ref => {
-      if (ref.collectionPath === "worker_incapacity_reports" && !injected) {
-        injected = true;throw Object.assign(Error("3 INVALID_ARGUMENT: Transaction is invalid or closed."), { code: 3 });
+      if (ref.collectionPath === "worker_incapacity_reports") {
+        attempts++;
+        if (!injected) {
+          injected = true;throw Object.assign(Error("3 INVALID_ARGUMENT: Transaction is invalid or closed."), { code: 3 });
+        }
       }
       return get(ref);
     };return fn(tx);
@@ -620,8 +632,9 @@ test("repeated closed incapacity queries fail bounded with no report freeze audi
   const { fake, load } = withBackend();const { lib } = await load();const original = fake.runTransaction.bind(fake);
   const failure = Object.assign(Error("Transaction is invalid or closed."), { code: 3 });let attempts = 0;
   fake.runTransaction = fn => original(async tx => {
-    attempts++;const get = tx.get.bind(tx);tx.get = async ref => {
-      if (ref.collectionPath === "worker_incapacity_reports") throw failure;return get(ref);
+    const get = tx.get.bind(tx);tx.get = async ref => {
+      if (ref.collectionPath === "worker_incapacity_reports") { attempts++;throw failure; }
+      return get(ref);
     };return fn(tx);
   });
   await assert.rejects(lib.reportWorkerIncapacity.run({ jobId: "job_1", note: "The worker fell" }, RESIDENT), e => e === failure);

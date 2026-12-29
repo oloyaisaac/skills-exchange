@@ -4,9 +4,9 @@
  *
  * The two halves were built independently and never compared:
  *
- *   - the backend writes eleven `type` values into `notifications/{id}`;
- *   - the client's `NotificationRouting` knew five, invented on the client side, of which exactly
- *     one overlapped;
+ *   - the backend currently writes fifteen `type` values into `notifications/{id}`;
+ *   - the client's original `NotificationRouting` knew five, invented on the client side, of which
+ *     exactly one overlapped with the original eleven server values;
  *   - the backend writes `message` and `read`; the client entity declares `body` and `isRead`;
  *   - the backend's `createdAt` is a Firestore Timestamp in nine writers and an epoch-millisecond
  *     number in two, while the client stores a `Long`.
@@ -74,10 +74,25 @@ function backendNotificationTypes(srcRoot) {
     const blocks = text.matchAll(/collection\("notifications"\)\s*\.add\(\{([\s\S]*?)\n\s*\}\)/g);
     for (const block of blocks) {
       const body = block[1];
-      // `type: "X"` and `type: cond ? "X" : "Y"` both count; a template type would not, which is
-      // itself worth failing on.
+      // `type: "X"` and `type: cond ? "X" : "Y"` both count. A helper may also write a parameter
+      // whose TypeScript annotation is a literal union (`kind: "X" | "Y"`); resolve that union so
+      // factoring a writer into a helper does not make the guard lose sight of its possible values.
       for (const literal of body.matchAll(/type:\s*([^\n]+)/g)) {
-        const values = [...literal[1].matchAll(/"([A-Z_]+)"/g)].map((m) => m[1]);
+        const expression = literal[1].replace(/,\s*$/, "").trim();
+        let values = [...expression.matchAll(/"([A-Z_]+)"/g)].map((m) => m[1]);
+        if (values.length === 0) {
+          const identifier = /^([A-Za-z_$][\w$]*)$/.exec(expression)?.[1];
+          if (identifier) {
+            const signatures = [...text.slice(0, block.index).matchAll(
+              /(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*\(([^)]*)\)/g
+            )];
+            const signature = signatures.at(-1)?.[1] ?? "";
+            const escaped = identifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const parameter = signature.split(",").map((part) => part.trim())
+              .find((part) => new RegExp(`^${escaped}\\s*:`).test(part));
+            if (parameter) values = [...parameter.matchAll(/"([A-Z_]+)"/g)].map((m) => m[1]);
+          }
+        }
         if (values.length === 0) {
           const line = text.slice(0, block.index).split("\n").length;
           found.set(`<non-literal type at ${path.relative(srcRoot, file)}:${line}>`, []);
@@ -236,6 +251,19 @@ function runSelfTest() {
         );
       },
     },
+    {
+      name: "a literal union used by a notification helper is fully checked",
+      mutate: (files) => {
+        files.__extraBackend =
+          'async function writeNotification(kind: "BRAND_NEW" | "ALSO_NEW"): Promise<void> {\n' +
+          '  await db.collection("notifications").add({\n' +
+          '    userId: "u",\n    type: kind,\n    message: "x",\n  });\n}\n';
+      },
+      expectedProblems: [
+        'backend writes notification type "BRAND_NEW"',
+        'backend writes notification type "ALSO_NEW"',
+      ],
+    },
   ];
 
   let failures = 0;
@@ -274,8 +302,16 @@ function runSelfTest() {
       fs.rmSync(tmp, { recursive: true, force: true });
       continue;
     }
-    if (problems.length === 0) {
-      console.error(`  selftest "${testCase.name}": guard did NOT fail — it is decoration`);
+    const expectedProblems = testCase.expectedProblems ??
+      (testCase.expectedProblem ? [testCase.expectedProblem] : []);
+    const expectedProblemsFound = expectedProblems.every((expected) =>
+      problems.some((problem) => problem.includes(expected))
+    );
+    if (problems.length === 0 || !expectedProblemsFound) {
+      console.error(
+        `  selftest "${testCase.name}": expected failure was not detected` +
+          (expectedProblems.length ? ` (${expectedProblems.join("; ")})` : "")
+      );
       failures += 1;
     } else {
       console.log(`  selftest "${testCase.name}": caught (${problems[0]})`);

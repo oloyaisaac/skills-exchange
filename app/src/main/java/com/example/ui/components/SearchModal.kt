@@ -25,10 +25,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
 import com.example.R
-import com.example.data.db.ServiceProviderEntity
 import com.example.data.remote.MapsGroundingResult
+import com.example.data.remote.PublicProviderDirectoryEntry
+import com.example.data.remote.PublicProviderDirectoryState
 import com.example.ui.theme.*
-import com.example.util.CurrencyRegion
 import com.example.util.ExternalLinks
 import androidx.compose.material3.MaterialTheme
 
@@ -37,8 +37,12 @@ import androidx.compose.material3.MaterialTheme
 fun SearchModal(
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
-    searchResults: List<ServiceProviderEntity>,
-    onSelectProvider: (ServiceProviderEntity) -> Unit,
+    selectedCategory: String?,
+    directoryState: PublicProviderDirectoryState,
+    onSignIn: () -> Unit,
+    onRefreshDirectory: () -> Unit,
+    onLoadMoreProviders: () -> Unit,
+    onSelectProvider: (PublicProviderDirectoryEntry) -> Unit,
     onSearchGoogleMaps: (String) -> Unit,
     mapsResults: MapsGroundingResult?,
     isMapsSearching: Boolean,
@@ -162,53 +166,84 @@ fun SearchModal(
             )
 
             if (selectedTab == 0) {
-                if (searchResults.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.search_no_verified_service_providers_match_your),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = Slate500,
-                        modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)
-                    )
-                } else {
-                    Text(
-                        text = stringResource(R.string.search_searchresults_size_matching_verified_service_pro),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Slate500,
-                        modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)
-                    )
-                }
-                LazyColumn(
-                    modifier = Modifier.fillMaxHeight(0.5f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(searchResults, key = { it.id }) { provider ->
-                        Surface(
-                            onClick = {
-                                onSelectProvider(provider)
-                                onDismiss()
-                            },
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Slate200),
-                            modifier = Modifier.fillMaxWidth()
+                when (directoryState) {
+                    PublicProviderDirectoryState.NotLoaded,
+                    PublicProviderDirectoryState.Loading -> Row(
+                        Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) }
+                    PublicProviderDirectoryState.SignInRequired -> Column(
+                        Modifier.fillMaxWidth().padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(stringResource(R.string.public_provider_sign_in_required), fontSize = 12.sp, color = Slate600)
+                        Button(onClick = onSignIn, modifier = Modifier.padding(top = 8.dp)) { Text(stringResource(R.string.public_provider_sign_in)) }
+                    }
+                    is PublicProviderDirectoryState.Unavailable -> Column(
+                        Modifier.fillMaxWidth().padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(directoryState.message, fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = onRefreshDirectory) { Text(stringResource(R.string.public_provider_retry)) }
+                    }
+                    is PublicProviderDirectoryState.Loaded -> {
+                        directoryState.lastCheckedServerNowMillis?.let { checkedAt ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                if (directoryState.isRefreshing) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp)
+                                Text(
+                                    stringResource(R.string.public_provider_last_checked, formatPublicProviderServerTime(checkedAt)),
+                                    fontSize = 10.sp,
+                                    color = Slate500
+                                )
+                            }
+                        }
+                        val query = searchQuery.trim()
+                        val matched = remember(directoryState.entries, query, selectedCategory) {
+                            directoryState.entries.filter { provider ->
+                                val matchesCategory = selectedCategory.isNullOrBlank() ||
+                                    provider.category.value?.equals(selectedCategory, ignoreCase = true) == true
+                                val matchesQuery = query.length < 2 || listOfNotNull(
+                                    provider.name,
+                                    provider.category.value,
+                                    provider.tagline.value,
+                                    provider.bio.value,
+                                    provider.serviceArea.value?.joinToString(" "),
+                                    provider.skills.value?.joinToString(" ") { it.name }
+                                ).any { it.contains(query, ignoreCase = true) }
+                                matchesCategory && matchesQuery
+                            }
+                        }
+                        Text(
+                            text = stringResource(R.string.search_providers_matching_count, matched.size),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Slate500,
+                            modifier = Modifier.padding(top = 12.dp, bottom = 6.dp)
+                        )
+                        if (query.length >= 2 && directoryState.nextCursor != null) {
+                            Text(stringResource(R.string.public_provider_search_loaded_page_only), fontSize = 10.sp, color = Slate500)
+                        }
+                        LazyColumn(
+                            modifier = Modifier.fillMaxHeight(0.5f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Text(text = provider.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Slate900)
-                                    Text(text = stringResource(R.string.search_provider_tagline_provider_neighborhood), fontSize = 11.sp, color = Slate600)
+                            if (matched.isEmpty()) {
+                                item { Text(stringResource(R.string.search_no_providers_match), fontSize = 11.sp, color = Slate500) }
+                            }
+                            items(matched, key = { it.uid }) { provider ->
+                                PublicProviderCard(provider = provider, onClick = {
+                                    onSelectProvider(provider)
+                                    onDismiss()
+                                })
+                            }
+                            if (directoryState.nextCursor != null) {
+                                item(key = "search-more-providers") {
+                                    OutlinedButton(onClick = onLoadMoreProviders, enabled = !directoryState.isLoadingMore, modifier = Modifier.fillMaxWidth()) {
+                                        if (directoryState.isLoadingMore) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        else Text(stringResource(R.string.public_provider_load_more))
+                                    }
                                 }
-                                // R04: `toInt()` truncated (1,299.9 -> "1,299") and dropped the
-                                // currency symbol every other provider surface shows. Same formatter
-                                // as ProviderCard/ProviderDetailSheet, so one rate reads one way.
-                                Text(text = stringResource(R.string.search_currencyregion_format_provider_hourlyrate_hr), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = IndustrialEmeraldDark)
                             }
                         }
                     }

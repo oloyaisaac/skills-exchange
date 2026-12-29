@@ -33,6 +33,21 @@
  */
 export const MIN_JOBS_FOR_RATE = 5;
 
+/** The public callable only samples up to this many decided jobs per request. */
+export const MAX_DECIDED_JOBS_FOR_PUBLIC_PERFORMANCE = 500;
+export const EXACT_DECIDED_JOBS_SCOPE = "every decided job";
+export const SAMPLED_DECIDED_JOBS_SCOPE = `a sample of up to ${MAX_DECIDED_JOBS_FOR_PUBLIC_PERFORMANCE} decided jobs`;
+
+/** The sample is not ordered, so never describe it as the "latest" jobs. */
+export function performanceScopeForResultSize(resultSize: number): string {
+  if (!Number.isSafeInteger(resultSize) || resultSize < 0) {
+    throw new RangeError("resultSize must be a non-negative safe integer");
+  }
+  return resultSize >= MAX_DECIDED_JOBS_FOR_PUBLIC_PERFORMANCE
+    ? SAMPLED_DECIDED_JOBS_SCOPE
+    : EXACT_DECIDED_JOBS_SCOPE;
+}
+
 /** A job whose outcome is known. `cancelledBy` is the field `cancelJob` writes. */
 export interface JobOutcome {
   status?: unknown;

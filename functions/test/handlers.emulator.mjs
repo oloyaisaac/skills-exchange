@@ -282,20 +282,25 @@ async function seedProvider(overrides = {}) {
   });
 }
 
-/** An admin caller: the `admin` claim, exactly as `checkAdminCaller` reads it. */
-const ADMIN = { auth: { uid: "admin_1", token: { admin: true } } };
+/** Build an admin token that represents a Firebase session completed with a second factor. */
+const adminToken = (claims = {}) => ({
+  admin: true,
+  firebase: { sign_in_second_factor: "phone" },
+  ...claims,
+});
+const ADMIN = { auth: { uid: "admin_1", token: adminToken() } };
 const RESIDENT = { auth: { uid: "resident_1", token: {} } };
 const WORKER = { auth: { uid: "worker_1", token: {} } };
 const STRANGER = { auth: { uid: "stranger_1", token: {} } };
-const APPEAL_ORIGINAL_DECIDER = { auth: { uid: "original_decider", token: {
-  admin: true, uid: "original_decider", adminRoles: ["dispute_investigator"],
-} } };
-const APPEAL_REVIEWER = { auth: { uid: "appeal_reviewer", token: {
-  admin: true, uid: "appeal_reviewer", adminRoles: ["dispute_investigator"],
-} } };
-const APPEAL_REVIEWER_2 = { auth: { uid: "appeal_reviewer_2", token: {
-  admin: true, uid: "appeal_reviewer_2", adminRoles: ["dispute_investigator"],
-} } };
+const APPEAL_ORIGINAL_DECIDER = { auth: { uid: "original_decider", token: adminToken({
+  uid: "original_decider", adminRoles: ["dispute_investigator"],
+}) } };
+const APPEAL_REVIEWER = { auth: { uid: "appeal_reviewer", token: adminToken({
+  uid: "appeal_reviewer", adminRoles: ["dispute_investigator"],
+}) } };
+const APPEAL_REVIEWER_2 = { auth: { uid: "appeal_reviewer_2", token: adminToken({
+  uid: "appeal_reviewer_2", adminRoles: ["dispute_investigator"],
+}) } };
 
 const db = admin.firestore();
 
@@ -743,9 +748,13 @@ test("incapacity filing rechecks changed job state in the Firestore transaction"
     await reset();
     await seedJob({ status: "IN_PROGRESS" });
     const original = db.runTransaction;
+    let transactionCalls = 0;
     let injected = false;
     db.runTransaction = async function (fn, ...args) {
-      if (!injected) {
+      transactionCalls += 1;
+      // The callable-level rate limiter reserves its slot in the first transaction. Inject the race only
+      // before the handler's following business transaction, after its preliminary job read.
+      if (!injected && transactionCalls === 2) {
         injected = true;
         await db.collection("jobs").doc("job_1").update(patch);
       }
@@ -754,6 +763,7 @@ test("incapacity filing rechecks changed job state in the Firestore transaction"
     try {
       await assert.rejects(callable.reportWorkerIncapacity({ jobId: "job_1", note: "The worker fell" }, actor),
         error => error.code === expected);
+      assert.equal(injected, true, "the race must be injected before the business transaction");
     } finally {
       db.runTransaction = original;
     }
@@ -1689,9 +1699,9 @@ test("historical payout status requires ownership and does not assert old outcom
 test("reconciliation intake requires fresh admin and cannot settle or alter money", async () => {
   await reset();
   const request = { requestId: "123e4567-e89b-42d3-a456-426614174000", subjectType: "WALLET", subjectId: "worker_1", reason: "LEGACY_WALLET" };
-  const fresh = { auth: { uid: "admin_1", token: { admin: true, auth_time: Math.floor(Date.now() / 1000) } } };
+  const fresh = { auth: { uid: "admin_1", token: adminToken({ auth_time: Math.floor(Date.now() / 1000) }) } };
   for (const [context, code] of [[{}, "unauthenticated"], [RESIDENT, "permission-denied"], [ADMIN, "failed-precondition"],
-    [{ auth: { uid: "admin_1", token: { admin: true, auth_time: Math.floor(Date.now() / 1000) - 3600 } } }, "failed-precondition"]]) {
+    [{ auth: { uid: "admin_1", token: adminToken({ auth_time: Math.floor(Date.now() / 1000) - 3600 }) } }, "failed-precondition"]]) {
     await assert.rejects(callable.openCase(request, context), e => e.code === code);
   }
   await assert.rejects(callable.openCase({ ...request, amount: 100 }, fresh), e => e.code === "invalid-argument");
@@ -5840,7 +5850,7 @@ test("a person can ask for a correction, an admin can apply it, and neither can 
   await assert.rejects(
     () => callable.decideDataCorrection(
       { requestId: filed.requestId, outcome: "APPROVED" },
-      { auth: { uid: subjectUid, token: { admin: true } } }
+      { auth: { uid: subjectUid, token: adminToken({ uid: subjectUid }) } }
     ),
     (error) => String(error.message).includes("cannot decide it"),
     "the requester approved their own correction"

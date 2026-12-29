@@ -54,6 +54,13 @@ class NotificationRoutingTest {
     }
 
     @Test
+    fun `public provider contact notifications open the provider inbox`() {
+        for (type in listOf("PUBLIC_PROVIDER_REQUEST", "PUBLIC_PROVIDER_REQUEST_UPDATE", "PUBLIC_PROVIDER_MESSAGE")) {
+            assertEquals(NotificationTarget.PROVIDER_INBOX, NotificationRouting.targetFor(type))
+        }
+    }
+
+    @Test
     fun `training requirement has no direct navigation target`() {
         assertEquals(
             NotificationTarget.NONE,

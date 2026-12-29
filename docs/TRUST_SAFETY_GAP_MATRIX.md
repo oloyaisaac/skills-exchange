@@ -59,10 +59,10 @@ reader would have taken the word to mean administrators are held to their roles.
 kept because the mistakes are the useful part — each one was a plausible choice that would have been
 wrong. What is true on 2026-11-24, measured:
 
-- `requireCapability` exists and works, and it is now enforced at **47** callable gates, for **22** of the
+- `requireCapability` exists and works, and it is now enforced at **47** callable gates, for **23** of the
   28 declared capabilities (`announcement.publish`, `appeal.decide`, `audit.read`, `audit.reconcile`,
-  `bug.triage`, `dispute.decide`, `dispute.read`, `incident.investigate`, `incident.read`, `payment.read`,
-  `payment.refund`, `platform.maintenance`, `privacy.request.read`, `recovery.decide`,
+  `bug.triage`, `dispute.decide`, `dispute.read`, `incident.investigate`, `incident.read`,
+  `kyc.document.read`, `payment.read`, `payment.refund`, `platform.maintenance`, `privacy.request.read`, `recovery.decide`,
   `recovery.review`, `review.moderate`, `role.assign`, `support.ticket.manage`, `user.read`,
   `user.suspend`, `verification.licence`, `verification.review`).
   `appeal.decide` joined the list in SAFETY-013: `decideSafetyAppeal` had been gating on

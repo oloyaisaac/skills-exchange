@@ -143,7 +143,7 @@ class AccessibilitySemanticsTest {
                 onUpdatePaymentChannel = { _, _ -> },
                 onInitiateMobileMoneyPayment = {},
                 onReleaseFunds = {},
-                onSubmitRating = { _, _ -> },
+                onSubmitRating = { _, _, _ -> },
                 onDismiss = {}
             )
         }

@@ -14,15 +14,14 @@ private const val JOB_MONEY_WRITE_GUARD =
 @Dao
 interface ServiceProviderDao {
     /**
-     * R04-P2-06: the marketplace listing is scoped to providers the directory may show —
-     * only a provider whose KYC is APPROVED is visible. Unverified/rejected rows stay on the
-     * device for the owner's own screens but never enter the browse feed. The exact `prov_1`–`prov_8`
-     * rows are known synthetic fixtures from older installs; exclude them even when legacy data says
-     * APPROVED, rather than interpreting a demo flag as a real review.
+     * Legacy Room cache gate: only rows whose local KYC mirror says APPROVED reach this flow, and known
+     * synthetic IDs are excluded. This is NOT a current public-directory read or identity proof: callers
+     * must render verification as unconfirmed. No fresh shared provider directory is wired yet. Keep order
+     * deterministic by ID rather than ranking from the legacy local rating column.
      */
     @Query("SELECT * FROM service_providers WHERE kycStatus = 'APPROVED' " +
         "AND id NOT IN ('prov_1', 'prov_2', 'prov_3', 'prov_4', 'prov_5', 'prov_6', 'prov_7', 'prov_8') " +
-        "ORDER BY rating DESC LIMIT 500")
+        "ORDER BY id ASC LIMIT 500")
     fun getApprovedProviders(): Flow<List<ServiceProviderEntity>>
 
     /**

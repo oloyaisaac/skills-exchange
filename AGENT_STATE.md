@@ -4423,3 +4423,54 @@ D-48 remains unchanged. D-86 records the payment scope additively. Continue with
 supply, G2 trusted worker activation and G5 legal/privacy before scheduling the connected non-money journey.
 There are 90 days to the proposed 22 February implementation cutoff and 28 days for acceptance before the
 22 March target. No readiness upgrade is inferred from local tests.
+
+## 2026-11-24 — Fresh source revalidation and focused audit-classification fix
+
+Current branch `arena/15535ed2-skills-exchange` is pinned by the session. The source/test snapshot for this
+revalidation was code commit `48a914ce9080e5288e1fadbbf1163c8c3f5cb647`; the tracker/readiness documentation
+was initially committed as `04f55ab71384bcdab36c9d802b633756f98fe05a`. The latest fetched `origin/main` is
+`aac20b26c63d399c28040f12a249f8e10b7c43e2`; local `48a914ce` is not an ancestor of it. GitHub reports PR #289
+**MERGED** at that commit, despite the latest session note saying `pr_open`. The API's `mergedAt` value is
+2026-12-29, future-dated against the 2026-11-24 audit clock; use the reported state and SHA, not that timestamp,
+for chronology. No merge/reopen/revert was attempted in this cycle. A separate clean integration worktree was
+not created. At the initial tracker commit, code `48a914ce` and documentation `04f55ab` were local/unpushed;
+no new integration PR was opened.
+
+Current PRD census, computed from `prd.json` story objects: **403 unique stories, 235 DONE, 168 non-DONE**;
+raw statuses are 22 IN_PROGRESS, 15 IMPLEMENTING, 15 TESTING, 31 VERIFICATION_PENDING, 8 UNVERIFIED,
+4 BLOCKED and 73 NOT_STARTED. Exact incomplete P0/P1 are 52/59. The top-level `completed_stories` list has
+113 unique IDs vs 235 DONE story objects (9 listed IDs are not DONE; 131 DONE objects are absent). `prd.json`
+`last_updated` is 2026-11-24. No PRD/requirement story status or history was changed. There are 385 normalized
+dependency references, no missing IDs, 83 unfinished stories with an unfinished dependency and 85 without one;
+`GAP-002` and `GAP-003` form a dependency cycle. Further source/history inspection found `REM-101` marked DONE
+and `docs/SKILLS_EXCHANGE_REMAINING_WORK.md:18-19` calling both stories CLOSED/WIRED, while the canonical PRD
+objects remain VERIFICATION_PENDING and `REM-101` expressly excludes real-Firebase proof. Preserve the PRD
+statuses; treat the pair as coupled until owner/history review resolves the reporting conflict. See
+`docs/triage/KAMPALA_PILOT_EXECUTION_TRACKER_2026-11-24.md` for all 168 rows, row-level evidence and next actions.
+
+Fresh source revalidation supersedes the earlier report's claim that every fresh local database seeds eight
+approved fake provider cards. No production `seedInitialDataIfNeeded()`/`initialProviders` producer was found;
+the current Room browse DAO excludes legacy IDs `prov_1`–`prov_8`. The provider feed is local Room and no shared
+Firestore directory-list read was found in the current Android source search. The real blocker is an unevidenced
+shared provider directory and no consented Kampala worker cohort. The server activation path checks canonical
+KYC approval and trusted training completion; training APPROVE remains refused until a trusted course/attendance
+evidence source exists. Two guarantors remain required. No real worker record or activation was created.
+
+**Completed focused subtask (not the full SAFETY-011 story):** removed `getSosQueue` from `READ_ONLY`; added
+checker invariants against sensitive-read/read-only and mutation/read-only overlap and a regression test.
+Commit `48a914ce9080e5288e1fadbbf1163c8c3f5cb647` changed only
+`scripts/check_admin_audit_written.mjs` and `functions/test/adminAuditClassification.test.mjs`.
+The PRD story remains VERIFICATION_PENDING. Full field-by-field sensitive-read review and emulator acceptance
+remain open.
+
+Prior SOS-fix cycle checks: focused tests 18/18; Functions `npm test` 3074/3074, build and lint PASS; admin audit
+guard PASS (17 mutating / 18 sensitive reads / 11 read-only / 53 gated); PRD status/coverage/traceability guards
+PASS; secret scan PASS. In the current tracker cycle, focused KYC/correction/guarantor tests passed 99/99 and
+reviewer/audit/capability tests passed 71/71; stale-claim, story-status/coverage/traceability, strict 168-row
+tracker, admin-audit-classification and whitespace checks passed. Those are Node/source-wiring/FakeFirestore
+checks, not Firebase emulator or Android execution. Dashboard npm audit reports
+0 vulnerabilities; Functions audit reports 29 moderate, 0 high/critical; no breaking upgrade applied. No Java,
+Firebase CLI, or adb is installed. No Firebase/Storage emulator, Android build/device, deployment, Vercel preview,
+legal review, SMS/FCM delivery, field test, backup restore, or production operation was performed. Vercel
+operator-preview has no env vars or deployments. Kampala remains **NO-GO**; preserve ADMIN-001 UNVERIFIED,
+AUDIT-ADMIN-WEB BLOCKED, and REM-132 IN_PROGRESS.

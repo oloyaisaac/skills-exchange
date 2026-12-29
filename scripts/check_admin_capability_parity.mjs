@@ -122,6 +122,8 @@ const CUSTOMER_ROUTE_WIRING = [
 // native operator surfaces are decommissioned; the expected policy lives in the capability contract.
 const SERVER_CAPABILITIES = [
   ["getPendingVerificationQueue", "verification.review"],
+  ["getGuarantorSubmission", "verification.review"],
+  ["getGuarantorSubmission", "kyc.document.read"],
   ["reviewWorkerApplication", "verification.review"],
   ["getTradeLicenceQueue", "verification.licence"],
   ["reviewTradeLicence", "verification.licence"],

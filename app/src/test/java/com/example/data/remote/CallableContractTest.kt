@@ -262,7 +262,7 @@ class CallableContractTest {
     fun `no call site builds a raw map payload any more`() {
         val offenders = appSources().filter { file ->
             val text = file.readText()
-            text.contains(".call(mapOf") || text.contains(".call(payload)")
+            text.contains(".call(mapOf") || Regex("\\.call\\(\\s*payload\\s*\\)").containsMatchIn(text)
         }.map { it.name }
         assertEquals("raw map payloads must go through CallableContracts: $offenders", emptyList<String>(), offenders)
     }

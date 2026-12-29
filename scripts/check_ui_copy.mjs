@@ -196,8 +196,9 @@ function slate400AsText(uiRoot) {
 /**
  * Icon-only buttons with no accessible name — the one accessibility defect that is unambiguously a
  * defect and unambiguously detectable: `IconButton { Icon(contentDescription = null) }` reads as
- * "button" to a screen reader. An icon beside a `Text` label is fine (the label is the name), which is
- * why the scan looks at the whole button block rather than at the icon's own description.
+ * "button" to a screen reader. A string literal or localized `stringResource(...)` description, and an
+ * icon beside a `Text` label, provide a name; the scan looks at the whole button block so it can recognize
+ * all three cases.
  */
 function unlabelledIconButtons(uiRoot) {
   const offenders = [];
@@ -212,7 +213,7 @@ function unlabelledIconButtons(uiRoot) {
           if (!line.includes("IconButton(")) return;
           // Wide enough for a button whose onClick is a lambda spanning a dozen lines.
           const block = lines.slice(index, index + 30).join("\n");
-          const labelled = block.includes('contentDescription = "') || block.includes("Text(");
+          const labelled = /contentDescription\s*=\s*(?:"[^"]*"|stringResource\s*\()/.test(block) || block.includes("Text(");
           if (!labelled) offenders.push(`${full}:${index + 1}: an IconButton has no accessible name`);
         });
       }
@@ -415,6 +416,17 @@ function selftest() {
     throw new Error("selftest: an unlabelled IconButton was not refused");
   }
   fs.rmSync(path.join(ui, "Unlabelled.kt"));
+
+  // 4b. a localized string resource is also an accessible name; do not require hardcoded English copy.
+  write(
+    path.join(ui, "LocalizedButton.kt"),
+    `class LocalizedButton {\n  fun f() {\n    IconButton(onClick = {}) {\n      Icon(Icons.Default.Close, contentDescription = stringResource(R.string.safety_sos_panic))\n    }\n  }\n}\n`
+  );
+  const localizedButton = problems(tmp);
+  if (localizedButton.some((problem) => problem.includes("no accessible name"))) {
+    throw new Error("selftest: a localized IconButton description was incorrectly refused");
+  }
+  fs.rmSync(path.join(ui, "LocalizedButton.kt"));
 
   // 5. an icon button smaller than the touch floor
   write(

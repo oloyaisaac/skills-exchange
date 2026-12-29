@@ -107,6 +107,18 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    // Account erasure writes this Admin-SDK-only fence before touching public-provider data. Missing
+    // account documents and active deletion locks both fail closed for contact-thread use; the lock is
+    // retained as a timestamped tombstone after successful erasure.
+    function accountDeletionLocked(userId) {
+      return exists(/databases/$(database)/documents/account_deletion_locks/$(userId));
+    }
+
+    function accountCanUseProviderContact(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        !accountDeletionLocked(userId);
+    }
+
     // Item C: is a capability paused by an outage window?
     //
     // Reads a PROJECTION of `maintenance_windows` that the `enterMaintenanceMode` / `exitMaintenanceMode`
@@ -1327,7 +1339,7 @@ service cloud.firestore {
       // keep working; a new sign-up is refused at the first write it makes.
       // GAP-008: `!createsAgeConfirmation()` -- a brand-new account cannot be born carrying the age
       // affirmation. `confirmAgeEligibility` writes it, server-stamped, immediately after signup.
-      allow create: if !capabilityPaused('ONBOARDING') &&
+      allow create: if !capabilityPaused('ONBOARDING') && !accountDeletionLocked(userId) &&
         isDocOwner(userId) && !createsPrivilegedUserFields() && !createsAgeConfirmation() &&
         !isVerifiedIdentity(userId);
       // REG-002 / SEC-006: owner-managed profile fields, but the verification and
@@ -1337,7 +1349,8 @@ service cloud.firestore {
       // fields a client may NEVER write; this one protects fields it may write only while unverified.
       // GAP-008: `!touchesAgeConfirmation()` -- the affirmation and its server timestamp are not
       // owner-writable. See the helper for why this is a separate list rather than the privileged one.
-      allow update: if isDocOwner(userId) && !touchesPrivilegedUserFields() && !touchesAgeConfirmation()
+      allow update: if isDocOwner(userId) && !accountDeletionLocked(userId) &&
+        !touchesPrivilegedUserFields() && !touchesAgeConfirmation()
         && (!changesIdentityField() || !isVerifiedIdentity(userId));
       // R07-P2-02: there was no delete rule at all, so erasing an account from the client was
       // impossible by construction. The owner may now delete their own profile document, and only
@@ -1453,6 +1466,65 @@ service cloud.firestore {
     // reset its own throttle, which is the same as not having one, so nobody may.
     match /users/{userId}/sosRateLimits/{docId} {
       allow read, write: if false;
+    }
+
+    // The erasure fence is Admin-SDK-only. Clients cannot inspect or remove an active/tombstone lock;
+    // rules and callables consult it solely to refuse new provider interactions during/after erasure.
+    match /account_deletion_locks/{uid} {
+      allow read, write: if false;
+    }
+
+    // T18/T19: public provider profiles and service-skill decisions are read through authenticated,
+    // bounded callables that construct an explicit per-field projection. Direct reads would either bypass
+    // field provenance/freshness or expose fields the callable intentionally withholds; clients may not
+    // create, change or read either server-owned collection. Admin SDK callables are the only writers.
+    match /provider_directory/{providerUid} {
+      allow read, write: if false;
+    }
+    match /verified_provider_skills/{verificationId} {
+      allow read, write: if false;
+    }
+
+    // Public-profile targeted requests and contact threads are Admin-SDK created. Service-request
+    // details are returned only by bounded participant-checked callables. Conversation metadata and
+    // append-only messages are readable by the two UIDs recorded on the server-created thread; no
+    // client can create, edit, delete, or add participants to either record.
+    match /public_provider_service_requests/{requestId} {
+      allow read, write: if false;
+    }
+    match /provider_contact_threads/{threadId} {
+      function isThreadParticipant() {
+        return isAuthenticated() &&
+          resource.data.requesterUid is string &&
+          resource.data.providerUid is string &&
+          resource.data.requesterUid != resource.data.providerUid &&
+          resource.data.participantUids is list &&
+          resource.data.participantUids.size() == 2 &&
+          resource.data.get('deletionStatus', '') != 'PURGING' &&
+          request.auth.uid in resource.data.participantUids &&
+          resource.data.requesterUid in resource.data.participantUids &&
+          resource.data.providerUid in resource.data.participantUids &&
+          accountCanUseProviderContact(resource.data.requesterUid) &&
+          accountCanUseProviderContact(resource.data.providerUid);
+      }
+      allow read: if isThreadParticipant();
+      allow create, update, delete: if false;
+
+      match /messages/{messageId} {
+        function canReadParentThread() {
+          return isAuthenticated() &&
+            exists(/databases/$(database)/documents/provider_contact_threads/$(threadId)) &&
+            get(/databases/$(database)/documents/provider_contact_threads/$(threadId)).data.get('deletionStatus', '') != 'PURGING' &&
+            get(/databases/$(database)/documents/provider_contact_threads/$(threadId)).data.requesterUid is string &&
+            get(/databases/$(database)/documents/provider_contact_threads/$(threadId)).data.providerUid is string &&
+            request.auth.uid in get(/databases/$(database)/documents/provider_contact_threads/$(threadId)).data.participantUids &&
+            get(/databases/$(database)/documents/provider_contact_threads/$(threadId)).data.participantUids.size() == 2 &&
+            accountCanUseProviderContact(get(/databases/$(database)/documents/provider_contact_threads/$(threadId)).data.requesterUid) &&
+            accountCanUseProviderContact(get(/databases/$(database)/documents/provider_contact_threads/$(threadId)).data.providerUid);
+        }
+        allow read: if canReadParentThread();
+        allow create, update, delete: if false;
+      }
     }
 
     // Service Providers catalog

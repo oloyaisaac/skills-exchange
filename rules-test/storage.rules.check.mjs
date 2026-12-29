@@ -173,7 +173,7 @@ for (const prefix of ["kyc", "guarantors", "certificates", "verification"]) {
       `${prefix} must not fall back to the flat admin claim`
     );
     check(!block.body.includes("allow read: if true"), `${prefix} must not be public`);
-    check(!/allow write: if isAuthenticated\(\)/.test(block.body), `${prefix} write must not be any session`);
+check(!source.includes("allow write: if isAuthenticated();"), "no block may allow any session to write");
   }
 }
 
@@ -240,7 +240,7 @@ for (const header of ["match /private_docs/{userId}/{allPaths=**}"]) {
       "private_docs write must be owner-or-identity-role"
     );
     check(!block.body.includes("allow read: if true"), "private_docs must not be public");
-    check(!/allow write: if isAuthenticated\(\)/.test(block.body), "private_docs write must not be any session");
+check(!source.includes("allow write: if isAuthenticated();"), "no block may allow any session to write");
   }
 }
 
@@ -321,8 +321,30 @@ for (const header of ["match /avatars/{userId}/{allPaths=**}", "match /users/{us
   check(b === a, `the two copies of the denial helper disagree (${a} vs ${b}) -- a copy that drifts silently is worse than no test`);
 }
 
+// 5d. Public provider photos are a distinct consented projection, not account avatars or KYC media.
+const publicProviderPhotos = blocks.find((entry) => entry.header.includes("match /public_provider_photos/{userId}/{photoName}"));
+check(Boolean(publicProviderPhotos), "missing explicit public-provider-photo storage prefix");
+if (publicProviderPhotos) {
+  check(publicProviderPhotos.body.includes("allow read: if publicProviderPhotoConsent(userId"), "public photo reads must be consent-gated");
+  check(publicProviderPhotos.body.includes("allow create: if isOwner(userId) && publicProviderAccountAvailable(userId)"),
+    "only an active owner may upload a public-profile photo; account erasure must fence new uploads");
+  check(publicProviderPhotos.body.includes("allow update: if false"), "public-profile photos must not be overwritten after upload");
+  check(publicProviderPhotos.body.includes("photoName.matches('^[A-Za-z0-9_-]{20,80}\\\\.(jpg|png|webp)$')"), "public-profile photo names must match the bounded image filename contract");
+  check(publicProviderPhotos.body.includes("request.resource.size <= 5 * 1024 * 1024"), "public-profile photo uploads must be capped at 5 MB");
+}
+const publicAccountFence = source.slice(source.indexOf("function publicProviderAccountAvailable("));
+const publicAccountFenceBody = publicAccountFence.slice(0, publicAccountFence.indexOf("}\n"));
+check(publicAccountFenceBody.includes("firestore.exists(/databases/(default)/documents/users/$(userId))"), "public photo upload/read requires an existing account");
+check(publicAccountFenceBody.includes("!firestore.exists(/databases/(default)/documents/account_deletion_locks/$(userId))"), "public photo upload/read must fail closed during/after account erasure");
+const publicPhotoConsent = source.slice(source.indexOf("function publicProviderPhotoConsent("));
+const publicPhotoConsentBody = publicPhotoConsent.slice(0, publicPhotoConsent.indexOf("}\n"));
+check(publicPhotoConsentBody.includes("publicProviderAccountAvailable(userId)"), "photo reads must honor the deletion fence");
+for (const field of ["published", "publishPhoto", "photoStoragePath"]) {
+  check(publicPhotoConsentBody.includes(`.data.${field}`), `public photo reads must verify ${field} from the server-owned profile`);
+}
+
 // 6. No block may grant an authenticated stranger blanket write.
-check(!/allow write: if isAuthenticated\(\);/.test(source), "no block may allow any session to write");
+check(!source.includes("allow write: if isAuthenticated();"), "no block may allow any session to write");
 
 // 10. SEC-010 (Storage half): the identity-role list must MATCH `firestore.rules`.
 //

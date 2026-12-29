@@ -34,7 +34,7 @@ import com.example.data.db.ServiceProviderEntity
 import com.example.ui.components.*
 import com.example.ui.theme.*
 import com.example.data.remote.DeletionStep
-import com.example.data.remote.FirebaseService
+import com.example.data.remote.WorkerPerformanceCardState
 import com.example.ui.viewmodel.MessageReportUiState
 import com.example.ui.viewmodel.ReportUiState
 import com.example.ui.viewmodel.SkillsExchangeViewModel
@@ -67,6 +67,27 @@ fun MainScreen(
     // flag was read from none, so the filter button opened nothing.
 
     val providers by viewModel.providers.collectAsStateWithLifecycle()
+    val publicProviderDirectory by viewModel.publicProviderDirectoryState.collectAsStateWithLifecycle()
+    val livePublicProviderEntries = (publicProviderDirectory as? com.example.data.remote.PublicProviderDirectoryState.Loaded)?.entries.orEmpty()
+    val publicDirectoryEntriesForMap = remember(livePublicProviderEntries, filterState.category) {
+        livePublicProviderEntries.filter { entry ->
+            filterState.category.isNullOrBlank() || entry.category.value?.equals(filterState.category, ignoreCase = true) == true
+        }
+    }
+    val publicProviderProfile by viewModel.publicProviderProfileState.collectAsStateWithLifecycle()
+    val myPublicProviderProfile by viewModel.myPublicProviderProfileState.collectAsStateWithLifecycle()
+    val publicProviderPhotoUpload by viewModel.publicProviderPhotoUploadState.collectAsStateWithLifecycle()
+    val publicProviderInbox by viewModel.publicProviderInboxState.collectAsStateWithLifecycle()
+    val publicProviderRequestAction by viewModel.publicProviderRequestActionState.collectAsStateWithLifecycle()
+    val publicProviderContactAction by viewModel.publicProviderContactActionState.collectAsStateWithLifecycle()
+    val publicProviderContactThread by viewModel.publicProviderContactThreadState.collectAsStateWithLifecycle()
+    val discoveryFilter by viewModel.discoveryFilter.collectAsStateWithLifecycle()
+    val filteredProviders = remember(providers, discoveryFilter) {
+        com.example.data.WorkerFilter.apply(providers, discoveryFilter)
+    }
+    val emptyProviderExplanation = remember(providers, discoveryFilter) {
+        com.example.data.WorkerFilter.explainEmpty(providers, discoveryFilter)
+    }
     val jobs by viewModel.jobs.collectAsStateWithLifecycle()
 
     // MATCH-011: the offer, and a tick that re-derives its countdown.
@@ -91,6 +112,14 @@ fun MainScreen(
     }
 
     val selectedProvider by viewModel.selectedProvider.collectAsStateWithLifecycle()
+    var selectedPublicProviderUid by remember { mutableStateOf<String?>(null) }
+    var publicProviderRequestTarget by remember { mutableStateOf<com.example.data.remote.PublicProviderDirectoryEntry?>(null) }
+    var publicProviderMessageTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var publicProviderRequestMessageTarget by remember { mutableStateOf<com.example.data.remote.PublicProviderServiceRequest?>(null) }
+    var isPublicProviderInboxOpen by remember { mutableStateOf(false) }
+    var isPublicProviderEditorOpen by remember { mutableStateOf(false) }
+    var publicRequestPrefill by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var publicRequestContextName by remember { mutableStateOf<String?>(null) }
     val selectedJob by viewModel.selectedJob.collectAsStateWithLifecycle()
 
     val userRoleMode by viewModel.userRoleMode.collectAsStateWithLifecycle()
@@ -110,6 +139,9 @@ fun MainScreen(
     LaunchedEffect(viewerUid, currentUserProfile?.id) { viewModel.ensureWorkerPrivilegesLoaded() }
     val isWorkerApprovedAndActivated by viewModel.isWorkerApprovedAndActivated.collectAsStateWithLifecycle()
     val activeMobileTab by viewModel.activeMobileTab.collectAsStateWithLifecycle()
+    val isWidePublicDirectoryLayout = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
+    val isPublicDirectoryPaneVisible = activeMobileTab == MobileTab.Providers ||
+        (isWidePublicDirectoryLayout && activeMobileTab == MobileTab.Map)
     val gpsState by viewModel.gpsLocationState.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val isNavigationDrawerOpen by viewModel.isNavigationDrawerOpen.collectAsStateWithLifecycle()
@@ -133,6 +165,12 @@ fun MainScreen(
     val myWorkerKyc by viewModel.myWorkerKyc.collectAsStateWithLifecycle()
 
     val isQuickRequestOpen by viewModel.isQuickRequestOpen.collectAsStateWithLifecycle()
+    LaunchedEffect(isQuickRequestOpen) {
+        if (!isQuickRequestOpen) {
+            publicRequestPrefill = null
+            publicRequestContextName = null
+        }
+    }
     val isSearchModalOpen by viewModel.isSearchModalOpen.collectAsStateWithLifecycle()
     val isNotificationDrawerOpen by viewModel.isNotificationDrawerOpen.collectAsStateWithLifecycle()
 
@@ -146,6 +184,71 @@ fun MainScreen(
     val isAudioTranscribing by viewModel.isAudioTranscribing.collectAsStateWithLifecycle()
 
     val isAuthenticated by viewModel.isAuthenticated.collectAsStateWithLifecycle()
+    LaunchedEffect(isAuthenticated) {
+        if (!isAuthenticated) {
+            if (selectedPublicProviderUid != null) {
+                selectedPublicProviderUid = null
+                viewModel.closePublicProviderProfile()
+                viewModel.resetReviewReportState()
+            }
+            if (isPublicProviderEditorOpen) {
+                isPublicProviderEditorOpen = false
+                viewModel.resetMyPublicProviderProfileState()
+            }
+        }
+    }
+    LaunchedEffect(viewerUid) {
+        if (isPublicProviderEditorOpen) {
+            isPublicProviderEditorOpen = false
+            viewModel.resetMyPublicProviderProfileState()
+        }
+    }
+    LaunchedEffect(isPublicProviderInboxOpen, viewerUid, isAuthenticated) {
+        if (isPublicProviderInboxOpen) viewModel.loadPublicProviderInbox()
+    }
+    LaunchedEffect(selectedPublicProviderUid, viewerUid, isAuthenticated) {
+        val providerUid = selectedPublicProviderUid ?: return@LaunchedEffect
+        if (!isAuthenticated || viewerUid.isNullOrBlank()) return@LaunchedEffect
+        viewModel.loadPublicProviderProfile(providerUid)
+    }
+    LaunchedEffect(selectedPublicProviderUid, viewerUid, isAuthenticated) {
+        val providerUid = selectedPublicProviderUid ?: return@LaunchedEffect
+        if (!isAuthenticated || viewerUid.isNullOrBlank()) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(60_000)
+            if (viewModel.publicProviderProfileState.value !is com.example.data.remote.PublicProviderProfileState.Refreshing) {
+                viewModel.loadPublicProviderProfile(providerUid)
+            }
+        }
+    }
+    LaunchedEffect(isPublicDirectoryPaneVisible, viewerUid, isAuthenticated, gpsState.locationFixElapsedRealtimeMillis) {
+        if (isPublicDirectoryPaneVisible && isAuthenticated) {
+            viewModel.refreshPublicProviderDirectory()
+        }
+    }
+    // Directory facts are snapshots. Refresh while the directory pane is visible so availability and
+    // the caller-specific distance do not remain labelled current indefinitely.
+    LaunchedEffect(isPublicDirectoryPaneVisible, viewerUid, isAuthenticated) {
+        if (!isPublicDirectoryPaneVisible || !isAuthenticated) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(60_000)
+            val directoryState = viewModel.publicProviderDirectoryState.value
+            val shouldRefresh = when (directoryState) {
+                is com.example.data.remote.PublicProviderDirectoryState.Loaded -> !directoryState.isRefreshing
+                is com.example.data.remote.PublicProviderDirectoryState.Unavailable -> true
+                else -> false
+            }
+            if (shouldRefresh) {
+                viewModel.refreshPublicProviderDirectory()
+            }
+        }
+    }
+    // Search is a separate entry point; revalidate on each open rather than treating a loaded page as fresh.
+    LaunchedEffect(isSearchModalOpen, viewerUid, isAuthenticated) {
+        if (isSearchModalOpen && isAuthenticated) {
+            viewModel.refreshPublicProviderDirectory()
+        }
+    }
     val currentUserPhone by viewModel.currentUserPhone.collectAsStateWithLifecycle()
     val isAuthModalOpen by viewModel.isAuthModalOpen.collectAsStateWithLifecycle()
     val authPendingAction by viewModel.authPendingAction.collectAsStateWithLifecycle()
@@ -170,7 +273,8 @@ fun MainScreen(
                     lat = locResult.latitude,
                     lng = locResult.longitude,
                     neighborhood = locResult.neighborhoodName,
-                    accuracy = locResult.accuracy
+                    accuracy = locResult.accuracy,
+                    fixElapsedRealtimeNanos = locResult.fixElapsedRealtimeNanos
                 )
             },
             onError = {
@@ -323,7 +427,7 @@ fun MainScreen(
     var isMaintenanceStatusOpen by remember { mutableStateOf(false) }
     val maintenanceStatus by viewModel.maintenance.collectAsStateWithLifecycle()
 
-    val workerStats by viewModel.workerStats.collectAsStateWithLifecycle()
+    val workerPerformanceCards by viewModel.workerPerformance.collectAsStateWithLifecycle()
     val reportState by viewModel.reportState.collectAsStateWithLifecycle()
     // INCIDENT-01: report that someone is unsafe. Kept separate from the report-a-user dialog above,
     // because the two calls have different consequences on the server: an incident freezes a named
@@ -584,17 +688,11 @@ fun MainScreen(
             // button set a flag that no composable read, so tapping it did nothing at all.
             BrowseFilterSheet(
                 isOpen = isFilterDrawerOpen,
-                maxRate = filterState.maxRate,
-                onApplyRate = { min, max -> viewModel.setRateRange(min, max) },
                 onDismiss = { viewModel.setFilterDrawerOpen(false) }
             )
             FilterBar(
                 selectedCategory = filterState.category,
                 onCategorySelect = { viewModel.setCategory(it) },
-                selectedRadius = filterState.radiusMiles,
-                onRadiusSelect = { viewModel.setRadius(it) },
-                onlyVerified = filterState.onlyVerified,
-                onToggleVerified = { viewModel.toggleOnlyVerified() },
                 onOpenFilterDrawer = { viewModel.setFilterDrawerOpen(true) }
             )
 
@@ -723,57 +821,29 @@ fun MainScreen(
                             )
                                 }
                                 MobileTab.Providers, MobileTab.Map -> {
-                                    // Requirement 41: filtered discovery. The filter and the empty
-                                    // explanation are derived from the SAME provider list, so the message
-                                    // can never describe a list that is no longer on screen.
-                                    val discoveryFilter by viewModel.discoveryFilter.collectAsStateWithLifecycle()
-                                    val filteredProviders = remember(providers, discoveryFilter) {
-                                        com.example.data.WorkerFilter.apply(providers, discoveryFilter)
-                                    }
-                                    val emptyExplanation = remember(providers, discoveryFilter) {
-                                        com.example.data.WorkerFilter.explainEmpty(providers, discoveryFilter)
-                                    }
-                                    Column(modifier = Modifier.fillMaxSize()) {
-                                        // Deliberately NO second filter bar here. `FilterBar` already sits above
-                                        // this branch and owns category, radius and verified, and its rate drawer
-                                        // owns price. Adding the controls again inside the tab put two sets of the
-                                        // same switches on one screen, which is worse than either alone -- so this
-                                        // uses the filter STATE those controls write, and only renders the result
-                                        // and the explanation.
-                                        DiscoveryControls(
-                                            availableNowOnly = discoveryFilter.availableNowOnly,
-                                            onToggleAvailableNow = {
-                                                viewModel.setAvailableNowOnly(!discoveryFilter.availableNowOnly)
-                                            },
-                                            sort = discoveryFilter.sort,
-                                            onSortChange = { viewModel.setDiscoverySort(it) }
-                                        )
-                                        if (filteredProviders.isEmpty()) {
-                                            NoWorkersFound(
-                                                explanation = emptyExplanation,
-                                                // The relaxation is applied by the view model, which owns both
-                                                // halves of the criteria. Rebuilding the criteria here would need
-                                                // this screen to know which half holds each constraint -- the
-                                                // coupling that produced the duplicate state in the first place.
-                                                onRelax = { suggestion -> viewModel.relaxDiscovery(suggestion.reason) },
-                                                onClearFilters = { viewModel.clearDiscoveryFilter() },
-                                                onRequestHelp = {
-                                                    bugReportScreen = "providers"
-                                                    isBugReportOpen = true
-                                                }
-                                            )
-                                        } else {
-                                            ProviderListContent(
-                                                providers = filteredProviders,
-                                        onViewProfile = { viewModel.selectProvider(it) },
-                                        onQuickRequest = { viewModel.selectProvider(it) },
+                                    PublicProviderDirectoryScreen(
+                                        state = publicProviderDirectory,
+                                        selectedCategory = filterState.category,
                                         isAuthenticated = isAuthenticated,
-                                        onTriggerAuth = { viewModel.triggerAuthFlow(it) },
-                                                workerStats = workerStats,
-                                                onLoadWorkerStats = { viewModel.loadWorkerStats(it) }
-                                            )
-                                        }
-                                    }
+                                        canEditOwnProfile = isAuthenticated && userRoleMode == "Offer Skills",
+                                        onSignIn = { viewModel.triggerAuthFlow("browse_public_provider_directory") },
+                                        onRefresh = {
+                                            viewModel.refreshPublicProviderDirectory()
+                                        },
+                                        onLoadMore = viewModel::loadMorePublicProviders,
+                                        onOpenProfile = { entry ->
+                                            viewModel.selectProvider(null)
+                                            selectedPublicProviderUid = entry.uid
+                                        },
+                                        onEditOwnProfile = {
+                                            isPublicProviderEditorOpen = true
+                                            viewModel.loadMyPublicProviderProfile()
+                                        },
+                                        onOpenInbox = {
+                                            isPublicProviderInboxOpen = true
+                                        },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
                                 }
                             }
                         }
@@ -783,10 +853,18 @@ fun MainScreen(
                         // MAP-001/REM-003: typed set, not `== "List" || == "Map"`.
                         if (activeMobileTab in MAP_TABS) {
                             InteractiveMapView(
-                                providers = providers,
+                                providers = filteredProviders,
                                 selectedProvider = selectedProvider,
                                 onSelectProvider = { viewModel.selectProvider(it) },
-                                radiusMiles = filterState.radiusMiles,
+                                publicProviders = publicDirectoryEntriesForMap,
+                                selectedPublicProviderUid = selectedPublicProviderUid,
+                                onSelectPublicProvider = { uid ->
+                                    viewModel.selectProvider(null)
+                                    selectedPublicProviderUid = uid
+                                },
+                                workerPerformance = workerPerformanceCards,
+                                onLoadWorkerPerformance = { viewModel.loadWorkerPerformance(it) },
+                                onRetryWorkerPerformance = { viewModel.retryWorkerPerformance(it) },
                                 modifier = Modifier
                                     .weight(1.2f)
                                     .fillMaxHeight()
@@ -806,10 +884,18 @@ fun MainScreen(
                     when (activeMobileTab) {
                         MobileTab.Map -> {
                             InteractiveMapView(
-                                providers = providers,
+                                providers = filteredProviders,
                                 selectedProvider = selectedProvider,
                                 onSelectProvider = { viewModel.selectProvider(it) },
-                                radiusMiles = filterState.radiusMiles,
+                                publicProviders = publicDirectoryEntriesForMap,
+                                selectedPublicProviderUid = selectedPublicProviderUid,
+                                onSelectPublicProvider = { uid ->
+                                    viewModel.selectProvider(null)
+                                    selectedPublicProviderUid = uid
+                                },
+                                workerPerformance = workerPerformanceCards,
+                                onLoadWorkerPerformance = { viewModel.loadWorkerPerformance(it) },
+                                onRetryWorkerPerformance = { viewModel.retryWorkerPerformance(it) },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -836,14 +922,27 @@ fun MainScreen(
                             )
                         }
                         MobileTab.Providers -> {
-                            ProviderListContent(
-                                providers = providers,
-                                onViewProfile = { viewModel.selectProvider(it) },
-                                onQuickRequest = { viewModel.selectProvider(it) },
+                            PublicProviderDirectoryScreen(
+                                state = publicProviderDirectory,
+                                selectedCategory = filterState.category,
                                 isAuthenticated = isAuthenticated,
-                                onTriggerAuth = { viewModel.triggerAuthFlow(it) },
-                                workerStats = workerStats,
-                                onLoadWorkerStats = { viewModel.loadWorkerStats(it) },
+                                canEditOwnProfile = isAuthenticated && userRoleMode == "Offer Skills",
+                                onSignIn = { viewModel.triggerAuthFlow("browse_public_provider_directory") },
+                                onRefresh = {
+                                    viewModel.refreshPublicProviderDirectory()
+                                },
+                                onLoadMore = viewModel::loadMorePublicProviders,
+                                onOpenProfile = { entry ->
+                                    viewModel.selectProvider(null)
+                                    selectedPublicProviderUid = entry.uid
+                                },
+                                onEditOwnProfile = {
+                                    isPublicProviderEditorOpen = true
+                                    viewModel.loadMyPublicProviderProfile()
+                                },
+                                onOpenInbox = {
+                                    isPublicProviderInboxOpen = true
+                                },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -853,42 +952,139 @@ fun MainScreen(
         }
     }
 
+    // Public directory profiles are server-projected full-screen destinations. Never fall back to the
+    // Room entity or its account avatar/coordinates when the callable is unavailable.
+    if (selectedPublicProviderUid != null) {
+        val reviewReportState by viewModel.reviewReportState.collectAsStateWithLifecycle()
+        val publicProfileProvider = when (val profileState = publicProviderProfile) {
+            is com.example.data.remote.PublicProviderProfileState.Loaded -> profileState.profile.provider
+            is com.example.data.remote.PublicProviderProfileState.Refreshing -> profileState.profile.provider
+            else -> null
+        }
+        PublicProviderProfileDialog(
+            state = publicProviderProfile,
+            canMessage = isAuthenticated && selectedPublicProviderUid != viewerUid,
+            isOwnProfile = selectedPublicProviderUid == viewerUid,
+            reviewReportMessage = when (val report = reviewReportState) {
+                is com.example.ui.viewmodel.ReviewReportUiState.Filed -> report.message
+                is com.example.ui.viewmodel.ReviewReportUiState.Failed -> report.message
+                else -> null
+            },
+            reviewReportIsError = reviewReportState is com.example.ui.viewmodel.ReviewReportUiState.Failed,
+            reviewReportIsSubmitting = reviewReportState is com.example.ui.viewmodel.ReviewReportUiState.Filing,
+            onDismiss = {
+                selectedPublicProviderUid = null
+                viewModel.closePublicProviderProfile()
+                viewModel.resetReviewReportState()
+            },
+            onReportReview = viewModel::reportReviewForModeration,
+            onDismissReviewReport = viewModel::resetReviewReportState,
+            onRetry = {
+                selectedPublicProviderUid?.let(viewModel::loadPublicProviderProfile)
+            },
+            onRequestService = { provider ->
+                viewModel.resetPublicProviderRequestActionState()
+                publicProviderRequestTarget = provider
+            },
+            onMessage = {
+                publicProfileProvider?.let { provider ->
+                    viewModel.resetPublicProviderContactActionState()
+                    publicProviderMessageTarget = provider.uid to (provider.displayName.value ?: provider.uid)
+                }
+            }
+        )
+    }
+
+    publicProviderRequestTarget?.let { provider ->
+        PublicProviderServiceRequestDialog(
+            provider = provider,
+            actionState = publicProviderRequestAction,
+            onSubmit = { serviceId, message ->
+                viewModel.submitPublicProviderServiceRequest(provider.uid, serviceId, message)
+            },
+            onDismiss = {
+                publicProviderRequestTarget = null
+                viewModel.resetPublicProviderRequestActionState()
+            }
+        )
+    }
+
+    if (publicProviderMessageTarget != null || publicProviderRequestMessageTarget != null) {
+        val requestTarget = publicProviderRequestMessageTarget
+        val providerTarget = publicProviderMessageTarget
+        PublicProviderFirstContactDialog(
+            providerUid = if (requestTarget == null) providerTarget?.first else null,
+            serviceRequestId = requestTarget?.requestId,
+            providerName = providerTarget?.second ?: stringResource(R.string.public_provider_contact_thread_title),
+            actionState = publicProviderContactAction,
+            onSubmit = viewModel::startPublicProviderContact,
+            onDismiss = {
+                publicProviderMessageTarget = null
+                publicProviderRequestMessageTarget = null
+                viewModel.resetPublicProviderContactActionState()
+            }
+        )
+    }
+
+    if (isPublicProviderInboxOpen) {
+        PublicProviderInboxDialog(
+            state = publicProviderInbox,
+            actionState = publicProviderRequestAction,
+            onRefresh = viewModel::loadPublicProviderInbox,
+            onOpenThread = { threadId ->
+                isPublicProviderInboxOpen = false
+                viewModel.openPublicProviderContactThread(threadId)
+            },
+            onMessageRequest = { request ->
+                isPublicProviderInboxOpen = false
+                viewModel.resetPublicProviderContactActionState()
+                publicProviderRequestMessageTarget = request
+            },
+            onRespondToRequest = viewModel::respondToPublicProviderServiceRequest,
+            onDismiss = { isPublicProviderInboxOpen = false }
+        )
+    }
+
+    if (publicProviderContactThread.threadId != null) {
+        PublicProviderContactConversationDialog(
+            threadState = publicProviderContactThread,
+            viewerUid = viewerUid,
+            actionState = publicProviderContactAction,
+            onSend = viewModel::sendPublicProviderContactMessage,
+            onDismiss = viewModel::closePublicProviderContactThread
+        )
+    }
+
+    if (isPublicProviderEditorOpen) {
+        PublicProviderProfileEditorDialog(
+            state = myPublicProviderProfile,
+            suggestedDisplayName = currentUserProfile?.fullName.orEmpty(),
+            onRetry = viewModel::loadMyPublicProviderProfile,
+            onSave = viewModel::saveMyPublicProviderProfile,
+            photoUploadState = publicProviderPhotoUpload,
+            onUploadPhoto = viewModel::uploadMyPublicProviderPhoto,
+            onDismiss = {
+                isPublicProviderEditorOpen = false
+                viewModel.resetMyPublicProviderProfileState()
+            }
+        )
+    }
+
     // Modal Overlays & Drawers
     if (selectedProvider != null) {
-        val endorsements by viewModel.getEndorsementsForProvider(selectedProvider!!.id).collectAsStateWithLifecycle(initialValue = emptyList())
-        // REG-006: the written reviews for the worker this sheet is showing. Keyed on the id, so a
-        // provider change re-subscribes rather than leaving the previous worker's reviews on screen.
-        val providerReviews by viewModel.getUserRatings(selectedProvider!!.id)
-            .collectAsStateWithLifecycle(initialValue = emptyList())
-        // REVIEW-MOD: a review report is a real server round-trip; the outcome is only honest if the
-        // reporter sees it. Before this the state was set and rendered by nobody.
-        val reviewReportState by viewModel.reviewReportState.collectAsStateWithLifecycle()
         // GAP-007: the block outcome, collected here for the same reason as the report outcomes --
         // it is a server round-trip and the state outlives a recomposition of the profile sheet.
         val blockState by viewModel.blockState.collectAsStateWithLifecycle()
         val districtJobStats = remember(selectedProvider, jobs) {
             selectedProvider?.let { viewModel.getDistrictJobStatsForProvider(it.id) } ?: emptyMap()
         }
-        // Requirement 40: the fuller record, fetched only when a profile is actually opened. A separate
-        // map from `workerStats` so opening a profile cannot slow down the scrolling feed.
-        val workerPerformance by viewModel.workerPerformance.collectAsStateWithLifecycle()
+        // Requirement 40: reuse the server-backed performance evidence requested by the visible card.
+        // Opening a profile also starts the same request when it was not already loaded by a card.
         LaunchedEffect(selectedProvider?.id) {
             selectedProvider?.let { viewModel.loadWorkerPerformance(it.id) }
         }
         ProviderDetailSheet(
             provider = selectedProvider!!,
-            endorsements = endorsements,
-            reviews = providerReviews,
-            onReportReview = { reviewId, reason ->
-                viewModel.reportReviewForModeration(reviewId, reason)
-            },
-            reviewReportMessage = when (val rr = reviewReportState) {
-                is com.example.ui.viewmodel.ReviewReportUiState.Filed -> rr.message
-                is com.example.ui.viewmodel.ReviewReportUiState.Failed -> rr.message
-                else -> null
-            },
-            reviewReportIsError = reviewReportState is com.example.ui.viewmodel.ReviewReportUiState.Failed,
-            onDismissReviewReport = { viewModel.resetReviewReportState() },
             // GAP-007: blocking, wired to the callables that have existed since the gap was closed
             // server-side. Before this the client could not call either of them: neither name was in
             // CallableContracts, so `payload()` would have thrown and no screen offered the action.
@@ -901,8 +1097,8 @@ fun MainScreen(
             blockIsError = blockState is com.example.ui.viewmodel.BlockUiState.Failed,
             onDismissBlockOutcome = { viewModel.resetBlockState() },
             districtJobStats = districtJobStats,
-            performance = workerPerformance[selectedProvider!!.id],
-            onEndorseSkill = { skill -> viewModel.endorseSkill(selectedProvider!!.id, skill) },
+            performanceState = workerPerformanceCards[selectedProvider!!.id],
+            onRetryPerformance = { viewModel.retryWorkerPerformance(selectedProvider!!.id) },
             onRequestJob = { prov ->
                 viewModel.setQuickRequestOpen(true)
             },
@@ -924,6 +1120,9 @@ fun MainScreen(
 
     if (isQuickRequestOpen) {
         QuickRequestDrawer(
+            initialTitle = publicRequestPrefill?.first,
+            initialCategory = publicRequestPrefill?.second,
+            requestContextName = publicRequestContextName,
             onPostJob = { title, category, description, budget, urgency, materialsProvidedBy, laborHours, laborRate, jobType, recurringSchedule, streetAddress, apartmentSuite, landmarkDirections, scheduledAt, photoUris ->
                 viewModel.postQuickJob(
                     title = title,
@@ -951,7 +1150,11 @@ fun MainScreen(
             isAudioRecording = isAudioRecording,
             isAudioTranscribing = isAudioTranscribing,
             onPhotoUriRemoved = { uri -> viewModel.releaseUnusedJobPhotoPermission(uri) },
-            onDismiss = { viewModel.setQuickRequestOpen(false) }
+            onDismiss = {
+                viewModel.setQuickRequestOpen(false)
+                publicRequestPrefill = null
+                publicRequestContextName = null
+            }
         )
     }
 
@@ -1088,7 +1291,7 @@ fun MainScreen(
             disputeReference = (disputeState as? SkillsExchangeViewModel.DisputeSubmissionState.Success)?.reference,
             disputeSubmissionError = (disputeState as? SkillsExchangeViewModel.DisputeSubmissionState.Error)?.message,
             onResetDisputeSubmission = { viewModel.resetDisputeSubmissionState() },
-            onSubmitRating = { stars, review ->
+            onSubmitRating = { stars, review, sharePublicly ->
                 // H6: never submit a synthetic sentinel as the rated worker. The release-gated
                 // "Rate Worker" button only appears when assignedProviderId != null (EscrowAndProofSheet),
                 // so null here is unreachable; fail closed to a visible error rather than writing
@@ -1102,7 +1305,8 @@ fun MainScreen(
                         toUserId = workerId,
                         rating = stars,
                         review = review,
-                        isFromClient = true
+                        isFromClient = true,
+                        sharePublicly = sharePublicly
                     )
                 }
             },
@@ -1283,8 +1487,17 @@ fun MainScreen(
         SearchModal(
             searchQuery = filterState.searchQuery,
             onSearchQueryChange = { viewModel.setSearchQuery(it) },
-            searchResults = providers,
-            onSelectProvider = { viewModel.selectProvider(it) },
+            selectedCategory = filterState.category,
+            directoryState = publicProviderDirectory,
+            onSignIn = { viewModel.triggerAuthFlow("browse_public_provider_directory") },
+            onRefreshDirectory = {
+                viewModel.refreshPublicProviderDirectory()
+            },
+            onLoadMoreProviders = viewModel::loadMorePublicProviders,
+            onSelectProvider = { entry ->
+                viewModel.selectProvider(null)
+                selectedPublicProviderUid = entry.uid
+            },
             onSearchGoogleMaps = { query -> viewModel.searchLocalPlacesWithGoogleMaps(query) },
             mapsResults = mapsSearchResults,
             isMapsSearching = isMapsSearching,
@@ -1313,6 +1526,10 @@ fun MainScreen(
             NotificationTarget.QUOTE_COMPARISON -> if (job != null) {
                 quoteComparisonJob = job
                 isQuoteComparisonOpen = true
+            }
+            NotificationTarget.PROVIDER_INBOX -> {
+                isPublicProviderInboxOpen = true
+                if (!isAuthenticated) viewModel.triggerAuthFlow("browse_public_provider_directory")
             }
             NotificationTarget.NONE -> Unit
         }
@@ -1820,10 +2037,10 @@ fun ProviderListContent(
     onQuickRequest: (ServiceProviderEntity) -> Unit,
     isAuthenticated: Boolean = false,
     onTriggerAuth: (String) -> Unit = {},
-    /** Real reputation per worker uid, from `worker_stats`; absent = not loaded, null = no reviews. */
-    workerStats: Map<String, FirebaseService.WorkerStats?> = emptyMap(),
-    /** Asked once per card; the caller decides whether it is already loaded. */
-    onLoadWorkerStats: (String) -> Unit = {},
+    /** Server-derived card facts; a missing entry has not been requested yet. */
+    workerPerformance: Map<String, WorkerPerformanceCardState> = emptyMap(),
+    onLoadWorkerPerformance: (String) -> Unit = {},
+    onRetryWorkerPerformance: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -1839,7 +2056,7 @@ fun ProviderListContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = stringResource(R.string.mainscreen_nearby_verified_specialists_providers_size),
+                text = stringResource(R.string.mainscreen_providers_count, providers.size),
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 0.5.sp,
@@ -1862,7 +2079,7 @@ fun ProviderListContent(
                         modifier = Modifier.size(32.dp)
                     )
                     Text(
-                        text = stringResource(R.string.mainscreen_no_verified_providers_match_current_filters),
+                        text = stringResource(R.string.mainscreen_no_providers_match_current_filters),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Slate600,
@@ -1876,17 +2093,16 @@ fun ProviderListContent(
                 contentPadding = PaddingValues(bottom = 90.dp)
             ) {
                 items(providers, key = { it.id }) { provider ->
-                    // Request the real aggregate when the card appears. Doing it here rather than at
-                    // feed load keeps the read to what the user actually scrolled to, and the view
-                    // model deduplicates so a scroll back does not re-read.
-                    LaunchedEffect(provider.id) { onLoadWorkerStats(provider.id) }
+                    // Request real rating and completion evidence only for cards being composed.
+                    LaunchedEffect(provider.id) { onLoadWorkerPerformance(provider.id) }
                     ProviderCard(
                         provider = provider,
                         onViewProfile = { onViewProfile(provider) },
                         onQuickRequest = { onQuickRequest(provider) },
                         isAuthenticated = isAuthenticated,
                         onTriggerAuth = onTriggerAuth,
-                        workerStats = workerStats[provider.id]
+                        performanceState = workerPerformance[provider.id],
+                        onRetryPerformance = { onRetryWorkerPerformance(provider.id) }
                     )
                 }
             }

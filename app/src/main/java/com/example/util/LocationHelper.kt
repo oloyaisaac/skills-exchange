@@ -30,7 +30,9 @@ data class DeviceLocationResult(
      */
     val neighborhoodName: String?,
     val accuracy: Float,
-    val isRealGps: Boolean
+    val isRealGps: Boolean,
+    /** Monotonic timestamp from the accepted device fix; use it for short-lived caller-specific distance only. */
+    val fixElapsedRealtimeNanos: Long
 )
 
 object LocationHelper {
@@ -249,7 +251,8 @@ object LocationHelper {
                 longitude = location.longitude,
                 neighborhoodName = neighborhood,
                 accuracy = location.accuracy,
-                isRealGps = true
+                isRealGps = true,
+                fixElapsedRealtimeNanos = location.elapsedRealtimeNanos
             )
         )
     }

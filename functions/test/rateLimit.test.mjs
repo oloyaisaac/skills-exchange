@@ -8,6 +8,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import {
   evaluateRate,
@@ -121,13 +122,23 @@ test("a name is preserved except for the characters that must be replaced", () =
 
 function fakeStore() {
   const docs = new Map();
+  // Model the serialisation guarantee of the production Firestore transaction. Without a transaction,
+  // concurrent read/check/write sequences can all observe the same final available slot.
+  let queue = Promise.resolve();
   return {
     docs,
-    async read(key) {
-      return docs.get(key);
-    },
-    async write(key, record) {
-      docs.set(key, record);
+    async consume(key, now, policy) {
+      const previous = queue;
+      let release;
+      queue = new Promise((resolve) => { release = resolve; });
+      await previous;
+      try {
+        const decision = evaluateRate(docs.get(key), now, policy);
+        if (decision.allowed) docs.set(key, decision.next);
+        return decision;
+      } finally {
+        release();
+      }
     },
   };
 }
@@ -153,8 +164,8 @@ test("enforceRate refuses past the limit and leaves the stored record unchanged"
 });
 
 test("a handler that throws is still charged", async () => {
-  // The write happens before the handler, so a failing handler cannot be hammered for free. This is the
-  // property that makes the limiter useful against an endpoint an attacker is probing.
+  // The allowance is consumed before the handler, so a failing handler cannot be hammered for free.
+  // This is the property that makes the limiter useful against an endpoint an attacker is probing.
   const store = fakeStore();
   for (let i = 0; i < 3; i += 1) {
     await enforceRate("cancelJob", "u2", store, 2_000, async () => {
@@ -180,4 +191,35 @@ test("two callers do not share a bucket", async () => {
   // `a` is now exhausted; `b` must be untouched.
   assert.equal(await run("b"), "ok");
   await assert.rejects(run("a"), (error) => error.code === "resource-exhausted");
+});
+
+test("concurrent public-directory calls cannot spend the same remaining slots", async () => {
+  const store = fakeStore();
+  const handlerCalls = [];
+  const attempts = Array.from({ length: 40 }, (_, index) => enforceRate(
+    "getPublicProviderDirectory",
+    "caller-1",
+    store,
+    5_000,
+    async () => {
+      handlerCalls.push(index);
+      return "ok";
+    }
+  ));
+  const results = await Promise.allSettled(attempts);
+  assert.equal(policyFor("getPublicProviderDirectory").limit, 12);
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 12);
+  assert.equal(results.filter((result) => result.status === "rejected").length, 28);
+  assert.equal(handlerCalls.length, 12, "only reserved requests may reach the callable handler");
+  assert.equal(store.docs.get("getPublicProviderDirectory__caller-1").count, 12);
+});
+
+test("the production rate store reserves allowances in a Firestore transaction", () => {
+  const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  const store = source.match(/const callableRateStore: RateStore = \{([\s\S]*?)\n\};/);
+  assert.ok(store, "the production rate store must exist");
+  assert.match(store[1], /db\.runTransaction/);
+  assert.match(store[1], /transaction\.get\(ref\)/);
+  assert.match(store[1], /evaluateRate\(/);
+  assert.match(store[1], /transaction\.set\(ref, decision\.next\)/);
 });

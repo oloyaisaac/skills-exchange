@@ -427,6 +427,7 @@ class FirebaseService(private val context: Context? = null) {
          * Kept in one place so the client check and the rule cannot disagree silently.
          */
         private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
+        private const val MAX_PUBLIC_PROFILE_PHOTO_BYTES = 5 * 1024 * 1024
 
         /**
          * SEC-003: the content type every image upload must DECLARE.
@@ -2248,21 +2249,61 @@ class FirebaseService(private val context: Context? = null) {
                 .call(CallableContracts.payload(callable, "workerUid" to workerUid))
                 .await()
             val data = result.data as? Map<*, *> ?: return null
-            val completion = data["completion"] as? Map<*, *>
-            val rating = data["rating"] as? Map<*, *>
+            if (data["workerUid"] != workerUid) return null
+
+            fun nonNegativeInt(value: Any?): Int? {
+                val number = value as? Number ?: return null
+                val numeric = number.toDouble()
+                if (!numeric.isFinite() || numeric < 0.0 || numeric > Int.MAX_VALUE.toDouble() || numeric % 1.0 != 0.0) {
+                    return null
+                }
+                return numeric.toInt()
+            }
+
+            // Missing counts must not become fabricated zeros. The callable contract returns these
+            // fields even when their values genuinely are zero; a partial/malformed response is absent.
+            val completed = nonNegativeInt(data["completed"]) ?: return null
+            val cancelledByWorker = nonNegativeInt(data["cancelledByWorker"]) ?: return null
+            val cancelledByCustomer = nonNegativeInt(data["cancelledByCustomer"]) ?: return null
+            val completion = data["completion"] as? Map<*, *> ?: return null
+            val completionShown = completion["shown"] as? Boolean ?: return null
+            val completionPercentValue = completion["percent"]
+            val completionPercent = if (completionPercentValue == null) {
+                null
+            } else {
+                nonNegativeInt(completionPercentValue)?.takeIf { it <= 100 } ?: return null
+            }
+            if (completionShown && completionPercent == null) return null
+            val completionNote = completion["notEnoughEvidence"] as? String ?: return null
+
+            val rating = data["rating"] as? Map<*, *> ?: return null
+            val ratingAverageValue = rating["average"]
+            val ratingAverage = if (ratingAverageValue == null) {
+                null
+            } else {
+                (ratingAverageValue as? Number)?.toDouble()
+                    ?.takeIf { it.isFinite() && it in 1.0..5.0 } ?: return null
+            }
+            val ratingCount = nonNegativeInt(rating["count"]) ?: return null
+            val isNew = rating["isNew"] as? Boolean ?: return null
+            val scope = data["scope"] as? String ?: return null
+            val boundedScope = "a sample of up to 500 decided jobs"
+            if (scope != "every decided job" && scope != boundedScope) return null
+            if (scope == boundedScope &&
+                completed.toLong() + cancelledByWorker + cancelledByCustomer > 500L
+            ) return null
+
             WorkerPerformance(
-                completed = (data["completed"] as? Number)?.toInt() ?: 0,
-                cancelledByWorker = (data["cancelledByWorker"] as? Number)?.toInt() ?: 0,
-                cancelledByCustomer = (data["cancelledByCustomer"] as? Number)?.toInt() ?: 0,
-                completionShown = completion?.get("shown") as? Boolean ?: false,
-                // `as? Number` then toInt: the server sends a whole number, but a JSON round-trip can
-                // hand it back as a Double and a direct cast would throw on a provider card.
-                completionPercent = (completion?.get("percent") as? Number)?.toInt(),
-                completionNote = completion?.get("notEnoughEvidence") as? String ?: "",
-                ratingAverage = (rating?.get("average") as? Number)?.toDouble(),
-                ratingCount = (rating?.get("count") as? Number)?.toInt() ?: 0,
-                isNew = rating?.get("isNew") as? Boolean ?: false,
-                scope = data["scope"] as? String ?: ""
+                completed = completed,
+                cancelledByWorker = cancelledByWorker,
+                cancelledByCustomer = cancelledByCustomer,
+                completionShown = completionShown,
+                completionPercent = completionPercent,
+                completionNote = completionNote,
+                ratingAverage = ratingAverage,
+                ratingCount = ratingCount,
+                isNew = isNew,
+                scope = scope
             )
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -2272,6 +2313,469 @@ class FirebaseService(private val context: Context? = null) {
             Log.d("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
             null
         }
+    }
+
+    private fun publicNumber(value: Any?): Double? = (value as? Number)?.toDouble()?.takeIf { it.isFinite() }
+
+    private fun publicLong(value: Any?): Long? {
+        val number = publicNumber(value) ?: return null
+        if (number < 0.0 || number > Long.MAX_VALUE.toDouble() || number % 1.0 != 0.0) return null
+        return number.toLong()
+    }
+
+    private fun <T> decodePublicField(raw: Any?, parse: (Any?) -> T?): PublicField<T>? {
+        val map = raw as? Map<*, *> ?: return null
+        if (!map.containsKey("value")) return null
+        val rawValue = map["value"]
+        val value = if (rawValue == null) null else parse(rawValue) ?: return null
+        val freshness = when (map["freshness"] as? String) {
+            "CURRENT" -> PublicField.Freshness.CURRENT
+            "STALE" -> PublicField.Freshness.STALE
+            "UNKNOWN" -> PublicField.Freshness.UNKNOWN
+            else -> return null
+        }
+        val source = map["source"] as? String
+        if (map["source"] != null && source == null) return null
+        val sourceUpdatedAt = if (map["sourceUpdatedAt"] == null) null else publicLong(map["sourceUpdatedAt"]) ?: return null
+        val visibility = map["visibility"] as? String ?: return null
+        val privacy = map["privacy"] as? String ?: return null
+        return PublicField(value, source, sourceUpdatedAt, freshness, visibility, privacy)
+    }
+
+    private fun parsePublicServiceSkill(raw: Any?): PublicProviderSkill? {
+        val map = raw as? Map<*, *> ?: return null
+        val id = map["id"] as? String ?: return null
+        val name = map["name"] as? String ?: return null
+        val category = map["category"] as? String ?: return null
+        val family = map["skillFamily"] as? String ?: return null
+        val verified = decodePublicField(map["verification"]) { it as? Boolean } ?: return null
+        val licensed = decodePublicField(map["licensedTrade"]) { it as? Boolean } ?: return null
+        val price = decodePublicField(map["publishedPriceMinor"]) { publicLong(it) } ?: return null
+        val unit = decodePublicField(map["publishedPriceUnit"]) { it as? String } ?: return null
+        return PublicProviderSkill(id, name, category, family, verified, licensed, price, unit)
+    }
+
+    private fun isPublicGridCentre(coordinate: Double): Boolean {
+        val gridIndex = kotlin.math.round((coordinate - 0.025) / 0.05)
+        return kotlin.math.abs(coordinate - (gridIndex * 0.05 + 0.025)) <= 0.001
+    }
+
+    private suspend fun parsePublicProviderEntry(raw: Any?): PublicProviderDirectoryEntry? {
+        val map = raw as? Map<*, *> ?: return null
+        val uid = map["uid"] as? String ?: return null
+        val publishedAt = publicLong(map["publishedAt"]) ?: return null
+        val displayName = decodePublicField(map["displayName"]) { it as? String } ?: return null
+        val category = decodePublicField(map["category"]) { it as? String } ?: return null
+        val tagline = decodePublicField(map["tagline"]) { it as? String } ?: return null
+        val bio = decodePublicField(map["bio"]) { it as? String } ?: return null
+        val serviceArea = decodePublicField(map["serviceArea"]) { value ->
+            val rows = value as? List<*> ?: return@decodePublicField null
+            if (rows.any { it !is String }) null else rows.filterIsInstance<String>()
+        } ?: return null
+        val rawPhotoPath = decodePublicField(map["photoStoragePath"]) { it as? String } ?: return null
+        val photoUrl = if (rawPhotoPath.value != null && rawPhotoPath.freshness == PublicField.Freshness.CURRENT &&
+            rawPhotoPath.visibility == "PUBLIC_PROFILE" &&
+            Regex("^public_provider_photos/${Regex.escape(uid)}/[A-Za-z0-9_-]{20,80}\\.(jpg|png|webp)$").matches(rawPhotoPath.value)
+        ) {
+            val resolved = runCatching {
+                storage?.reference?.child(rawPhotoPath.value)?.downloadUrl?.await()?.toString()
+            }.getOrNull()
+            rawPhotoPath.copy(value = resolved)
+        } else rawPhotoPath.copy(value = null)
+        val rawLocation = decodePublicField(map["mapLocation"]) { value ->
+            val location = value as? Map<*, *> ?: return@decodePublicField null
+            val latitude = publicNumber(location["latitude"]) ?: return@decodePublicField null
+            val longitude = publicNumber(location["longitude"]) ?: return@decodePublicField null
+            if (latitude !in -90.0..90.0 || longitude !in -180.0..180.0 ||
+                !isPublicGridCentre(latitude) || !isPublicGridCentre(longitude)
+            ) null else PublicProviderMapLocation(latitude, longitude)
+        } ?: return null
+        val mapLocation = if (rawLocation.visibility == "PUBLIC_APPROXIMATE_LOCATION" &&
+            rawLocation.freshness == PublicField.Freshness.CURRENT
+        ) rawLocation else rawLocation.copy(value = null)
+        val identityVerified = decodePublicField(map["identityVerified"]) { it as? Boolean } ?: return null
+        val skills = decodePublicField(map["skills"]) { value ->
+            val rows = value as? List<*> ?: return@decodePublicField null
+            val parsed = rows.map { parsePublicServiceSkill(it) ?: return@decodePublicField null }
+            parsed
+        } ?: return null
+        val distance = decodePublicField(map["distanceKm"]) { publicNumber(it)?.takeIf { number -> number >= 0.0 } } ?: return null
+        val average = decodePublicField(map["ratingAverage"]) { publicNumber(it)?.takeIf { number -> number in 1.0..5.0 } } ?: return null
+        val reviewCount = decodePublicField(map["reviewCount"]) { publicLong(it)?.takeIf { number -> number <= Int.MAX_VALUE }?.toInt() } ?: return null
+        val completed = decodePublicField(map["completedJobs"]) { publicLong(it)?.takeIf { number -> number <= Int.MAX_VALUE }?.toInt() } ?: return null
+        val available = decodePublicField(map["availableNow"]) { it as? Boolean } ?: return null
+        val startingPrice = decodePublicField(map["publishedStartingPrice"]) { value ->
+            val price = value as? Map<*, *> ?: return@decodePublicField null
+            val minor = publicLong(price["priceMinor"])?.takeIf { it > 0L } ?: return@decodePublicField null
+            val unit = price["unit"] as? String ?: return@decodePublicField null
+            PublicProviderPrice(minor, unit)
+        } ?: return null
+        return PublicProviderDirectoryEntry(
+            uid, publishedAt, displayName, category, tagline, bio, serviceArea, photoUrl, mapLocation,
+            identityVerified, skills, distance, average, reviewCount, completed, available, startingPrice
+        )
+    }
+
+    private fun publicOriginFields(latitude: Double?, longitude: Double?): List<Pair<String, Any?>> {
+        if (latitude == null || longitude == null || !latitude.isFinite() || !longitude.isFinite() ||
+            latitude !in -90.0..90.0 || longitude !in -180.0..180.0
+        ) return emptyList()
+        return listOf("originLatitude" to latitude, "originLongitude" to longitude)
+    }
+
+    /** A bounded current page. Null means the server response was not confirmed or was malformed. */
+    suspend fun getPublicProviderDirectory(
+        afterUid: String? = null,
+        limit: Int = 30,
+        originLatitude: Double? = null,
+        originLongitude: Double? = null
+    ): PublicProviderDirectoryPage? {
+        val callable = "getPublicProviderDirectory"
+        return try {
+            val fields = mutableListOf<Pair<String, Any?>>("limit" to limit.coerceIn(1, 30))
+            afterUid?.takeIf { it.isNotBlank() }?.let { fields += "afterUid" to it }
+            fields += publicOriginFields(originLatitude, originLongitude)
+            val result = com.google.firebase.functions.FirebaseFunctions.getInstance()
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, *fields.toTypedArray()))
+                .await()
+            val data = result.data as? Map<*, *> ?: return null
+            val rawProviders = data["providers"] as? List<*> ?: return null
+            val providers = rawProviders.map { parsePublicProviderEntry(it) ?: return null }
+            val serverNow = publicLong(data["serverNow"]) ?: return null
+            val scanned = publicLong(data["scanned"])?.takeIf { it <= Int.MAX_VALUE }?.toInt() ?: return null
+            val pageLimit = publicLong(data["pageLimit"])?.takeIf { it in 1L..30L }?.toInt() ?: return null
+            val cursor = data["nextCursor"] as? String
+            if (data["nextCursor"] != null && cursor.isNullOrBlank()) return null
+            PublicProviderDirectoryPage(providers, cursor, serverNow, scanned, pageLimit)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable unavailable: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /** Load the one public projection plus an anonymous rating breakdown and consented review text. */
+    suspend fun getPublicProviderProfile(
+        providerUid: String,
+        originLatitude: Double? = null,
+        originLongitude: Double? = null
+    ): PublicProviderProfileDetails? {
+        val callable = "getPublicProviderProfile"
+        return try {
+            val fields = mutableListOf<Pair<String, Any?>>("providerUid" to providerUid)
+            fields += publicOriginFields(originLatitude, originLongitude)
+            val result = com.google.firebase.functions.FirebaseFunctions.getInstance()
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, *fields.toTypedArray()))
+                .await()
+            val data = result.data as? Map<*, *> ?: return null
+            val provider = parsePublicProviderEntry(data["provider"]) ?: return null
+            val breakdown = data["ratingBreakdown"] as? Map<*, *> ?: return null
+            val rawStars = breakdown["stars"] as? Map<*, *> ?: return null
+            val stars = (1..5).associateWith { star ->
+                decodePublicField(rawStars[star.toString()]) { publicLong(it)?.takeIf { count -> count <= Int.MAX_VALUE }?.toInt() }
+                    ?: return null
+            }
+            val total = decodePublicField(breakdown["total"]) { publicLong(it)?.takeIf { count -> count <= Int.MAX_VALUE }?.toInt() }
+                ?: return null
+            val scope = breakdown["scope"] as? String ?: return null
+            val rawReviews = data["reviews"] as? List<*> ?: return null
+            val reviews = rawReviews.map { raw ->
+                val row = raw as? Map<*, *> ?: return null
+                val publicId = row["publicReviewId"] as? String ?: return null
+                if (!Regex("^[A-Za-z0-9_-]{20,80}$").matches(publicId)) return null
+                val reviewStars = publicLong(row["stars"])?.takeIf { it in 1L..5L }?.toInt() ?: return null
+                val text = row["text"] as? String ?: return null
+                if (text.isBlank() || text.length > 1_000) return null
+                val createdAt = publicLong(row["createdAt"])?.takeIf { it > 0L } ?: return null
+                val provenance = row["provenance"] as? Map<*, *> ?: return null
+                val freshness = if (provenance["freshness"] == "CURRENT") PublicField.Freshness.CURRENT else return null
+                val visibility = provenance["visibility"] as? String ?: return null
+                val privacy = provenance["privacy"] as? String ?: return null
+                val source = provenance["source"] as? String ?: return null
+                if (visibility != "PUBLIC_REVIEW" || source != "ratings.publiclySharedReview" || privacy.isBlank()) return null
+                PublicProviderReview(publicId, reviewStars, text, createdAt, source, freshness, visibility, privacy)
+            }
+            val limitedTo = publicLong(data["reviewsLimitedTo"])?.takeIf { it in 1L..100L }?.toInt() ?: return null
+            val serverNow = publicLong(data["serverNow"]) ?: return null
+            PublicProviderProfileDetails(provider, PublicRatingBreakdown(stars, total, scope), reviews, limitedTo, serverNow)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable unavailable: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    /** Owner-only read of the profile draft. A null Result value means no saved profile; failure stays distinct. */
+    suspend fun getMyPublicProviderProfile(): Result<PublicProviderProfileDraft?> {
+        val callable = "getMyPublicProviderProfile"
+        return try {
+            val result = com.google.firebase.functions.FirebaseFunctions.getInstance()
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable))
+                .await()
+            val data = result.data as? Map<*, *> ?: return Result.failure(IllegalStateException("Malformed profile response"))
+            val profile = data["profile"] as? Map<*, *> ?: return Result.success(null)
+            val displayName = profile["displayName"] as? String ?: return Result.failure(IllegalStateException("Profile name is missing"))
+            val category = profile["category"] as? String ?: return Result.failure(IllegalStateException("Profile category is missing"))
+            val tagline = profile["tagline"] as? String ?: return Result.failure(IllegalStateException("Profile tagline is missing"))
+            val bio = profile["bio"] as? String ?: return Result.failure(IllegalStateException("Profile bio is missing"))
+            val serviceAreaRaw = profile["serviceArea"] as? List<*> ?: return Result.failure(IllegalStateException("Service area is malformed"))
+            if (serviceAreaRaw.any { it !is String }) return Result.failure(IllegalStateException("Service area is malformed"))
+            val servicesRaw = profile["services"] as? List<*> ?: return Result.failure(IllegalStateException("Services are malformed"))
+            val services = servicesRaw.map { raw ->
+                val row = raw as? Map<*, *> ?: return Result.failure(IllegalStateException("Service offer is malformed"))
+                val id = row["serviceId"] as? String ?: return Result.failure(IllegalStateException("Service id is missing"))
+                val price = if (row["priceMinor"] == null) null else publicLong(row["priceMinor"]) ?: return Result.failure(IllegalStateException("Service price is malformed"))
+                val unit = row["priceUnit"] as? String
+                PublicProviderServiceOfferDraft(id, price, unit)
+            }
+            val distanceConsent = profile["showApproximateDistance"] as? Boolean ?: return Result.failure(IllegalStateException("Distance consent is missing"))
+            val mapConsent = profile["showApproximateMapLocation"] as? Boolean ?: false
+            val photoStoragePath = profile["photoStoragePath"] as? String
+            val publishPhoto = profile["publishPhoto"] as? Boolean ?: false
+            if (publishPhoto && photoStoragePath.isNullOrBlank()) return Result.failure(IllegalStateException("Published photo path is missing"))
+            val published = profile["published"] as? Boolean ?: return Result.failure(IllegalStateException("Publication state is missing"))
+            val updatedAt = publicLong(profile["profileUpdatedAt"])
+            Result.success(PublicProviderProfileDraft(
+                displayName, category, tagline, bio, serviceAreaRaw.filterIsInstance<String>(), services,
+                distanceConsent, mapConsent, photoStoragePath, publishPhoto, published, updatedAt
+            ))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable unavailable: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    /** Publish values that the worker explicitly selected; server validation remains authoritative. */
+    suspend fun publishMyPublicProviderProfile(draft: PublicProviderProfileDraft): Boolean {
+        val callable = "publishMyPublicProviderProfile"
+        return try {
+            val services = draft.services.map { offer ->
+                mapOf(
+                    "serviceId" to offer.serviceId,
+                    "priceMinor" to offer.priceMinor,
+                    "priceUnit" to offer.priceUnit
+                )
+            }
+            val result = com.google.firebase.functions.FirebaseFunctions.getInstance()
+                .getHttpsCallable(callable)
+                .call(
+                    CallableContracts.payload(
+                        callable,
+                        "displayName" to draft.displayName,
+                        "category" to draft.category,
+                        "tagline" to draft.tagline,
+                        "bio" to draft.bio,
+                        "serviceArea" to draft.serviceArea,
+                        "services" to services,
+                        "showApproximateDistance" to draft.showApproximateDistance,
+                        "showApproximateMapLocation" to draft.showApproximateMapLocation,
+                        "photoStoragePath" to draft.photoStoragePath.orEmpty(),
+                        "publishPhoto" to draft.publishPhoto,
+                        "published" to draft.published
+                    )
+                )
+                .await()
+            val data = result.data as? Map<*, *> ?: return false
+            data["saved"] == true && data["published"] == draft.published && publicLong(data["profileUpdatedAt"]) != null
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable unavailable: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    suspend fun createPublicProviderServiceRequest(
+        providerUid: String,
+        serviceId: String,
+        message: String
+    ): Result<String> {
+        val callable = "createPublicProviderServiceRequest"
+        return try {
+            val result = com.google.firebase.functions.FirebaseFunctions.getInstance()
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable,
+                    "providerUid" to providerUid,
+                    "serviceId" to serviceId,
+                    "message" to message
+                ))
+                .await()
+            val data = result.data as? Map<*, *> ?: return Result.failure(IllegalStateException("The request response was malformed."))
+            val requestId = data["requestId"] as? String ?: return Result.failure(IllegalStateException("The server did not confirm the request."))
+            if (data["providerUid"] != providerUid || data["serviceId"] != serviceId || data["status"] != "OPEN") {
+                return Result.failure(IllegalStateException("The server did not confirm the request."))
+            }
+            Result.success(requestId)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getMyPublicProviderServiceRequests(): Result<List<PublicProviderServiceRequest>> {
+        val callable = "getMyPublicProviderServiceRequests"
+        return try {
+            val result = com.google.firebase.functions.FirebaseFunctions.getInstance()
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable))
+                .await()
+            val data = result.data as? Map<*, *> ?: return Result.failure(IllegalStateException("The requests response was malformed."))
+            val rows = data["requests"] as? List<*> ?: return Result.failure(IllegalStateException("The requests response was malformed."))
+            val parsed = rows.map { raw ->
+                val row = raw as? Map<*, *> ?: return Result.failure(IllegalStateException("A service request was malformed."))
+                val requestId = row["requestId"] as? String ?: return Result.failure(IllegalStateException("A request ID is missing."))
+                val requesterUid = row["requesterUid"] as? String ?: return Result.failure(IllegalStateException("A requester ID is missing."))
+                val providerUid = row["providerUid"] as? String ?: return Result.failure(IllegalStateException("A provider ID is missing."))
+                val serviceId = row["serviceId"] as? String ?: return Result.failure(IllegalStateException("A service ID is missing."))
+                val serviceName = row["serviceName"] as? String ?: return Result.failure(IllegalStateException("A service name is missing."))
+                val message = row["message"] as? String ?: return Result.failure(IllegalStateException("A request message is missing."))
+                val status = row["status"] as? String ?: return Result.failure(IllegalStateException("A request status is missing."))
+                val createdAt = publicLong(row["createdAt"]) ?: return Result.failure(IllegalStateException("A request time is malformed."))
+                val viewerRole = row["viewerRole"] as? String ?: return Result.failure(IllegalStateException("A request role is missing."))
+                if (requestId.isBlank() || requesterUid.isBlank() || providerUid.isBlank() || serviceId.isBlank() ||
+                    message.length > 2_000 || status !in setOf("OPEN", "ACKNOWLEDGED", "DECLINED", "WITHDRAWN") ||
+                    viewerRole !in setOf("PROVIDER", "REQUESTER")) return Result.failure(IllegalStateException("A service request was invalid."))
+                PublicProviderServiceRequest(requestId, requesterUid, providerUid, serviceId, serviceName, message, status, createdAt, viewerRole)
+            }
+            Result.success(parsed)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun respondPublicProviderServiceRequest(requestId: String, status: String): Boolean {
+        val callable = "respondPublicProviderServiceRequest"
+        if (status !in setOf("ACKNOWLEDGED", "DECLINED")) return false
+        return try {
+            val result = com.google.firebase.functions.FirebaseFunctions.getInstance()
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, "requestId" to requestId, "status" to status))
+                .await()
+            val data = result.data as? Map<*, *> ?: return false
+            data["requestId"] == requestId && data["status"] == status
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    suspend fun startPublicProviderContact(
+        providerUid: String?,
+        serviceRequestId: String?,
+        message: String
+    ): Result<String> {
+        val callable = "startPublicProviderContact"
+        return try {
+            val fields = mutableListOf<Pair<String, Any?>>("message" to message)
+            providerUid?.takeIf { it.isNotBlank() }?.let { fields += "providerUid" to it }
+            serviceRequestId?.takeIf { it.isNotBlank() }?.let { fields += "serviceRequestId" to it }
+            val result = com.google.firebase.functions.FirebaseFunctions.getInstance()
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, *fields.toTypedArray()))
+                .await()
+            val data = result.data as? Map<*, *> ?: return Result.failure(IllegalStateException("The contact response was malformed."))
+            val threadId = data["threadId"] as? String ?: return Result.failure(IllegalStateException("The server did not confirm the message."))
+            val recipientUid = data["recipientUid"] as? String ?: return Result.failure(IllegalStateException("The server did not confirm the recipient."))
+            if (threadId.isBlank() || recipientUid.isBlank()) return Result.failure(IllegalStateException("The server did not confirm the message."))
+            Result.success(threadId)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendPublicProviderContactMessage(threadId: String, message: String): Boolean {
+        val callable = "sendPublicProviderContactMessage"
+        return try {
+            val result = com.google.firebase.functions.FirebaseFunctions.getInstance()
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, "threadId" to threadId, "message" to message))
+                .await()
+            val data = result.data as? Map<*, *> ?: return false
+            data["threadId"] == threadId && data["sent"] == true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    suspend fun getMyPublicProviderContactThreads(): Result<List<PublicProviderContactThread>> {
+        val callable = "getMyPublicProviderContactThreads"
+        return try {
+            val result = com.google.firebase.functions.FirebaseFunctions.getInstance()
+                .getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable))
+                .await()
+            val data = result.data as? Map<*, *> ?: return Result.failure(IllegalStateException("The conversations response was malformed."))
+            val rows = data["threads"] as? List<*> ?: return Result.failure(IllegalStateException("The conversations response was malformed."))
+            val parsed = rows.map { raw ->
+                val row = raw as? Map<*, *> ?: return Result.failure(IllegalStateException("A conversation was malformed."))
+                val threadId = row["threadId"] as? String ?: return Result.failure(IllegalStateException("A conversation ID is missing."))
+                val requesterUid = row["requesterUid"] as? String ?: return Result.failure(IllegalStateException("A conversation requester is missing."))
+                val providerUid = row["providerUid"] as? String ?: return Result.failure(IllegalStateException("A conversation provider is missing."))
+                val providerName = row["providerDisplayName"] as? String ?: return Result.failure(IllegalStateException("A provider name is missing."))
+                val preview = row["lastMessagePreview"] as? String ?: return Result.failure(IllegalStateException("A message preview is missing."))
+                val lastMessageAt = publicLong(row["lastMessageAt"]) ?: 0L
+                val viewerRole = row["viewerRole"] as? String ?: return Result.failure(IllegalStateException("A conversation role is missing."))
+                if (threadId.isBlank() || requesterUid.isBlank() || providerUid.isBlank() || preview.length > 160 ||
+                    viewerRole !in setOf("PROVIDER", "REQUESTER")) return Result.failure(IllegalStateException("A conversation was invalid."))
+                PublicProviderContactThread(threadId, requesterUid, providerUid, providerName, preview, lastMessageAt, viewerRole)
+            }
+            Result.success(parsed)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(e)
+        }
+    }
+
+    fun streamPublicProviderContactMessages(threadId: String): Flow<List<PublicProviderContactMessage>> = callbackFlow {
+        val store = firestore
+        val uid = auth?.currentUser?.uid
+        if (store == null || uid.isNullOrBlank() || threadId.isBlank() || '/' in threadId) {
+            trySend(emptyList())
+            close()
+            return@callbackFlow
+        }
+        val registration = store.collection("provider_contact_threads").document(threadId)
+            .collection("messages")
+            .orderBy("createdAt", Query.Direction.ASCENDING)
+            .limitToLast(200)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) {
+                    Log.w("FirebaseService", "Contact message stream unavailable: ${error?.javaClass?.simpleName ?: "unknown"}")
+                    trySend(emptyList())
+                    return@addSnapshotListener
+                }
+                val messages = snapshot.documents.mapNotNull { document ->
+                    val authorUid = document.getString("authorUid") ?: return@mapNotNull null
+                    val body = document.getString("body") ?: return@mapNotNull null
+                    val createdAt = publicLong(document.get("createdAt")) ?: return@mapNotNull null
+                    if (body.isBlank() || body.length > 1_500) return@mapNotNull null
+                    PublicProviderContactMessage(document.id, authorUid, body, createdAt)
+                }
+                trySend(messages)
+            }
+        awaitClose { registration.remove() }
     }
 
     /**
@@ -2877,7 +3381,13 @@ class FirebaseService(private val context: Context? = null) {
      * One per job per direction, only after completion, only between the two participants — all
      * decided server-side from the stored job. The device keeps no authority over the stars.
      */
-    suspend fun submitRating(jobId: String, subjectUid: String, stars: Int, review: String): RatingSubmissionOutcome {
+    suspend fun submitRating(
+        jobId: String,
+        subjectUid: String,
+        stars: Int,
+        review: String,
+        sharePublicly: Boolean = false
+    ): RatingSubmissionOutcome {
         val callable = "submitRating"
         return try {
             val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
@@ -2888,7 +3398,8 @@ class FirebaseService(private val context: Context? = null) {
                         "jobId" to jobId,
                         "subjectUid" to subjectUid,
                         "stars" to stars,
-                        "review" to review
+                        "review" to review,
+                        "sharePublicly" to sharePublicly
                     )
                 )
                 .await()
@@ -3733,6 +4244,35 @@ class FirebaseService(private val context: Context? = null) {
         return null
     }
 }
+
+    /** Upload into the separate public-profile prefix; this never reuses or exposes the account avatar. */
+    suspend fun uploadPublicProviderPhoto(userId: String, photoUri: Uri): String? {
+        val uid = auth?.currentUser?.uid
+        if (uid.isNullOrBlank() || uid != userId) return null
+        val resolver = context?.contentResolver ?: return null
+        val contentType = resolver.getType(photoUri)?.lowercase() ?: return null
+        val extension = when (contentType) {
+            "image/jpeg" -> "jpg"
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            else -> return null
+        }
+        val bytes = BoundedImageRead.atMost(resolver, photoUri, MAX_PUBLIC_PROFILE_PHOTO_BYTES) ?: return null
+        val photoId = UUID.randomUUID().toString().replace("-", "")
+        val objectPath = "public_provider_photos/$uid/$photoId.$extension"
+        return try {
+            val ref = storage?.reference?.child(objectPath) ?: return null
+            val metadata = StorageMetadata.Builder().setContentType(contentType).build()
+            ref.putBytes(bytes, metadata).await()
+            ref.path
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "Public provider photo upload failed: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
     /**
      * SEC-008 / AUDIT-C-PHOTO: uploads a job photo under `jobs/{jobId}/<slot>/…` and returns its
      * download URL, or null when nothing was filed.

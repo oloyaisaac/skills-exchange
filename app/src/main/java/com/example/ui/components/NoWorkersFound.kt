@@ -17,78 +17,13 @@ import com.example.data.WorkerFilter
 import com.example.ui.theme.*
 
 /**
- * Requirement 41: the designed empty state for discovery.
+ * Requirement 41: honest provider-discovery empty state.
  *
- * Split out from the filter controls when those were removed. The controls were a mistake: `FilterBar`
- * already sits above the Providers tab and owns category, radius, verified and price, so rendering them a
- * second time inside the tab gave one screen two sets of the same switches writing two different pieces of
- * state. The ENGINE and the EXPLANATION were the valuable parts and they are kept; the duplicate controls
- * are gone, and the criteria are derived from the state the real controls already write.
- *
- * No placeholder worker is ever shown here and no "suggested" stranger is dressed up as a result: the brief
- * forbids fake search results, and a marketplace that invents a worker has broken the one thing it sells.
+ * Active discovery criteria are taxonomy category plus cached district; the Room feed also retains a legacy
+ * cached-KYC gate. That gate is not current proof, and listed cards render verification as unconfirmed.
+ * Radius, rate, selectable trust, availability, reputation and experience filters/ranking remain disabled
+ * until current public evidence is available. No placeholder worker is ever shown here.
  */
-
-/**
- * The empty state for discovery.
- *
- * `explanation` comes from `WorkerFilter.explainEmpty`, which measured which constraint is doing the
- * excluding. When it offers a suggestion, TAPPING IT applies that relaxation -- so the person is not told
- * what to do and then left to find the control.
- */
-/**
- * The two discovery controls `FilterBar` has no equivalent for: availability and sort order.
- *
- * Deliberately tiny. Category, radius, verified and price are owned by `FilterBar` above the tab, and
- * duplicating them was the mistake this file already records. These two are genuinely absent from it --
- * `FilterState` could not express "only workers available right now", and had no notion of ordering at all,
- * so discovery was always in whatever order the database returned.
- *
- * Words, not icons: "Available now" and "Cheapest first" are readable on first sight, which a funnel and a
- * pair of arrows are not.
- */
-@Composable
-fun DiscoveryControls(
-    availableNowOnly: Boolean,
-    onToggleAvailableNow: () -> Unit,
-    sort: WorkerFilter.Sort,
-    onSortChange: (WorkerFilter.Sort) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        FilterChip(
-            selected = availableNowOnly,
-            onClick = onToggleAvailableNow,
-            label = { Text(stringResource(R.string.filter_available), fontSize = 11.sp) }
-        )
-        // One button that cycles, rather than four that all fit badly on a narrow screen. The label is the
-        // current order, so the control states what is happening instead of what tapping would do.
-        TextButton(
-            onClick = {
-                val order = WorkerFilter.Sort.entries
-                onSortChange(order[(order.indexOf(sort) + 1) % order.size])
-            },
-            contentPadding = PaddingValues(horizontal = 6.dp)
-        ) {
-            Text(
-                text = when (sort) {
-                    WorkerFilter.Sort.RELEVANCE -> stringResource(R.string.filter_sort_relevance)
-                    WorkerFilter.Sort.RATING -> stringResource(R.string.filter_sort_rating)
-                    WorkerFilter.Sort.PRICE_LOW -> stringResource(R.string.filter_sort_price)
-                    WorkerFilter.Sort.EXPERIENCE -> stringResource(R.string.filter_sort_experience)
-                },
-                fontSize = 11.sp,
-                color = SignalBlue
-            )
-        }
-    }
-}
-
 @Composable
 fun NoWorkersFound(
     explanation: WorkerFilter.EmptyExplanation?,

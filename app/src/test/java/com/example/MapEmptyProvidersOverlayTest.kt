@@ -11,10 +11,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.GraphicsMode
 
-/**
- * M6 / B8: the map must show a useful empty state when no providers match the
- * current filters/location, instead of a blank grey map with no explanation.
- */
+/** The map explains why cached local provider coordinates are not shown as public pins. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class MapEmptyProvidersOverlayTest {
@@ -23,19 +20,16 @@ class MapEmptyProvidersOverlayTest {
     val composeTestRule = createComposeRule()
 
     @Test
-    fun emptyProvidersOverlay_showsTitleAndNextStep() {
+    fun emptyProvidersOverlay_explainsUnavailablePublicLocations() {
         composeTestRule.setContent {
             SkillsExchangeTheme {
-                MapEmptyProvidersOverlay(radiusMiles = 25.0)
+                MapEmptyProvidersOverlay()
             }
         }
 
-        composeTestRule.onNodeWithText("No providers nearby").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Provider map locations unavailable").assertIsDisplayed()
         composeTestRule
-            .onNodeWithText("No specialists match within 25 mi", substring = true)
-            .assertIsDisplayed()
-        composeTestRule
-            .onNodeWithText("Try widening your radius", substring = true)
+            .onNodeWithText("Cached coordinates are not shown", substring = true)
             .assertIsDisplayed()
     }
 }

@@ -42,6 +42,7 @@ test("storage purge covers every personal prefix, including job photos", () => {
     "jobs/job_a/",
     "jobs/job_b/",
     "private_docs/uid_42/",
+    "public_provider_photos/uid_42/",
     "users/uid_42/",
   ]);
   // The `users/{uid}/` prefix is what holds KYC documents, certificates and guarantor portraits.
@@ -54,6 +55,7 @@ test("storage purge rejects empty ids and de-duplicates job prefixes", () => {
     "avatars/uid_1/",
     "jobs/job_a/",
     "private_docs/uid_1/",
+    "public_provider_photos/uid_1/",
     "users/uid_1/",
   ]);
 });
@@ -83,16 +85,47 @@ test("every personal collection the client wrote is covered by the purge", () =>
     "worker_kyc",
     "worker_training",
     "providers",
+    "provider_directory",
     "guarantor_submissions",
     "guarantors",
     "notifications",
     "job_quotes",
+    "public_provider_service_requests",
+    "verified_provider_skills",
     // AUDIT-R22: the emergency log. Carries `postedByUid` plus latitude/longitude, and the raiser
     // may not be the job owner -- so deleting the job never reached it.
     "sosIncidents",
   ]) {
     assert.ok(collections.has(name), `${name} must be purged`);
   }
+});
+
+test("public provider profiles, photos, requests and contact messages are erased with either account", () => {
+  assert.ok(SINGLE_DOC_COLLECTIONS.includes("provider_directory"));
+  assert.ok(storagePurgePrefixes("uid_42", []).includes("public_provider_photos/uid_42/"));
+  assert.ok(QUERY_DELETIONS.some((rule) => rule.collection === "public_provider_service_requests" && rule.field === "requesterUid"));
+  assert.ok(QUERY_DELETIONS.some((rule) => rule.collection === "public_provider_service_requests" && rule.field === "providerUid"));
+  assert.ok(QUERY_DELETIONS.some((rule) => rule.collection === "verified_provider_skills" && rule.field === "workerUid"));
+
+  const here = dirname(fileURLToPath(import.meta.url));
+  const source = readFileSync(join(here, "..", "lib", "index.js"), "utf8");
+  const sourceTs = readFileSync(join(here, "..", "src", "index.ts"), "utf8");
+  const purge = sourceTs.slice(sourceTs.indexOf("Public-provider contact threads are shared private conversations"));
+  assert.match(purge, /where\("participantUids", "array-contains", uid\)/);
+  assert.match(purge, /deletionStatus: "PURGING"/);
+  const fence = sourceTs.slice(sourceTs.indexOf("const deletionLockRef = db.collection(\"account_deletion_locks\")"));
+  assert.match(fence, /transaction\.create\(deletionLockRef, \{ uid, status: "PURGING", startedAt: Date\.now\(\) \}\)/);
+  assert.match(fence, /PURGE_LOCK_FAILED/,
+    "destructive cleanup must not start when the write fence cannot be established");
+  assert.match(purge, /if \(complete\)[\s\S]*?status: "PURGED", completedAt: Date\.now\(\)/,
+    "successful erasure retains a timestamped anti-resurrection fence");
+  assert.match(purge, /lock completion marker could not be written[\s\S]*?firestorePending \+= 1[\s\S]*?complete = false/,
+    "failure to timestamp the retained fence keeps the account for a retry");
+  assert.match(purge, /thread\.ref\.collection\("messages"\)\.get\(\)/);
+  assert.match(purge, /if \(messagesDeleted\) await deleteRef\(thread\.ref\)/);
+  assert.match(sourceTs, /publicProfileRef\.update\([\s\S]{0,200}published: false[\s\S]{0,120}publishPhoto: false/);
+  assert.match(sourceTs, /prefix\.startsWith\("public_provider_photos\/"\)[\s\S]{0,500}file\.setMetadata\([\s\S]{0,100}firebaseStorageDownloadTokens: ""/);
+  assert.match(source, /This contact thread is being removed with an account/);
 });
 
 test("disputes are NOT in the deletion list, because a complaint outlives the account", () => {
@@ -238,6 +271,7 @@ test("erasure: every prefix a person can write documents to is purged", () => {
   // Owner-writable in storage.rules, so it must not outlive the account even though the app does not
   // write there today.
   assert.ok(prefixes.includes("private_docs/worker_1/"));
+  assert.ok(prefixes.includes("public_provider_photos/worker_1/"));
   assert.ok(prefixes.includes("jobs/job_1/"));
   // Another account's prefix is never included.
   assert.equal(prefixes.some((prefix) => prefix.includes("worker_2")), false);

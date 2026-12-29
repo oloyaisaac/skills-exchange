@@ -28,6 +28,13 @@ than trusting this table.
 | `reconciliation_reports` | `reconciliation_reports` | `generatedAt` | 400 days | PURGE |
 | `retention_reports` | `retention_reports` | `generatedAt` | 400 days | PURGE |
 | `account_deletions` | `account_deletions` | `at` | 3 years | PURGE |
+| `account_deletion_locks` | `account_deletion_locks` (UID-keyed anti-resurrection fence) | `completedAt` | 3 years after successful erasure | PURGE |
+
+`account_deletion_locks/{uid}` contains only the UID, purge status and timestamps. The `completedAt`
+field is written only after successful erasure, so an incomplete purge has no timestamp and is not
+selected by the sweep; its fence remains until a retry completes. After success, the UID-only fence is
+eligible for purge three years later. This is an anti-resurrection and in-flight-interaction safeguard,
+not a user profile or contact record.
 
 **Why chat and SOS are anonymised rather than deleted:** both may be evidence in a dispute or a
 safety investigation inside the window, so the record's shape stays and the personal content goes.
@@ -104,7 +111,8 @@ policy, but enumerating every anonymised record means querying each swept collec
   deletion, not by the sweep; they are part of an active account.
 - **Storage objects** are not aged by this sweep. They are covered by account deletion
   (`storagePurgePrefixes`: `users/{uid}/`, `avatars/{uid}/`, `private_docs/{uid}/`,
-  `jobs/{jobId}/`) and by `storage.rules` ownership; a Storage lifecycle rule for abandoned KYC
+  `public_provider_photos/{uid}/`, `jobs/{jobId}/`) and by `storage.rules` ownership; public-photo
+  bearer tokens are revoked before deletion and the provider profile is withdrawn first. A Storage lifecycle rule for abandoned KYC
   uploads is **UNVERIFIED/not claimed** — it needs a bucket policy, which is an infrastructure change,
   not application code.
 - **Backups.** Google-managed Firestore backups are outside the sweep's reach; a deleted document can

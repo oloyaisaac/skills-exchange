@@ -35,6 +35,10 @@ const APP_SRC = "app/src/main/java";
  */
 const DORMANT_OPERATOR_REASON =
   "Legacy operator-only Android ViewModel adapter. The customer/worker-only app no longer composes an operator surface; product/platform choice, approved specification/access, and named operator authorization are still pending. This is not a current console or capability grant. Server-side authorization and audit paths remain authoritative.";
+const DORMANT_DISCOVERY_REASON =
+  "Legacy Room-backed discovery empty-state action. No current screen composes NoWorkersFound; the public provider directory uses its own server-backed projection and category filter. Keep this helper dormant until that exact empty-state flow is composed; do not treat it as a live directory filter.";
+const DORMANT_LOCAL_RATINGS_REASON =
+  "Legacy Room-rating accessor for the pre-directory provider detail sheet. Current public profiles use the consented server projection with visibility checks; no screen should expose this local feed as public review content.";
 
 export const UNCALLED_VM_FUNCTIONS = new Map([
   // Historical operator adapters retained out of the navigation tree while the platform/spec gates are
@@ -77,6 +81,12 @@ export const UNCALLED_VM_FUNCTIONS = new Map([
   ["setLicenceDecisionNote", DORMANT_OPERATOR_REASON],
   ["setLicenceExpiryInput", DORMANT_OPERATOR_REASON],
   ["decideSelectedLicence", DORMANT_OPERATOR_REASON],
+  // Room-backed empty-state actions have no current screen; the public directory has a separate
+  // category filter and must not inherit stale Room suggestions or ranking behavior.
+  ["relaxDiscovery", DORMANT_DISCOVERY_REASON],
+  ["clearDiscoveryFilter", DORMANT_DISCOVERY_REASON],
+  // Public provider details use the consented server projection, never this legacy local review feed.
+  ["getUserRatings", DORMANT_LOCAL_RATINGS_REASON],
 ]);
 
 /** `fun name(` at exactly four spaces of indentation -- a public member, not a nested local function. */

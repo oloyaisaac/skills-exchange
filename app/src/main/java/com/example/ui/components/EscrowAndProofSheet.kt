@@ -146,7 +146,7 @@ fun EscrowAndProofSheet(
     disputeReference: String? = null,
     disputeSubmissionError: String? = null,
     onResetDisputeSubmission: () -> Unit = {},
-    onSubmitRating: ((rating: Int, review: String) -> Unit)? = null,
+    onSubmitRating: ((rating: Int, review: String, sharePublicly: Boolean) -> Unit)? = null,
     isSubmittingRating: Boolean = false,
     ratingSubmissionSuccess: Boolean = false,
     ratingSubmissionError: String? = null,
@@ -196,6 +196,7 @@ fun EscrowAndProofSheet(
     var showRatingDialog by remember { mutableStateOf(false) }
     var selectedStars by remember { mutableStateOf(0) }
     var reviewText by remember { mutableStateOf("") }
+    var shareReviewPublicly by remember { mutableStateOf(false) }
     var ratingError by remember { mutableStateOf("") }
 
     // SEC-008: proof is read from the job row only. These two locals no longer exist as
@@ -1513,6 +1514,7 @@ CurrencyRegion.formatMinor(currentGrandTotal, activeRegion)
                                 onClick = {
                                     selectedStars = 0
                                     reviewText = ""
+                                    shareReviewPublicly = false
                                     ratingError = ""
                                     showRatingDialog = true
                                 },
@@ -1867,6 +1869,7 @@ CurrencyRegion.formatMinor(currentGrandTotal, activeRegion)
                 showRatingDialog = false
                 selectedStars = 0
                 reviewText = ""
+                shareReviewPublicly = false
                 ratingError = ""
             }
         }
@@ -1882,6 +1885,7 @@ CurrencyRegion.formatMinor(currentGrandTotal, activeRegion)
             onDismissRequest = {
                 if (!isSubmittingRating) {
                     showRatingDialog = false
+                    shareReviewPublicly = false
                     ratingError = ""
                 }
             },
@@ -1956,6 +1960,26 @@ CurrencyRegion.formatMinor(currentGrandTotal, activeRegion)
                             { Text(ratingError, color = Color.Red, fontSize = 10.sp) }
                         } else null
                     )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = shareReviewPublicly,
+                            onCheckedChange = { shareReviewPublicly = it },
+                            enabled = !isSubmittingRating && reviewText.isNotBlank()
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = stringResource(R.string.review_share_publicly),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = stringResource(R.string.review_public_sharing_privacy),
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -1966,7 +1990,7 @@ CurrencyRegion.formatMinor(currentGrandTotal, activeRegion)
                             ratingError = "Please select a star rating"
                             return@Button
                         }
-                        onSubmitRating?.invoke(selectedStars, reviewText)
+                        onSubmitRating?.invoke(selectedStars, reviewText, shareReviewPublicly)
                     },
                     shape = RoundedCornerShape(6.dp),
                     enabled = !isSubmittingRating,

@@ -126,10 +126,10 @@ export function rateDocId(callableName: string, uid: string): string {
 /**
  * Policies that override the default, keyed by callable name.
  *
- * Only money-moving and message-sending callables are narrowed here, and each narrowing is justified by
- * what one call costs: a payout moves real money, a message costs an SMS, and neither needs to happen
- * more than a handful of times a minute. Everything else keeps the generous default, because a limit
- * nobody can justify from a cost model is a limit that will be raised the first time it is hit.
+ * Narrow overrides are used where repeated calls have an explicit cost or expose bounded sensitive
+ * projections: money movement, messaging, public-directory/location reads, and provider contact/review
+ * actions. Everything else keeps the generous default, because a limit nobody can justify from a cost
+ * model is a limit that will be raised the first time it is hit.
  */
 export const RATE_POLICIES: Record<string, RatePolicy> = {
   // One payout request per job; a person does not legitimately request cashout 30 times a minute.
@@ -143,6 +143,19 @@ export const RATE_POLICIES: Record<string, RatePolicy> = {
   // submitting twice by accident and nothing more.
   appealDispute: { limit: 10, windowMs: 60_000 },
   createMoMoCollection: { limit: 10, windowMs: 60_000 },
+  // A directory page can return derived, caller-specific distance; keep repeated origin probing bounded.
+  getPublicProviderDirectory: { limit: 12, windowMs: 60_000 },
+  getPublicProviderProfile: { limit: 24, windowMs: 60_000 },
+  publishMyPublicProviderProfile: { limit: 10, windowMs: 60_000 },
+  getMyPublicProviderProfile: { limit: 30, windowMs: 60_000 },
+  createPublicProviderServiceRequest: { limit: 10, windowMs: 60_000 },
+  getMyPublicProviderServiceRequests: { limit: 30, windowMs: 60_000 },
+  respondPublicProviderServiceRequest: { limit: 20, windowMs: 60_000 },
+  startPublicProviderContact: { limit: 20, windowMs: 60_000 },
+  sendPublicProviderContactMessage: { limit: 60, windowMs: 60_000 },
+  getMyPublicProviderContactThreads: { limit: 30, windowMs: 60_000 },
+  // Review reports are human-triage work; bounded while allowing a person to report several genuine issues.
+  reportReview: { limit: 10, windowMs: 60_000 },
   // SMS has a per-message cost; the OTP path has its own stricter model and is not listed here.
   sendJobMessage: { limit: 60, windowMs: 60_000 },
   sendMessage: { limit: 60, windowMs: 60_000 },
@@ -155,9 +168,9 @@ export function policyFor(callableName: string): RatePolicy {
 /**
  * Enforce a policy around a callable handler.
  *
- * Kept separate from the decision above so the handler does not have to know about Firestore: the
- * `store` is injected, which is also what lets the emulator suite and a plain unit test exercise the
- * same code path.
+ * Kept separate from the decision above so the handler does not have to know about Firestore. The
+ * injected store atomically reserves a slot; a read followed by a separate write is not a rate limit
+ * under concurrent calls. The production adapter uses a Firestore transaction.
  *
  * The caller is keyed by UID. An unauthenticated call has no UID to key on and is passed through: it has
  * nothing to abuse yet, and the handler above this refuses it with `unauthenticated` anyway. Failing
@@ -167,10 +180,8 @@ export function policyFor(callableName: string): RatePolicy {
  * interval so a client can wait rather than guess.
  */
 export interface RateStore {
-  /** Read the counter for a key. Returns undefined when no call has been counted yet. */
-  read(key: string): Promise<RateRecord | undefined>;
-  /** Persist the counter for a key. */
-  write(key: string, record: RateRecord): Promise<void>;
+  /** Atomically check and consume one slot; an allowed result must be durable before resolving. */
+  consume(key: string, now: number, policy: RatePolicy): Promise<RateDecision>;
 }
 
 export async function enforceRate<T>(
@@ -184,7 +195,7 @@ export async function enforceRate<T>(
 
   const key = rateDocId(callableName, uid);
   const policy = policyFor(callableName);
-  const decision = evaluateRate(await store.read(key), now, policy);
+  const decision = await store.consume(key, now, policy);
 
   if (!decision.allowed) {
     const seconds = Math.ceil(decision.retryAfterMs / 1000);
@@ -196,9 +207,8 @@ export async function enforceRate<T>(
     throw error;
   }
 
-  // The counter is written BEFORE the handler runs, not after. If it were written after, a handler that
-  // throws (or times out) would never advance the counter, and an attacker could hammer a failing
-  // endpoint for free -- the exact calls most worth limiting are the ones that fail.
-  await store.write(key, decision.next);
+  // `consume` has committed the allowance BEFORE the handler runs, not after. If it were written after,
+  // a handler that throws (or times out) would never advance the counter, and an attacker could hammer a
+  // failing endpoint for free -- the exact calls most worth limiting are the ones that fail.
   return run();
 }

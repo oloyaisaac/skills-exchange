@@ -72,17 +72,28 @@ this order:
    (`FRESH_AUTH_WINDOW_SECONDS`); otherwise the call is refused with `REAUTH_REQUIRED`.
 2. **Ownership of every job id** the client supplied is verified before anything under that job is
    touched.
+
+   Before the destructive steps below, the server creates `account_deletion_locks/{uid}`. This
+   Admin-SDK-only fence stops provider-profile/request/contact actions and thread reads, and Storage
+   rules refuse new public-photo uploads. If cleanup is incomplete, the fence and Auth account remain
+   for retry. On successful cleanup the row becomes `PURGED` with `completedAt`; that UID-only fence is
+   eligible for purge after three years. An incomplete fence has no completion timestamp and remains
+   until a retry succeeds.
 3. **Cloud Storage** objects under `users/{uid}/` (which holds `kyc/`, `guarantors/`, `certificates/`
-   and `verification/`), `avatars/{uid}/`, `private_docs/{uid}/` and `jobs/{jobId}/` (for the verified
-   jobs) are deleted, and the count of deleted objects is reported. Every prefix the account can write
-   a document to is included, because a prefix a person *can* upload to must not outlive them.
+   and `verification/`), `avatars/{uid}/`, `private_docs/{uid}/`, `public_provider_photos/{uid}/` and
+   `jobs/{jobId}/` (for the verified jobs) are deleted, and the count of deleted objects is reported.
+   Public-photo download tokens are revoked before deletion; if cleanup fails the Auth account is kept
+   for a retry.
 4. **Firestore personal documents:** `users/{uid}` and its sub-collections (`consents`,
-   `guarantor_consents`, `guarantor_consents`, `push_tokens`, …), `worker_kyc`, `worker_training`,
-   `providers`, `guarantor_submissions`.
+   `guarantor_consents`, `push_tokens`, …), `worker_kyc`, `worker_training`, `providers`,
+   `provider_directory`, `guarantor_submissions`.
 5. **Chat:** every message in the account's own jobs, **and** every message the account authored in
-   the jobs it was assigned to (`assignedProviderUid`), matched on `senderId`. A legacy message
-   attributed only by name is not deleted, because ownership cannot be proven for it.
-6. **Query-scoped records:** `guarantors` (by `workerKycId`), notifications, job quotes.
+   the jobs it was assigned to (`assignedProviderUid`), matched on `senderId`. Public-provider contact
+   threads are marked `PURGING` to block new sends, then their messages and parent records are deleted
+   for either participant. A failed child deletion keeps the parent discoverable for retry. A legacy
+   job message attributed only by name is not deleted, because ownership cannot be proven for it.
+6. **Query-scoped records:** `guarantors` (by `workerKycId`), notifications, job quotes, both sides of
+   `public_provider_service_requests`, and `verified_provider_skills`.
 6a. **Disputes are redacted, not deleted** (REM-037). A dispute is a record about a job and about the
    *other* party as much as about the departing account, and it is what an arbitrator reads. The
    complaint, its reason, the job, the timeline, the resolution and the money survive; the departing
@@ -93,8 +104,8 @@ this order:
    for the same reason in reverse. A redaction that fails is **unfinished erasure** and blocks the Auth
    deletion exactly like an undeleted document.
 7. **The job documents** themselves, last.
-8. **An `account_deletions` audit record** is written with the counts, the retained categories and a
-   plain-language notice (`buildErasureNotice`).
+8. **An `account_deletions` audit record** is written with the account UID, counts, retained categories
+   and a plain-language notice (`buildErasureNotice`); the record is retained for three years.
 9. **The Firebase Auth user is deleted only if nothing is pending.** If any record or object could
    not be removed, the call fails with `PURGE_INCOMPLETE`, the account is left intact, and the app
    says deletion did not finish. A deleted identity cannot finish removing its own data, so this
@@ -245,5 +256,8 @@ verification reviewer against evidence, and the change is recorded with `verifie
 
 Record, for each request: request date, verification method, export timestamp (or deletion
 completion), and the operator who handled it. Do not store the export itself after delivery. Deletion
-evidence lives in `account_deletions` (counts and categories only — no personal data); retention
-sweep evidence lives in `retention_reports`. Both collections are admin-readable and client-unwritable.
+evidence lives in `account_deletions` (UID, timestamp, counts, retained categories and notice; not a
+content export) and `account_deletion_locks` (UID, status and timestamps only). The lock is server-only;
+incomplete locks remain until retry succeeds, and completed locks are eligible for the three-year
+retention sweep. `account_deletions` and `retention_reports` are admin-readable and client-unwritable;
+`account_deletion_locks` is neither client-readable nor client-writable.

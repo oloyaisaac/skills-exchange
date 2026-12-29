@@ -125,9 +125,12 @@ test("a field added later is not published by accident", () => {
   assert.ok(!JSON.stringify(card).includes("leak-me"));
 });
 
-test("verification is published as a boolean, never as a document", () => {
-  assert.equal(publicProviderCard({ uid: "w", kycStatus: "APPROVED" }).identityVerified, true);
-  assert.equal(publicProviderCard({ uid: "w", kycStatus: "REJECTED" }).identityVerified, false);
+test("verification requires canonical KYC approval, never a mirror or activation", () => {
+  assert.equal(publicProviderCard({ uid: "w", canonicalKycStatus: "APPROVED" }).identityVerified, true);
+  assert.equal(publicProviderCard({ uid: "w", canonicalKycStatus: "REJECTED" }).identityVerified, false);
+  assert.equal(publicProviderCard({ uid: "w", kycStatus: "APPROVED" }).identityVerified, false);
+  assert.equal(publicProviderCard({ uid: "w", isActivated: true }).identityVerified, false);
+  assert.equal(publicProviderCard({ uid: "w", canonicalKycStatus: "PENDING", isActivated: true }).identityVerified, false);
   assert.equal(publicProviderCard({ uid: "w" }).identityVerified, false);
 });
 

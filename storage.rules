@@ -198,6 +198,31 @@ service firebase.storage {
       allow delete: if isAdmin();
     }
 
+    // Public provider photos are a distinct, explicit opt-in surface. A path alone is not consent:
+    // reads require the current server-owned profile to be published and to name this exact object.
+    // The private account avatar and KYC folders below never satisfy this policy.
+    function publicProviderAccountAvailable(userId) {
+      return firestore.exists(/databases/(default)/documents/users/$(userId)) &&
+        !firestore.exists(/databases/(default)/documents/account_deletion_locks/$(userId));
+    }
+
+    function publicProviderPhotoConsent(userId, objectPath) {
+      return publicProviderAccountAvailable(userId) &&
+        firestore.get(/databases/(default)/documents/provider_directory/$(userId)).data.published == true &&
+        firestore.get(/databases/(default)/documents/provider_directory/$(userId)).data.publishPhoto == true &&
+        firestore.get(/databases/(default)/documents/provider_directory/$(userId)).data.photoStoragePath == objectPath;
+    }
+
+    match /public_provider_photos/{userId}/{photoName} {
+      allow read: if publicProviderPhotoConsent(userId, 'public_provider_photos/' + userId + '/' + photoName);
+      allow create: if isOwner(userId) && publicProviderAccountAvailable(userId) &&
+        photoName.matches('^[A-Za-z0-9_-]{20,80}\\.(jpg|png|webp)$') &&
+        request.resource.size > 0 && request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png|webp)');
+      allow update: if false;
+      allow delete: if isOwner(userId) || isAdmin();
+    }
+
     // --- PUBLIC ASSETS & AVATARS ---
     // Public assets (app icons, branding): publicly readable, but write operations are restricted
     // to administrators to prevent arbitrary public file hosting or asset tampering.

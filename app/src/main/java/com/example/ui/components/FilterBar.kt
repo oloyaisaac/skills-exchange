@@ -7,9 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,22 +25,13 @@ import com.example.ui.theme.*
 fun FilterBar(
     selectedCategory: String?,
     onCategorySelect: (String?) -> Unit,
-    selectedFamily: String? = null,
-    onFamilySelect: (String?) -> Unit = {},
-    selectedRadius: Double,
-    onRadiusSelect: (Double) -> Unit,
-    onlyVerified: Boolean,
-    onToggleVerified: () -> Unit,
     onOpenFilterDrawer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // T12: these seven chips were hardcoded and did not correspond to anything coherent --
-    // "Cleaning" was a catalogue category, five were skill families, and "Mechanic" was not a
-    // catalogue word at all. No chip could reach the Technology, Automotive or Personal categories,
-    // so 72 of the 125 services were unreachable from the dashboard. The chips are the catalogue's
-    // own five categories now, and selecting one reveals its families (see below).
+    // Category chips come from the taxonomy. Family-level filtering is intentionally omitted until
+    // provider rows carry an authoritative public skill-family field; a visual chip with a no-op
+    // callback would falsely imply that it had narrowed the results.
     val categories = ServiceTaxonomyCatalog.categories
-    val radiusOptions = listOf(0.5, 2.0, 5.0, 10.0)
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -63,8 +52,7 @@ fun FilterBar(
             //
             // Compose has no `showsScroll` for a plain `Row`, so the affordance is a trailing inset: the
             // content is padded PAST the last chip, so the viewport can always come to rest in the gutter
-            // beside it rather than through it. The family rail below this one already ends with 16dp on
-            // the right for the same reason; this rail used a symmetric 10dp and had no such gutter.
+            // beside it rather than through it.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -136,50 +124,6 @@ fun FilterBar(
                     )
                 }
 
-                // T12 / OBS-010: the selected category's skill families, so a resident reaches a
-                // service rather than a broad bucket. The previous rail also clipped its final chip
-                // at the right edge with no way to tell a list continued; the trailing spacer plus
-                // the scrollable row keeps the last chip fully clear of the edge.
-                val selectedFamilies = selectedCategory
-                    ?.let { ServiceTaxonomyCatalog.familiesIn(it) }
-                    .orEmpty()
-                if (selectedFamilies.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(start = 10.dp, end = 16.dp, top = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        selectedFamilies.forEach { family ->
-                            val isSelected = selectedFamily?.equals(family, ignoreCase = true) == true
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { onFamilySelect(if (isSelected) null else family) },
-                                label = {
-                                    Text(family, fontSize = 10.sp, fontWeight = FontWeight.Medium)
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp).height(34.dp),
-                                shape = RoundedCornerShape(6.dp),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = SignalBlueDark,
-                                    selectedLabelColor = Color.White,
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
-                                    selected = isSelected,
-                                    borderColor = MaterialTheme.colorScheme.outline,
-                                    selectedBorderColor = SignalBlueDark
-                                )
-                            )
-                        }
-                        // trailing breathing room so the final chip is never flush to the edge
-                        Spacer(Modifier.width(8.dp))
-                    }
-                }
             }
 
             HorizontalDivider(
@@ -189,77 +133,15 @@ fun FilterBar(
                 color = MaterialTheme.colorScheme.outlineVariant
             )
 
-            // Radius & Verification Quick Bar
-            Row(
+            // Trust-sensitive filters stay unavailable until a current public source is wired.
+            Text(
+                text = stringResource(R.string.filter_live_filters_unavailable_short),
+                fontSize = 10.sp,
+                color = Slate500,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Radius Options
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.filterbar_radius),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Slate500
-                    )
-                    radiusOptions.forEach { r ->
-                        val isSelected = selectedRadius == r
-                        Surface(
-                            onClick = { onRadiusSelect(r) },
-                            shape = RoundedCornerShape(4.dp),
-                            color = if (isSelected) SignalBlueLight else MaterialTheme.colorScheme.surfaceVariant,
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                if (isSelected) SignalBlue else MaterialTheme.colorScheme.outline
-                            )
-                        ) {
-                            Text(
-                                text = stringResource(R.string.filterbar_if_r_1_0_0_0),
-                                fontSize = 10.sp,
-                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                color = if (isSelected) SignalBlueDark else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-
-                // Verified Toggle Chip
-                Surface(
-                    onClick = onToggleVerified,
-                    shape = RoundedCornerShape(4.dp),
-                    color = if (onlyVerified) IndustrialEmeraldLight else MaterialTheme.colorScheme.surfaceVariant,
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        if (onlyVerified) IndustrialEmerald else MaterialTheme.colorScheme.outline
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.VerifiedUser,
-                            contentDescription = "Verified",
-                            tint = if (onlyVerified) IndustrialEmerald else Slate500,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.filterbar_verified_only),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (onlyVerified) IndustrialEmeraldDark else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            )
         }
     }
 }
