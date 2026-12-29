@@ -334,13 +334,13 @@ if (publicProviderPhotos) {
 }
 const publicAccountFence = source.slice(source.indexOf("function publicProviderAccountAvailable("));
 const publicAccountFenceBody = publicAccountFence.slice(0, publicAccountFence.indexOf("}\n"));
-check(publicAccountFenceBody.includes("firestore.exists(accountPath)"), "public photo upload/read requires an existing account");
-check(publicAccountFenceBody.includes("firestore.exists(deletionLockPath)"), "public photo upload/read must fail closed during/after account erasure");
+check(publicAccountFenceBody.includes("firestore.exists(/databases/(default)/documents/users/$(userId))"), "public photo upload/read requires an existing account");
+check(publicAccountFenceBody.includes("!firestore.exists(/databases/(default)/documents/account_deletion_locks/$(userId))"), "public photo upload/read must fail closed during/after account erasure");
 const publicPhotoConsent = source.slice(source.indexOf("function publicProviderPhotoConsent("));
 const publicPhotoConsentBody = publicPhotoConsent.slice(0, publicPhotoConsent.indexOf("}\n"));
 check(publicPhotoConsentBody.includes("publicProviderAccountAvailable(userId)"), "photo reads must honor the deletion fence");
 for (const field of ["published", "publishPhoto", "photoStoragePath"]) {
-  check(publicPhotoConsentBody.includes(`profile.${field}`), `public photo reads must verify ${field} from the server-owned profile`);
+  check(publicPhotoConsentBody.includes(`.data.${field}`), `public photo reads must verify ${field} from the server-owned profile`);
 }
 
 // 6. No block may grant an authenticated stranger blanket write.

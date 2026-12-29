@@ -203,6 +203,9 @@ fun MainScreen(
             viewModel.resetMyPublicProviderProfileState()
         }
     }
+    LaunchedEffect(isPublicProviderInboxOpen, viewerUid, isAuthenticated) {
+        if (isPublicProviderInboxOpen) viewModel.loadPublicProviderInbox()
+    }
     LaunchedEffect(selectedPublicProviderUid, viewerUid, isAuthenticated) {
         val providerUid = selectedPublicProviderUid ?: return@LaunchedEffect
         if (!isAuthenticated || viewerUid.isNullOrBlank()) return@LaunchedEffect
@@ -838,7 +841,6 @@ fun MainScreen(
                                         },
                                         onOpenInbox = {
                                             isPublicProviderInboxOpen = true
-                                            viewModel.loadPublicProviderInbox()
                                         },
                                         modifier = Modifier.fillMaxSize()
                                     )
@@ -940,7 +942,6 @@ fun MainScreen(
                                 },
                                 onOpenInbox = {
                                     isPublicProviderInboxOpen = true
-                                    viewModel.loadPublicProviderInbox()
                                 },
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -1525,6 +1526,10 @@ fun MainScreen(
             NotificationTarget.QUOTE_COMPARISON -> if (job != null) {
                 quoteComparisonJob = job
                 isQuoteComparisonOpen = true
+            }
+            NotificationTarget.PROVIDER_INBOX -> {
+                isPublicProviderInboxOpen = true
+                if (!isAuthenticated) viewModel.triggerAuthFlow("browse_public_provider_directory")
             }
             NotificationTarget.NONE -> Unit
         }

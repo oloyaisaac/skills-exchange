@@ -16,7 +16,7 @@ them:
 | Reaches the user by | FCM push (`sendUserPush`) | the in-app drawer |
 | Field for the text | `message` | `body` (and a `title` the server never writes) |
 | Field for read state | `read` | `isRead` |
-| `createdAt` type | Firestore `Timestamp` (all 11 writers) | `Long` |
+| `createdAt` type | Firestore `Timestamp` (server writers use `serverTimestamp()`) | `Long` |
 
 ## 2. What was broken
 
@@ -43,29 +43,32 @@ into `NotificationEntity` would show a blank row.
 
 ### 2.3 `createdAt` is a `Timestamp`, not the `Long` the client stores
 
-All eleven writers store `admin.firestore.FieldValue.serverTimestamp()`, including the five that
-assign it to a local `now` / `serverNow` first (`index.ts:523, 2306, 2580, 2724`). The client's
-`createdAt` is a `Long` and its DAO sorts by it, so a document read from the server must be
-converted before it can be stored; writing the `Timestamp` object through would fail or sort as
-zero. `NotificationVocabulary.createdAtMillis` is that conversion.
+Server notification writers store `admin.firestore.FieldValue.serverTimestamp()`, including writers
+that assign it to a local `now` / `serverNow` first. The client's `createdAt` is a `Long` and its DAO
+sorts by it, so a document read from the server must be converted before it can be stored; writing
+the `Timestamp` object through would fail or sort as zero. `NotificationVocabulary.createdAtMillis`
+is that conversion.
 
 ### 2.4 The vocabularies barely intersect — **fixed**
 
-The backend writes eleven `type` values. `NotificationRouting` knew five, invented on the client
-side, and the overlap was exactly one value:
+At the R38 review, the backend wrote eleven `type` values while `NotificationRouting` knew five
+client-side values; the overlap was exactly one. Ten of those eleven server types therefore routed
+to `NotificationTarget.NONE` — a tap that opened nothing.
+
+Since then, provider-directory work added three server types. The current server vocabulary has
+fifteen values:
 
 ```
-server: ESCROW_LOCKED PAYOUT_RELEASED PAYOUT_PENDING WITHDRAWAL_PENDING REFUND_COMPLETED
-        REFUND_PARTIAL VERIFICATION_DECISION ACTIVATED SUSPENDED DISPUTE_RESOLVED SAFETY_REPORT
-client: VERIFICATION_DECISION PAYMENT_STATUS DISPUTE_UPDATE SOS_EVENT NEW_QUOTE
-                               ^ the only overlap
+ESCROW_LOCKED PAYOUT_RELEASED PAYOUT_PENDING WITHDRAWAL_PENDING REFUND_COMPLETED REFUND_PARTIAL
+VERIFICATION_DECISION ACTIVATED SUSPENDED DISPUTE_RESOLVED DISPUTE_FILED SAFETY_REPORT
+PUBLIC_PROVIDER_REQUEST PUBLIC_PROVIDER_REQUEST_UPDATE PUBLIC_PROVIDER_MESSAGE
 ```
 
-So ten of the eleven backend types routed to `NotificationTarget.NONE`: a tap that opened nothing.
-`NotificationVocabulary` now declares both sets, `NotificationRouting` maps every type to a stated
-destination, and `scripts/check_notification_vocabulary.mjs` fails when the backend writes a type
-the client has not declared, when a declared type has no branch, or when a type is routed to `NONE`
-without being recorded as deliberately unrouted.
+The public-provider request and message types open `NotificationTarget.PROVIDER_INBOX`, which
+loads the signed-in account's bounded requests and conversation inbox. `NotificationVocabulary`
+declares the server and local sets; `scripts/check_notification_vocabulary.mjs` checks literal
+writes and typed helper unions against that declaration, then requires every type to have a stated
+routing destination or an explicit deliberate `NONE` decision.
 
 ### 2.5 One writer addresses a mailbox nobody owns
 

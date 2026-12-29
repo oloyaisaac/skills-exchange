@@ -94,17 +94,24 @@ single provider call can no longer hang for the whole function timeout.
 
 ## 5. Client size and cold start (P2-06)
 
-Measured on this tree, not estimated:
+The original R13 audit found two bundled proof-photo placeholders and an oversized launcher image. The
+photos were first re-encoded, then removed after SEC-008 replaced the fabricated proof cards with a real
+capture/upload flow; neither has a drawable or resource reference now. The icon remains optimized. The
+current inventory is measured from `app/src/main/res/`:
 
-| Resource | Before | After |
+| Resource | Earlier measurement | Current tree |
 |---|---|---|
-| `img_before_leak.jpg` | 895 KB (1200×896) | **68 KB** (720×537, q72, progressive) |
-| `img_after_repair.jpg` | 680 KB (1200×896) | **41 KB** (720×537) |
-| `img_app_icon_1785778320921.jpg` | 371 KB (1024×1024) | **16 KB** (512×512) |
-| `app/src/main/res/` total | ≈ 2.0 MB | **181 KB** across 24 files, largest 68 KB |
+| `img_before_leak.jpg` / `img_after_repair.jpg` | 895 / 680 KB originals; later 68 / 41 KB | **Removed**; the proof flow no longer uses bundled example photos |
+| `img_app_icon_1785778320921.jpg` | 371 KB (1024×1024) | **16,405 bytes** (512×512) |
+| `app_intro.mp4` | — | **644,247 bytes** (629.15 KiB), the largest resource |
+| `app/src/main/res/` total | ≈ 2.0 MB before R13 optimization | **1,019,566 bytes** (995.67 KiB) across 27 files |
 
-`scripts/check_asset_budget.mjs` enforces 150 KB per file and 1 MB for the tree, with a selftest that
-proves both refusals fire. It runs in the `documentation` CI job.
+The Swahili provider-directory translations were moved, not shortened or removed, into
+`values-sw/strings_public_providers.xml`; Android merges the locale's values XML files, and the
+localisation guard checks them together. `scripts/check_asset_budget.mjs` still enforces **150 KiB per
+file** (except the requested intro video, capped at 800 KiB) and the unchanged **1088 KiB tree limit**.
+The current tree has 94,546 bytes of headroom; the largest non-video file is 141,066 bytes. Its
+selftest proves both refusals fire, and it runs in the `documentation` CI job.
 
 R8 and resource shrinking were already enabled in R07; what was missing was any evidence that a release
 build works. The new `release-build` job in `.github/workflows/android.yml` generates a throwaway

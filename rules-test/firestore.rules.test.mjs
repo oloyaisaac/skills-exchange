@@ -312,11 +312,14 @@ test("an unfiltered job listing is denied, so jobs cannot be enumerated", async 
   await assertFails(getDocs(collection(anon(), "jobs")));
 });
 
-test("public provider profiles and request records are server-only; contact threads are participant-readable and append-only", async () => {
+test("public profiles and verification decisions are server-only; contact threads are participant-readable and append-only", async () => {
   const threadId = "public_contact_thread_rule_test";
   await seed("users", "users", OWNER, { initialRole: "RESIDENT" });
   await seed("users", "users", WORKER, { initialRole: "WORKER" });
   await seed("provider_directory", "provider_directory", WORKER, { published: true, photoStoragePath: "private" });
+  await seed("verified_provider_skills", "verified_provider_skills", "skill_rule_test", {
+    workerUid: WORKER, serviceId: "srv_008", status: "APPROVED",
+  });
   await seed("public_provider_service_requests", "public_provider_service_requests", "request_rule_test", {
     requesterUid: OWNER, providerUid: WORKER, participantUids: [OWNER, WORKER], serviceId: "srv_008", message: "Fix a leak", status: "OPEN",
   });
@@ -333,6 +336,20 @@ test("public provider profiles and request records are server-only; contact thre
   });
 
   await assertFails(getDoc(doc(as(OWNER, {}), "provider_directory", WORKER)));
+  // The profile callable projects verified service decisions; raw evidence and decisions are never a
+  // client-readable source of truth. Pin every direct access mode for ordinary users and admins.
+  const verifiedSkillRef = (db) => doc(db, "verified_provider_skills", "skill_rule_test");
+  for (const client of [anon(), as(OWNER, {}), as(WORKER, {}), as(ADMIN, adminAuth())]) {
+    await assertFails(getDoc(verifiedSkillRef(client)));
+  }
+  for (const client of [as(WORKER, {}), as(ADMIN, adminAuth())]) {
+    await assertFails(getDocs(collection(client, "verified_provider_skills")));
+    await assertFails(setDoc(doc(client, "verified_provider_skills", "forged"), {
+      workerUid: WORKER, serviceId: "srv_008", status: "APPROVED",
+    }));
+    await assertFails(updateDoc(verifiedSkillRef(client), { status: "REVOKED" }));
+    await assertFails(deleteDoc(verifiedSkillRef(client)));
+  }
   await assertFails(getDoc(doc(as(WORKER, {}), "public_provider_service_requests", "request_rule_test")));
   await assertFails(getDoc(doc(as(OWNER, {}), "public_provider_service_requests", "request_rule_test")));
   await assertSucceeds(getDoc(doc(as(OWNER, {}), "provider_contact_threads", threadId)));

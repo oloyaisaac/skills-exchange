@@ -18,18 +18,17 @@ package com.example.util
  *     writes at all. A document copied field-for-field into [com.example.data.db.NotificationEntity]
  *     would lose its text and show a blank row.
  *
- *  3. **`createdAt` is a Firestore `Timestamp`, not the `Long` the client stores.** All eleven
- *     writers use `FieldValue.serverTimestamp()`. The client entity's `createdAt` is a `Long` and
- *     its DAO sorts by it, so a document read from the server cannot be stored without a
+ *  3. **`createdAt` is a Firestore `Timestamp`, not the `Long` the client stores.** Server
+ *     notification writers use `FieldValue.serverTimestamp()`. The client entity's `createdAt` is a
+ *     `Long` and its DAO sorts by it, so a document read from the server cannot be stored without a
  *     conversion; storing the `Timestamp` object itself would fail or sort as zero.
  *
- *  4. **The vocabularies barely intersect.** The server writes eleven types
- *     (`ESCROW_LOCKED`, `PAYOUT_RELEASED`, `PAYOUT_PENDING`, `WITHDRAWAL_PENDING`,
- *     `REFUND_COMPLETED`, `REFUND_PARTIAL`, `VERIFICATION_DECISION`, `ACTIVATED`, `SUSPENDED`,
- *     `DISPUTE_RESOLVED`, `SAFETY_REPORT`); [NotificationRouting] knew five
- *     (`VERIFICATION_DECISION`, `PAYMENT_STATUS`, `DISPUTE_UPDATE`, `SOS_EVENT`, `NEW_QUOTE`) and
- *     sends everything else to [NotificationTarget.NONE]. Of the server's types, exactly one — the
- *     KYC decision — routes anywhere. A payment notification taps through to nothing.
+ *  4. **The vocabularies barely intersect.** The server now writes fifteen types, including public
+ *     provider request, request-update and contact-message notifications. The original router knew
+ *     only the client-side types and left most server types at [NotificationTarget.NONE]. The
+ *     current [NotificationRouting] explicitly maps the server's public-provider activity to the
+ *     caller-scoped provider inbox; `scripts/check_notification_vocabulary.mjs` keeps that contract
+ *     synchronized with the backend literals and typed helper unions.
  *
  *  5. **One writer addresses a mailbox nobody owns.** `SAFETY_REPORT` and the P0 page are written
  *     to `userId: "safety_desk"`, which is not a uid, has no device token and no client that reads
@@ -81,7 +80,10 @@ object NotificationVocabulary {
         // was filed against them cannot answer it before the deadline, and the deadline is what
         // stops a resident freezing a worker's payment indefinitely.
         "DISPUTE_FILED",
-        "SAFETY_REPORT"
+        "SAFETY_REPORT",
+        "PUBLIC_PROVIDER_REQUEST",
+        "PUBLIC_PROVIDER_REQUEST_UPDATE",
+        "PUBLIC_PROVIDER_MESSAGE"
     )
 
     /** Types the **client's own repository** writes locally (into Room only). */
@@ -138,10 +140,9 @@ object NotificationVocabulary {
      * A stored time reduced to the epoch milliseconds the client stores, sorts and renders
      * ("3m ago").
      *
-     * The backend writes a Firestore `Timestamp` (all eleven writers use
-     * `FieldValue.serverTimestamp()`), and the client's `createdAt` is a `Long`. This is the one
-     * conversion between them. `null` means "no usable time", which the caller renders as the
-     * row's arrival order rather than inventing a date.
+     * The backend writes a Firestore `Timestamp` (`FieldValue.serverTimestamp()`), and the client's
+     * `createdAt` is a `Long`. This is the one conversion between them. `null` means "no usable time",
+     * which the caller renders as the row's arrival order rather than inventing a date.
      */
     fun createdAtMillis(epochMillis: Long?): Long? = epochMillis?.takeIf { it > 0 }
 

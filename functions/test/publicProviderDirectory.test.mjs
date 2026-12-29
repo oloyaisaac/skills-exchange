@@ -344,7 +344,7 @@ test("callable wiring protects owner drafts, bounded public reads, review report
   assert.match(rules, /function accountCanUseProviderContact\(userId\)[\s\S]{0,300}accountDeletionLocked\(userId\)/);
   assert.match(rules, /match \/account_deletion_locks\/\{uid\}[\s\S]{0,100}allow read, write: if false/);
   assert.match(rules, /accountCanUseProviderContact\(resource\.data\.requesterUid\)/);
-  assert.match(rules, /accountCanUseProviderContact\(get\(threadPath\)\.data\.providerUid\)/);
+  assert.match(rules, /accountCanUseProviderContact\(get\(\/databases\/\$\(database\)\/documents\/provider_contact_threads\/\$\(threadId\)\)\.data\.providerUid\)/);
   const deletion = fs.readFileSync(path.join(ROOT, "functions/src/accountDeletion.ts"), "utf8");
   assert.match(deletion, /public_provider_service_requests/);
   assert.match(deletion, /verified_provider_skills/);

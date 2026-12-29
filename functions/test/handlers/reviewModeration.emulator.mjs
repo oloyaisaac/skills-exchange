@@ -25,6 +25,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import admin from "firebase-admin";
 import functionsTest from "firebase-functions-test";
+import { rateDocId } from "../../lib/rateLimit.js";
 
 const lib = await import("../../lib/index.js");
 
@@ -36,7 +37,9 @@ const JOB = "job-review";
 
 const wrap = (fn) => functionsTest({ projectId: PROJECT_ID }).wrap(fn);
 const asUser = (uid) => ({ auth: { uid, token: {} } });
-const asAdmin = () => ({ auth: { uid: ADMIN, token: { admin: true } } });
+const asAdmin = (uid = ADMIN) => ({
+  auth: { uid, token: { admin: true, firebase: { sign_in_second_factor: "phone" } } },
+});
 
 const doReport = (ctx, data) => wrap(lib.reportReview)(data, ctx);
 const doDecide = (ctx, data) => wrap(lib.decideReviewReport)(data, ctx);
@@ -46,6 +49,11 @@ async function reset(db, ratings, stats) {
     const snap = await db.collection(name).get().catch(() => ({ docs: [] }));
     await Promise.all(snap.docs.map((doc) => doc.ref.delete()));
   }
+  // Each test uses these stable fixture UIDs, but the production callable limiter persists across calls.
+  // Reset only this callable's test actors so independent scenarios do not consume one another's budget.
+  await Promise.all([AUTHOR, SUBJECT, THIRD, ADMIN].map((uid) =>
+    db.collection("callable_rate_limits").doc(rateDocId("reportReview", uid)).delete()
+  ));
   for (const [id, data] of Object.entries(ratings ?? {})) {
     await db.collection("ratings").doc(id).set(data);
   }
@@ -208,7 +216,7 @@ test("the review's subject cannot decide the report about their own review", asy
     () =>
       wrap(lib.decideReviewReport)(
         { reportId, outcome: "HIDE", rationale: "I am the subject and I want this review hidden now." },
-        { auth: { uid: SUBJECT, token: { admin: true } } }
+        asAdmin(SUBJECT)
       ),
     (error) => error.code === "failed-precondition" && /conflict of interest/i.test(String(error.message)),
   );

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -256,7 +257,7 @@ private fun ProviderServiceRequestCard(
                 Text(requestStatusLabel(request.status), fontSize = 10.sp, color = MaterialTheme.colorScheme.primary)
             }
             Text(request.message, fontSize = 12.sp)
-            Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(request.createdAtMillis)), fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(request.createdAtMillis)), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (request.viewerRole == "PROVIDER" && request.status == "OPEN") {
                     OutlinedButton(onClick = { onRespond(request.requestId, "ACKNOWLEDGED") }, enabled = !actionState.isWorking) {
@@ -378,10 +379,10 @@ private fun ContactMessageBubble(message: PublicProviderContactMessage, isSelf: 
                 Text(
                     stringResource(if (isSelf) R.string.public_provider_contact_you else R.string.public_provider_contact_other),
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 9.sp
+                    fontSize = 10.sp
                 )
                 Text(message.body, fontSize = 12.sp)
-                Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(message.createdAtMillis)), fontSize = 8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(message.createdAtMillis)), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

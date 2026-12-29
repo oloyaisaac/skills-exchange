@@ -193,7 +193,7 @@ fun SearchModal(
                                 if (directoryState.isRefreshing) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp)
                                 Text(
                                     stringResource(R.string.public_provider_last_checked, formatPublicProviderServerTime(checkedAt)),
-                                    fontSize = 9.sp,
+                                    fontSize = 10.sp,
                                     color = Slate500
                                 )
                             }

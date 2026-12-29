@@ -1483,6 +1483,7 @@
     <string name="public_provider_editor_service_area">Service areas, separated by commas</string>
     <string name="public_provider_editor_service_area_help">Use neighborhood or district names only. Do not enter a street or home address.</string>
     <string name="public_provider_editor_area_required">Choose at least one service area.</string>
+    <string name="public_provider_editor_area_invalid">Use 1–8 service areas, each no longer than 80 characters.</string>
     <string name="public_provider_editor_services">Services you offer</string>
     <string name="public_provider_editor_services_help">Choose one to ten services from the platform taxonomy. This selection is not a verification claim.</string>
     <string name="public_provider_editor_service_search">Filter services in this category</string>

@@ -5644,7 +5644,7 @@ class FirebaseService(private val context: Context? = null) {
         cursor: DisputePageCursor? = null,
         limit: Int = 25
     ): Result<PartyDisputePage> = try {
-        require(limit in 1L..5L0)
+        require(limit in 1..50)
         val cursorPayload = cursor?.let { mapOf("disputeId" to it.disputeId) }
         val result = FirebaseFunctions.getInstance()
             .getHttpsCallable("getMyDisputePage")

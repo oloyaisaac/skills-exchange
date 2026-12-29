@@ -115,8 +115,8 @@ service cloud.firestore {
     }
 
     function accountCanUseProviderContact(userId) {
-      let accountPath = /databases/$(database)/documents/users/$(userId);
-      return exists(accountPath) && !accountDeletionLocked(userId);
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        !accountDeletionLocked(userId);
     }
 
     // Item C: is a capability paused by an outage window?
@@ -1512,15 +1512,15 @@ service cloud.firestore {
 
       match /messages/{messageId} {
         function canReadParentThread() {
-          let threadPath = /databases/$(database)/documents/provider_contact_threads/$(threadId);
-          return isAuthenticated() && exists(threadPath) &&
-            get(threadPath).data.get('deletionStatus', '') != 'PURGING' &&
-            get(threadPath).data.requesterUid is string &&
-            get(threadPath).data.providerUid is string &&
-            request.auth.uid in get(threadPath).data.participantUids &&
-            get(threadPath).data.participantUids.size() == 2 &&
-            accountCanUseProviderContact(get(threadPath).data.requesterUid) &&
-            accountCanUseProviderContact(get(threadPath).data.providerUid);
+          return isAuthenticated() &&
+            exists(/databases/$(database)/documents/provider_contact_threads/$(threadId)) &&
+            get(/databases/$(database)/documents/provider_contact_threads/$(threadId)).data.get('deletionStatus', '') != 'PURGING' &&
+            get(/databases/$(database)/documents/provider_contact_threads/$(threadId)).data.requesterUid is string &&
+            get(/databases/$(database)/documents/provider_contact_threads/$(threadId)).data.providerUid is string &&
+            request.auth.uid in get(/databases/$(database)/documents/provider_contact_threads/$(threadId)).data.participantUids &&
+            get(/databases/$(database)/documents/provider_contact_threads/$(threadId)).data.participantUids.size() == 2 &&
+            accountCanUseProviderContact(get(/databases/$(database)/documents/provider_contact_threads/$(threadId)).data.requesterUid) &&
+            accountCanUseProviderContact(get(/databases/$(database)/documents/provider_contact_threads/$(threadId)).data.providerUid);
         }
         allow read: if canReadParentThread();
         allow create, update, delete: if false;

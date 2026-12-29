@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -134,7 +135,7 @@ fun PublicProviderDirectoryScreen(
                     Text(
                         stringResource(R.string.public_provider_last_checked, formatPublicProviderServerTime(checkedAt)),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 9.sp
+                        fontSize = 10.sp
                     )
                 }
             }
@@ -339,7 +340,7 @@ private fun PublicProviderFacts(provider: PublicProviderDirectoryEntry, compact:
         )
         val price = provider.publishedStartingPrice.value?.takeIf { provider.publishedStartingPrice.isCurrent && it.priceMinor > 0 }
         FactCell(
-            icon = { Text(stringResource(R.string.currency_ugx_code), fontSize = 8.sp, fontWeight = FontWeight.Bold) },
+            icon = { Text(stringResource(R.string.currency_ugx_code), fontSize = 10.sp, fontWeight = FontWeight.Bold) },
             label = price?.let {
                 stringResource(R.string.public_provider_starting_price, CurrencyRegion.formatMinor(it.priceMinor, CurrencyRegion.UGANDA), unitLabel(it.unit))
             } ?: stringResource(R.string.public_provider_price_on_request),

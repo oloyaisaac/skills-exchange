@@ -202,17 +202,15 @@ service firebase.storage {
     // reads require the current server-owned profile to be published and to name this exact object.
     // The private account avatar and KYC folders below never satisfy this policy.
     function publicProviderAccountAvailable(userId) {
-      let accountPath = /databases/(default)/documents/users/$(userId);
-      let deletionLockPath = /databases/(default)/documents/account_deletion_locks/$(userId);
-      return firestore.exists(accountPath) && !firestore.exists(deletionLockPath);
+      return firestore.exists(/databases/(default)/documents/users/$(userId)) &&
+        !firestore.exists(/databases/(default)/documents/account_deletion_locks/$(userId));
     }
 
     function publicProviderPhotoConsent(userId, objectPath) {
-      let profile = firestore.get(/databases/(default)/documents/provider_directory/$(userId)).data;
       return publicProviderAccountAvailable(userId) &&
-        profile.published == true &&
-        profile.publishPhoto == true &&
-        profile.photoStoragePath == objectPath;
+        firestore.get(/databases/(default)/documents/provider_directory/$(userId)).data.published == true &&
+        firestore.get(/databases/(default)/documents/provider_directory/$(userId)).data.publishPhoto == true &&
+        firestore.get(/databases/(default)/documents/provider_directory/$(userId)).data.photoStoragePath == objectPath;
     }
 
     match /public_provider_photos/{userId}/{photoName} {

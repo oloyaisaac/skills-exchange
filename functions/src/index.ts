@@ -13508,7 +13508,11 @@ export const getPublicProviderProfile = functions.runWith(callable()).https.onCa
     const rawProfile = await db.collection("provider_directory").doc(uid).get();
     if (!rawProfile.exists) throw new functions.https.HttpsError("not-found", "This provider profile is not published.");
     const now = Date.now();
-    const loaded = await loadPublicProvider(uid, rawProfile.data(), now, publicOrigin(data));
+    const origin = publicOrigin({
+      originLatitude: data?.originLatitude,
+      originLongitude: data?.originLongitude,
+    });
+    const loaded = await loadPublicProvider(uid, rawProfile.data(), now, origin);
     if (!loaded) throw new functions.https.HttpsError("not-found", "This provider is not currently listed.");
 
     const [ratingsSnap] = await Promise.all([

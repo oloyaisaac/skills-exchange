@@ -103,25 +103,32 @@ export function extractQueries(text, collectionConsts = {}) {
 
 /** Does this shape genuinely need a composite index? */
 export function needsComposite(q) {
-  if (q.arrayField) return true;
+  const equalities = q.equalities || [];
   const ranges = q.ranges || [];
+  // A lone array-contains uses Firestore's automatic single-field array index. It needs a composite
+  // only when the same query also touches another field by equality, range, or ordering.
+  if (q.arrayField && [...equalities, ...ranges, ...(q.orderBy ? [q.orderBy] : [])].some((field) => field !== q.arrayField)) {
+    return true;
+  }
   // A range always implies an ordering, so it needs a composite index as soon as anything else
   // in the query touches a different field — or as soon as there is more than one range field.
   if (ranges.length > 0) {
-    const others = [...q.equalities, ...(q.orderBy ? [q.orderBy] : [])];
+    const others = [...equalities, ...(q.orderBy ? [q.orderBy] : [])];
     if (others.some((f) => !ranges.includes(f))) return true;
     if (ranges.length > 1) return true;
   }
-  if (q.orderBy && q.equalities.length > 0 && !q.equalities.includes(q.orderBy)) return true;
+  if (q.orderBy && equalities.length > 0 && !equalities.includes(q.orderBy)) return true;
   return false;
 }
 
-/** The fields a query needs indexed, in Firestore's required order (equality, range, orderBy). */
+/** The fields a query needs indexed, with array-contains first, then equality, range, and orderBy. */
 export function requiredIndexFields(q) {
-  const eq = [...new Set(q.equalities)];
-  const rg = (q.ranges || []).filter((f) => !eq.includes(f));
-  const ob = q.orderBy && !eq.includes(q.orderBy) && !rg.includes(q.orderBy) ? [q.orderBy] : [];
-  return [...eq, ...rg, ...ob];
+  const eq = [...new Set(q.equalities || [])].filter((field) => field !== q.arrayField);
+  const rg = (q.ranges || []).filter((f) => !eq.includes(f) && f !== q.arrayField);
+  const ob = q.orderBy && !eq.includes(q.orderBy) && !rg.includes(q.orderBy) && q.orderBy !== q.arrayField
+    ? [q.orderBy]
+    : [];
+  return [...(q.arrayField ? [q.arrayField] : []), ...eq, ...rg, ...ob];
 }
 
 /** Would Firestore refuse to create a composite index for this shape? */
@@ -141,16 +148,29 @@ function indexSignature(index) {
 
 /** Does `index` cover `query`? Firestore: equality fields in any order, then orderBy field last. */
 export function indexCovers(index, query) {
-  const eqFields = index.fields.filter((f) => !f.arrayConfig).map((f) => f.fieldPath);
-  if (index.fields.some((f) => f.arrayConfig)) {
-    return query.arrayField && index.fields[0].fieldPath === query.arrayField;
+  const arrayIndex = index.fields.find((field) => field.arrayConfig === "CONTAINS");
+  if (query.arrayField) {
+    // Composite array indexes must carry the requested array field first, then every other
+    // equality/range/order field the query needs. Merely matching the array field is insufficient.
+    if (!arrayIndex || index.fields[0] !== arrayIndex || arrayIndex.fieldPath !== query.arrayField) return false;
+    const wanted = requiredIndexFields(query).slice(1);
+    const remaining = index.fields.slice(1).map((field) => field.fieldPath);
+    if (!wanted.every((field) => remaining.includes(field))) return false;
+    const trailing = wanted[wanted.length - 1];
+    if ((query.orderBy || (query.ranges || []).length > 0) && wanted.length > (query.equalities || []).length) {
+      if (index.fields[index.fields.length - 1].fieldPath !== trailing) return false;
+    }
+    return true;
   }
+  if (arrayIndex) return false;
+
+  const eqFields = index.fields.map((field) => field.fieldPath);
   const wanted = requiredIndexFields(query);
   // Every needed field must be present, and the trailing (range/orderBy) field must come last —
   // a range or orderBy only reads as one contiguous slice when it sorts the index last.
-  if (!wanted.every((f) => eqFields.includes(f))) return false;
+  if (!wanted.every((field) => eqFields.includes(field))) return false;
   const trailing = wanted[wanted.length - 1];
-  if ((query.orderBy || (query.ranges || []).length > 0) && wanted.length > query.equalities.length) {
+  if ((query.orderBy || (query.ranges || []).length > 0) && wanted.length > (query.equalities || []).length) {
     if (index.fields[index.fields.length - 1].fieldPath !== trailing) return false;
   }
   return true;
@@ -279,7 +299,21 @@ function selftest() {
   eq("all-equality needs none", needsComposite({ equalities: ["a", "b"], orderBy: null, arrayField: null }), false);
   eq("orderBy on same field needs none", needsComposite({ equalities: ["c"], orderBy: "c", arrayField: null }), false);
   eq("orderBy on other field needs one", needsComposite({ equalities: ["a"], orderBy: "c", arrayField: null }), true);
-  eq("array-contains needs one", needsComposite({ equalities: ["a"], orderBy: null, arrayField: "t" }), true);
+  eq(
+    "array-contains alone uses its automatic single-field index",
+    needsComposite({ equalities: [], ranges: [], orderBy: null, arrayField: "t" }),
+    false
+  );
+  eq(
+    "array-contains plus equality needs one composite",
+    needsComposite({ equalities: ["a"], ranges: [], orderBy: null, arrayField: "t" }),
+    true
+  );
+  eq(
+    "array-contains plus a different order field needs one composite",
+    needsComposite({ equalities: [], ranges: [], orderBy: "createdAt", arrayField: "t" }),
+    true
+  );
   eq(
     "equality + range on another field needs one",
     needsComposite({ equalities: ["a"], ranges: ["b"], orderBy: null, arrayField: null }),
@@ -302,7 +336,12 @@ function selftest() {
   eq("two real fields allowed", isRejectedComposite(["a", "b"]), null);
 
   // coverage
-  const idx = (c, fs) => ({ collectionGroup: c, fields: fs.map(([p, o]) => ({ fieldPath: p, order: o })) });
+  const idx = (c, fs) => ({
+    collectionGroup: c,
+    fields: fs.map(([p, o]) => o === "CONTAINS"
+      ? { fieldPath: p, arrayConfig: "CONTAINS" }
+      : { fieldPath: p, order: o }),
+  });
   eq(
     "equality+order covered",
     indexCovers(idx("xs", [["a", "ASC"], ["c", "DESC"]]), { equalities: ["a"], orderBy: "c" }),
@@ -326,6 +365,27 @@ function selftest() {
   eq(
     "equality+range index with range first does not cover",
     indexCovers(idx("xs", [["b", "ASC"], ["a", "ASC"]]), { equalities: ["a"], ranges: ["b"], orderBy: null }),
+    false
+  );
+  eq(
+    "array+equality composite covers every required field",
+    indexCovers(idx("xs", [["tags", "CONTAINS"], ["status", "ASC"]]), {
+      equalities: ["status"], ranges: [], orderBy: null, arrayField: "tags",
+    }),
+    true
+  );
+  eq(
+    "array index missing the equality field does not cover",
+    indexCovers(idx("xs", [["tags", "CONTAINS"], ["other", "ASC"]]), {
+      equalities: ["status"], ranges: [], orderBy: null, arrayField: "tags",
+    }),
+    false
+  );
+  eq(
+    "array index with the wrong array field does not cover",
+    indexCovers(idx("xs", [["other", "CONTAINS"], ["status", "ASC"]]), {
+      equalities: ["status"], ranges: [], orderBy: null, arrayField: "tags",
+    }),
     false
   );
 

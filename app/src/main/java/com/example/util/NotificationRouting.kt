@@ -23,6 +23,7 @@ enum class NotificationTarget {
     WALLET, // EscrowWalletSheet — payment / escrow status
     TRUST_SAFETY, // TrustSafetySheet — disputes & SOS events
     QUOTE_COMPARISON, // Quote comparison sheet for the linked job
+    PROVIDER_INBOX, // Caller-scoped public-provider requests and conversations
     NONE // No navigation target — fall back to mark-read only
 }
 
@@ -49,6 +50,10 @@ object NotificationRouting {
 
         // Quote activity opens the comparison sheet for the linked job.
         "NEW_QUOTE", "QUOTE_ACCEPTED", "QUOTE_REJECTED" -> NotificationTarget.QUOTE_COMPARISON
+
+        // Provider requests and contact messages open the current account's bounded inbox.
+        "PUBLIC_PROVIDER_REQUEST", "PUBLIC_PROVIDER_REQUEST_UPDATE", "PUBLIC_PROVIDER_MESSAGE" ->
+            NotificationTarget.PROVIDER_INBOX
 
         // TRAINING_REQUIREMENT deliberately has no destination yet: training is a destination
         // inside the worker flow that this screen does not own.

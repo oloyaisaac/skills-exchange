@@ -133,9 +133,16 @@ class FirestoreUsersReadPrivacyTest {
             Regex("allow create: if[^;]*capabilityPaused\\('ONBOARDING'\\)").containsMatchIn(block)
         )
         assertTrue(
-            "update must refuse privileged fields AND refuse an identity change once verified",
-            block.contains("allow update: if isDocOwner(userId) && !touchesPrivilegedUserFields()")
-                && block.contains("&& (!changesIdentityField() || !isVerifiedIdentity(userId));")
+            "update must remain owner-only and honor the account-deletion fence",
+            block.contains("allow update: if isDocOwner(userId) && !accountDeletionLocked(userId) &&")
+        )
+        assertTrue(
+            "update must refuse privileged fields and server-managed age confirmations",
+            block.contains("!touchesPrivilegedUserFields() && !touchesAgeConfirmation()")
+        )
+        assertTrue(
+            "update must refuse an identity change once verified",
+            block.contains("&& (!changesIdentityField() || !isVerifiedIdentity(userId));")
         )
         assertTrue(
             "the privileged-field guard must still cover the worker authorization fields",

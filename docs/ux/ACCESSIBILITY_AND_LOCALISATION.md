@@ -9,7 +9,7 @@ and the debt that is left — counted, not described.
 ## 1. What a screen-reader user gets now
 
 The semantics live in one place, `app/src/main/java/com/example/ui/a11y/Accessibility.kt`, so the
-intent is reviewable rather than scattered through 169 composables:
+intent is reviewable rather than scattered through 192 composables:
 
 | Modifier | What it answers | Applied to |
 |---|---|---|
@@ -55,8 +55,8 @@ Before R12 the app had **one** string resource. R12 introduced the first **15** 
 `res/values-sw/` locale, covering copy a user cannot afford to misunderstand: the panic and stand-down
 labels, the emergency dispatch heading, the release action and its failure, the offline banner, the
 safety desk title and empty state, and the four onboarding landmarks. The locale has since grown to
-**1,225** base resources used through **1,174** `stringResource(...)` call sites; the current UI tree
-also has **174** inline sentences across **169** composables, below the frozen 187-sentence ceiling.
+**1,376** base string resources and **1,349** `stringResource(...)` call sites; the current UI tree
+also has **175** inline sentences across **192** composables, below the frozen 187-sentence ceiling.
 
 User-facing strings are used through `stringResource(...)` in `OfflineStatusBar`,
 `EscrowAndProofSheet` and `OnboardingScreen`, and a test renders the escrow sheet under
@@ -76,7 +76,7 @@ awaiting review like everything else here. A mistranslation no longer means a co
 a person agreed to something other than what they were shown. Review this text first, and record who
 reviewed it and when.
 
-**The remaining debt is 174 inline sentences** across 169 composables. `scripts/check_ui_copy.mjs`
+**The remaining debt is 175 inline sentences** across 192 composables. `scripts/check_ui_copy.mjs`
 records that number as a baseline and **fails the build if it rises** — so new copy must be a resource
 even while the old copy is still inline. Lowering the baseline is the unfinished half of R12-P2-01.
 
@@ -122,7 +122,7 @@ difference between *having* a translation and *shipping* the language.
 
 1. **No human accessibility or translation review.** No TalkBack pass, no Accessibility Scanner run, no
    native-speaker review of `values-sw`.
-2. **174 inline sentences** remain; the 187 ceiling freezes that number from growing but does not shrink it.
+2. **175 inline sentences** remain; the 187 ceiling freezes that number from growing but does not shrink it.
 3. **No dark-theme contrast assertions**, and no rendered screenshots to compare.
 4. **No RTL evidence.** `supportsRtl` is declared; nothing exercises it.
 5. **No instrumented test.** Everything above runs on the JVM under Robolectric; nothing runs on a

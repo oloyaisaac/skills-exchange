@@ -26,10 +26,9 @@ class NotificationVocabularyTest {
 
     @Test
     fun `every type the backend is known to write is declared`() {
-        // The twelve `type:` literals in functions/src. Kept exact rather than "at least": a type
-        // silently disappearing from the backend is as much a defect as one appearing. `DISPUTE_FILED`
-        // arrived with the `fileDispute` callable (REM-027) -- and caught the omission, because a type
-        // the backend writes and this list does not know is a notification that renders as a blank,
+        // The fifteen backend notification types, including the public-provider request/message
+        // types. Kept exact rather than "at least": a type silently disappearing is as much a defect
+        // as one appearing. A type the backend writes and this list does not know renders as a blank,
         // unroutable row.
         assertEquals(
             setOf(
@@ -44,16 +43,19 @@ class NotificationVocabularyTest {
                 "SUSPENDED",
                 "DISPUTE_RESOLVED",
                 "DISPUTE_FILED",
-                "SAFETY_REPORT"
+                "SAFETY_REPORT",
+                "PUBLIC_PROVIDER_REQUEST",
+                "PUBLIC_PROVIDER_REQUEST_UPDATE",
+                "PUBLIC_PROVIDER_MESSAGE"
             ),
             NotificationVocabulary.SERVER_TYPES
         )
     }
 
     @Test
-    fun `the two vocabularies overlap in more than one place`() {
-        // This is the defect in one assertion. Before R38 the overlap was exactly one value
-        // (VERIFICATION_DECISION), so ten of the backend's eleven types routed nowhere.
+    fun `server and local vocabularies share only the verification decision`() {
+        // The remaining overlap is exactly the locally-written verification decision; server-only
+        // values, including the public-provider inbox events, are still independently declared.
         val overlap = NotificationVocabulary.SERVER_TYPES intersect NotificationVocabulary.LOCAL_TYPES
         assertEquals(setOf("VERIFICATION_DECISION"), overlap)
     }
@@ -112,6 +114,13 @@ class NotificationVocabularyTest {
     }
 
     @Test
+    fun `public provider requests and messages open the provider inbox`() {
+        assertEquals(NotificationTarget.PROVIDER_INBOX, NotificationRouting.targetFor("PUBLIC_PROVIDER_REQUEST"))
+        assertEquals(NotificationTarget.PROVIDER_INBOX, NotificationRouting.targetFor("PUBLIC_PROVIDER_REQUEST_UPDATE"))
+        assertEquals(NotificationTarget.PROVIDER_INBOX, NotificationRouting.targetFor("PUBLIC_PROVIDER_MESSAGE"))
+    }
+
+    @Test
     fun `case and padding do not change the destination`() {
         // The sanitiser upper-cases incoming push types; a locally written row is already canonical.
         // Both must resolve the same way rather than the push path being the only one that works.
@@ -148,7 +157,7 @@ class NotificationVocabularyTest {
 
     @Test
     fun `a firestore timestamp becomes the same epoch milliseconds`() {
-        // All eleven backend writers use FieldValue.serverTimestamp(), so this is the ONLY shape a
+        // Server notification writers use FieldValue.serverTimestamp(), so this is the shape a
         // server-written notification arrives in — not an alternative to the one above.
         assertEquals(1_700_000_000_000L, NotificationVocabulary.createdAtMillis(1_700_000_000L, 0))
         // Sub-millisecond precision is truncated, not rounded: a row must not claim to be newer
