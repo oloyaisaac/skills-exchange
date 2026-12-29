@@ -1,3 +1,25 @@
+## 2026-11-24 — Kampala execution tracker census and KYC evidence reconciliation (NO-GO)
+
+Added `docs/triage/KAMPALA_PILOT_EXECUTION_TRACKER_2026-11-24.md`, an inventory of every existing non-DONE
+PRD story (168 rows; no duplicate/new PRD IDs) with priority, category, source status, dependencies, files,
+implementation notes, executed tests, evidence, SHA, blocker and next action. Recomputed `prd.json`: 403
+unique stories, 235 DONE, 168 non-DONE, with a 113-ID `completed_stories` list that disagrees with object
+statuses. The reciprocal `GAP-002`/`GAP-003` dependency remains unchanged.
+
+Reconciled a separate status conflict: PRD `GAP-002/003` remain VERIFICATION_PENDING, while `REM-101` and
+`docs/SKILLS_EXCHANGE_REMAINING_WORK.md` call them CLOSED/WIRED. REM-101 explicitly excludes real Firebase
+acceptance. The tracker/readiness addendum preserves PRD status and distinguishes source/FakeFirestore tests
+from Android/emulator/device evidence. Current KYC/correction/guarantor selection passed 99/99; reviewer/audit/
+capability selection passed 71/71; stale-document claim guard passed. No Android build, Firebase Emulator, live
+worker/reviewer journey, deployment, payment, legal approval or field operation was performed.
+
+Fresh Android source search did not reproduce the earlier report's claimed fresh-install provider seed; the
+browse DAO excludes legacy IDs `prov_1`–`prov_8`, and a shared directory-list read path/consented worker cohort
+remain unverified. D-48/D-86 and payment deferrals were not changed; Kampala remains **NO-GO**. PR #289 is
+reported MERGED at `aac20b26c63d399c28040f12a249f8e10b7c43e2`; GitHub's `mergedAt` metadata is future-dated
+relative to the audit clock. The focused SOS classification commit `48a914ce` is not in fetched `origin/main`;
+no PR action, push, or separate worktree was performed in this cycle. Tracked coverage deletions were preserved.
+
 ## 2026-11-24 — Native operator destinations decommissioned; dashboard decision remains open
 
 Current checkout: branch `arena/15535ed2-skills-exchange`, HEAD `6eb585e2`. The Android drawer and

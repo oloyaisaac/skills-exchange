@@ -3289,3 +3289,30 @@ Storage structural/static assertions 5/5 PASS. These do not run Android/Gradle, 
 real Firebase deployment, live providers, messaging acceptance, or field journeys. Java/JDK and Firebase CLI
 were absent. No application source was changed; no provider request, deployment, account activation, or money
 movement was performed.
+
+## 2026-11-24 — Revalidation and focused audit-classification task
+
+This is a continuation of the pilot overlay, not a new PRD story. Current branch `arena/15535ed2-skills-exchange`
+is pinned by the session; current local `HEAD` is `48a914ce9080e5288e1fadbbf1163c8c3f5cb647`. Latest
+`origin/main` is `aac20b26c63d399c28040f12a249f8e10b7c43e2`; local `48a914ce` is not its ancestor. GitHub reports
+PR #289 MERGED at that commit, even though the current session note describes `pr_open`; the API `mergedAt`
+(2026-12-29) is future-dated relative to this audit clock, so the timestamp is not used as chronology. No PR
+state change was attempted. The code commit is local and not pushed; no new integration PR exists. The 75 absent
+tracked `functions/coverage/tmp` files were left untouched.
+
+### Per-task record
+
+| ID | Description | Priority | Category | Current status | PRD status | Dependencies | Files affected | Implementation notes | Tests executed | Evidence | Commit SHA | Blocker | Next action |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| SAFETY-011 | Tamper-evident audit trail for reading another person's private data — one classification subtask only | P1 | Privacy / admin audit | TESTING | VERIFICATION_PENDING | None recorded in PRD | `scripts/check_admin_audit_written.mjs`; `functions/test/adminAuditClassification.test.mjs` | Removed `getSosQueue` from READ_ONLY; checker now rejects sensitive-read/read-only and mutation/read-only overlaps. This does not close the full story. | Focused Node 18/18; Functions `npm test` 3074/3074; build and lint pass; audit guard pass (17/18/11/53). | Checker output plus `functions/test/sensitiveReadWiring.test.mjs` and `functions/test/callables/incidentCapability.test.mjs`; no emulator. | `48a914ce9080e5288e1fadbbf1163c8c3f5cb647` | Remaining private reads, full authorization/purpose/projection review and fail-closed emulator behavior are not accepted. | Review all sensitive reads and run grant/denial/audit-failure emulator cases when tooling is available. |
+
+### Current inventory and correction notes
+
+- `prd.json` story-object census is 403 total / 235 DONE / 168 unfinished; P0 incomplete 52 and P1 incomplete 59. Top-level `completed_stories` has 113 unique IDs, does not match story-object statuses, and is not being silently rewritten. `GAP-002`/`GAP-003` dependency cycle is recorded in `docs/triage/KAMPALA_PILOT_EXECUTION_TRACKER_2026-11-24.md`; no PRD status or dependency was changed. Further inspection found `REM-101` marked DONE and the remaining-work document calls both stories CLOSED/WIRED, while the canonical PRD still says VERIFICATION_PENDING and REM-101 excludes real-Firebase proof. Treat the pair as coupled and preserve PRD status pending authorized end-to-end evidence.
+- Fresh source search did not reproduce the earlier report's claim that a new local database seeds eight approved fake workers. Current DAO excludes legacy fixture IDs `prov_1`–`prov_8`; real shared provider directory/cohort remain unverified (`FULL-026/027`). See the readiness-report revalidation addendum.
+- `ADMIN-001 UNVERIFIED`, `AUDIT-ADMIN-WEB BLOCKED`, `REM-132 IN_PROGRESS`, and pilot **NO-GO** remain unchanged. No worker was activated, no legal/operator approval invented, no money path enabled, and no deployment made.
+- Functions npm audit: 29 moderate, 0 high/critical; dashboard audit: 0 vulnerabilities. No dependency upgrade applied. `node scripts/secret_scan.mjs` passes.
+- Current tracker-cycle tests: KYC submission/correction/guarantor selection 99/99; reviewer/audit/capability selection 71/71; stale-claim, story-status/coverage/traceability, strict 168-row tracker, admin-audit-classification and whitespace checks PASS. These are Node/source-wiring/FakeFirestore checks only; no Firebase emulator or Android/device acceptance.
+- No Java, Firebase CLI or adb; no emulator, Android/device acceptance, Firebase/Vercel deployment, SMS/FCM delivery, legal review, field pilot, backup restore, or rollback test ran.
+
+The existing 50-row dashboard ledger still lacks original per-row description, priority, dependency and commit-SHA fields. Those values are not invented. Its task-18 follow-up is recorded in `docs/verification/ADMIN_DASHBOARD_50_TASKS.md`; the new 168-row tracker uses existing PRD story IDs and includes all requested fields with unknowns explicitly marked.
