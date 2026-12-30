@@ -118,7 +118,7 @@ jobs:
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
             # Full Functions suite: pure-core tests plus callable tests, count pinned by check_suite_counts.
-            grep -qx "# pass 3125" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 3138" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -209,7 +209,7 @@ jobs:
           set -o pipefail
           npm run test:callables 2>&1 | tee /tmp/callables.log | grep -E "^# (pass|fail) "
           grep -qx "# fail 0" /tmp/callables.log
-          grep -qx "# pass 701" "/tmp/callables.log"
+          grep -qx "# pass 713" "/tmp/callables.log"
 
   supply-chain:
     name: Supply chain (SBOM, licences, hygiene)

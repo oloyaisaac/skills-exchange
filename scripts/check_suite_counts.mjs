@@ -45,8 +45,8 @@ function read(rel) {
 }
 
 /**
- * Suites whose pass count CI pins. `testPattern` counts declarations in the source; `ciPattern`
- * finds the pinned number in the workflow. Keeping both explicit means a mismatch names the file.
+ * Suites whose pass count CI pins. `testPattern` counts top-level and nested declarations in the source;
+ * `ciPattern` finds the pinned number in the workflow. Keeping both explicit means a mismatch names the file.
  */
 const SUITES = [
   {
@@ -114,7 +114,9 @@ const SUITES = [
     // registered suite with their own pin below; `filePattern` is matched against a NON-recursive
     // readdir, so a subdirectory is never counted here twice.
     filePattern: /\.test\.mjs$/,
-    testPattern: /^\s*test\(/gm,
+    // The callable auth-binding regression contains two `t.test()` children. `node:test` counts those
+    // as passing TAP checks too, so the source-derived pin must include both child declarations.
+    testPattern: /^\s*(?:test|await t\.test)\(/gm,
     // The workflow pins the count inside a `for run in 1 2 3` loop, so the filename carries `$run`.
     ciPattern: /grep -qx "# pass (\d+)" "\/tmp\/unit-run-\$run\.log"/,
   },
@@ -125,7 +127,8 @@ const SUITES = [
     name: "Backend callables (node:test)",
     dir: "functions/test/callables",
     filePattern: /\.test\.mjs$/,
-    testPattern: /^\s*test\(/gm,
+    // Count nested child cases as well as top-level cases, matching node:test's TAP totals.
+    testPattern: /^\s*(?:test|await t\.test)\(/gm,
     ciPattern: /grep -qx "# pass (\d+)" "\/tmp\/callables\.log"/,
   },
 ];
@@ -572,8 +575,18 @@ test("duplicate", () => {});
       return () => writeFileSync(p, original);
     }, `ci.yml pins ${callablesPin}`);
 
-    // 5. A stale count quoted in the strategy document.
-    expectFail("5 stale documented count", () => {
+    // 5. Nested `node:test` cases contribute to TAP's passing total just like top-level cases.
+    // Prove this guard's source counter includes them, rather than only noticing when CI runs.
+    expectFail("5 nested test declaration", () => {
+      const p = join(tmp, "functions/test/callables/incidentIntakeAuthorization.test.mjs");
+      const original = readFileSync(p, "utf8");
+      const parent = 'test("a caller cannot attach an unrelated job or name a non-participant", async (t) => {';
+      writeFileSync(p, original.replace(parent, `${parent}\n  await t.test("extra nested case", () => {});`));
+      return () => writeFileSync(p, original);
+    }, `ci.yml pins ${callablesPin}`);
+
+    // 6. A stale count quoted in the strategy document.
+    expectFail("6 stale documented count", () => {
       const p = join(tmp, STRATEGY);
       const original = readFileSync(p, "utf8");
       writeFileSync(p, original.replace(/(Backend coverage floor[^\n]*?\*\*)\d+(\*\*)/, "$1999$2"));
@@ -586,7 +599,7 @@ test("duplicate", () => {});
       process.exit(1);
     }
     console.log(
-      "check_suite_counts --selftest: OK (faithful fixture passes; a wrong pin, a deleted pin, a missing source, a duplicated test and a stale documented count are each refused for their intended reason)",
+      "check_suite_counts --selftest: OK (faithful fixture passes; wrong/deleted pins, a missing source, duplicated top-level and nested tests, and a stale documented count are each refused for their intended reason)",
     );
   } finally {
     rmSync(tmp, { recursive: true, force: true });

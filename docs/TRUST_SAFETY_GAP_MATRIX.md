@@ -1,6 +1,6 @@
 # Trust, Safety, Privacy and Payments — Gap Matrix
 
-**Date:** 2026-11-24 (re-verified after merging the branch's earlier history and `origin/main` @ `00cf672`)
+**Date:** 2026-11-24 (re-verified after merging `origin/main` @ `a8dc8fa6`; local Functions verification refreshed)
 **Branch:** `arena/15535ed2-skills-exchange`
 
 > **Historical post-merge snapshot retained, not current verification:** at the earlier post-merge
@@ -46,7 +46,7 @@ that a reader can reproduce with one command, and every "not implemented" claim 
 | Constraint | Consequence | How it is recorded |
 |---|---|---|
 | No Java runtime (`java: command not found`) | 113 Kotlin files cannot be compiled; no Android UI can be built, run or screenshot-tested | Every Android item is **BLOCKED**, never "done" |
-| No Firestore emulator (needs Java) | `firestore.rules` edits cannot be executed against the 140-declaration rules suite, so a rules change would be an unverified claim | **No rules file was edited.** Rules gaps are BLOCKED |
+| No local Firestore emulator (needs Java) | This branch changes direct reads of `trade_licences`; the rules change was not executed locally | The configured CI rules job runs 240 cases (227 executable, 13 gated Storage); only its PR check can validate this edit against the Emulator |
 | No Firebase project / service account | No callable can be deployed or invoked end to end; nothing here has ever run against a real backend | Integration items are **UNWIRED**, not done |
 | No MTN MoMo sandbox credentials | No collection, payout or refund can be exercised; no real money is moved anywhere in this work | Payments integration is **BLOCKED** |
 
