@@ -4111,7 +4111,17 @@ test("reading the emergency queue needs a purpose, and leaves a read record when
   assert.equal(deniedEntries.at(-1).recordType, "sos_incident");
   assert.equal(deniedEntries.at(-1).action, "READ_SENSITIVE_RECORD");
 
-  const result = await callable.sosQueue({ purposeRef: "dispatch live SOS" }, ADMIN);
+  await assert.rejects(callable.sosQueue({ purposeRef: "dispatch live SOS" }, ADMIN), (error) => {
+    assert.equal(error.code, "invalid-argument");
+    return true;
+  });
+  const invalidPurpose = await db.collection("sensitive_access_ledger").get();
+  const deniedPurpose = invalidPurpose.docs[0].get("entries").at(-1);
+  assert.equal(deniedPurpose.outcome, "DENIED");
+  assert.equal(deniedPurpose.denialReason, "invalid_purpose");
+  assert.equal(deniedPurpose.purposeRef, "operator_sos_queue_refresh", "the refusal uses the server-owned purpose");
+
+  const result = await callable.sosQueue({ purposeRef: "operator_sos_queue_refresh" }, ADMIN);
   assert.equal(result.success, true);
   assert.equal(result.incidents.length, 1);
   // The queue still returns what the operator console needs -- this adds a record, not a redaction.
@@ -4126,7 +4136,7 @@ test("reading the emergency queue needs a purpose, and leaves a read record when
   // tamper-evident trail, worse than the silence it replaced.
   assert.equal(last.recordType, "sos_incident");
   assert.equal(last.resultCount, 1, "the trail says how much was disclosed, not merely that a read happened");
-  assert.equal(last.purposeRef, "dispatch live SOS");
+  assert.equal(last.purposeRef, "operator_sos_queue_refresh");
 });
 
 test("signing out deletes only this account's tokens, and only the stated device when given one", async () => {

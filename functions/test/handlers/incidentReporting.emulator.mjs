@@ -47,13 +47,30 @@ const report = (callerUid, data) =>
   });
 
 async function reset(db) {
-  for (const name of ["safety_incidents", "enforcement_records", "sms_admin_alerts", "providers", "admin_audit"]) {
+  for (const name of [
+    "safety_incidents",
+    "enforcement_records",
+    "sms_admin_alerts",
+    "providers",
+    "admin_audit",
+    "jobs",
+    "callable_rate_limits",
+  ]) {
     const snap = await db.collection(name).get().catch(() => ({ docs: [] }));
     await Promise.all(snap.docs.map((doc) => doc.ref.delete()));
   }
 }
 
 const narrative = "The worker threatened me when I asked about the quote and I want this recorded.";
+const INCIDENT_JOB = "incident-job-for-emulator";
+
+async function seedIncidentJob(db, { subjectIsResident = false } = {}) {
+  await db.collection("jobs").doc(INCIDENT_JOB).set({
+    postedByUid: subjectIsResident ? SUBJECT : REPORTER,
+    assignedProviderUid: subjectIsResident ? REPORTER : SUBJECT,
+    status: "IN_PROGRESS",
+  });
+}
 
 test("a valid report is written, attributed to the reporter, and returns a reference", async () => {
   const db = admin.firestore();
@@ -92,9 +109,10 @@ test("a report cannot name its own author, so it cannot lock the reporter out", 
   // author would turn the safety channel into a way to be silenced by your own report.
   const db = admin.firestore();
   await reset(db);
+  await seedIncidentJob(db);
 
   await assert.rejects(
-    () => report(REPORTER, { type: "harassment", severity: "HIGH", narrative, subjectUid: REPORTER }),
+    () => report(REPORTER, { type: "harassment", severity: "HIGH", narrative, subjectUid: REPORTER, jobId: INCIDENT_JOB }),
     (error) => error.code === "invalid-argument" && /its own author/i.test(String(error.message)),
   );
 
@@ -114,12 +132,14 @@ test("a narrative shorter than the policy's minimum is refused", async () => {
 test("a HIGH report freezes the named account with the capability list from enforcement.ts", async () => {
   const db = admin.firestore();
   await reset(db);
+  await seedIncidentJob(db);
 
   const result = await report(REPORTER, {
     type: "theft_or_property_damage",
     severity: "HIGH",
     narrative,
     subjectUid: SUBJECT,
+    jobId: INCIDENT_JOB,
   });
 
   assert.equal(result.immediateAction, "FREEZE_ACCOUNT");
@@ -158,6 +178,7 @@ test("a HIGH report actually stops the worker accepting work, not just records a
   // collection nobody reads.
   const db = admin.firestore();
   await reset(db);
+  await seedIncidentJob(db);
   await db.collection("providers").doc(SUBJECT).set({
     userId: SUBJECT,
     isActivated: true,
@@ -169,6 +190,7 @@ test("a HIGH report actually stops the worker accepting work, not just records a
     severity: "HIGH",
     narrative,
     subjectUid: SUBJECT,
+    jobId: INCIDENT_JOB,
   });
 
   const provider = (await db.collection("providers").doc(SUBJECT).get()).data();
@@ -190,12 +212,14 @@ test("a HIGH report does not invent a provider record for a resident", async () 
   // safety report into a worker profile.
   const db = admin.firestore();
   await reset(db);
+  await seedIncidentJob(db, { subjectIsResident: true });
 
   await report(REPORTER, {
     type: "harassment",
     severity: "HIGH",
     narrative,
     subjectUid: SUBJECT,
+    jobId: INCIDENT_JOB,
   });
 
   const provider = await db.collection("providers").doc(SUBJECT).get();
@@ -208,12 +232,14 @@ test("a HIGH report does not invent a provider record for a resident", async () 
 test("a CRITICAL report also pages the safety officer", async () => {
   const db = admin.firestore();
   await reset(db);
+  await seedIncidentJob(db);
 
   const result = await report(REPORTER, {
     type: "assault_or_threat",
     severity: "CRITICAL",
     narrative,
     subjectUid: SUBJECT,
+    jobId: INCIDENT_JOB,
   });
 
   assert.equal(result.immediateAction, "FREEZE_AND_PAGE_SAFETY_OFFICER");
@@ -279,8 +305,9 @@ test("the incident id is generated, never chosen by the caller", async () => {
 test("an unknown incident type is refused before anything is written", async () => {
   const db = admin.firestore();
   await reset(db);
+  await seedIncidentJob(db);
   await assert.rejects(
-    () => report(REPORTER, { type: "not_a_real_type", severity: "HIGH", narrative, subjectUid: SUBJECT }),
+    () => report(REPORTER, { type: "not_a_real_type", severity: "HIGH", narrative, subjectUid: SUBJECT, jobId: INCIDENT_JOB }),
     (error) => error.code === "invalid-argument",
   );
   assert.equal((await db.collection("safety_incidents").get()).size, 0);
@@ -290,8 +317,9 @@ test("an unknown incident type is refused before anything is written", async () 
 test("an unknown severity is refused, so nothing can carry an unfreezable 'CRITICAL!'", async () => {
   const db = admin.firestore();
   await reset(db);
+  await seedIncidentJob(db);
   await assert.rejects(
-    () => report(REPORTER, { type: "harassment", severity: "critical", narrative, subjectUid: SUBJECT }),
+    () => report(REPORTER, { type: "harassment", severity: "critical", narrative, subjectUid: SUBJECT, jobId: INCIDENT_JOB }),
     (error) => error.code === "invalid-argument",
   );
   assert.equal((await db.collection("enforcement_records").get()).size, 0);
