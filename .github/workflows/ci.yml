@@ -1016,6 +1016,7 @@ jobs:
       # assertion in it silently starts passing for the wrong reason.
       - run: node scripts/check_rules_age_gate_fixtures.mjs
       # AUDIT-R37: every guard script is invoked by a workflow, and every reference exists.
+      - run: node scripts/check_admin50_register.mjs
       - run: node scripts/check_guard_wiring.mjs --selftest
       - run: node scripts/check_guard_wiring.mjs
       # AUDIT-R38: the client and backend notification vocabularies must agree, and every type
