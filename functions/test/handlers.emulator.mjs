@@ -5497,6 +5497,7 @@ test("a governed data export needs a verified request, and still redacts third-p
 
 test("a CRITICAL safety incident freezes the worker AND pages a safety officer", async () => {
   await reset();
+  await db.collection("jobs").doc("safety_job_1").set({ postedByUid: "resident_1", assignedProviderUid: "worker_1", status: "IN_PROGRESS" });
   // A provider document is what the dispatcher reads to decide who may accept work. The freeze has to be
   // written here, not only into `enforcement_records`: this callable's own comment records that the
   // enforcement record alone froze nothing, because `isRestrictedAt` had no caller in the dispatch path.
@@ -5513,6 +5514,7 @@ test("a CRITICAL safety incident freezes the worker AND pages a safety officer",
       severity: "CRITICAL",
       narrative: "They threatened me at the door and would not leave when I asked.",
       subjectUid: "worker_1",
+      jobId: "safety_job_1",
     },
     { auth: { uid: "resident_1" } }
   );
@@ -5547,9 +5549,10 @@ test("a CRITICAL safety incident freezes the worker AND pages a safety officer",
 
 test("a LOW safety incident records the report without freezing or paging anyone", async () => {
   await reset();
+  await db.collection("jobs").doc("safety_job_2").set({ postedByUid: "resident_2", assignedProviderUid: "worker_2", status: "COMPLETED" });
   await db.collection("providers").doc("worker_2").set({ isActivated: true, kycStatus: "APPROVED" });
   const result = await callable.reportIncident(
-    { type: "other", severity: "LOW", narrative: "A mildly rude message after the job was done.", subjectUid: "worker_2" },
+    { type: "other", severity: "LOW", narrative: "A mildly rude message after the job was done.", subjectUid: "worker_2", jobId: "safety_job_2" },
     { auth: { uid: "resident_2" } }
   );
   assert.equal(result.success, true);

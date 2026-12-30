@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import {
   ADMIN_DASHBOARD_QUEUE_KINDS,
@@ -16,6 +17,19 @@ const keys = (value) => Object.keys(value).sort();
 
 test("the dashboard queue contract exposes only the four supported read-only feeds", () => {
   assert.deepEqual(ADMIN_DASHBOARD_QUEUE_KINDS, ["kyc", "training", "disputes", "support"]);
+});
+
+test("the dashboard client callable names match the Functions source exports", () => {
+  // Static source parity only; this does not substitute for a deployed or staging callable test.
+  const clientSource = readFileSync(new URL("../../admin-dashboard/src/firebase/adminApi.ts", import.meta.url), "utf8");
+  const backendSource = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  const declaration = clientSource.match(/export type ReadCallableName\s*=\s*([^;]+);/)?.[1];
+  assert.ok(declaration, "the dashboard client must keep an explicit callable allowlist");
+  const clientNames = [...declaration.matchAll(/\"([^\"]+)\"/g)].map((match) => match[1]).sort();
+  assert.deepEqual(clientNames, ["getAdminAccess", "getOperatorDashboardQueue"]);
+  for (const name of clientNames) {
+    assert.match(backendSource, new RegExp(`export const ${name}\\s*=`), `${name} must be exported by Functions`);
+  }
 });
 
 test("the dashboard role gate accepts only non-empty unique subsets of the current allowlist", () => {

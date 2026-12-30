@@ -22,6 +22,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { callableBody, detectAdminGatedCallables } from "./adminGateDetection.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const INDEX = "functions/src/index.ts";
@@ -215,6 +216,10 @@ const MUST_AUDIT_READ = [
   // the read is recorded per operator so "who looked at the safety queue" has an answer.
   "getSafetyAppealQueue",
   "getDisputesQueue",
+  // KP2-003: the legacy mobile queue discloses worker identity/status metadata and derived guarantor-risk
+  // signals. Its granted read is recorded fail-closed; role refusals stay on requireCapability's shared
+  // refusal path, and unauthenticated callers are stopped before queue reads.
+  "getPendingVerificationQueue",
   // ADMIN-005: the detail opens guarantor names, NINs and private photo URLs for one worker. It requires
   // both `verification.review` and `kyc.document.read`, and the audit names the subject worker.
   "getGuarantorSubmission",
@@ -263,6 +268,7 @@ const MUST_AUDIT_READ = [
 // query runs until the capability succeeds. These floors pin the granted-path disclosure audit rows,
 // including one explicit fail-closed audit site for each branch of the multi-kind dashboard callable.
 const SENSITIVE_READ_CALL_FLOORS = new Map([
+  ["getPendingVerificationQueue", 1],
   ["getSupportTicketQueue", 1],
   ["getOperatorDashboardQueue", 4],
 ]);
@@ -275,7 +281,6 @@ const READ_ONLY = [
   // classification rather than an omission. A reviewer who thinks income totals merit their own record
   // can move it to MUST_AUDIT_READ, which is what this list exists to force into the open.
   "getPlatformRevenueReport",
-  "getPendingVerificationQueue",
   // FULL-038: bounded queue metadata only (worker UID, request time and normalized status); it returns
   // no training evidence or free-text review material, so the read is intentionally not audit-recorded.
   "getPendingWorkerTrainingReviews",
@@ -368,34 +373,6 @@ function functionBodyAt(source, start) {
   return braceBlock(source, bodyOpen);
 }
 
-/** The balanced body of a callable, from its `https.onCall(async (...) => {` to the matching brace. */
-function callableBody(source, name) {
-  // REM-017 added a second legitimate handler shape: `https.onCall(rateLimited("name", async (...) => {`.
-  // Both end at the handler's opening brace, so the body extraction below is unchanged; only the
-  // locator needs to know the wrapped form exists, otherwise every rate-limited callable reads as
-  // "not found" and the audit check silently stops covering it.
-  // Bounded at the next `export const`, for the third time in this file. `[\s\S]*?` is non-greedy but
-  // will happily cross a declaration boundary when the named function is NOT an onCall handler: asking
-  // for `applyRetentionPolicy` (a pubsub `.onRun`) matched the NEXT onCall in the file and returned
-  // `openReconciliationCase`'s body as its own. The symptom is a check that fails a correct
-  // implementation -- and the tempting fix is to weaken the check, which is how a guard becomes
-  // decorative.
-  const decl = new RegExp(
-    `export const ${name}\\s*=(?:(?!export const )[\\s\\S])*?https\\.onCall\\(\\s*(?:rateLimited\\(\\s*"[^"]+"\\s*,\\s*)?async[^)]*\\)\\s*=>\\s*\\{`
-  );
-  const found = decl.exec(source);
-  if (!found) return null;
-  const start = found.index + found[0].length;
-  let depth = 1;
-  let i = start;
-  while (i < source.length && depth > 0) {
-    if (source[i] === "{") depth += 1;
-    else if (source[i] === "}") depth -= 1;
-    i += 1;
-  }
-  return source.slice(start, i);
-}
-
 /**
  * The balanced `{...}` body of a plain module function (`function writeSosAudit(...) { ... }`).
  *
@@ -450,44 +427,9 @@ function helperBody(source, name) {
   return null;
 }
 
-// `[\s\S]*?` is non-greedy but UNBOUNDED: it walks past a scheduled function to the next
-// `https.onCall(` and attributes that callable's body to the trigger. `reconcilePayments`, a pubsub
-// stub returning `null`, was classified against `refundEscrow`'s body this way -- the guard reported
-// it as admin-gated while reading a different function entirely. Bounding the span at the next
-// `export const` keeps each match inside one declaration.
-//
-// Every admin-gated callable in the file must be classified.
-const gated = new Set();
-for (const match of index.matchAll(/export const (\w+)\s*=(?:(?!export const )[\s\S])*?https\.onCall\(/g)) {
-  const start = match.index;
-  const body = callableBody(index, match[1]);
-    // `authorizeAdmin(context)` is the same gate expressed as a helper that also returns the
-    // operator's uid; it throws for a non-admin. Recognising only the `isAdmin(context)` spelling
-    // left every callable that used the helper invisible to this guard.
-    // `requireCapability(context, "payment.refund")` is the same gate in its most privileged form --
-    // it resolves to `authorizeAdmin` internally -- and it was the one spelling this guard could not
-    // see. `refundEscrow` moves money out of escrow, is admin-gated, and sat outside every category
-    // here because it never said `isAdmin(context)`. A guard that recognises three of four spellings of
-    // "administrator only" reports a smaller audited set than exists, and the callable it cannot see is
-    // not randomly distributed: it is the one someone bothered to gate with an explicit capability.
-    if (
-      body &&
-      /\b(isAdmin|authorizeAdmin)\s*\(\s*context\s*\)/.test(body)
-    ) gated.add(match[1]);
-    if (body && /\brequireCapability\s*\(\s*context\s*,/.test(body)) gated.add(match[1]);
-    // The remaining direct spellings. `checkAdminCaller(context)` returns the operator's uid or a
-    // refusal; `hasAdminClaim(context.auth?.token)` is the raw claim test. Every one is admin-gated.
-    if (body && /\bcheckAdminCaller\s*\(/.test(body)) gated.add(match[1]);
-    if (body && /\bhasAdminClaim\s*\(\s*context\s*\.?\s*auth/.test(body)) gated.add(match[1]);
-    // `adminCan(context, capability)` is the shared full-verification wrapper for the administrative
-    // alternative on a party-scoped read. It requires the complete admin caller check before applying
-    // the role capability. Count it as an admin gate without changing the independent party path.
-    if (body && /\badminCan\s*\(\s*context\s*,/.test(body)) gated.add(match[1]);
-    // Direct capability-scoped admin tests are also recognized. The guard must detect every spelling,
-    // or a gate can disappear from the census while the remaining classifications still look complete.
-    if (body && /\bactorCan\s*\([^)]*"[a-z.]+"/.test(body)) gated.add(match[1]);
-  void start;
-}
+// The shared detector is unit-tested against each gate spelling and mutation-tested by removing its
+// individual matchers. The main guard's classifications below still verify the actual source bodies.
+const gated = detectAdminGatedCallables(index);
 
 for (const name of gated) {
   if (!MUST_AUDIT.includes(name) && !MUST_AUDIT_READ.includes(name) && !READ_ONLY.includes(name) && !KNOWN_UNAUDITED.includes(name) && !SELF_ATTRIBUTED.includes(name) && !(name in DEDICATED_AUDIT_WRITER)) {
@@ -672,6 +614,36 @@ for (const name of MUST_AUDIT) {
         `\`${name}\` records its audit entry before it mutates anything. If a later write fails, the ` +
           `trail claims a decision that never took effect. Record it after the mutation.`
       );
+    }
+  }
+}
+
+// KP2-004: for licence decisions, mutation-before-audit ordering is not enough. Both writes must be
+// staged in the same caller-owned transaction, and the state read for the audit must be transaction-bound.
+const licenceReviewBody = callableBody(index, "reviewTradeLicence");
+if (!licenceReviewBody) {
+  errors.push("could not locate reviewTradeLicence -- its mutation/audit atomicity would be unguarded");
+} else {
+  const transactionAt = licenceReviewBody.indexOf("return await db.runTransaction(async (transaction) => {");
+  if (transactionAt === -1) {
+    errors.push("reviewTradeLicence must return a caller-owned Firestore transaction");
+  } else {
+    const transactionOpen = licenceReviewBody.indexOf("{", transactionAt);
+    const transactionBody = braceBlock(licenceReviewBody, transactionOpen);
+    if (!/await transaction\.get\(licenceRef\)/.test(transactionBody)) {
+      errors.push("reviewTradeLicence must read the licence inside its decision transaction");
+    }
+    if (!/transaction\.update\(licenceRef,/.test(transactionBody)) {
+      errors.push("reviewTradeLicence must stage its licence mutation in the decision transaction");
+    }
+    const auditAt = transactionBody.indexOf("await recordAdminDecision({");
+    const auditOpen = transactionBody.indexOf("{", auditAt);
+    const auditInput = auditAt === -1 ? "" : braceBlock(transactionBody, auditOpen);
+    if (!auditInput || !/\btransaction\s*,/.test(auditInput)) {
+      errors.push("reviewTradeLicence must pass its mutation transaction to recordAdminDecision");
+    }
+    if (/\blicenceRef\.(?:get|update)\(/.test(licenceReviewBody)) {
+      errors.push("reviewTradeLicence must not read or mutate the licence outside the decision transaction");
     }
   }
 }

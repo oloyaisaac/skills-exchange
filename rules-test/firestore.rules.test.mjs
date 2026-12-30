@@ -2881,6 +2881,36 @@ test("GAP-010: a licence record is readable by its owner and writable by nobody"
   }));
 });
 
+test("KP2-001: scoped direct licence reads require verification.licence", async () => {
+  const worker = "worker_trade_licence_role_matrix";
+  const licenceId = `${worker}_Electrical`;
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "trade_licences", licenceId), {
+      uid: worker, trade: "Electrical", reference: "SYNTHETIC-LICENCE-REF", status: "PENDING", expiresAt: 0,
+    });
+  });
+
+  const licence = (uid, token) => getDoc(doc(as(uid, token), "trade_licences", licenceId));
+  await assertSucceeds(licence("verification_reviewer", roleAuth("verification_officer")));
+  await assertSucceeds(licence("break_glass_super_admin", roleAuth("super_admin")));
+
+  for (const role of [
+    "dispute_investigator",
+    "payment_administrator",
+    "safety_officer",
+    "support_officer",
+    "read_only_auditor",
+    "operations_manager",
+  ]) {
+    await assertFails(licence(`unrelated_${role}`, roleAuth(role)));
+  }
+  await assertFails(licence("role_without_admin_claim", { adminRoles: ["verification_officer"] }));
+  await assertFails(licence("malformed_roles", { admin: true, adminRoles: "verification_officer" }));
+
+  // Compatibility remains exactly as SEC-010 documents until the separate admin migration is approved.
+  await assertSucceeds(licence("legacy_admin", adminAuth()));
+});
+
 test("the owner attaches posting photos only while the job is open", async () => {
   const photos = ["https://example.invalid/jobs/job_request/initial_photos/a.jpg"];
   await assertSucceeds(updateDoc(doc(as(OWNER, freshAuth()), "jobs", JOB_REQUEST), { photos }));

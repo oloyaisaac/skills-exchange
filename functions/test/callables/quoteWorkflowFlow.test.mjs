@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFirestore.mjs";
 import { AGE_POLICY_VERSION } from "../../lib/ageEligibility.js";
 import { blockIdFor } from "../../lib/blocking.js";
+import { computeQuote, validateStoredQuote } from "../../lib/pricing.js";
 const auth = uid => ({ auth: { uid, token: {} } });
 const adult = { adultConfirmed: true, ageConfirmedAt: 1, agePolicyVersion: AGE_POLICY_VERSION };
 const proposal = extra => ({ jobId: "job", proposedRate: 25000, proposedHours: 2, notes: "Labour only", ...extra });
@@ -30,6 +31,7 @@ test("FULL-021 quotes: all three callables require auth before data reads", asyn
 test("FULL-021 quotes: proposal cannot impersonate or pre-seed money/assignment/status", async () => {
   const { submit, store } = await fixture();
   for (const extra of [{ workerId: "other" }, { workerName: "Fake" }, { status: "ACCEPTED" }, { totalQuoteMinor: 1 },
+    { pricingPolicyVersion: "attacker-selected" }, { pricingCommissionBps: 0 },
     { assignedProviderUid: "worker" }, { proposedRate: "100" }, { proposedHours: true }, { proposedRate: 0 },
     { proposedRate: NaN }, { proposedRate: 1e100 }, { proposedHours: -1 }, { proposedRate: 1.125, proposedHours: 1 },
     { proposedRate: 0.1, proposedHours: 0.2 }, { notes: "x".repeat(501) }, { notes: null }, { jobId: "../job" }]) {
@@ -54,7 +56,7 @@ test("A1 / FULL-021: canonical KYC authorizes quotes without a provider catalogu
 });
 
 test("FULL-021 quotes: exact acceptance atomically commits approved fee snapshot, identity and unfunded state", async () => {
-  const { submit, decide, store, get } = await fixture();
+  const { submit, decide, store, get, lib } = await fixture();
   const { quote } = await submit(); const accepted = await decide(quote);
   const job = row(store, "jobs", "job");
   assert.equal(accepted.quote.status, "ACCEPTED"); assert.equal(job.acceptedQuoteId, quote.id);
@@ -62,6 +64,7 @@ test("FULL-021 quotes: exact acceptance atomically commits approved fee snapshot
   assert.equal(job.escrowStatus, "QUOTE_PENDING"); assert.equal(job.laborTotal, 50000);
   assert.equal(job.customerTotalUgx, 50000); assert.equal(job.grandTotal, 50000); assert.equal(job.platformFee, 0);
   assert.equal(job.platformFeeUgx, 5000); assert.equal(job.workerNetEarningsUgx, 45000);
+  assert.equal(job.pricingPolicyVersion, "worker-deducted-v1");
   assert.equal(job.pricingSnapshotSource, "job-quote-accepted");
   const writes = store.writes.length;
   assert.equal((await decide(quote)).alreadyDecided, true); assert.equal(store.writes.length, writes);
@@ -70,6 +73,97 @@ test("FULL-021 quotes: exact acceptance atomically commits approved fee snapshot
   assert.deepEqual((await get()).quotes, [accepted.quote]);
   // A lost submission response after acceptance still returns the original identity, never a new bid.
   assert.equal((await submit()).quote.id, quote.id); assert.equal(store.writes.length, writes);
+
+  // A later unrelated update to an already-accepted legacy job is not a new acceptance event. It must
+  // not stamp today's policy or rewrite that job's historical customer fee/total.
+  const legacyRef = store.collection("jobs").doc("legacy");
+  const legacyJob = {
+    ...computeQuote(100_000, 20_000),
+    status: "ACCEPTED",
+    escrowStatus: "QUOTE_PENDING",
+    pricingPolicyVersion: null,
+    postedByUid: "legacy-owner",
+  };
+  await legacyRef.set(legacyJob);
+  const beforeLegacyEdit = await legacyRef.get();
+  await legacyRef.update({ title: "Updated legacy metadata" });
+  const afterLegacyEdit = await legacyRef.get();
+  await lib.onJobPricedByQuote.run(
+    { before: beforeLegacyEdit, after: afterLegacyEdit },
+    { params: { jobId: "legacy" } },
+  );
+  const preservedLegacy = (await legacyRef.get()).data();
+  assert.equal(preservedLegacy.pricingPolicyVersion, null);
+  assert.equal(preservedLegacy.platformFee, 10_000);
+  assert.equal(preservedLegacy.grandTotal, 130_000);
+  for (const field of ["pricingSnapshotVersion", "pricingSnapshotSource", "customerTotalUgx", "commissionUgx",
+    "maintenanceUgx", "platformFeeUgx", "workerNetEarningsUgx", "pricingCommissionBps", "pricingMaintenanceBps"]) {
+    assert.equal(preservedLegacy[field], undefined, `unrelated updates must not create ${field}`);
+  }
+  assert.equal(validateStoredQuote(preservedLegacy).ok, true);
+
+  // A transition into acceptance is the eligible boundary: new work is stamped once by the server.
+  const newJobRef = store.collection("jobs").doc("newly-accepted");
+  await newJobRef.set({
+    status: "QUOTED",
+    escrowStatus: "QUOTE_PENDING",
+    laborTotal: 100_000,
+    materialsSubtotal: 20_000,
+    grandTotal: 120_000,
+    budget: 120_000,
+  });
+  const beforeAcceptance = await newJobRef.get();
+  await newJobRef.update({ status: "ACCEPTED" });
+  const afterAcceptance = await newJobRef.get();
+  await lib.onJobPricedByQuote.run(
+    { before: beforeAcceptance, after: afterAcceptance },
+    { params: { jobId: "newly-accepted" } },
+  );
+  const stampedNewJob = (await newJobRef.get()).data();
+  assert.equal(stampedNewJob.pricingPolicyVersion, "worker-deducted-v1");
+  assert.equal(stampedNewJob.pricingSnapshotVersion, "worker-deducted-v1");
+  assert.equal(stampedNewJob.pricingSnapshotSource, "job-quote-accepted");
+  assert.equal(stampedNewJob.platformFeeUgx, 10_000);
+  assert.equal(stampedNewJob.commissionUgx, 5_000);
+  assert.equal(stampedNewJob.maintenanceUgx, 5_000);
+  assert.equal(stampedNewJob.additionalChargesUgx, 0);
+  assert.equal(stampedNewJob.customerTotalUgx, stampedNewJob.laborTotal + stampedNewJob.materialsSubtotal + stampedNewJob.additionalChargesUgx);
+  assert.equal(stampedNewJob.customerTotalUgx - stampedNewJob.platformFeeUgx, stampedNewJob.workerNetEarningsUgx);
+  assert.equal(stampedNewJob.workerNetEarningsUgx, 110_000);
+
+  // The server callable and the legacy QUOTED -> ACCEPTED handler must write the same policy snapshot
+  // for the same accepted price. The handler is a migration/compatibility route; it may not derive a
+  // different fee, omit a total component, or claim a different policy version.
+  const equivalentRef = store.collection("jobs").doc("handler-equivalent");
+  await equivalentRef.set({
+    status: "QUOTED",
+    escrowStatus: "QUOTE_PENDING",
+    laborTotal: job.laborTotal,
+    materialsSubtotal: job.materialsSubtotal,
+    additionalChargesUgx: 0,
+    grandTotal: job.customerTotalUgx,
+    budget: job.customerTotalUgx,
+    platformFee: 0,
+  });
+  const beforeEquivalent = await equivalentRef.get();
+  await equivalentRef.update({ status: "ACCEPTED" });
+  const afterEquivalent = await equivalentRef.get();
+  const handlerEvent = { before: beforeEquivalent, after: afterEquivalent };
+  const handlerContext = { params: { jobId: equivalentRef.id } };
+  await lib.onJobPricedByQuote.run(handlerEvent, handlerContext);
+  const handlerJob = (await equivalentRef.get()).data();
+  const snapshotFields = ["laborTotal", "materialsSubtotal", "additionalChargesUgx", "customerTotalUgx",
+    "commissionUgx", "maintenanceUgx", "platformFeeUgx", "workerNetEarningsUgx", "pricingPolicyVersion",
+    "pricingCommissionBps", "pricingMaintenanceBps", "pricingSnapshotVersion", "pricingSnapshotSource"];
+  assert.deepEqual(Object.fromEntries(snapshotFields.map(field => [field, handlerJob[field]])),
+    Object.fromEntries(snapshotFields.map(field => [field, job[field]])));
+
+  // Firestore trigger delivery is at-least-once. Replaying this exact event must not write a second snapshot.
+  const firstSnapshot = { ...handlerJob };
+  const writesAfterFirstDelivery = store.writes.length;
+  await lib.onJobPricedByQuote.run(handlerEvent, handlerContext);
+  assert.deepEqual((await equivalentRef.get()).data(), firstSnapshot);
+  assert.equal(store.writes.length, writesAfterFirstDelivery);
 });
 
 test("FULL-021 quotes: every displayed term, parent and owner are checked before acceptance", async () => {
@@ -82,6 +176,8 @@ test("FULL-021 quotes: every displayed term, parent and owner are checked before
   await assert.rejects(decide(quote, true, "other"), refused);
   await assert.rejects(lib.respondToQuote.run({ jobId: "job", quoteId: quote.id, accept: true }, auth("owner")), refused);
   await assert.rejects(lib.respondToQuote.run({ jobId: "job", quoteId: quote.id, accept: "true", shownTerms: shown(quote) }, auth("owner")), refused);
+  await assert.rejects(lib.respondToQuote.run({ jobId: "job", quoteId: quote.id, accept: true,
+    shownTerms: shown(quote), pricingPolicyVersion: "attacker-selected" }, auth("owner")), refused);
   assert.equal(store.writes.length, writes); assert.equal(row(store, "jobs", "job").status, "QUOTED");
 });
 

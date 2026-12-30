@@ -78,6 +78,7 @@ const COLLECTIONS = {
   guarantors: "canReadKyc",
   guarantor_submissions: "canReadKyc",
   worker_training: "canReadKyc",
+  trade_licences: "canReadTradeLicences",
   // disputes / safety
   disputes: "canReadDisputes",
   sosIncidents: "canReadIncidents",
@@ -267,6 +268,7 @@ test("the server and the rules agree about every (role, collection) pair", () =>
     canReadPayments: "payment.read",
     canSettlePayments: "payment.refund",
     canReadKyc: "kyc.document.read",
+    canReadTradeLicences: "verification.licence",
     canReadDisputes: "dispute.read",
     canReadIncidents: "incident.read",
     canInvestigateIncidents: "incident.investigate",

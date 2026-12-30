@@ -124,6 +124,20 @@ test("a reason is bounded so a runaway client cannot write an unbounded field", 
   assert.ok(record.reason.length <= 500, `reason was ${record.reason.length} chars`);
 });
 
+test("GAP-010 trade-licence decisions are present in the runtime audit vocabulary", () => {
+  const record = buildAdminAuditRecord({
+    action: "TRADE_LICENCE_DECIDE",
+    targetUid: "uid_123456",
+    actor: "verification_uid",
+    reason: "licence verified",
+    before: { trade: "Electrical", status: "PENDING" },
+    after: { trade: "Electrical", status: "APPROVED", expiresAt: 0 },
+  }, 42);
+  assert.equal(record.action, "TRADE_LICENCE_DECIDE");
+  assert.deepEqual(record.before, { trade: "Electrical", status: "PENDING" });
+  assert.deepEqual(record.after, { trade: "Electrical", status: "APPROVED", expiresAt: 0 });
+});
+
 test("REFUND is a recordable action, and the audit cannot invent a claim for it", () => {
   // GAP-004: refundEscrow moved money out of escrow and could not record it, because the action
   // vocabulary had KYC, activation, disputes and reconciliation -- everything except the one operation

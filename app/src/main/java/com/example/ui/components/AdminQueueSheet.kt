@@ -242,7 +242,7 @@ private fun AdminQueueBanner(
                 "Your role can open this queue but not decide on it. Approving or rejecting needs the "
                     .plus("verification.review capability; ask an administrator to grant it.")
             else ->
-                "Server-enforced queue: masked IDs + private paths only. Decisions run through reviewWorkerApplication."
+                "Server-enforced queue: minimized review metadata only; document paths are not returned. Decisions run through reviewWorkerApplication."
         }
     )
     if (!isAdminUnlocked) {
@@ -329,8 +329,6 @@ private fun AdminVerificationRow(
         java.text.SimpleDateFormat("dd MMM yyyy HH:mm", java.util.Locale.US)
             .format(java.util.Date(submittedAt))
     } else "Timestamp unavailable"
-    val idFront = row.adminQueueString("idFrontStoragePath")
-    val idBack = row.adminQueueString("idBackStoragePath")
     val guarantorStatus = row.adminQueueString("guarantorStatus")
     val reviewFeedback = row.adminQueueString("reviewFeedback")
 
@@ -348,14 +346,6 @@ private fun AdminVerificationRow(
             AdminQueueStatusLine(label = "National ID (masked)", value = maskedNin.ifBlank { "Not on file" })
             Text(stringResource(R.string.adminqueuesh_submitted_submittedlabel), fontSize = 10.5.sp, color = Slate600)
             if (guarantorStatus.isNotBlank()) Text(stringResource(R.string.adminqueuesh_guarantors_guarantorstatus_replace), fontSize = 10.5.sp, color = Slate600)
-            if (idFront.isNotBlank() || idBack.isNotBlank()) {
-                Text(
-                    text = "ID evidence (private paths — admin session only):" +
-                        (if (idFront.isNotBlank()) "\n• Front: $idFront" else "") +
-                        (if (idBack.isNotBlank()) "\n• Back: $idBack" else ""),
-                    fontSize = 10.sp, color = Slate500, lineHeight = 14.sp
-                )
-            }
             if (reviewFeedback.isNotBlank()) AdminQueueBox("Previous feedback: $reviewFeedback")
             OutlinedTextField(value = feedback, onValueChange = onFeedbackChange, label = { Text(stringResource(R.string.adminqueuesh_feedback_required_to_reject_request_changes)) }, enabled = actionsEnabled && !isPending, minLines = 2, modifier = Modifier.fillMaxWidth())
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

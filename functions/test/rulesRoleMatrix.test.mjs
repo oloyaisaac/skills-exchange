@@ -233,6 +233,7 @@ test("a legacy administrator resolves to every role, which is the pre-migration 
   const legacy = SHAPES["legacy administrator (admin, no adminRoles)"].auth.token;
   for (const [helper, expected] of [
     ["canReadKyc", true],
+    ["canReadTradeLicences", true],
     ["canReadDisputes", true],
     ["canReadSafety", true],
     ["canReadRecovery", true],
@@ -257,8 +258,25 @@ test("identity documents are readable ONLY by the two identity roles", () => {
   }
 });
 
+test("scoped direct trade-licence reads match verification.licence", () => {
+  const allowed = new Set(["super_admin", "verification_officer"]);
+  for (const role of ROLES) {
+    assert.equal(
+      evaluate("canReadTradeLicences", SHAPES[role].auth.token),
+      allowed.has(role),
+      `${role} direct licence-read predicate must be ${allowed.has(role)}`
+    );
+  }
+  assert.equal(
+    evaluate("canReadTradeLicences", SHAPES["legacy administrator (admin, no adminRoles)"].auth.token),
+    true,
+    "legacy administrator access remains the documented migration fallback"
+  );
+});
+
 test("the other narrowed predicates each admit exactly their role", () => {
   const matrix = {
+    canReadTradeLicences: new Set(["super_admin", "verification_officer"]),
     canReadDisputes: new Set(["super_admin", "dispute_investigator"]),
     canReadSafety: new Set(["super_admin", "safety_officer"]),
     canReadPayments: new Set(["super_admin", "payment_administrator"]),
@@ -291,7 +309,7 @@ test("an unauthenticated or non-admin caller reads nothing", () => {
   for (const [label, shape] of Object.entries(SHAPES)) {
     if (!label.startsWith("unauth") && label !== "no admin claim" && label !== "roles without admin claim") continue;
     const claims = shape.auth?.token ?? null;
-    for (const helper of ["canReadKyc", "canReadDisputes", "canReadSafety", "canReadRecovery", "canReadPayments", "canReadAudit", "isAnyAdminRole"]) {
+    for (const helper of ["canReadKyc", "canReadTradeLicences", "canReadDisputes", "canReadSafety", "canReadRecovery", "canReadPayments", "canReadAudit", "isAnyAdminRole"]) {
       assert.equal(evaluate(helper, claims), false, `${label} must not satisfy ${helper}`);
     }
   }
@@ -315,7 +333,7 @@ test("an EMPTY role list is the LEGACY state, exactly as the server reads it", (
   assert.equal(evaluate("isAdmin", empty), true, "the fixture is `admin: true` with an empty list");
   assert.equal(evaluate("hasValidAdminRoles", empty), true, "the empty list remains the valid legacy shape");
   for (const helper of [
-    "canReadKyc", "canReadDisputes", "canReadPayments", "canReadAudit", "isAnyAdminRole",
+    "canReadKyc", "canReadTradeLicences", "canReadDisputes", "canReadPayments", "canReadAudit", "isAnyAdminRole",
   ]) {
     assert.equal(
       evaluate(helper, empty),
@@ -337,6 +355,7 @@ test("a NON-LIST claim is refused everywhere and flagged as malformed", () => {
   assert.equal(evaluate("hasValidAdminRoles", claims), false);
   assert.equal(evaluate("hasMalformedRoles", claims), true, "a string claim must be flagged malformed");
   assert.equal(evaluate("canReadKyc", claims), false);
+  assert.equal(evaluate("canReadTradeLicences", claims), false);
   assert.equal(evaluate("canReadPayments", claims), false);
   assert.equal(evaluate("isAnyAdminRole", claims), false);
 });
@@ -348,7 +367,7 @@ test("a list with WRONG-typed elements is rejected and flagged as malformed", ()
   const numeric = SHAPES["malformed: numeric list"].auth.token;
   assert.equal(evaluate("hasValidAdminRoles", numeric), false);
   assert.equal(evaluate("hasMalformedRoles", numeric), true);
-  for (const helper of ["canReadKyc", "canReadDisputes", "canReadPayments", "canReadAudit", "isAnyAdminRole"]) {
+  for (const helper of ["canReadKyc", "canReadTradeLicences", "canReadDisputes", "canReadPayments", "canReadAudit", "isAnyAdminRole"]) {
     assert.equal(evaluate(helper, numeric), false, `a numeric list must grant nothing (${helper})`);
   }
 });
@@ -361,7 +380,7 @@ test("unknown, mixed and duplicate role lists are rejected as malformed", () => 
     "malformed: mixed string and number roles",
   ];
   const capabilityHelpers = [
-    "canReadKyc", "canReadDisputes", "canReadSafety", "canReadRecovery",
+    "canReadKyc", "canReadTradeLicences", "canReadDisputes", "canReadSafety", "canReadRecovery",
     "canReadPayments", "canReadAudit", "isAnyAdminRole",
   ];
   for (const label of malformed) {
@@ -376,7 +395,7 @@ test("unknown, mixed and duplicate role lists are rejected as malformed", () => 
 
 test("a role list with no admin claim fails closed on every predicate", () => {
   const noAdmin = SHAPES["roles without admin claim"].auth.token;
-  for (const helper of ["canReadKyc", "canReadDisputes", "canReadSafety", "canReadRecovery", "canReadPayments", "canReadAudit", "isAnyAdminRole"]) {
+  for (const helper of ["canReadKyc", "canReadTradeLicences", "canReadDisputes", "canReadSafety", "canReadRecovery", "canReadPayments", "canReadAudit", "isAnyAdminRole"]) {
     assert.equal(evaluate(helper, noAdmin), false, `${helper} must require the admin claim, not only a role`);
   }
 });

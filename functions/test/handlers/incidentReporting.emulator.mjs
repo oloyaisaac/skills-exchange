@@ -242,8 +242,15 @@ test("a report with no subject freezes nobody", async () => {
   });
 
   assert.equal(result.success, true);
+  assert.equal(result.immediateAction, "PAGE_SAFETY_OFFICER");
+  assert.match(result.message, /no account was frozen/i);
+  assert.match(result.message, /safety officer has been paged/i);
+  assert.doesNotMatch(result.message, /account you named cannot accept new work/i);
+
   const records = await db.collection("enforcement_records").get();
   assert.equal(records.size, 0, "no subject means no freeze");
+  const incident = (await db.collection("safety_incidents").doc(result.incidentId).get()).data();
+  assert.equal(incident.immediateAction, "PAGE_SAFETY_OFFICER");
   // The page still goes out: a critical incident at a location is still critical.
   const alerts = await db.collection("sms_admin_alerts").get();
   assert.equal(alerts.size, 1);

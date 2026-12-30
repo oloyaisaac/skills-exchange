@@ -73,17 +73,12 @@ class SkillsExchangeRepository(
     private val db: AppDatabase,
     private val firebaseService: FirebaseService = FirebaseService(),
     /**
-     * GAP-026 / D-2026-11-24-48: where an accepted quote's price comes from.
+     * GAP-026 / D-2026-11-24-48: server-pricing seam for `respondToQuoteInternal`, the legacy Room-only
+     * compatibility helper. That helper has no production caller; the connected `respondToQuote` method
+     * delegates to the server callable, which computes and commits the pricing snapshot itself.
      *
-     * Defaulted to the real server call, so every existing construction site keeps working unchanged
-     * and production behaviour is the same as before this port existed. A test passes a fake and gets
-     * a priced or refused response deterministically, which is what lets the ACCEPTANCE path be tested
-     * at all -- previously it could only be exercised through a local calculation, which is precisely
-     * why acceptance never awaited the server.
-     *
-     * This is a constructor parameter rather than a settable property on purpose: a mutable hook is a
-     * thing production code can be tricked into using, and a value fixed at construction cannot be
-     * swapped out mid-operation.
+     * Keep this constructor-injected so helper tests can supply deterministic priced/refused responses
+     * without a global mutable Firebase hook. It is not the connected production acceptance path.
      */
     private val priceSource: PriceSource = FirebasePriceSource { laborTotal, materialsSubtotal ->
         firebaseService.priceJobQuote(laborTotal, materialsSubtotal)
@@ -3488,8 +3483,9 @@ class SkillsExchangeRepository(
      *
      * A separate door from [reportUser] on purpose. A report is a complaint about a person's work; an
      * incident is a claim that someone is unsafe, and the server treats them differently — an incident
-     * with a HIGH severity freezes the named account at intake and a CRITICAL one also pages the safety
-     * officer. The two must not be collapsed into one form, because the consequence differs.
+     * with HIGH severity can freeze a named account only after the server verifies the reporter and subject
+     * as participants in the same job; CRITICAL also pages the safety officer. The two must not be collapsed
+     * into one form, because the consequence differs.
      *
      * No local row is written: the incident lives on the server, and a device copy of a safety case
      * would outlive the account it describes.

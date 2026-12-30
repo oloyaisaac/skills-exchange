@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
+import com.example.data.remote.FirebaseService
 import com.example.ui.theme.*
 
 /**
@@ -22,8 +23,9 @@ import com.example.ui.theme.*
  *
  * WHY THIS SCREEN EXISTS AT ALL.
  *
- * `reportIncident` freezes an account the moment a report names it, at HIGH or CRITICAL severity, for 72 hours
- * or until a human reviews it. The freeze is written with `appealable: true` and a comment citing §18(1): the
+ * `reportIncident` can freeze a named account at HIGH or CRITICAL severity only when the server verifies
+ * that the reporter and subject participated in the referenced job; the intake freeze is currently set
+ * for 72 hours. The freeze is written with `appealable: true` and a comment citing §18(1): the
  * person it applies to must be able to challenge it. But nothing could appeal -- `enforcement.ts` had
  * `submitAppeal` and `decideAppeal`, both tested, and neither had a caller. So the platform restricted people
  * and gave them no answer, which is the failure this screen fixes.
@@ -38,18 +40,23 @@ import com.example.ui.theme.*
  *      keeps it explicit -- because a person relying on this screen to restore their income will stop trying
  *      if they believe it went through.
  *
- *   3. **The reference is asked for, not guessed.** The platform cannot show the person their enforcement
- *      record from here (they may not be able to load anything else while restricted), so the screen asks for
- *      the reference they were given and explains where to find it in plain words.
+ *   3. **The reference is discovered, not guessed.** The server returns only the signed-in subject's own
+ *      decisions and appeal status. A manual reference field remains as a fallback, but the screen no longer
+ *      makes someone guess or obtain an internal enforcement id from an operator.
  */
 @Composable
 fun SafetyAppealSheet(
     isOpen: Boolean,
     enforcementRef: String,
     statement: String,
+    restrictions: List<FirebaseService.SafetyRestrictionRow>,
+    isLoadingRestrictions: Boolean,
+    restrictionsErrorMessage: String?,
     isSending: Boolean,
     filedMessage: String?,
     errorMessage: String?,
+    onRefreshRestrictions: () -> Unit,
+    onUseRestriction: (String) -> Unit,
     onReferenceChange: (String) -> Unit,
     onStatementChange: (String) -> Unit,
     onSubmit: () -> Unit,
@@ -112,6 +119,96 @@ fun SafetyAppealSheet(
                         Text(stringResource(R.string.incident_cancel), fontSize = 12.5.sp)
                     }
                 } else {
+                    Text(
+                        text = stringResource(R.string.appeal_cases_title),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Slate900
+                    )
+                    if (isLoadingRestrictions) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = stringResource(R.string.appeal_cases_loading),
+                            fontSize = 11.sp,
+                            color = Slate500
+                        )
+                    }
+                    if (!restrictionsErrorMessage.isNullOrBlank()) {
+                        Text(text = restrictionsErrorMessage, fontSize = 11.5.sp, color = RedDanger)
+                    }
+                    if (restrictions.isEmpty() && !isLoadingRestrictions && restrictionsErrorMessage.isNullOrBlank()) {
+                        Text(
+                            text = stringResource(R.string.appeal_cases_empty),
+                            fontSize = 11.5.sp,
+                            color = Slate600
+                        )
+                    }
+                    restrictions.forEach { row ->
+                        val actionLabel = when (row.action) {
+                            "SUSPENSION" -> R.string.appeal_action_suspension
+                            "RESTRICTION" -> R.string.appeal_action_restriction
+                            "TERMINATION" -> R.string.appeal_action_termination
+                            "WARNING" -> R.string.appeal_action_warning
+                            else -> R.string.appeal_action_unknown
+                        }
+                        val outcomeLabel = when (row.appealOutcome) {
+                            "OVERTURNED" -> stringResource(R.string.appeal_outcome_overturned)
+                            "REDUCED" -> stringResource(R.string.appeal_outcome_reduced)
+                            "UPHELD" -> stringResource(R.string.appeal_outcome_upheld)
+                            else -> stringResource(R.string.appeal_outcome_unknown)
+                        }
+                        val statusLabel = when (row.appealStatus) {
+                            "PENDING" -> stringResource(R.string.appeal_case_pending)
+                            "DECIDED" -> stringResource(R.string.appeal_case_decided, outcomeLabel)
+                            else -> when {
+                                !row.appealable -> stringResource(R.string.appeal_case_not_appealable)
+                                !row.active -> stringResource(R.string.appeal_case_expired)
+                                else -> stringResource(R.string.appeal_case_active)
+                            }
+                        }
+                        Card(colors = CardDefaults.cardColors(containerColor = Slate100)) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(actionLabel),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Slate900
+                                )
+                                Text(
+                                    text = stringResource(R.string.appeal_case_reference, row.enforcementRef),
+                                    fontSize = 11.sp,
+                                    color = Slate700
+                                )
+                                Text(text = statusLabel, fontSize = 11.sp, color = Slate600)
+                                if (row.appealStatus == "DECIDED" && !row.appealRationale.isNullOrBlank()) {
+                                    Text(
+                                        text = stringResource(R.string.appeal_case_rationale, row.appealRationale),
+                                        fontSize = 11.sp,
+                                        color = Slate600
+                                    )
+                                }
+                                if (row.canAppeal) {
+                                    OutlinedButton(
+                                        onClick = { onUseRestriction(row.enforcementRef) },
+                                        enabled = !isSending
+                                    ) {
+                                        Text(stringResource(R.string.appeal_case_use), fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onRefreshRestrictions,
+                        enabled = !isLoadingRestrictions && !isSending,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.appeal_cases_refresh), fontSize = 11.5.sp)
+                    }
+
                     OutlinedTextField(
                         value = enforcementRef,
                         onValueChange = onReferenceChange,

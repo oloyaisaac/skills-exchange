@@ -156,7 +156,8 @@ export interface Appeal {
   /** Epoch ms. After this the appeal is closed; §18 expects a time limit, not an open-ended one. */
   deadline: number;
   statement?: string;
-  outcome?: AppealOutcome;
+  /** `null` is the stored PENDING value; `undefined` remains accepted for legacy appeal documents. */
+  outcome?: AppealOutcome | null;
   decidedAt?: number;
   decidedBy?: string;
 }
@@ -185,6 +186,7 @@ export function submitAppeal(
     submittedBy: input.submittedBy,
     submittedAt: input.submittedAt,
     deadline: input.submittedAt + input.windowMs,
+    outcome: null,
   };
 }
 
@@ -204,7 +206,9 @@ export function checkAppealDecidable(
   record: EnforcementRecord,
   decision: { outcome: AppealOutcome; decidedBy: string; decidedAt: number },
 ): AppealCheck {
-  if (appeal.outcome !== undefined) return { ok: false, reason: "ALREADY_DECIDED" };
+  if (appeal.outcome !== undefined && appeal.outcome !== null) {
+    return { ok: false, reason: "ALREADY_DECIDED" };
+  }
   if (!ENFORCEMENT_ACTIONS.includes(record.action)) return { ok: false, reason: "NOT_APPEALABLE" };
   if (!record.appealable) return { ok: false, reason: "NOT_APPEALABLE" };
   if (!APPEAL_OUTCOMES.includes(decision.outcome)) return { ok: false, reason: "NOT_APPEALABLE" };
@@ -222,7 +226,9 @@ export function checkAppealDecidable(
  * it would erase the fact that a mistake was made and corrected.
  */
 export function applyAppealOutcome(record: EnforcementRecord, appeal: Appeal): EnforcementRecord {
-  if (appeal.outcome === undefined) throw new Error("appeal has no outcome to apply");
+  if (appeal.outcome === undefined || appeal.outcome === null) {
+    throw new Error("appeal has no outcome to apply");
+  }
   if (appeal.enforcementRef !== record.enforcementRef) {
     throw new Error("appeal does not belong to this decision");
   }
@@ -294,7 +300,7 @@ export function toAppealQueueRow(input: {
   now: number;
 }): AppealQueueRow {
   const { appeal, record, operatorUid, now } = input;
-  const decided = appeal.outcome !== undefined;
+  const decided = appeal.outcome !== undefined && appeal.outcome !== null;
   const msRemaining = appeal.deadline - now;
   const expired = !decided && msRemaining <= 0;
 
@@ -323,7 +329,7 @@ export function toAppealQueueRow(input: {
     submittedAt: appeal.submittedAt,
     deadline: appeal.deadline,
     decided,
-    ...(appeal.outcome === undefined ? {} : { outcome: appeal.outcome }),
+    ...(appeal.outcome === undefined || appeal.outcome === null ? {} : { outcome: appeal.outcome }),
     msRemaining,
     expired,
     conflict,

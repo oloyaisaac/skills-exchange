@@ -304,11 +304,73 @@ test("dashboard queue data is withheld when the sensitive-read audit commit fail
   assert.equal(store.rows("sensitive_access_ledger").size, 0);
 });
 
+test("all four dashboard queues withhold results when their sensitive-read audit append fails", async () => {
+  const cases = [
+    {
+      kind: "kyc",
+      data: { kind: "kyc" },
+      operator: OPERATOR("verifier_1", ["verification_officer"]),
+      seed: { worker_kyc: { kyc_private: { status: "SUBMITTED", submittedAt: NOW - 1_000 } } },
+    },
+    {
+      kind: "training",
+      data: { kind: "training" },
+      operator: OPERATOR("verifier_1", ["verification_officer"]),
+      seed: { worker_training: { training_private: { reviewStatus: "PENDING_REVIEW", status: "IN_PROGRESS", reviewRequestedAt: NOW - 1_000 } } },
+    },
+    {
+      kind: "disputes",
+      data: { kind: "disputes", purposeRef: "DAILY_TRIAGE" },
+      operator: OPERATOR("dispute_1", ["dispute_investigator"]),
+      seed: { disputes: { dispute_private: { reference: "DSP-261124-222", status: "OPEN", createdAt: NOW } } },
+    },
+    {
+      kind: "support",
+      data: { kind: "support" },
+      operator: OPERATOR("support_1", ["support_officer"]),
+      seed: { support_tickets: {
+        support_private: {
+          reference: "SUP-261124-223",
+          ownerUid: "customer_private_uid",
+          status: "OPEN",
+          createdAt: NOW - 1_000,
+          updatedAt: NOW,
+        },
+      } },
+    },
+  ];
+
+  for (const entry of cases) {
+    const { store, queue } = await harness(entry.seed);
+    const originalRunTransaction = store.runTransaction.bind(store);
+    store.runTransaction = (callback, ...args) => originalRunTransaction((tx) => callback({
+      ...tx,
+      get: async (ref) => {
+        if (ref.collectionPath === "sensitive_access_ledger") throw new Error("injected sensitive-read audit failure");
+        return tx.get(ref);
+      },
+    }), ...args);
+
+    await assert.rejects(
+      () => queue(entry.data, entry.operator),
+      (error) => {
+        assert.equal(errorCodeAndDetails(error).code, "internal", `${entry.kind} must fail closed`);
+        assert.match(error.message, /could not be audited/i);
+        assert.match(error.message, /no queue data was returned/i);
+        return true;
+      }
+    );
+    assert.equal(store.rows("sensitive_access_ledger").size, 0, `${entry.kind} must not claim a committed audit`);
+  }
+});
+
 test("queue argument validation rejects extra fields, invalid limits, and missing dispute purposes", async () => {
   const { store, queue } = await harness();
   const operator = OPERATOR("verifier_1", ["verification_officer"]);
   for (const data of [
     { kind: "kyc", extra: true },
+    { kind: "support", capabilities: ["support.ticket.manage"] },
+    { kind: "support", adminRoles: ["support_officer"] },
     { kind: "unknown" },
     { kind: "kyc", limit: 0 },
     { kind: "kyc", limit: 101 },

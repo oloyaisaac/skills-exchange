@@ -31,6 +31,14 @@ export interface SnapshotCandidate {
   /** Whole UGX, from the stored document. */
   laborTotal?: unknown;
   materialsSubtotal?: unknown;
+  /** Agreed non-labour charges; absent means zero, but malformed/present null is refused. */
+  additionalChargesUgx?: unknown;
+  /** Existing amount fields are checked before a new snapshot can become payout authority. */
+  grandTotal?: unknown;
+  budget?: unknown;
+  /** Legacy customer-side surcharge and escrow amount are incompatible with a new worker deduction. */
+  platformFee?: unknown;
+  escrowAmount?: unknown;
   /** Present means a snapshot was already committed; it is never overwritten. */
   pricingSnapshotVersion?: unknown;
   status?: unknown;
@@ -81,26 +89,57 @@ export function decidePricingSnapshot(job: SnapshotCandidate): SnapshotDecision 
     return { kind: "REFUSE", reason: `materialsSubtotal is not a non-negative whole UGX amount (${String(job.materialsSubtotal)}).` };
   }
 
+  const additional = job.additionalChargesUgx === undefined ? 0 : job.additionalChargesUgx;
+  if (typeof additional !== "number" || !Number.isSafeInteger(additional) || additional < 0) {
+    return { kind: "REFUSE", reason: "additionalChargesUgx must be a non-negative whole UGX amount." };
+  }
   // Individually safe components can still overflow when combined. Refuse the bad row instead of
   // throwing from the calculator and causing a permanent trigger retry loop.
-  if (!Number.isSafeInteger(labor + materials)) {
-    return { kind: "REFUSE", reason: "labour and materials exceed the safe whole-UGX total." };
+  if (!Number.isSafeInteger(labor + materials) || additional > Number.MAX_SAFE_INTEGER - (labor + materials)) {
+    return { kind: "REFUSE", reason: "labour, materials and additional charges exceed the safe whole-UGX total." };
+  }
+
+  // The retired customer-surcharge and pre-existing escrow fields are not evidence that the current
+  // worker-deducted price was agreed. In particular, do not turn an old 10% customer surcharge into a
+  // 10% worker deduction just because a legacy client changes status to ACCEPTED. Such rows stay on
+  // their historical path for reconciliation; the server quote callable is the authoritative new path.
+  if (job.platformFee !== undefined && job.platformFee !== null &&
+      (typeof job.platformFee !== "number" || !Number.isSafeInteger(job.platformFee) || job.platformFee !== 0)) {
+    return { kind: "REFUSE", reason: "A legacy customer-side platform fee needs reconciliation before a worker-deducted snapshot." };
+  }
+  if (job.escrowAmount !== undefined && job.escrowAmount !== null && job.escrowAmount !== 0) {
+    return { kind: "REFUSE", reason: "An existing escrow amount needs reconciliation before a new pricing snapshot." };
   }
 
   // ONE implementation of the policy, shared with `priceJobQuote`, `escrowRelease`, `pricingSnapshot` and
   // the ledger. Repeating 5% + 5% here is what `check_platform_fee_single_source` refuses.
   const quote = calculateWorkerDeductedQuote(labor, materials);
+  const customerTotalUgx = quote.customerTotalUgx + additional;
+  const workerNetEarningsUgx = quote.workerEntitlementUgx + additional;
+  if (!Number.isSafeInteger(customerTotalUgx) || !Number.isSafeInteger(workerNetEarningsUgx)) {
+    return { kind: "REFUSE", reason: "The committed price exceeds the safe whole-UGX range." };
+  }
+  // A recorded collectable total must already agree with the policy being stamped. Do not repair or
+  // overwrite a legacy surcharge/discount from a trigger that cannot reject the original acceptance.
+  const recordedCollectionTotal = job.grandTotal ?? job.budget;
+  if (recordedCollectionTotal !== undefined && recordedCollectionTotal !== null &&
+      (typeof recordedCollectionTotal !== "number" || !Number.isSafeInteger(recordedCollectionTotal) ||
+        recordedCollectionTotal !== customerTotalUgx)) {
+    return { kind: "REFUSE", reason: "The stored customer total does not match labour, materials and agreed additional charges." };
+  }
+
   return {
     kind: "WRITE",
     fields: {
       // The snapshot's own view of the inputs, so a later reader does not have to re-derive them.
       laborTotal: quote.laborUgx,
       materialsSubtotal: quote.materialsPayableUgx,
-      customerTotalUgx: quote.customerTotalUgx,
+      additionalChargesUgx: additional,
+      customerTotalUgx,
       commissionUgx: quote.commissionUgx,
       maintenanceUgx: quote.maintenanceUgx,
       platformFeeUgx: quote.platformFeeUgx,
-      workerNetEarningsUgx: quote.workerEntitlementUgx,
+      workerNetEarningsUgx,
       pricingPolicyVersion: quote.policyVersion,
       pricingCommissionBps: quote.commissionBps,
       pricingMaintenanceBps: quote.maintenanceBps,

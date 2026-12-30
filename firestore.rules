@@ -262,6 +262,11 @@ service cloud.firestore {
       return hasAnyRole(['super_admin', 'verification_officer']);
     }
 
+    /** Professional trade-licence records; mirrors the server's verification.licence capability. */
+    function canReadTradeLicences() {
+      return hasAnyRole(['super_admin', 'verification_officer']);
+    }
+
     /** Dispute files and the evidence attached to them. */
     function canReadDisputes() {
       return hasAnyRole(['super_admin', 'dispute_investigator']);
@@ -1012,11 +1017,14 @@ service cloud.firestore {
     // SEC-005.
     //
     // READ: the worker may read their own licence (they need to see the decision and the expiry), and
-    // admins may read all of them. No other worker may read somebody else's, because a licence
-    // reference is an identifying number issued by an authority.
+    // only roles holding `verification.licence` may read the review collection. This aligns direct reads
+    // with getTradeLicenceQueue/reviewTradeLicence; a flat admin claim would let support, payment, and
+    // audit-only roles bypass that capability boundary. No other worker may read somebody else's because
+    // a licence reference is an identifying number issued by an authority. Legacy administrator claims
+    // retain the documented all-roles migration fallback in hasAnyRole(); this rule does not change it.
     match /trade_licences/{licenceId} {
       allow read: if isAuthenticated() && (
-        isAdmin() ||
+        canReadTradeLicences() ||
         licenceId == request.auth.uid + '_' + resource.data.get('trade', '')
       );
       allow write: if false;

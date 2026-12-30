@@ -46,12 +46,13 @@
     <string name="incident_sending">Sending…</string>
     <string name="incident_cancel">Cancel</string>
     <!-- The consequence, stated before the person commits to it. -->
-    <string name="incident_high_warning">A High report freezes the account you name while it is reviewed. A Critical report also pages the safety officer on duty.</string>
+    <string name="incident_high_warning">This form does not name an account or job, so it will not freeze an account. A Critical report also pages the safety officer on duty.</string>
 
     <!-- The server's own word for what it did, shown verbatim. Never composed on the device. -->
     <string name="incident_action_none">Your report is recorded and queued for the safety team. No account was frozen.</string>
     <string name="incident_action_freeze_account">Your report is recorded and the account you named is frozen while it is reviewed. They cannot accept work.</string>
     <string name="incident_action_freeze_and_page_safety_officer">Your report is recorded, the account you named is frozen, and the safety officer on duty has been paged.</string>
+    <string name="incident_action_page_safety_officer">Your critical report is recorded and a safety officer has been paged. No account was frozen because you did not name anyone.</string>
 
     <string name="escrow_release_action">Authorize &amp; Release (%1$s)</string>
     <string name="escrow_releasing">Releasing with the server...</string>
@@ -373,7 +374,25 @@
     <string name="appeal_title">Appeal a restriction</string>
     <string name="appeal_explainer">If we restricted your account because of a safety report, you can ask for it to be looked at again by someone who was not involved. Tell us what happened from your side.</string>
     <string name="appeal_reference_label">Reference from your restriction message</string>
-    <string name="appeal_reference_help">It looks like SAFETY- followed by some letters and numbers. You will find it in the message telling you about the restriction.</string>
+    <string name="appeal_reference_help">Choose a restriction above, or enter its SAFETY- reference if you already have it.</string>
+    <string name="appeal_cases_title">Your restriction records</string>
+    <string name="appeal_cases_loading">Loading your restriction history…</string>
+    <string name="appeal_cases_empty">No restriction records were found for this account.</string>
+    <string name="appeal_cases_refresh">Refresh restriction list</string>
+    <string name="appeal_case_reference">Reference: %1$s</string>
+    <string name="appeal_case_active">This restriction is active.</string>
+    <string name="appeal_case_expired">This restriction has expired.</string>
+    <string name="appeal_case_pending">Your appeal is waiting for review.</string>
+    <string name="appeal_case_decided">A reviewer decided: %1$s.</string>
+    <string name="appeal_case_not_appealable">This decision is not marked as appealable.</string>
+    <string name="appeal_case_rationale">Reviewer’s reason: %1$s</string>
+    <string name="appeal_case_use">Use this reference</string>
+    <string name="appeal_action_suspension">Account suspension</string>
+    <string name="appeal_action_restriction">Account restriction</string>
+    <string name="appeal_action_termination">Account termination</string>
+    <string name="appeal_action_warning">Warning</string>
+    <string name="appeal_action_unknown">Safety decision</string>
+    <string name="appeal_outcome_unknown">outcome recorded</string>
     <string name="appeal_statement_label">What would you like the reviewer to know? (optional)</string>
     <string name="appeal_submit">Send my appeal</string>
     <string name="appeal_sending">Sending...</string>

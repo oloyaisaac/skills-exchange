@@ -430,8 +430,9 @@ fun MainScreen(
     val workerPerformanceCards by viewModel.workerPerformance.collectAsStateWithLifecycle()
     val reportState by viewModel.reportState.collectAsStateWithLifecycle()
     // INCIDENT-01: report that someone is unsafe. Kept separate from the report-a-user dialog above,
-    // because the two calls have different consequences on the server: an incident freezes a named
-    // account at intake for a HIGH severity, a report is only queued for an operator.
+    // because the two calls have different consequences on the server. This general-purpose sheet sends
+    // no job or subject, so it only queues the incident (and pages on CRITICAL); a job-linked report may
+    // freeze a verified counterpart; a report-a-user complaint is only queued for an operator.
     var isIncidentSheetOpen by remember { mutableStateOf(false) }
     var incidentType by remember { mutableStateOf("") }
     var incidentSeverity by remember { mutableStateOf("") }
@@ -478,9 +479,14 @@ fun MainScreen(
         isOpen = isSafetyAppealOpen,
         enforcementRef = safetyAppeal.enforcementRef,
         statement = safetyAppeal.statement,
+        restrictions = safetyAppeal.restrictions,
+        isLoadingRestrictions = safetyAppeal.isLoadingRestrictions,
+        restrictionsErrorMessage = safetyAppeal.restrictionsErrorMessage,
         isSending = safetyAppeal.isSending,
         filedMessage = safetyAppeal.filedMessage,
         errorMessage = safetyAppeal.errorMessage,
+        onRefreshRestrictions = { viewModel.loadMySafetyRestrictions() },
+        onUseRestriction = { viewModel.setSafetyAppealReference(it) },
         onReferenceChange = { viewModel.setSafetyAppealReference(it) },
         onStatementChange = { viewModel.setSafetyAppealStatement(it) },
         onSubmit = { viewModel.submitSafetyAppeal() },

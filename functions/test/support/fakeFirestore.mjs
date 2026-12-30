@@ -625,7 +625,18 @@ export class FakeFirestore {
         const snapshot = () => ({
           get: async (ref) => {
             const snap = await ref.get();
-            versionsSeen.set(`${ref.collectionPath}/${ref.id}`, store.versionOf(ref));
+            if (typeof ref.id === "string") {
+              versionsSeen.set(`${ref.collectionPath}/${ref.id}`, store.versionOf(ref));
+            } else if (Array.isArray(snap.docs)) {
+              // Transaction.get(Query) records every returned document version as a read. Firestore's
+              // transaction API accepts both references and queries; failing to model the latter made
+              // an enforcement-record query impossible to exercise through the callable harness.
+              for (const doc of snap.docs) {
+                if (doc.ref && typeof doc.ref.id === "string") {
+                  versionsSeen.set(`${doc.ref.collectionPath}/${doc.ref.id}`, store.versionOf(doc.ref));
+                }
+              }
+            }
             return snap;
           },
             /**

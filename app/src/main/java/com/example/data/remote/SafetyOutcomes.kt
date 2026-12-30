@@ -175,9 +175,9 @@ sealed interface DisputeFiledResult {
  * INCIDENT-01: what happened to a safety incident report.
  *
  * [immediateAction] is the server's own word for what it did at intake, and the screen must show it
- * rather than inferring: `FREEZE_ACCOUNT` and `FREEZE_AND_PAGE_SAFETY_OFFICER` mean the account the
- * reporter named cannot accept work while it is reviewed, and a person who has just reported a threat
- * is entitled to know that happened. `NONE` means recorded and queued, which is a different sentence.
+ * rather than infer: `FREEZE_ACCOUNT`/`FREEZE_AND_PAGE_SAFETY_OFFICER` mean a named account was frozen;
+ * `PAGE_SAFETY_OFFICER` means a critical report with no named account paged the officer without a freeze.
+ * `NONE` means no freeze or page occurred and the report was recorded for review.
  */
 sealed interface IncidentSubmissionOutcome {
     data class Filed(
