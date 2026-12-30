@@ -55,14 +55,12 @@ const PINNED_GATES = {
   // resident appealing a resolution must not need an operator capability.
   appealDispute: ["dispute.decide"],
   refundEscrow: ["payment.refund"],
-  // Requirement 48: deciding an appeal against a safety restriction. `incident.investigate` rather than
-  // `user.suspend`, because reviewing a decision is investigating it -- and because the capability that
-  // FREEZES an account should not also be the one that clears the freeze.
-  // SAFETY-013: was "incident.investigate". The grant matrix gives `appeal.decide` to
-  // `dispute_investigator` and withholds it from `safety_officer`; authorizing a decision on the
-  // investigation capability let a safety officer decide an appeal reserved to an investigator.
+  // Requirement 48 / SAFETY-013: discovery and decision are both appeal work. The grant matrix gives
+  // `appeal.decide` to `dispute_investigator` and withholds it from `safety_officer`; using the incident
+  // capability for the queue previously let the safety role see actionable rows it could not decide,
+  // while preventing the authorized decision-maker from loading the queue.
+  getSafetyAppealQueue: ["appeal.decide"],
   decideSafetyAppeal: ["appeal.decide"],
-  getSafetyAppealQueue: ["incident.investigate"],
   getDataAccessQueue: ["privacy.request.read"],
   // REM-132: both queue/detail reads disclose private customer messages and the update mutates a case.
   getSupportTicketQueue: ["support.ticket.manage"],

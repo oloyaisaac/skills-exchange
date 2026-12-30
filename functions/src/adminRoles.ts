@@ -271,6 +271,9 @@ export type SensitiveRecord =
   // hardcoded it -- so recording an SOS read would have written a false record type into a
   // tamper-evident trail, which is worse than the missing record it replaced.
   | "sos_incident"
+  // Requirement 48: the appeal queue discloses who is challenging an enforcement decision, not the
+  // underlying incident. Keep its audit classification and role gate distinct from the incident queue.
+  | "safety_appeal"
   // T7: a recovery request -- the claimant's phone number, their account of what happened, and the
   // evidence an operator collected. Reading it discloses someone else's account history, so it is
   // recorded rather than merely permitted.
@@ -319,6 +322,9 @@ export type SensitiveRecord =
   // ledger is the only tamper-evident store the console has, and an attempt to use a capability an actor
   // does not hold is exactly the event an insider-threat review goes looking for.
   | "admin_capability"
+  // Legacy mobile verification queue. It includes identity/status metadata and derived guarantor-risk
+  // signals, but not the underlying KYC document contents or Storage paths.
+  | "admin_verification_queue"
   // Standalone operator-dashboard queue summaries. These types distinguish status-only disclosures from
   // opening the underlying identity documents, dispute evidence, or private ticket thread.
   | "admin_dashboard_kyc_queue"
@@ -332,6 +338,7 @@ const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   dispute_evidence: "evidence.read",
   payment_record: "payment.read",
   sos_incident: "incident.read",
+  safety_appeal: "appeal.decide",
   account_recovery: "recovery.review",
   bug_report: "bug.triage",
   support_ticket: "support.ticket.manage",
@@ -358,6 +365,8 @@ const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   // A refusal is not a read, so this mapping is never consulted for an access decision -- same
   // reasoning as `admin_capability` below. It exists because the union must stay total.
   age_eligibility: "user.read",
+  // The mobile review queue's identity/status projection is capability-scoped to verification reviewers.
+  admin_verification_queue: "verification.review",
   // Status-only dashboard queues are distinct from opening their underlying records and are still
   // capability-scoped to the role that owns each queue.
   admin_dashboard_kyc_queue: "verification.review",

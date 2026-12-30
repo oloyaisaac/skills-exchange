@@ -30,6 +30,7 @@ const SAFETY = TOKEN("safety_1", ["safety_officer"]);
 const SUPPORT = TOKEN("support_1", ["support_officer"]);
 const PAYMENTS = TOKEN("payments_1", ["payment_administrator"]);
 const AUDITOR = TOKEN("auditor_1", ["read_only_auditor"]);
+const SOS_QUEUE_PURPOSE_REF = "operator_sos_queue_refresh";
 /** Pre-migration administrator: verified admin claim, no role list. */
 const LEGACY = { auth: { uid: "legacy_admin_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "legacy_admin_1" } } };
 const NOT_ADMIN = { auth: { uid: "worker_1", token: {} } };
@@ -91,7 +92,7 @@ test("a payment administrator cannot read, acknowledge or clear an emergency", a
   const { fake, load } = withBackend();
   const { lib } = await load();
 
-  const queue = await refusal(lib.getSosQueue.run({ status: "ACTIVE", purposeRef: "ticket_9" }, PAYMENTS));
+  const queue = await refusal(lib.getSosQueue.run({ status: "ACTIVE", purposeRef: SOS_QUEUE_PURPOSE_REF }, PAYMENTS));
   assert.equal(queue.code, "permission-denied");
   assert.match(queue.message, /incident\.read/);
 
@@ -116,7 +117,7 @@ test("a read-only auditor may not read the live queue without incident.read", as
   // ledger a reviewer reads is retrospective, while this queue is a live location.
   const { fake, load } = withBackend();
   const { lib } = await load();
-  const refused = await refusal(lib.getSosQueue.run({ purposeRef: "audit_review_1" }, AUDITOR));
+  const refused = await refusal(lib.getSosQueue.run({ purposeRef: SOS_QUEUE_PURPOSE_REF }, AUDITOR));
   assert.equal(refused.code, "permission-denied");
   assert.match(refused.message, /incident\.read/);
   assert.deepEqual(writes(fake, "sensitive_access_ledger"), []);
@@ -147,7 +148,7 @@ test("a safety officer reads the queue, and the read is still recorded", async (
   // the same door, not a replacement: the ledger says who looked, the gate says who may.
   const { fake, load } = withBackend();
   const { lib } = await load();
-  const result = await lib.getSosQueue.run({ status: "ACTIVE", purposeRef: "ticket_9" }, SAFETY);
+  const result = await lib.getSosQueue.run({ status: "ACTIVE", purposeRef: SOS_QUEUE_PURPOSE_REF }, SAFETY);
   assert.equal(result.success, true);
   assert.equal(result.incidents.length, 1);
   assert.equal(result.incidents[0].id, "sos_1");
@@ -158,6 +159,44 @@ test("a safety officer reads the queue, and the read is still recorded", async (
   assert.equal(ledgers[0].entries[0].recordType, "sos_incident");
   assert.equal(ledgers[0].entries[0].outcome, "GRANTED");
   assert.equal(ledgers[0].entries[0].actorUid, "safety_1");
+  assert.equal(ledgers[0].entries[0].purposeRef, SOS_QUEUE_PURPOSE_REF);
+});
+
+test("the SOS queue rejects invalid purposes before reading and never logs caller-supplied text", async () => {
+  const { fake, load } = withBackend();
+  const { lib } = await load();
+
+  for (const data of [{}, { purposeRef: "NIN-PRIVATE-123" }]) {
+    const refused = await refusal(lib.getSosQueue.run(data, SAFETY));
+    assert.equal(refused.code, "invalid-argument");
+    assert.match(refused.message, /valid purpose reference/i);
+  }
+
+  assert.equal(fake.reads.some((read) => read.collection === "sosIncidents"), false);
+  const entries = [...fake.rows("sensitive_access_ledger").values()].flatMap((row) => row.entries ?? []);
+  assert.equal(entries.length, 2);
+  assert.deepEqual(entries.map((entry) => entry.denialReason).sort(), ["invalid_purpose", "purpose_required"]);
+  assert.ok(entries.every((entry) => entry.outcome === "DENIED" && entry.purposeRef === SOS_QUEUE_PURPOSE_REF));
+  assert.doesNotMatch(JSON.stringify(entries), /NIN-PRIVATE-123/);
+});
+
+test("a safety officer receives no SOS data when the sensitive-read audit commit fails", async () => {
+  const { fake, load } = withBackend();
+  const { lib } = await load();
+  const originalRunTransaction = fake.runTransaction.bind(fake);
+  fake.runTransaction = (callback, ...args) => originalRunTransaction((tx) => callback({
+    ...tx,
+    get: async (ref) => {
+      if (ref.collectionPath === "sensitive_access_ledger") throw new Error("injected sensitive-read audit failure");
+      return tx.get(ref);
+    },
+  }), ...args);
+
+  const refused = await refusal(lib.getSosQueue.run({ purposeRef: SOS_QUEUE_PURPOSE_REF }, SAFETY));
+  assert.equal(refused.code, "internal");
+  assert.match(refused.message, /could not be audited/i);
+  assert.match(refused.message, /no incident data was returned/i);
+  assert.deepEqual(writes(fake, "sensitive_access_ledger"), []);
 });
 
 test("a safety officer reads the metrics", async () => {
@@ -175,7 +214,7 @@ test("the pre-migration admin claim still passes every incident gate", async () 
   const { fake, load } = withBackend();
   const { lib } = await load();
 
-  const queue = await lib.getSosQueue.run({ status: "ACTIVE", purposeRef: "ticket_9" }, LEGACY);
+  const queue = await lib.getSosQueue.run({ status: "ACTIVE", purposeRef: SOS_QUEUE_PURPOSE_REF }, LEGACY);
   assert.equal(queue.success, true);
   const metrics = await lib.getSafetyMetrics.run({ windowDays: 30 }, LEGACY);
   assert.equal(metrics.sosRaised, 1);
@@ -195,7 +234,7 @@ test("a caller who is not an administrator at all is refused with the same reaso
   for (const call of [
     () => lib.acknowledgeSos.run({ sosIncidentId: "sos_1" }, NOT_ADMIN),
     () => lib.resolveSosIncident.run({ sosIncidentId: "sos_1" }, NOT_ADMIN),
-    () => lib.getSosQueue.run({ purposeRef: "ticket_9" }, NOT_ADMIN),
+    () => lib.getSosQueue.run({ purposeRef: SOS_QUEUE_PURPOSE_REF }, NOT_ADMIN),
     () => lib.getSafetyMetrics.run({ windowDays: 30 }, NOT_ADMIN),
   ]) {
     const refused = await refusal(call());

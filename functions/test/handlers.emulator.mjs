@@ -4111,7 +4111,17 @@ test("reading the emergency queue needs a purpose, and leaves a read record when
   assert.equal(deniedEntries.at(-1).recordType, "sos_incident");
   assert.equal(deniedEntries.at(-1).action, "READ_SENSITIVE_RECORD");
 
-  const result = await callable.sosQueue({ purposeRef: "dispatch live SOS" }, ADMIN);
+  await assert.rejects(callable.sosQueue({ purposeRef: "dispatch live SOS" }, ADMIN), (error) => {
+    assert.equal(error.code, "invalid-argument");
+    return true;
+  });
+  const invalidPurpose = await db.collection("sensitive_access_ledger").get();
+  const deniedPurpose = invalidPurpose.docs[0].get("entries").at(-1);
+  assert.equal(deniedPurpose.outcome, "DENIED");
+  assert.equal(deniedPurpose.denialReason, "invalid_purpose");
+  assert.equal(deniedPurpose.purposeRef, "operator_sos_queue_refresh", "the refusal uses the server-owned purpose");
+
+  const result = await callable.sosQueue({ purposeRef: "operator_sos_queue_refresh" }, ADMIN);
   assert.equal(result.success, true);
   assert.equal(result.incidents.length, 1);
   // The queue still returns what the operator console needs -- this adds a record, not a redaction.
@@ -4126,7 +4136,7 @@ test("reading the emergency queue needs a purpose, and leaves a read record when
   // tamper-evident trail, worse than the silence it replaced.
   assert.equal(last.recordType, "sos_incident");
   assert.equal(last.resultCount, 1, "the trail says how much was disclosed, not merely that a read happened");
-  assert.equal(last.purposeRef, "dispatch live SOS");
+  assert.equal(last.purposeRef, "operator_sos_queue_refresh");
 });
 
 test("signing out deletes only this account's tokens, and only the stated device when given one", async () => {
@@ -5497,6 +5507,7 @@ test("a governed data export needs a verified request, and still redacts third-p
 
 test("a CRITICAL safety incident freezes the worker AND pages a safety officer", async () => {
   await reset();
+  await db.collection("jobs").doc("safety_job_1").set({ postedByUid: "resident_1", assignedProviderUid: "worker_1", status: "IN_PROGRESS" });
   // A provider document is what the dispatcher reads to decide who may accept work. The freeze has to be
   // written here, not only into `enforcement_records`: this callable's own comment records that the
   // enforcement record alone froze nothing, because `isRestrictedAt` had no caller in the dispatch path.
@@ -5513,6 +5524,7 @@ test("a CRITICAL safety incident freezes the worker AND pages a safety officer",
       severity: "CRITICAL",
       narrative: "They threatened me at the door and would not leave when I asked.",
       subjectUid: "worker_1",
+      jobId: "safety_job_1",
     },
     { auth: { uid: "resident_1" } }
   );
@@ -5547,9 +5559,10 @@ test("a CRITICAL safety incident freezes the worker AND pages a safety officer",
 
 test("a LOW safety incident records the report without freezing or paging anyone", async () => {
   await reset();
+  await db.collection("jobs").doc("safety_job_2").set({ postedByUid: "resident_2", assignedProviderUid: "worker_2", status: "COMPLETED" });
   await db.collection("providers").doc("worker_2").set({ isActivated: true, kycStatus: "APPROVED" });
   const result = await callable.reportIncident(
-    { type: "other", severity: "LOW", narrative: "A mildly rude message after the job was done.", subjectUid: "worker_2" },
+    { type: "other", severity: "LOW", narrative: "A mildly rude message after the job was done.", subjectUid: "worker_2", jobId: "safety_job_2" },
     { auth: { uid: "resident_2" } }
   );
   assert.equal(result.success, true);

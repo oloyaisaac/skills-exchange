@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { projectDisputeRows, projectKycRows, projectSupportRows, projectTrainingRows } from "./records";
+import { countFromPayload, projectDisputeRows, projectKycRows, projectSupportRows, projectTrainingRows } from "./records";
+
+const queueResponse = (kind: "kyc" | "training" | "disputes" | "support", rows: unknown[]) => ({
+  kind,
+  count: rows.length,
+  hasMore: false,
+  rows,
+});
 
 describe("server-projected dashboard queue summaries", () => {
   it("uses generic KYC row labels and drops identifiers, names, NINs, and Storage paths", () => {
-    const rows = projectKycRows({ rows: [{
+    const rows = projectKycRows(queueResponse("kyc", [{
       status: "SUBMITTED",
       createdAt: 1_000,
+      updatedAt: null,
       deadline: 2_000,
       reviewType: "GUARANTOR",
       userId: "worker-012345",
@@ -13,7 +21,7 @@ describe("server-projected dashboard queue summaries", () => {
       nationalIdNumber: "NIN-SECRET-42",
       idFrontStoragePath: "users/worker-012345/kyc/front.jpg",
       reviewFeedback: "private review note",
-    }] });
+    }]));
     expect(rows[0]).toMatchObject({
       id: "kyc-1",
       label: "KYC item 1",
@@ -27,12 +35,14 @@ describe("server-projected dashboard queue summaries", () => {
   });
 
   it("projects training queue status and time without a worker identifier or training evidence", () => {
-    const rows = projectTrainingRows({ rows: [{
+    const rows = projectTrainingRows(queueResponse("training", [{
       status: "IN_PROGRESS",
       createdAt: 1_500,
+      updatedAt: null,
+      deadline: null,
       userId: "worker_01",
       attendanceNotes: "private training note",
-    }] });
+    }]));
     expect(rows[0]).toMatchObject({
       id: "training-1",
       label: "Training review 1",
@@ -44,7 +54,7 @@ describe("server-projected dashboard queue summaries", () => {
   });
 
   it("keeps only a validated dispute reference, case state, timing, and appeal state", () => {
-    const rows = projectDisputeRows({ rows: [{
+    const rows = projectDisputeRows(queueResponse("disputes", [{
       reference: "DSP-261124-22A",
       status: "ESCALATED",
       createdAt: 1_000,
@@ -61,7 +71,11 @@ describe("server-projected dashboard queue summaries", () => {
     }, {
       reference: "DSP-261124-23456789ABC",
       status: "OPEN",
-    }] });
+      createdAt: null,
+      updatedAt: null,
+      deadline: null,
+      appealState: "NONE",
+    }]));
     expect(rows[0]).toMatchObject({
       id: "dispute-1",
       label: "DSP-261124-22A",
@@ -73,21 +87,26 @@ describe("server-projected dashboard queue summaries", () => {
   });
 
   it("does not use malformed references or document IDs as dispute references", () => {
-    const rows = projectDisputeRows({ rows: [{
+    const rows = projectDisputeRows(queueResponse("disputes", [{
       reference: "DSP-261124-II2",
       internalId: "internal_case_document_id",
       status: "OPEN",
-    }] });
+      createdAt: null,
+      updatedAt: null,
+      deadline: null,
+      appealState: "NONE",
+    }]));
     expect(rows[0].label).toBe("Dispute case 1");
     expect(JSON.stringify(rows)).not.toContain("internal_case_document_id");
   });
 
   it("keeps only an opaque support reference and status/timestamps", () => {
-    const rows = projectSupportRows({ rows: [{
+    const rows = projectSupportRows(queueResponse("support", [{
       reference: "SUP-261124-2HF",
       status: "OPEN",
       createdAt: 1_000,
       updatedAt: 2_000,
+      deadline: null,
       ownerUid: "customer-uid",
       subject: "Contains personal data",
       message: "private message",
@@ -95,7 +114,10 @@ describe("server-projected dashboard queue summaries", () => {
     }, {
       reference: "SUP-261124-23456789ABC",
       status: "OPEN",
-    }] });
+      createdAt: null,
+      updatedAt: null,
+      deadline: null,
+    }]));
     expect(rows[0]).toMatchObject({
       id: "support-1",
       label: "SUP-261124-2HF",
@@ -106,11 +128,37 @@ describe("server-projected dashboard queue summaries", () => {
     expect(JSON.stringify(rows)).not.toMatch(/customer-uid|personal data|private message|person@example/);
   });
 
-  it("turns unknown statuses and malformed payloads into non-sensitive empty summaries", () => {
-    expect(projectKycRows({ rows: [{ status: "NIN-SECRET-123", userId: "private-uid" }] })[0].status).toBe("UNKNOWN");
-    expect(projectKycRows({ applications: [{ userId: "private-uid" }] })).toEqual([]);
-    expect(projectTrainingRows(null)).toEqual([]);
-    expect(projectDisputeRows({ rows: "not-an-array" })).toEqual([]);
-    expect(projectSupportRows({ rows: [{ reference: "person@example.invalid", status: "OPEN" }] })[0].label).toBe("Support ticket 1");
+  it("normalizes unknown statuses and rejects malformed envelopes or rows instead of showing an all-clear", () => {
+    const kycWithUnknownStatus = queueResponse("kyc", [{
+      status: "NIN-SECRET-123",
+      createdAt: null,
+      updatedAt: null,
+      deadline: null,
+      reviewType: "KYC",
+      userId: "private-uid",
+    }]);
+    expect(projectKycRows(kycWithUnknownStatus)[0].status).toBe("UNKNOWN");
+    expect(projectKycRows(queueResponse("kyc", []))).toEqual([]);
+    expect(countFromPayload({ count: 0, rows: [] }, "count", "rows")).toBe(0);
+    expect(() => countFromPayload(null, "count", "rows")).toThrow(/could not be validated/i);
+    expect(() => countFromPayload({ count: 0, rows: [{}] }, "count", "rows")).toThrow(/could not be validated/i);
+    expect(() => projectKycRows({ applications: [{ userId: "private-uid" }] })).toThrow(/could not be validated/i);
+    expect(() => projectTrainingRows(null)).toThrow(/could not be validated/i);
+    expect(() => projectDisputeRows({ kind: "disputes", count: 1, hasMore: false, rows: "not-an-array" })).toThrow(/could not be validated/i);
+    expect(() => projectKycRows(queueResponse("kyc", [null]))).toThrow(/could not be validated/i);
+    expect(() => projectKycRows({ ...queueResponse("kyc", []), count: 1 })).toThrow(/could not be validated/i);
+    expect(() => projectTrainingRows(queueResponse("training", [{
+      status: "IN_PROGRESS",
+      createdAt: "not-a-timestamp",
+      updatedAt: null,
+      deadline: null,
+    }]))).toThrow(/could not be validated/i);
+    expect(projectSupportRows(queueResponse("support", [{
+      reference: "person@example.invalid",
+      status: "OPEN",
+      createdAt: null,
+      updatedAt: null,
+      deadline: null,
+    }]))[0].label).toBe("Support ticket 1");
   });
 });

@@ -154,8 +154,11 @@ export const RATE_POLICIES: Record<string, RatePolicy> = {
   startPublicProviderContact: { limit: 20, windowMs: 60_000 },
   sendPublicProviderContactMessage: { limit: 60, windowMs: 60_000 },
   getMyPublicProviderContactThreads: { limit: 30, windowMs: 60_000 },
-  // Review reports are human-triage work; bounded while allowing a person to report several genuine issues.
+  // Review and safety reports create human-triage work; bounded while allowing a person to report
+  // several genuine issues without making an emergency report impossible to file.
   reportReview: { limit: 10, windowMs: 60_000 },
+  reportIncident: { limit: 10, windowMs: 60_000 },
+  getMySafetyRestrictions: { limit: 30, windowMs: 60_000 },
   // SMS has a per-message cost; the OTP path has its own stricter model and is not listed here.
   sendJobMessage: { limit: 60, windowMs: 60_000 },
   sendMessage: { limit: 60, windowMs: 60_000 },

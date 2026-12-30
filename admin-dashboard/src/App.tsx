@@ -65,8 +65,7 @@ type PortalState =
   | { status: "checking" }
   | { status: "signed-out"; notice?: string }
   | { status: "signed-in"; user: User; access: ServerAdminAccess }
-  | { status: "blocked"; reason: AccessBlockReason; userEmail?: string }
-  | { status: "demo" };
+  | { status: "blocked"; reason: AccessBlockReason; userEmail?: string };
 
 type ModuleId = "overview" | "workers" | "kyc" | "training" | "jobs" | "disputes" | "support" | "audit";
 
@@ -79,23 +78,25 @@ const demoAccess: ServerAdminAccess = {
   capabilities: ["user.read", "verification.review", "job.monitor", "dispute.read", "support.ticket.manage", "audit.read"],
 };
 
-const demoKyc: QueueRecord[] = [
+// Synthetic queue identifiers are confined to the Vite development build. Keeping the
+// production branch as empty arrays lets Rollup remove the fixtures from deployable assets.
+const demoKyc: QueueRecord[] = import.meta.env.DEV ? [
   { id: "worker••••1042", label: "Worker ••••1042", status: "SUBMITTED", createdAt: Date.now() - 36 * 60 * 60 * 1000, updatedAt: null, deadline: Date.now() + 12 * 60 * 60 * 1000, detail: "KYC submission" },
   { id: "worker••••2871", label: "Worker ••••2871", status: "UNDER_REVIEW", createdAt: Date.now() - 51 * 60 * 60 * 1000, updatedAt: null, deadline: Date.now() - 3 * 60 * 60 * 1000, detail: "Guarantor review pending" },
   { id: "worker••••6104", label: "Worker ••••6104", status: "SUBMITTED", createdAt: Date.now() - 5 * 60 * 60 * 1000, updatedAt: null, deadline: Date.now() + 43 * 60 * 60 * 1000, detail: "KYC submission" },
-];
-const demoTraining: QueueRecord[] = [
+] : [];
+const demoTraining: QueueRecord[] = import.meta.env.DEV ? [
   { id: "training••••2871", label: "Worker ••••2871", status: "IN_PROGRESS", createdAt: Date.now() - 18 * 60 * 60 * 1000, updatedAt: null, deadline: null, detail: "Review requested" },
   { id: "training••••9317", label: "Worker ••••9317", status: "UNCONFIRMED", createdAt: Date.now() - 8 * 60 * 60 * 1000, updatedAt: null, deadline: null, detail: "Review requested" },
-];
-const demoDisputes: QueueRecord[] = [
+] : [];
+const demoDisputes: QueueRecord[] = import.meta.env.DEV ? [
   { id: "DSP-261124-22A", label: "DSP-261124-22A", status: "UNDER_INVESTIGATION", createdAt: Date.now() - 30 * 60 * 60 * 1000, updatedAt: null, deadline: Date.now() + 6 * 60 * 60 * 1000, detail: "Case status only" },
   { id: "DSP-261123-71K", label: "DSP-261123-71K", status: "ESCALATED", createdAt: Date.now() - 60 * 60 * 60 * 1000, updatedAt: null, deadline: null, detail: "Appeal filed" },
-];
-const demoSupport: QueueRecord[] = [
+] : [];
+const demoSupport: QueueRecord[] = import.meta.env.DEV ? [
   { id: "SUP-261124-2HF", label: "SUP-261124-2HF", status: "OPEN", createdAt: Date.now() - 5 * 60 * 60 * 1000, updatedAt: Date.now() - 2 * 60 * 60 * 1000, deadline: null, detail: "Queue summary only" },
   { id: "SUP-261124-7QK", label: "SUP-261124-7QK", status: "WAITING_FOR_USER", createdAt: Date.now() - 2 * 24 * 60 * 60 * 1000, updatedAt: Date.now() - 6 * 60 * 60 * 1000, deadline: null, detail: "Queue summary only" },
-];
+] : [];
 
 function blockMessage(reason: AccessBlockReason): string {
   switch (reason) {
@@ -350,9 +351,9 @@ function App() {
   const firebaseResult = useMemo(() => localDemoEnabled ? { client: null, missing: [] } : getFirebaseClient(), []);
   const client = firebaseResult.client;
   const api = useMemo(() => client ? new AdminApi(client.functions) : null, [client]);
-  const [session, setSession] = useState<PortalState>(() => localDemoEnabled
-    ? { status: "demo" }
-    : firebaseResult.client ? { status: "checking" } : { status: "signed-out", notice: `Preview setup is incomplete: ${firebaseResult.missing.join(", ")}.` });
+  const [session, setSession] = useState<PortalState>(() => firebaseResult.client
+    ? { status: "checking" }
+    : { status: "signed-out", notice: `Preview setup is incomplete: ${firebaseResult.missing.join(", ")}.` });
   const [demoOpen, setDemoOpen] = useState(false);
   const [page, setPage] = useState<ModuleId>("overview");
   const [purpose, setPurpose] = useState("");
@@ -522,7 +523,6 @@ function App() {
   if (session.status === "checking") return <div className="loading-screen"><span className="spinner" /><span>Verifying server-issued access…</span></div>;
   if (session.status === "blocked") return <main className="auth-page"><header className="auth-brand"><div className="brand-symbol"><ShieldCheck size={18} /></div><span>skills<span className="brand-dot">.</span>exchange</span><span className="brand-divider" /><span className="brand-label">OPERATIONS</span></header><div className="access-denied"><div className="denied-icon"><ShieldEllipsis size={24} /></div><div className="eyebrow">ACCESS BLOCKED</div><h1>Operator access is not ready</h1><p>{blockMessage(session.reason)}</p><button className="button button-secondary" onClick={() => setSession({ status: "signed-out" })}>Return to sign in</button></div></main>;
   if (session.status === "signed-out") return <AuthGate client={client} notice={session.notice} onAttempt={beginSignIn} />;
-  if (session.status === "demo") return <DemoDashboard page={page} setPage={setPage} />;
 
   const selectedModule = DASHBOARD_MODULES.find((item) => item.id === page) ?? DASHBOARD_MODULES[0];
   if (selectedModule.capability && !canOpenModule(session.access, selectedModule)) {

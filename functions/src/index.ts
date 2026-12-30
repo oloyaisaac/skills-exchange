@@ -23,6 +23,7 @@ import {
 } from "./jobAgreement";
 import { buildPricingSnapshot, pricingSnapshotJobFields, decideAgreementSnapshotWrite } from "./pricingSnapshot";
 import { commitQuotePricingSnapshot } from "./quoteSnapshotReservation";
+import { SNAPSHOT_COMMITTED_STATUSES } from "./quoteSnapshotTrigger";
 import { validateNewReconciliationCase, validateEvidenceFingerprint } from "./reconciliationCase";
 import { confirmationRevision, updateConfirmationIfUnchanged } from "./confirmationUpdate";
 import { commitSuccessfulConfirmation } from "./confirmationSuccess";
@@ -119,6 +120,7 @@ import {
   resolvePhotoUrlTtlSeconds,
   projectSubmissionForAdmin,
   buildQueueRows,
+  projectAdminVerificationQueueRow,
   buildGuarantorReviewFields,
   buildGuarantorNinUpdate,
   GUARANTOR_REVIEWABLE_STATUSES
@@ -354,11 +356,14 @@ import {
 } from "./incidentReporting.js";
 import {
   buildEnforcement,
+  isRestrictedAt,
+  restrictedCapabilities,
   submitAppeal,
   decideAppeal,
   APPEAL_OUTCOMES,
   toAppealQueueRow,
   sortAppealQueue,
+  type EnforcementRecord,
 } from "./enforcement.js";
 import {
   ADMIN_ROLES,
@@ -1684,7 +1689,15 @@ export const getSupportTicketQueue = functions.runWith(callable()).https.onCall(
         updatedAt: Number(row.updatedAt ?? 0),
       };
     });
-  await recordSensitiveRead({ actorUid, recordType: "support_ticket", outcome: "GRANTED", purposeRef: "support_ticket_queue", resultCount: tickets.length });
+  await recordSensitiveRead({
+    actorUid,
+    recordType: "support_ticket",
+    outcome: "GRANTED",
+    purposeRef: "support_ticket_queue",
+    resultCount: tickets.length,
+    failClosed: true,
+    failClosedMessage: "The support queue could not be audited. No ticket data was returned.",
+  });
   return { tickets, hasMore: snapshot.size === 100 };
 });
 
@@ -1705,7 +1718,15 @@ export const getSupportTicketDetails = functions.runWith(callable()).https.onCal
   }
   const messageSnapshot = await db.collection("support_tickets").doc(reference)
     .collection("messages").orderBy("createdAt", "desc").limit(100).get();
-  await recordSensitiveRead({ actorUid, recordType: "support_ticket", outcome: "GRANTED", purposeRef: `support_ticket:${reference}`, resultCount: 1 + messageSnapshot.size });
+  await recordSensitiveRead({
+    actorUid,
+    recordType: "support_ticket",
+    outcome: "GRANTED",
+    purposeRef: `support_ticket:${reference}`,
+    resultCount: 1 + messageSnapshot.size,
+    failClosed: true,
+    failClosedMessage: "The support ticket read could not be audited. No ticket data was returned.",
+  });
   return {
     ticket: {
       reference,
@@ -5983,8 +6004,17 @@ export const onJobChanged = functions.firestore
 export const onJobPricedByQuote = functions.firestore
   .document("jobs/{jobId}")
   .onUpdate(async (change, context) => {
+    const before = change.before.data() as Record<string, unknown> | undefined;
     const after = change.after.data() as Record<string, unknown> | undefined;
-    if (!after) return;
+    if (!before || !after) return;
+
+    // An update event is not evidence that acceptance happened in this event. Existing accepted
+    // legacy jobs can receive unrelated writes long after their price was agreed; stamping those
+    // rows now would silently apply today's fee policy to historical work. Only the transition into
+    // a committed status may create a new quote snapshot. Already-priced legacy rows keep their
+    // missing policy version and their existing fee/total fields unchanged.
+    const beforeStatus = String(before.status ?? "").trim();
+    if (SNAPSHOT_COMMITTED_STATUSES.includes(beforeStatus)) return;
 
     try {
       // Event snapshots may arrive late or concurrently with an agreement acceptance. Check and
@@ -6862,10 +6892,10 @@ export const recordReconciliationEvidenceFingerprint = functions.runWith(callabl
  *    `nationalIdNumberMasked`; an administrator who needs the real number opens the
  *    protected `getGuarantorSubmission` / KYC detail instead of carrying it in a list
  *    that is polled, cached and screenshotted.
- *  - every row now also carries the guarantor review state (`guarantorStatus`,
- *    `guarantorSubmittedAt`, `guarantorCount`, `ninVerificationStatus`,
- *    `guarantorsAwaitingReview`) and `kycOnFile`, so a worker whose guarantor submission
- *    is waiting is visible to an administrator.
+ *  - the internal merged row combines KYC and guarantor-submission state so workers waiting on
+ *    either review remain visible. It still computes internal helper metadata (`guarantorCount`,
+ *    `ninVerificationStatus`, `guarantorsAwaitingReview`, and `kycOnFile`), but the mobile response
+ *    allowlist strips the per-row fields that its review component does not need.
  *
  *    STALE-CLAIM (REM-101): this said "even though the app does not mirror `worker_kyc` into
  *    Firestore yet (blocker recorded in AGENT_STATE.md)". That is no longer true and had not been
@@ -6876,7 +6906,11 @@ export const recordReconciliationEvidenceFingerprint = functions.runWith(callabl
  *    evidence that identity verification submission was BROKEN at P0 — a stale comment in the
  *    backend is how a finished feature keeps being reported as missing, so it is corrected here
  *    rather than left to mislead the next reader.
- *  - only Storage *paths* are ever emitted, never URLs.
+ *  - the callable now projects only the fields in the legacy mobile row contract; KYC Storage paths,
+ *    SLA internals, the per-row guarantor count and NIN-verification status are omitted from each
+ *    application. The dashboard uses its separate, stricter status-only projection.
+ *  - derived REM-039 risk flags remain in the separate top-level queue response, including worker/count
+ *    summaries; raw guarantor NINs/phones are read only to compute them and are never returned.
  */
 
 /**
@@ -7281,11 +7315,11 @@ export const getPendingVerificationQueue = functions.runWith(callable()).https.o
 
   // REM-096: `verification.review`, not `kyc.document.read`.
   //
-  // The queue returns names, submission times and how long each worker has been waiting -- the worklist
-  // of the review, not the documents themselves. `kyc.document.read` would be wrong in both directions:
-  // it would refuse the reviewer who has to work the queue, and it would imply this callable discloses
-  // an ID document, which it does not.
-  await requireCapability(context, "verification.review");
+  // This is the bounded mobile worklist, not a document-detail read. The capability refusal is recorded
+  // by requireCapability; no query runs until it succeeds. The read itself gets a fixed server purpose
+  // and a fail-closed sensitive-read event below. No case-assignment/self-review rule is assumed here.
+  const actorUid = await requireCapability(context, "verification.review");
+  const purposeRef = "verification:pending_queue";
   const requested = typeof data?.limit === "number" && data.limit > 0 ? data.limit : 50;
   const limit = Math.min(Math.floor(requested), 100);
   const now = Date.now();
@@ -7370,11 +7404,25 @@ export const getPendingVerificationQueue = functions.runWith(callable()).https.o
     }
   }
   const riskByWorker = assessGuarantorRisk(riskRecords);
+  const projectedApplications = applications.map(projectAdminVerificationQueueRow);
+
+  // Queue reads disclose other workers' identity/status metadata and derived guarantor-risk signals.
+  // Use a server-owned purpose and record the verified actor plus page size without copying row content
+  // or client text into the ledger. No queue data leaves the callable unless the append commits.
+  await recordSensitiveRead({
+    actorUid,
+    recordType: "admin_verification_queue",
+    outcome: "GRANTED",
+    purposeRef,
+    resultCount: projectedApplications.length,
+    failClosed: true,
+    failClosedMessage: "The verification queue could not be audited. No queue data was returned.",
+  });
 
   return {
-    count: applications.length,
+    count: projectedApplications.length,
     guarantorsAwaitingReview: applications.filter((row) => row.guarantorsAwaitingReview).length,
-    applications,
+    applications: projectedApplications,
     riskFlags: riskByWorker
   };
 });
@@ -10110,196 +10158,249 @@ function withoutUndefined<T extends object>(value: T): Partial<T> {
 }
 
 /**
- * INCIDENT-01: file a safety incident. This is the entry point the policy module never had.
+ * INCIDENT-01: file a safety incident through the live Android callable.
  *
- * `incidentReporting.ts` decides what a report is, which severity freezes an account, and how a
- * triage SLA is set. It had a passing test file and no caller, and `firestore.rules` made `reports`
- * client-read-only (`allow write: if false`) with no callable writing it -- so in the shipped product
- * there was NO WAY to report a safety incident at all. A person who felt unsafe had the SOS button
- * (which pages a contact) and nothing else: no record, no triage, no SLA, no freeze.
+ * `incidentReporting.ts` owns report validation and the severity policy. This boundary owns caller
+ * identity and the trust required before a caller-supplied account can trigger an automatic restriction:
+ * a named subject requires a real job document in which the authenticated reporter and the subject are
+ * both participants. A job-only report is likewise accepted only from one of that job's participants.
+ * Reports without a subject remain available for places or unknown people; they cannot freeze an account.
  *
- * That gap is not symmetric. `IMMEDIATE_ACTION_BY_SEVERITY` says a HIGH report freezes the account and
- * a CRITICAL one also pages the safety officer -- a promise the product made in its policy and could
- * not keep, because nothing ever created the enforcement record the freeze is read from.
+ * The callable is rate limited per authenticated UID, derives `reporterUid` only from the auth token, and
+ * creates its own incident id. HIGH/CRITICAL policy actions run only after the relationship check; CRITICAL
+ * still pages the safety queue without an account freeze when no subject is named.
  *
- * So this callable does three things, in the order that matters to the person filing it:
- *
- *   1. validates and writes the report (the policy does the validation, so there is one copy of it);
- *   2. when the severity calls for it, writes the enforcement record that actually freezes the
- *      reported account -- built through `buildEnforcement`, so the capability matrix is the one
- *      from `enforcement.ts` and not a second opinion here;
- *   3. when it is CRITICAL, writes to `sms_admin_alerts`, which is the same channel the escrow and
- *      safety monitors already page through.
- *
- * The reporter learns their own reference and nothing about the subject.
+ * The enforcement record, provider activation update, suspension audit, incident row and critical-page row
+ * are currently separate writes rather than one transaction. The audit-failure path preserves the report
+ * and page but leaves the account freeze standing and returns an error; other individual write failures
+ * can still leave partial state. No Emulator result is implied by the callable FakeFirestore tests.
  */
-export const reportIncident = functions.runWith(callable()).https.onCall(async (data, context) => {
-  if (!context.auth) {
-    throw new functions.https.HttpsError("unauthenticated", "Sign in to report an incident.");
-  }
-  const reporterUid = context.auth.uid;
-  const {
-    type,
-    severity,
-    narrative,
-    subjectUid,
-    jobId,
-    evidenceRefs,
-  } = (data || {}) as {
-    type?: IncidentType;
-    severity?: IncidentSeverity;
-    narrative?: string;
-    subjectUid?: string;
-    jobId?: string;
-    evidenceRefs?: string[];
-  };
+export const reportIncident = functions.runWith(callable()).https.onCall(
+  rateLimited("reportIncident", async (data, context) => {
+    if (!context.auth) {
+      throw new functions.https.HttpsError("unauthenticated", "Sign in to report an incident.");
+    }
+    const reporterUid = context.auth.uid;
+    const request = data && typeof data === "object" && !Array.isArray(data)
+      ? data as Record<string, unknown>
+      : {};
+    const type = request.type as IncidentType;
+    const severity = request.severity as IncidentSeverity;
+    if (request.narrative !== undefined && request.narrative !== null && typeof request.narrative !== "string") {
+      throw new functions.https.HttpsError("invalid-argument", "narrative must be text.");
+    }
+    const narrative = typeof request.narrative === "string" ? request.narrative : "";
 
-  // The id is generated here, never supplied: a caller that chose it could overwrite another report.
-  const incidentId = db.collection("safety_incidents").doc().id;
-  const now = Date.now();
+    if (request.subjectUid !== undefined && request.subjectUid !== null && typeof request.subjectUid !== "string") {
+      throw new functions.https.HttpsError("invalid-argument", "subjectUid must be an account id.");
+    }
+    const subjectUid = typeof request.subjectUid === "string" ? request.subjectUid.trim() || undefined : undefined;
+    if (subjectUid && (subjectUid.length > 128 || subjectUid.includes("/"))) {
+      throw new functions.https.HttpsError("invalid-argument", "subjectUid is not a valid account id.");
+    }
 
-  let filed;
-  try {
-    filed = fileIncident({
-      incidentId,
-      reporterUid,
-      subjectUid: subjectUid || undefined,
-      jobId: jobId || undefined,
-      type: type as IncidentType,
-      severity: severity as IncidentSeverity,
-      narrative: narrative || "",
-      evidenceRefs: Array.isArray(evidenceRefs) ? evidenceRefs.slice(0, 20) : [],
-      createdAt: now,
-    });
-  } catch (e: any) {
-    // The policy's sentence is written for a person, so it is the one shown.
-    throw new functions.https.HttpsError("invalid-argument", String(e?.message || e));
-  }
+    if (request.jobId !== undefined && request.jobId !== null && typeof request.jobId !== "string") {
+      throw new functions.https.HttpsError("invalid-argument", "jobId must be a job id.");
+    }
+    const jobId = typeof request.jobId === "string" && request.jobId.trim()
+      ? readJobId({ jobId: request.jobId })
+      : undefined;
 
-  const { report, immediateAction } = filed;
+    if (request.evidenceRefs !== undefined && request.evidenceRefs !== null && !Array.isArray(request.evidenceRefs)) {
+      throw new functions.https.HttpsError("invalid-argument", "evidenceRefs must be a list.");
+    }
+    const evidenceRefs = Array.isArray(request.evidenceRefs) ? request.evidenceRefs : [];
+    if (evidenceRefs.some((reference) => typeof reference !== "string")) {
+      throw new functions.https.HttpsError("invalid-argument", "Each evidence reference must be text.");
+    }
 
-  // A subject is required to freeze anyone, and the policy already refuses a report that names its
-  // own author, so a self-report can never lock the reporter out of their own account.
-  let enforcementRef: string | undefined;
-  if (immediateAction !== "NONE" && report.subjectUid) {
-    // Both freeze levels are a SUSPENSION: the difference is whether a human is paged, not how much
-    // the account loses. Writing one value through the same branch keeps the two from diverging.
-    const action = "SUSPENSION" as const;
-    const record = buildEnforcement({
-      enforcementRef: `SAFETY-${incidentId}`,
-      targetUid: report.subjectUid,
-      action,
-      policyRef: SAFETY_POLICY_REF,
-      evidenceRef: incidentId,
-      // The reporter is not an administrator and must not be recorded as one. The person who made the
-      // enforceable decision is the incident pipeline itself, at intake, acting on the policy -- so the
-      // actor is the system, and the report id is the evidence the decision rests on.
-      actorUid: "system:safety-intake",
-      issuedAt: now,
-      // An intake freeze is temporary: it stops the reported account accepting work while a human
-      // looks. Without an end date `buildEnforcement` refuses, which is the correct pressure -- an
-      // automatic freeze with no expiry is a permanent ban decided by an algorithm.
-      expiresAt: now + 72 * 3_600_000,
-      // §18(1): the frozen person must be able to challenge it.
-      appealable: true,
-    });
-    enforcementRef = record.enforcementRef;
-    await db.collection("enforcement_records").doc(record.enforcementRef).set({
-      ...record,
-      sourceIncidentId: incidentId,
-    });
-
-    // The record alone freezes NOTHING. `enforcement.isRestrictedAt` reads a list of records, and the
-    // only caller that ever asked it was a helper in `incidentReporting` -- which itself had no
-    // caller. Meanwhile the dispatcher builds candidates from `providers/{uid}` and honours
-    // `isActivated`, and the `suspended` flag `eligibility.exclusionReason` checks is a field NOTHING
-    // in this codebase writes. So a safety freeze would have been a document in a collection no code
-    // reads, and the paged safety officer would have been the only thing that happened.
-    //
-    // The freeze is therefore written where the dispatcher actually looks. It is deliberately the
-    // SAME field `setWorkerActivationStatus` writes, so there is one notion of "cannot accept work"
-    // rather than two that can disagree -- the failure mode `incidentReporting.isFrozenForSafety`
-    // warns about in its own comment.
-    //
-    // Only for accounts that HAVE a provider profile: a resident has no bidding access to revoke, and
-    // creating a provider document for them would invent a worker record out of a safety report.
-    const providerRef = db.collection("providers").doc(report.subjectUid);
-    const providerDoc = await providerRef.get();
-    if (providerDoc.exists && providerDoc.get("isActivated") === true) {
-      await providerRef.update({
-        isActivated: false,
-        // Recorded so an appeal answers "why can this person not work?" from the document itself,
-        // rather than requiring a join across two collections during an appeal.
-        suspendedByIncident: incidentId,
-        suspendedAt: now,
-      });
-      // R31: any caller that writes the activation flag leaves a WORKER_SUSPEND record naming the
-      // worker, the reason and the decision it rests on. This one has no human actor -- it fires at
-      // intake, on the policy -- and that is recorded as such rather than crediting the person who
-      // filed the report. A trail that says "the reporter suspended them" would be a lie, and a trail
-      // that says "an administrator suspended them" would be unattributable. "system:safety-intake
-      // acting on incident X" is the true statement.
-      //
-      // Written after the mutation, the ordering every audited callable here uses; if it fails, the
-      // suspension stands and the call says so rather than reporting a clean success.
-      try {
-        await recordAdminDecision({
-          action: "WORKER_SUSPEND",
-          targetUid: report.subjectUid,
-          actor: "system:safety-intake",
-          reason: `safety incident ${incidentId} (${report.severity}) froze the account at intake`,
-          before: { isActivated: true },
-          after: { isActivated: false, suspendedByIncident: incidentId },
-        });
-      } catch (e: any) {
+    // A structured subject is actionable: HIGH/CRITICAL severity can immediately restrict that account.
+    // Therefore a caller may name someone only through a real job they participated in, and only the
+    // other participant may be named. A place/unknown-person report remains available without a subject;
+    // it cannot create an account freeze based solely on a caller-supplied UID.
+    if (subjectUid && !jobId) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "To name an account, include a job you participated in. You can still file without naming an account."
+      );
+    }
+    if (jobId) {
+      const jobSnapshot = await db.collection("jobs").doc(jobId).get();
+      const jobData = jobSnapshot.exists ? (jobSnapshot.data() || {}) as Record<string, unknown> : undefined;
+      const participants = participantUidsOf(jobData);
+      if (!jobSnapshot.exists || !participants.includes(reporterUid)) {
         throw new functions.https.HttpsError(
-          "internal",
-          `Incident ${incidentId} was recorded and the account was frozen, but the suspension could not be ` +
-            `attributed: ${e?.message || e}. The freeze stands.`
+          "permission-denied",
+          "You can only attach a safety report to a job you participated in."
+        );
+      }
+      if (subjectUid && !participants.includes(subjectUid)) {
+        throw new functions.https.HttpsError(
+          "permission-denied",
+          "The named account must be another participant in the reported job."
         );
       }
     }
-  }
 
-  await db.collection("safety_incidents").doc(incidentId).set(
-    withoutUndefined({
-      ...report,
-      enforcementRef,
-      immediateAction,
-      // The reporter's own copy of the reference, so the screen can quote it back to them.
-      publicRef: incidentId,
-    })
-  );
+    // The id is generated here, never supplied: a caller that chose it could overwrite another report.
+    const incidentId = db.collection("safety_incidents").doc().id;
+    const now = Date.now();
 
-  // The paging channel the escrow and safety monitors already use. A CRITICAL incident must not wait
-  // for someone to open a dashboard.
-  if (immediateAction === "FREEZE_AND_PAGE_SAFETY_OFFICER") {
-    await db.collection("sms_admin_alerts").add({
-      kind: "SAFETY_INCIDENT_CRITICAL",
+    let filed;
+    try {
+      filed = fileIncident({
+        incidentId,
+        reporterUid,
+        subjectUid: subjectUid || undefined,
+        jobId: jobId || undefined,
+        type: type as IncidentType,
+        severity: severity as IncidentSeverity,
+        narrative: narrative || "",
+        evidenceRefs: Array.isArray(evidenceRefs) ? evidenceRefs.slice(0, 20) : [],
+        createdAt: now,
+      });
+    } catch (e: any) {
+      // The policy's sentence is written for a person, so it is the one shown.
+      throw new functions.https.HttpsError("invalid-argument", String(e?.message || e));
+    }
+
+    const { report, immediateAction } = filed;
+
+    // `fileIncident` returns the action that can actually be taken for this report: a missing subject
+    // downgrades HIGH to NONE and CRITICAL to page-only, so neither the record nor the response claims
+    // a person was frozen when no account was named.
+    let enforcementRef: string | undefined;
+    let suspensionAuditFailed = false;
+    if (
+      (immediateAction === "FREEZE_ACCOUNT" || immediateAction === "FREEZE_AND_PAGE_SAFETY_OFFICER") &&
+      report.subjectUid
+    ) {
+      // Both freeze levels are a SUSPENSION: the difference is whether a human is paged, not how much
+      // the account loses. Writing one value through the same branch keeps the two from diverging.
+      const action = "SUSPENSION" as const;
+      const record = buildEnforcement({
+        enforcementRef: `SAFETY-${incidentId}`,
+        targetUid: report.subjectUid,
+        action,
+        policyRef: SAFETY_POLICY_REF,
+        evidenceRef: incidentId,
+        // The reporter is not an administrator and must not be recorded as one. The person who made the
+        // enforceable decision is the incident pipeline itself, at intake, acting on the policy -- so the
+        // actor is the system, and the report id is the evidence the decision rests on.
+        actorUid: "system:safety-intake",
+        issuedAt: now,
+        // An intake freeze is temporary: it stops the reported account accepting work while a human
+        // looks. Without an end date `buildEnforcement` refuses, which is the correct pressure -- an
+        // automatic freeze with no expiry is a permanent ban decided by an algorithm.
+        expiresAt: now + 72 * 3_600_000,
+        // §18(1): the frozen person must be able to challenge it.
+        appealable: true,
+      });
+      enforcementRef = record.enforcementRef;
+      await db.collection("enforcement_records").doc(record.enforcementRef).set({
+        ...record,
+        sourceIncidentId: incidentId,
+      });
+
+      // The record alone freezes NOTHING. `enforcement.isRestrictedAt` reads a list of records, and the
+      // only caller that ever asked it was a helper in `incidentReporting` -- which itself had no
+      // caller. Meanwhile the dispatcher builds candidates from `providers/{uid}` and honours
+      // `isActivated`, and the `suspended` flag `eligibility.exclusionReason` checks is a field NOTHING
+      // in this codebase writes. So a safety freeze would have been a document in a collection no code
+      // reads, and the paged safety officer would have been the only thing that happened.
+      //
+      // The freeze is therefore written where the dispatcher actually looks. It is deliberately the
+      // SAME field `setWorkerActivationStatus` writes, so there is one notion of "cannot accept work"
+      // rather than two that can disagree -- the failure mode `incidentReporting.isFrozenForSafety`
+      // warns about in its own comment.
+      //
+      // Only for accounts that HAVE a provider profile: a resident has no bidding access to revoke, and
+      // creating a provider document for them would invent a worker record out of a safety report.
+      const providerRef = db.collection("providers").doc(report.subjectUid);
+      const providerDoc = await providerRef.get();
+      if (providerDoc.exists && providerDoc.get("isActivated") === true) {
+        await providerRef.update({
+          isActivated: false,
+          // Recorded so an appeal answers "why can this person not work?" from the document itself,
+          // rather than requiring a join across two collections during an appeal.
+          suspendedByIncident: incidentId,
+          suspendedAt: now,
+        });
+        // R31: any caller that writes the activation flag leaves a WORKER_SUSPEND record naming the
+        // worker, the reason and the decision it rests on. This one has no human actor -- it fires at
+        // intake, on the policy -- and that is recorded as such rather than crediting the person who
+        // filed the report. A trail that says "the reporter suspended them" would be a lie, and a trail
+        // that says "an administrator suspended them" would be unattributable. "system:safety-intake
+        // acting on incident X" is the true statement.
+        //
+        // Written after the mutation, the ordering every audited callable here uses; if it fails, the
+        // suspension stands and the call says so rather than reporting a clean success.
+        try {
+          await recordAdminDecision({
+            action: "WORKER_SUSPEND",
+            targetUid: report.subjectUid,
+            actor: "system:safety-intake",
+            reason: `safety incident ${incidentId} (${report.severity}) froze the account at intake`,
+            before: { isActivated: true },
+            after: { isActivated: false, suspendedByIncident: incidentId },
+          });
+        } catch {
+          // Do not return yet: the safety_incidents record and CRITICAL page must still be persisted. The
+          // failure is surfaced after those durable intake effects so the error message is truthful.
+          suspensionAuditFailed = true;
+        }
+      }
+    }
+
+    await db.collection("safety_incidents").doc(incidentId).set(
+      withoutUndefined({
+        ...report,
+        enforcementRef,
+        immediateAction,
+        // The reporter's own copy of the reference, so the screen can quote it back to them.
+        publicRef: incidentId,
+      })
+    );
+
+    // The paging channel the escrow and safety monitors already use. A CRITICAL incident must not wait
+    // for someone to open a dashboard.
+    if (immediateAction === "FREEZE_AND_PAGE_SAFETY_OFFICER" || immediateAction === "PAGE_SAFETY_OFFICER") {
+      await db.collection("sms_admin_alerts").add({
+        kind: "SAFETY_INCIDENT_CRITICAL",
+        incidentId,
+        // No narrative: this text goes to an SMS. The id is enough to open the case, and a report may
+        // name a person who has not been told they are the subject.
+        message: `CRITICAL safety incident ${incidentId} was filed. Open the safety queue now.`,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    }
+
+    if (suspensionAuditFailed) {
+      throw new functions.https.HttpsError(
+        "internal",
+        `Incident ${incidentId} was recorded and the account was frozen, but its suspension audit could not ` +
+          `be written. The freeze stands.`
+      );
+    }
+
+    // Back to the reporter: their reference, the immediate action, and the subject's PUBLIC view only
+    // when they are the subject. The reporter does not get the subject's report.
+    return {
+      success: true,
       incidentId,
-      // No narrative: this text goes to an SMS. The id is enough to open the case, and a report may
-      // name a person who has not been told they are the subject.
-      message: `CRITICAL safety incident ${incidentId} was filed. Open the safety queue now.`,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
-  }
-
-  // Back to the reporter: their reference, the immediate action, and the subject's PUBLIC view only
-  // when they are the subject. The reporter does not get the subject's report.
-  return {
-    success: true,
-    incidentId,
-    reference: incidentId,
-    immediateAction,
-    // A sentence, because "FREEZE_ACCOUNT" is not something to show a frightened person.
-    message:
-      immediateAction === "FREEZE_AND_PAGE_SAFETY_OFFICER"
-        ? `Your report is recorded as ${incidentId}. Because you marked it critical, our safety officer has been paged and the account you named cannot accept new work while it is reviewed.`
-        : immediateAction === "FREEZE_ACCOUNT"
-          ? `Your report is recorded as ${incidentId}. The account you named cannot accept new work while it is reviewed.`
-          : `Your report is recorded as ${incidentId}. Our safety team will review it and contact you.`,
-  };
-});
+      reference: incidentId,
+      immediateAction,
+      // A sentence, because "FREEZE_ACCOUNT" is not something to show a frightened person.
+      message:
+        immediateAction === "FREEZE_AND_PAGE_SAFETY_OFFICER"
+          ? `Your report is recorded as ${incidentId}. Because you marked it critical, our safety officer has been paged and the account you named cannot accept new work while it is reviewed.`
+          : immediateAction === "PAGE_SAFETY_OFFICER"
+            ? `Your report is recorded as ${incidentId}. No account was frozen because you did not name anyone, and a safety officer has been paged to review the critical report.`
+            : immediateAction === "FREEZE_ACCOUNT"
+              ? `Your report is recorded as ${incidentId}. The account you named cannot accept new work while it is reviewed.`
+              : `Your report is recorded as ${incidentId}. Our safety team will review it and contact you.`,
+    };
+  }));
 
 /**
  * Real-world failure scenario 3, WIRED: a worker becomes incapacitated during a job.
@@ -10927,28 +11028,55 @@ export const appealSafetyDecision = functions.runWith(callable()).https.onCall(a
     throw new functions.https.HttpsError("permission-denied", String(e?.message || e));
   }
 
-  // `create()` so a second submission cannot overwrite a statement already made -- a person who reopens the
-  // screen and taps twice should not be able to erase what they first wrote, nor overwrite an outcome.
+  // Create the appeal and its audit together. Separate writes made an audit failure leave a durable appeal
+  // while the caller received an error; retry then returned already-exists even though the first request
+  // had in fact been saved. The transaction makes the user-facing record and its audit one commit.
+  const appealDocumentRef = db.collection("enforcement_appeals").doc(appealRef);
+  const auditDocumentRef = db.collection("audit_logs").doc();
+  let alreadyFiled: boolean;
   try {
-    await db.collection("enforcement_appeals").doc(appealRef).create({
-      ...appeal,
-      statement,
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    alreadyFiled = await db.runTransaction(async (transaction) => {
+      const existing = await transaction.get(appealDocumentRef);
+      if (existing.exists) return true;
+      transaction.create(appealDocumentRef, {
+        ...appeal,
+        statement,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      transaction.create(auditDocumentRef, {
+        action: "SAFETY_APPEAL_SUBMITTED",
+        actorUid: uid,
+        enforcementRef,
+        appealRef,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return false;
     });
   } catch (e: any) {
+    // A concurrent submission may win after this transaction's read. Preserve the existing duplicate
+    // response when that is the reason for the failed create; an audit write failure leaves no appeal.
     if (e?.code === 6) {
-      throw new functions.https.HttpsError("already-exists", "You have already appealed this decision.");
+      try {
+        if ((await appealDocumentRef.get()).exists) {
+          throw new functions.https.HttpsError("already-exists", "You have already appealed this decision.");
+        }
+      } catch (lookupError: any) {
+        if (lookupError?.code === "already-exists") throw lookupError;
+      }
     }
-    throw e;
+    console.error("SAFETY_APPEAL_AND_AUDIT_COMMIT_FAILED", {
+      appealRef,
+      enforcementRef,
+      error: e instanceof Error ? e.message : String(e),
+    });
+    throw new functions.https.HttpsError(
+      "internal",
+      "We could not confirm your appeal and its audit record were saved together. Refresh your appeal status before trying again."
+    );
   }
-
-  await db.collection("audit_logs").add({
-    action: "SAFETY_APPEAL_SUBMITTED",
-    actorUid: uid,
-    enforcementRef,
-    appealRef,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
-  });
+  if (alreadyFiled) {
+    throw new functions.https.HttpsError("already-exists", "You have already appealed this decision.");
+  }
 
   return {
     appealRef,
@@ -10959,6 +11087,69 @@ export const appealSafetyDecision = functions.runWith(callable()).https.onCall(a
   };
 });
 
+/** The subject's own restriction/appeal history, keyed only by the authenticated UID. */
+export const getMySafetyRestrictions = functions.runWith(callable()).https.onCall(
+  rateLimited("getMySafetyRestrictions", async (_data, context) => {
+    if (!context.auth) {
+      throw new functions.https.HttpsError("unauthenticated", "Sign in to see your safety decisions.");
+    }
+    const uid = context.auth.uid;
+    const now = Date.now();
+    const [recordSnapshot, appealSnapshot] = await Promise.all([
+      db.collection("enforcement_records").where("targetUid", "==", uid).limit(100).get(),
+      db.collection("enforcement_appeals").where("submittedBy", "==", uid).limit(100).get(),
+    ]);
+
+    const appealByEnforcement = new Map<string, { appealRef: string; data: Record<string, unknown> }>();
+    for (const appealDoc of appealSnapshot.docs) {
+      const appealData = (appealDoc.data() || {}) as Record<string, unknown>;
+      const enforcementRef = typeof appealData.enforcementRef === "string" ? appealData.enforcementRef : "";
+      if (enforcementRef) appealByEnforcement.set(enforcementRef, { appealRef: appealDoc.id, data: appealData });
+    }
+
+    const rows = recordSnapshot.docs.map((recordDoc) => {
+      const data = (recordDoc.data() || {}) as Record<string, unknown>;
+      const record = { enforcementRef: recordDoc.id, ...data } as EnforcementRecord;
+      // Re-check the result of the Admin SDK query before projecting anything to the caller. The UID in
+      // the auth token, not a request field, is the sole key to this read.
+      if (record.targetUid !== uid) return null;
+      const appeal = appealByEnforcement.get(recordDoc.id);
+      const rawOutcome = appeal?.data.outcome;
+      const appealOutcome = typeof rawOutcome === "string" ? rawOutcome : null;
+      const appealStatus = appeal === undefined ? "NOT_SUBMITTED" : appealOutcome === null ? "PENDING" : "DECIDED";
+      const revokedCapabilities = Array.isArray(record.revoked)
+        ? record.revoked.filter((capability): capability is string => typeof capability === "string")
+        : [];
+      const activeCapabilities = restrictedCapabilities([record], uid, now);
+
+      return {
+        enforcementRef: recordDoc.id,
+        action: typeof record.action === "string" ? record.action : "UNKNOWN",
+        policyRef: typeof record.policyRef === "string" ? record.policyRef : "",
+        issuedAt: Number.isFinite(record.issuedAt) ? record.issuedAt : 0,
+        expiresAt: typeof record.expiresAt === "number" && Number.isFinite(record.expiresAt) ? record.expiresAt : null,
+        active: activeCapabilities.length > 0,
+        revokedCapabilities,
+        appealable: record.appealable === true,
+        appealStatus,
+        appealRef: appeal?.appealRef ?? null,
+        appealDeadline:
+          typeof appeal?.data.deadline === "number" && Number.isFinite(appeal.data.deadline)
+            ? appeal.data.deadline
+            : null,
+        appealOutcome,
+        // Only the appellant sees this rationale; the operator queue does not expose it to people who are
+        // merely triaging the existence of cases.
+        appealRationale: typeof appeal?.data.rationale === "string" ? appeal.data.rationale : null,
+        canAppeal: record.appealable === true && activeCapabilities.length > 0 && appeal === undefined,
+      };
+    }).filter((row): row is NonNullable<typeof row> => row !== null)
+      .sort((left, right) => right.issuedAt - left.issuedAt);
+
+    return { rows, count: rows.length, asOf: now };
+  })
+);
+
 /**
  * Requirement 48: the operator's appeal queue.
  *
@@ -10967,9 +11158,9 @@ export const appealSafetyDecision = functions.runWith(callable()).https.onCall(a
  * platform cannot keep, and the person frozen out of their income is the one waiting on it.
  *
  * Reads only PENDING appeals -- decided ones belong to history -- and projects each through
- * `toAppealQueueRow`, which is where the "may THIS operator decide it" rule lives. Every row therefore
- * arrives carrying `actionable` and a sentence explaining any block, so the screen can refuse to offer a
- * button the server would reject.
+ * `toAppealQueueRow`, which projects the per-case deadline and self-review checks. The queue and decision
+ * callables share `appeal.decide`, so a row can only be loaded by an operator who is allowed to decide;
+ * each row then carries `actionable` and a sentence explaining any case-specific block.
  *
  * The statement is NOT returned. An operator triaging the queue needs to know an appeal exists and is
  * theirs to decide; reading what the person wrote is a deliberate act against a specific case, not
@@ -10979,17 +11170,16 @@ export const getSafetyAppealQueue = functions.runWith(callable()).https.onCall(a
   if (!context.auth) {
     throw new functions.https.HttpsError("unauthenticated", "Sign in to review appeals.");
   }
-  // A REFUSAL is recorded as well as a grant. "Somebody tried to open the safety appeal queue and was not
-  // allowed" is the more interesting event of the two -- it is what an insider probing outside their role
-  // produces -- and a ledger that only records grants cannot answer whether anyone tried. Same shape as
-  // the account-recovery read above.
+  // Record refused as well as granted queue reads. The appeal-specific capability matches the decision
+  // callable and the grant matrix: `dispute_investigator` can see and decide appeals, while a
+  // `safety_officer` can investigate incidents but cannot adjudicate their appeals.
   let operatorUid: string;
   try {
-    operatorUid = await requireCapability(context, "incident.investigate");
+    operatorUid = await requireCapability(context, "appeal.decide");
   } catch (denied) {
     await recordSensitiveRead({
       actorUid: context.auth.uid,
-      recordType: "sos_incident",
+      recordType: "safety_appeal",
       outcome: "DENIED",
       purposeRef: "safety_appeal_queue",
       denialReason: denied instanceof functions.https.HttpsError ? denied.message.slice(0, 200) : "not permitted",
@@ -11008,9 +11198,9 @@ export const getSafetyAppealQueue = functions.runWith(callable()).https.onCall(a
     .limit(100)
     .get();
 
-  // `where("outcome","==",null)` matches documents where the field is explicitly null, and the appeal is
-  // written with no `outcome` key at all. Fetching undecided rows by deadline and filtering here is
-  // therefore both correct and index-friendly -- and it cannot hide a row.
+  // New submissions persist `outcome: null` to match this equality query; the policy core also continues
+  // to treat legacy missing outcomes as pending. Whether Firestore returns those missing-field documents
+  // for this query, and whether any backfill/legacy scan is needed, still requires Emulator validation.
   const records = await Promise.all(
     snap.docs.map(async (doc) => {
       const appeal = { appealRef: doc.id, ...(doc.data() as any) };
@@ -11024,14 +11214,16 @@ export const getSafetyAppealQueue = functions.runWith(callable()).https.onCall(a
 
   const rows = sortAppealQueue(records);
 
-  // A queue read is a sensitive act: it discloses that a specific person is under a safety restriction.
-  // Recorded per operator so "who looked at the safety queue" has an answer.
+  // A queue read discloses that a specific person is appealing a safety restriction. It has its own
+  // record type, and the private queue is withheld if the audit append cannot be confirmed.
   await recordSensitiveRead({
     actorUid: operatorUid,
-    recordType: "sos_incident",
+    recordType: "safety_appeal",
     outcome: "GRANTED",
     purposeRef: "safety_appeal_queue",
     resultCount: rows.length,
+    failClosed: true,
+    failClosedMessage: "The safety appeal queue could not be audited. No appeal data was returned.",
   });
 
   return {
@@ -11044,12 +11236,13 @@ export const getSafetyAppealQueue = functions.runWith(callable()).https.onCall(a
 /**
  * Requirement 48: decide a safety appeal.
  *
- * Requires `safety.appeal` rather than a generic admin capability, and REFUSES the person who issued the
- * original decision. `decideAppeal` already encodes both rules (`SELF_REVIEW`), and this callable must not be
- * able to bypass them -- so the check comes from the pure module and a failure is reported, not caught.
+ * Requires `appeal.decide` rather than a generic admin capability. `decideAppeal` independently refuses
+ * the issuer and appellant as reviewers (`SELF_REVIEW`), and this callable must not bypass that rule; a
+ * violation is returned as an explicit precondition failure.
  *
  * OVERTURNED or REDUCED lifts the restriction by expiring the enforcement record. That write is the same
- * field `isRestrictedAt` reads, so there is still exactly one notion of "cannot accept work".
+ * field `isRestrictedAt` reads, so there is still exactly one notion of "cannot accept work". The appeal
+ * outcome, optional expiry, and operator audit are committed in one transaction.
  */
 export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
@@ -11092,76 +11285,95 @@ export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(asy
     );
   }
 
-  const appealSnap = await db.collection("enforcement_appeals").doc(appealRef).get();
-  if (!appealSnap.exists) {
-    throw new functions.https.HttpsError("not-found", "That appeal does not exist.");
-  }
-  const appeal = { appealRef: appealSnap.id, ...(appealSnap.data() as any) };
+  const appealDocumentRef = db.collection("enforcement_appeals").doc(appealRef);
+  const decidedAt = Date.now();
+  let firstAppealVersion: FirebaseFirestore.Timestamp | undefined;
+  let hasReadAppealVersion = false;
 
-  const recordSnap = await db.collection("enforcement_records").doc(appeal.enforcementRef).get();
-  if (!recordSnap.exists) {
-    throw new functions.https.HttpsError("not-found", "The decision this appeal is about no longer exists.");
-  }
-  const record = { enforcementRef: recordSnap.id, ...(recordSnap.data() as any) };
-
-  let decided;
   try {
-    decided = decideAppeal(appeal, record, {
-      outcome: outcome as any,
-      decidedBy: actorUid,
-      decidedAt: Date.now(),
+    return await db.runTransaction(async (transaction) => {
+      const appealSnap = await transaction.get(appealDocumentRef);
+      if (!appealSnap.exists) {
+        throw new functions.https.HttpsError("not-found", "That appeal does not exist.");
+      }
+      // A transaction retries after a competing commit. Preserve the callable's explicit conflict response
+      // rather than turning a concurrent decision into a generic already-decided policy refusal.
+      if (hasReadAppealVersion && !sameVersion(appealSnap.updateTime, firstAppealVersion)) {
+        throw new functions.https.HttpsError(
+          "aborted",
+          "Somebody else decided this appeal while you were reading it. Reload it and check before deciding again."
+        );
+      }
+      if (!hasReadAppealVersion) {
+        firstAppealVersion = appealSnap.updateTime;
+        hasReadAppealVersion = true;
+      }
+      const appeal = { appealRef: appealSnap.id, ...(appealSnap.data() as any) };
+      const recordDocumentRef = db.collection("enforcement_records").doc(appeal.enforcementRef);
+      const recordSnap = await transaction.get(recordDocumentRef);
+      if (!recordSnap.exists) {
+        throw new functions.https.HttpsError("not-found", "The decision this appeal is about no longer exists.");
+      }
+      const record = { enforcementRef: recordSnap.id, ...(recordSnap.data() as any) };
+
+      let decided;
+      try {
+        decided = decideAppeal(appeal, record, {
+          outcome: outcome as any,
+          decidedBy: actorUid,
+          decidedAt,
+        });
+      } catch (e: any) {
+        // SELF_REVIEW lands here: the administrator who issued the decision may not review it.
+        throw new functions.https.HttpsError("failed-precondition", String(e?.message || e));
+      }
+
+      transaction.update(appealDocumentRef, { ...decided, rationale });
+
+      // OVERTURNED or REDUCED ends the restriction. Keep the existing outcome semantics, but stage the
+      // enforcement update with the appeal decision so neither can be observed without its audit record.
+      if (outcome === "OVERTURNED" || outcome === "REDUCED") {
+        transaction.set(
+          recordDocumentRef,
+          {
+            expiresAt: decidedAt,
+            liftedByAppeal: appealRef,
+          },
+          { merge: true }
+        );
+      }
+
+      // `recordAdminDecision` stages this operator audit in the same transaction. A failure at commit leaves
+      // the appeal, enforcement record, and audit record together unchanged.
+      await recordAdminDecision({
+        action: "SAFETY_APPEAL_DECIDE",
+        targetUid: record.targetUid,
+        actor: actorUid,
+        reason: rationale,
+        before: { appealRef, outcome: "PENDING" },
+        after: { outcome, restrictionLifted: outcome !== "UPHELD" },
+        transaction,
+      });
+
+      return { appealRef, outcome, restrictionLifted: outcome !== "UPHELD" };
     });
-  } catch (e: any) {
-    // SELF_REVIEW lands here: the administrator who issued the decision may not review it.
-    throw new functions.https.HttpsError("failed-precondition", String(e?.message || e));
-  }
-
-  // A compare-and-swap, not a blind overwrite. Two officers opening the same appeal is an ordinary thing to
-  // happen in a desk with a queue, and without this the second decision silently replaces the first -- so the
-  // person is told one outcome and the record holds another. `writeIfUnchanged` writes only if the document is
-  // still at the version that was read, and a genuine conflict is reported rather than swallowed.
-  const appealWrite = await writeIfUnchanged(
-    db.collection("enforcement_appeals").doc(appealRef),
-    appealSnap.updateTime,
-    { ...decided, rationale }
-  );
-  if (appealWrite.outcome === "conflict") {
+  } catch (error: any) {
+    if (error instanceof functions.https.HttpsError) throw error;
+    if (error?.code === 10 || error?.code === "aborted") {
+      throw new functions.https.HttpsError(
+        "aborted",
+        "The appeal changed while this decision was being recorded. Reload the appeal and check before trying again."
+      );
+    }
+    console.error("SAFETY_APPEAL_DECISION_COMMIT_FAILED", {
+      appealRef,
+      error: error instanceof Error ? error.message : String(error),
+    });
     throw new functions.https.HttpsError(
-      "aborted",
-      "Somebody else decided this appeal while you were reading it. Reload it and check before deciding again."
+      "internal",
+      "We could not confirm the appeal decision, restriction update, and audit record were saved together. Refresh the appeal before trying again."
     );
   }
-
-  // OVERTURNED or REDUCED ends the restriction. UPHELD leaves it, so the appeal changed nothing about the
-  // account -- which is the honest outcome, and the person is told it.
-  if (outcome === "OVERTURNED" || outcome === "REDUCED") {
-    await db.collection("enforcement_records").doc(record.enforcementRef).set(
-      {
-        expiresAt: Date.now(),
-        liftedByAppeal: appealRef,
-      },
-      { merge: true }
-    );
-  }
-
-  // AFTER the mutation, deliberately. An audit row written first would claim a decision that a later failing
-  // write could leave without effect -- a trail that says "lifted" about an account still restricted.
-  //
-  // Through the shared helper rather than a raw `audit_logs` write: this is an operator decision about
-  // somebody's account, and `recordAdminDecision` is what makes it attributable in the one place an operator's
-  // actions are looked for.
-  await recordAdminDecision({
-    action: "SAFETY_APPEAL_DECIDE",
-    targetUid: record.targetUid,
-    actor: actorUid,
-    reason: rationale,
-    before: { appealRef, outcome: "PENDING" },
-    after: { outcome, restrictionLifted: outcome !== "UPHELD" },
-  });
-
-
-
-  return { appealRef, outcome, restrictionLifted: outcome !== "UPHELD" };
 });
 
 /**
@@ -11296,6 +11508,7 @@ export const getTradeLicenceQueue = functions.runWith(callable()).https.onCall(a
       purposeRef: "trade_licence_queue",
       denialReason: denied instanceof functions.https.HttpsError ? denied.message.slice(0, 200) : "not permitted",
       resultCount: 0,
+      failClosed: true,
     });
     throw denied;
   }
@@ -11326,6 +11539,7 @@ export const getTradeLicenceQueue = functions.runWith(callable()).https.onCall(a
     outcome: "GRANTED",
     purposeRef: "trade_licence_queue",
     resultCount: rows.length,
+    failClosed: true,
   });
 
   return {
@@ -11399,7 +11613,7 @@ export const reviewTradeLicence = functions.runWith(callable()).https.onCall(asy
   // `verification.licence` already existed in the role matrix before this feature did. Using it
   // rather than "any admin" is the whole point of having a matrix: deciding a licence is a
   // verification decision, and someone who may triage bugs has no business making it.
-  await requireCapability(context, "verification.licence");
+  const actorUid = await requireCapability(context, "verification.licence");
   const workerUid = typeof data?.workerUid === "string" ? data.workerUid.trim() : "";
   const trade = typeof data?.trade === "string" ? data.trade.trim() : "";
   const status = typeof data?.status === "string" ? data.status.trim().toUpperCase() : "";
@@ -11427,44 +11641,64 @@ export const reviewTradeLicence = functions.runWith(callable()).https.onCall(asy
   }
 
   const licenceRef = db.collection("trade_licences").doc(`${workerUid}_${trade}`);
-  const licenceDoc = await licenceRef.get();
-  if (!licenceDoc.exists) {
+  try {
+    return await db.runTransaction(async (transaction) => {
+      // The state the audit describes must be the same state the update was based on. Reading,
+      // changing and staging the audit in one transaction means an audit-write failure cannot leave
+      // an unaudited decision, and a concurrent reviewer forces this callback to retry against the
+      // new state rather than producing a stale before/after pair.
+      const licenceDoc = await transaction.get(licenceRef);
+      if (!licenceDoc.exists) {
+        throw new functions.https.HttpsError(
+          "not-found",
+          "No licence submission exists for that worker and trade."
+        );
+      }
+      const beforeStatus = String(licenceDoc.get("status") || "PENDING");
+      transaction.update(licenceRef, {
+        status,
+        expiresAt,
+        reviewedBy: actorUid,
+        reviewedAt: Date.now(),
+        reviewNote: note,
+      });
+
+      // The reference is NOT copied into the audit row -- it remains only in the licence document.
+      // Both writes commit or abort together; no compensation or rollback can overwrite a later review.
+      await recordAdminDecision({
+        action: "TRADE_LICENCE_DECIDE",
+        targetUid: workerUid,
+        actor: actorUid,
+        reason: note || (status === "APPROVED" ? "licence verified against the submitted reference" : ""),
+        before: { trade, status: beforeStatus },
+        after: { trade, status, expiresAt },
+        transaction,
+      });
+
+      return {
+        success: true,
+        status,
+        message:
+          status === "APPROVED"
+            ? "Licence approved. This worker can now quote for that trade."
+            : "Licence refused. The worker can see the reason and submit a corrected reference.",
+      };
+    });
+  } catch (error) {
+    if (error instanceof functions.https.HttpsError) throw error;
+    // Firestore may have committed before a transport error reached this handler. Do not claim that
+    // nothing changed, and do not retry or compensate from a later unbound read. The caller must
+    // refresh the queue and inspect the transaction's audit/decision pair before retrying.
+    const code = (error as { code?: unknown } | null)?.code;
+    console.error("TRADE LICENCE DECISION TRANSACTION FAILED", {
+      action: "TRADE_LICENCE_DECIDE",
+      code: typeof code === "string" || typeof code === "number" ? code : "unknown",
+    });
     throw new functions.https.HttpsError(
-      "not-found",
-      "No licence submission exists for that worker and trade."
+      "unavailable",
+      "The licence decision could not be confirmed. Refresh the queue before retrying."
     );
   }
-  const beforeStatus = String(licenceDoc.get("status") || "PENDING");
-  await licenceRef.update({
-    status,
-    expiresAt,
-    reviewedBy: context.auth.uid,
-    reviewedAt: Date.now(),
-    reviewNote: note,
-  });
-
-  // AFTER the mutation, deliberately, and through the shared helper: a licence decision decides
-  // whether a person may earn in their trade, so "who decided, and on what" has to be answerable in
-  // the one place an operator's actions are looked for. The reference is NOT copied into the audit
-  // row -- the row records the DECISION, and the reference is an identifying number that only needs
-  // to live in the licence document.
-  await recordAdminDecision({
-    action: "TRADE_LICENCE_DECIDE",
-    targetUid: workerUid,
-    actor: context.auth.uid,
-    reason: note || (status === "APPROVED" ? "licence verified against the submitted reference" : ""),
-    before: { trade, status: beforeStatus },
-    after: { trade, status, expiresAt },
-  });
-
-  return {
-    success: true,
-    status,
-    message:
-      status === "APPROVED"
-        ? "Licence approved. This worker can now quote for that trade."
-        : "Licence refused. The worker can see the reason and submit a corrected reference.",
-  };
 });
 
 /** How long after publication a review may be reported. A business figure, stated once. *//** How long after publication a review may be reported. A business figure, stated once. */
@@ -11729,6 +11963,8 @@ export const getSafetyMetrics = functions.runWith(callable()).https.onCall(async
  * AUDIT-A-SOS: Get SOS Queue
  * Admin-only function to retrieve SOS incidents for the dispatch desk.
  */
+const SOS_QUEUE_PURPOSE_REF = "operator_sos_queue_refresh";
+
 export const getSosQueue = functions.runWith(callable()).https.onCall(async (data, context) => {
   // REM-093: `incident.read`. This returns every live emergency with precise coordinates, so it was
   // the worst surface to leave on the flat claim: any administrator -- including a
@@ -11748,22 +11984,24 @@ export const getSosQueue = functions.runWith(callable()).https.onCall(async (dat
   //
   // A location is one of the few things that cannot be reissued. A log of who looked at an emergency,
   // and why, is the only control that survives the disclosure.
-  const purposeRef = typeof data?.purposeRef === "string" ? data.purposeRef.trim() : "";
+  const suppliedPurposeRef = typeof data?.purposeRef === "string" ? data.purposeRef.trim() : "";
+  const purposeRef = SOS_QUEUE_PURPOSE_REF;
   const actorUid = context.auth?.uid ?? "";
-  if (purposeRef.length === 0) {
-    // A refusal is recorded too -- a pattern of refusals is what an insider-threat review looks for.
-    // Best-effort: a failed audit write must not turn a clear refusal into a confusing error.
+  if (suppliedPurposeRef !== SOS_QUEUE_PURPOSE_REF) {
+    // The mobile client already sends this fixed-purpose code. Reject direct-call substitutions so
+    // arbitrary personal text cannot be copied into the audit ledger as a purported read purpose.
+    // Refusals are audited with the server-owned code and a bounded reason, never the supplied value.
     await recordSensitiveRead({
       actorUid,
       recordType: "sos_incident",
       outcome: "DENIED",
       purposeRef,
-      denialReason: "purpose_required",
+      denialReason: suppliedPurposeRef.length === 0 ? "purpose_required" : "invalid_purpose",
       resultCount: 0,
     });
     throw new functions.https.HttpsError(
       "invalid-argument",
-      "A purpose reference is required to read the emergency queue."
+      "A valid purpose reference is required to read the emergency queue."
     );
   }
 
@@ -11782,13 +12020,15 @@ export const getSosQueue = functions.runWith(callable()).https.onCall(async (dat
 
   // How much was disclosed, not just that a read happened: "the whole live queue" and "one incident"
   // are different events to a reviewer, and the count is the only part of the content that belongs in
-  // a trail.
+  // a trail. The committed audit entry is required before live incident data may leave this callable.
   await recordSensitiveRead({
     actorUid,
     recordType: "sos_incident",
     outcome: "GRANTED",
     purposeRef,
     resultCount: incidents.length,
+    failClosed: true,
+    failClosedMessage: "The emergency queue could not be audited. No incident data was returned.",
   });
 
   return { success: true, incidents };
@@ -19791,10 +20031,22 @@ export const acceptDispatch = functions.runWith(callable()).https.onCall(async (
 
     // Contact eligibility is historical. Read current, server-owned gates in this SAME
     // transaction so a concurrent suspension/deactivation forces revalidation before assignment.
-    const [providerSnap, kycSnap] = await Promise.all([
-      tx.get(db.collection("providers").doc(workerUid)),
-      tx.get(db.collection("worker_kyc").doc(workerUid)),
+    // `providers.isActivated` is the dispatch projection, but the enforcement record is authoritative:
+    // an operator may repair/re-activate a profile without silently lifting an active safety restriction.
+    const providerRef = db.collection("providers").doc(workerUid);
+    const kycRef = db.collection("worker_kyc").doc(workerUid);
+    const enforcementQuery = db.collection("enforcement_records").where("targetUid", "==", workerUid);
+    const [providerSnap, kycSnap, enforcementSnap] = await Promise.all([
+      tx.get(providerRef),
+      tx.get(kycRef),
+      tx.get(enforcementQuery),
     ]);
+    const checkNow = Date.now();
+    const enforcementRecords = enforcementSnap.docs.map((doc) => doc.data() as EnforcementRecord);
+    if (isRestrictedAt(enforcementRecords, workerUid, "accept_job", checkNow)) {
+      return { kind: "REFUSED" as const, reason: "WORKER_RESTRICTED",
+        detail: "This opportunity is no longer available. Refresh your availability and location before trying another job." };
+    }
     const posterUid = String(jobData.postedByUid ?? jobData.customerId ?? jobData.customerUid ?? "");
     if (!posterUid || posterUid === workerUid || jobData.dispatchEnabled !== true) {
       return { kind: "REFUSED" as const, reason: "JOB_NOT_DISPATCHABLE",
@@ -19809,7 +20061,7 @@ export const acceptDispatch = functions.runWith(callable()).https.onCall(async (
     const exclusion = currentAcceptanceExclusion({
       workerUid, provider: providerSnap.exists ? providerSnap.data() ?? {} : null,
       kyc: kycSnap.exists ? kycSnap.data() ?? {} : null,
-      job: jobData, radiusKm: decision.attempt.radiusKm, now: Date.now(),
+      job: jobData, radiusKm: decision.attempt.radiusKm, now: checkNow,
       mutuallyBlocked: posterBlock.exists || workerBlock.exists,
     });
     if (exclusion !== null) {

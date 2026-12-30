@@ -9,9 +9,9 @@
 //   * **A report is accepted from anyone involved, and never requires the other party's consent.**
 //     Blocking a safety report because the accused has not "confirmed" anything is the classic way a
 //     reporting system becomes decorative.
-//   * **Severity drives an immediate, mechanical action.** The brief asks for an emergency/safety
-//     escalation route. A CRITICAL report freezes the account automatically and pages a safety
-//     officer; it does not wait for triage.
+//   * **Severity drives an immediate, mechanical action.** A named account is frozen for HIGH/CRITICAL,
+//     and CRITICAL pages a safety officer; when no subject is named, the page still happens but the
+//     response reports page-only rather than claiming an account was frozen.
 //   * **The reporter is never shown to the reported party.** `publicIncidentView` strips reporter
 //     identity, so an accused provider cannot learn who reported them through the UI.
 //   * **A closing decision requires a rationale and an action**, so "closed" cannot mean "ignored".
@@ -37,7 +37,11 @@ export const INCIDENT_STATUS = ["REPORTED", "TRIAGED", "INVESTIGATING", "ACTION_
 export type IncidentStatus = (typeof INCIDENT_STATUS)[number];
 
 /** Action the platform takes immediately on receipt, before any human reads the report. */
-export type ImmediateAction = "NONE" | "FREEZE_ACCOUNT" | "FREEZE_AND_PAGE_SAFETY_OFFICER";
+export type ImmediateAction =
+  | "NONE"
+  | "FREEZE_ACCOUNT"
+  | "FREEZE_AND_PAGE_SAFETY_OFFICER"
+  | "PAGE_SAFETY_OFFICER";
 
 export interface IncidentReport {
   incidentId: string;
@@ -123,7 +127,16 @@ export function fileIncident(input: {
     createdAt: input.createdAt,
   };
 
-  return { report, immediateAction: IMMEDIATE_ACTION_BY_SEVERITY[input.severity] };
+  const severityAction = IMMEDIATE_ACTION_BY_SEVERITY[input.severity];
+  const immediateAction: ImmediateAction = input.subjectUid
+    ? severityAction
+    : severityAction === "FREEZE_AND_PAGE_SAFETY_OFFICER"
+      ? "PAGE_SAFETY_OFFICER"
+      : severityAction === "FREEZE_ACCOUNT"
+        ? "NONE"
+        : severityAction;
+
+  return { report, immediateAction };
 }
 
 /** Triage: who owns it and when it must be picked up. */

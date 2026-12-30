@@ -1,6 +1,6 @@
 # Test strategy and release gates
 
-**Owner:** QA lead · **Updated:** 2026-11-24 (REM-144 verification record) · **Status:** gates exist and run in CI; gaps are listed in §7
+**Owner:** QA lead · **Updated:** 2026-11-24 (REM-144 baseline; counts and coverage refreshed for the current tree) · **Status:** gates exist and run in CI; gaps are listed in §7
 
 This is the test plan the reviewer asked for: what is executed, where, with which command, what it
 proves, and what would have to be true before a release could be called verified. Every number here
@@ -10,11 +10,14 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 ## 1. What runs, and where
 
 Configured test counts are discovery pins, not a claim that every external path has been accepted.
-The current tree contains 3,094 Functions tests (2,412 pure-core + 682 callables); CI pins and the
-suite-count guard must match those totals. Coverage figures in §3 are measured from the compiled tree;
-line percentages allow the documented ±0.1-point runner variance, while every count remains exact. The reference-registry reservation code claims deterministic
-keys for both the collection document ID
-and provider alias inside the reservation transaction. This is prospective: bounded reads still catch
+The current tree contains 3,138 Functions tests (2,425 pure-core + 713 callables); CI pins and the
+suite-count guard must match those totals. The earlier documented baseline was 3,118 (2,421 + 697);
+subsequent updates added four pure-core regressions and sixteen callable cases, including submission-to-queue,
+subjectless incident action, incident-intake suspension-audit failure, and appeal submission/decision audit atomicity.
+Coverage figures in §3 are measured from the compiled tree; the documentation guard allows ±0.1
+percentage points for measured coverage, while every count remains exact. The
+reference-registry reservation code claims deterministic keys for both the collection document ID and
+provider alias inside the reservation transaction. This is prospective: bounded reads still catch
 some unclaimed legacy rows, but no history backfill or historical uniqueness proof exists. Fake
 contention tests cannot model Firestore query phantoms; the real-emulator cross-job contention test is
 present but was not run locally. The `applyRefundEffect` reconciliation is covered by a pure evidence
@@ -24,11 +27,11 @@ production money movement is not authorized by this test evidence.
 
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
-| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:coverage` / part of `npm test` | **2412** | local + CI; the `npm test` suite pins 3094 (2412 pure-core + 682 callables) | yes |
-| Backend coverage floor | same `test/*.test.mjs` pure-core suite | `npm run test:coverage` | **2412** | CI, same job; thresholds 90/80/90 | yes |
-| Backend callables (worker training review, guarantor reuse, review queue, safety metrics, retention sweep, receipts, dispute appeals) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **682** | local + CI; count pinned to 682 | yes |
+| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:coverage` / part of `npm test` | **2425** | local + CI; the `npm test` suite pins 3138 (2425 pure-core + 713 callables) | yes |
+| Backend coverage floor | same `test/*.test.mjs` pure-core suite | `npm run test:coverage` | **2425** | CI, same job; thresholds 90/80/90 | yes |
+| Backend callables (worker training review, guarantor reuse, review queue, safety metrics, retention sweep, receipts, dispute appeals) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **713** | local + CI; count pinned to 713 | yes |
 | Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **311** | CI (`Backend handler tests`), count pinned to 311; includes a cross-job provider-reference claim contention regression; local emulator unavailable (no Java); prior288-handler PR suite passed at74d6ae0; duplicate push had a documented incapacity-contention failure before unchanged rerun passed | yes |
-| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **239** (226 executable + 13 gated Storage; FULL-001 adds payer-read and ledger restrictions; FULL-003 adds private registry denial coverage) | CI (`Firestore rules tests (emulator)`); exact `# tests 239`, `# pass 226` and `# fail 0` pins. The 13 Storage cases remain gated because the emulator rejects uploads before rules are evaluated. | **YES** |
+| Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **240** (227 executable + 13 gated Storage; FULL-001 adds payer-read and ledger restrictions; FULL-003 adds private registry denial coverage) | CI (`Firestore rules tests (emulator)`); exact `# tests 240`, `# pass 227` and `# fail 0` pins. The 13 Storage cases remain gated because the emulator rejects uploads before rules are evaluated. | **YES** |
 | Auth emulator (OTP → real UID) | `rules-test/rem022.auth.mjs` | `npm --prefix rules-test run test:auth` (starts its own Auth emulator; Node-only, no JVM) | **3** | CI (`Auth emulator`), count pinned to 3 in CI | yes |
 | Storage rules — structure | `rules-test/storage.rules.check.mjs` | `node rules-test/storage.rules.check.mjs` | static | CI (same job) | yes |
 | Storage rules — **execution** | `rules-test/storage.rules.test.mjs` | gated behind `SKIP_STORAGE_RULES_TESTS=0` | **13** | **NO — 13/13 fail with `storage/unknown`.** Re-measured this milestone (run 48860487842): uploads are refused by the emulator before any rule is consulted, so REM-014's two acceptance criteria remain unverified. | **NO** |
@@ -45,7 +48,7 @@ production money movement is not authorized by this test evidence.
 | Story status and coverage | `scripts/check_story_status.mjs`, `scripts/check_story_coverage.mjs` | part of the documentation job | 403 stories, one vocabulary, 34 areas | CI (`Documentation checks`) | yes |
 | Money representation | `scripts/check_money_representation.mjs` | part of the documentation job | newest exported Room schema | CI (`Documentation checks`) | yes |
 | Onboarding docs | `scripts/check_onboarding_docs.mjs` | part of the documentation job | 3 documents | CI | yes |
-| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 150 guards (115 with `--selftest`) | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
+| Documentation and static guarantees | `scripts/check_*.mjs`, `scripts/secret_scan.mjs` | see `docs/DOCUMENT_MAP.md` | 151 guards (115 with `--selftest`) | CI (`Documentation checks`, `Supply chain`, `Secret scan`) | yes |
 | Instrumented (device) tests | `app/src/androidTest` | — | 1 template | nowhere | **no** — see §7 |
 
 The supply-chain count reads **238** from a clean `functions/` install (MIT 177, Apache-2.0 35,
@@ -56,8 +59,8 @@ had drifted from the lockfile rather than from any code change. Note that a sand
 meaningful from a clean install.
 
 `npm test` discovers the backend tests, while CI pins exact pass counts so a reduced or empty run cannot
-look green. `scripts/check_suite_counts.mjs` cross-checks the blocking 3,094-test and 2,412-test pins
-against test declarations and this document. `scripts/check_test_registration.mjs` also fails if a file
+look green. `scripts/check_suite_counts.mjs` cross-checks the blocking 3,138-test, 2,425-test, and
+713-callable pins against test declarations and this document. `scripts/check_test_registration.mjs` also fails if a file
 in `functions/test/` is run by no script, if `test:coverage` covers a different set from `test`, or if CI
 stops invoking any of the three commands; its `--selftest` proves the guard can fail.
 
@@ -65,12 +68,12 @@ stops invoking any of the three commands; its `--selftest` proves the guard can 
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (3094 = 2412 pure-core + 682 callable), the same suite
+1. `functions`: install, `tsc` build, `npm test` (3138 = 2425 pure-core + 713 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
-   (2412 pure-core tests only), and `npm run test:callables` (682, pinned) as its own gate.
+   (2425 pure-core tests only), and `npm run test:callables` (713, pinned) as its own gate.
 2. `functions-handlers`: the 311 handler tests on the Firestore emulator; the step asserts
    `# pass 311` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
-3. `rules`: configured target is 239 emulator tests (226 executed when this gate runs, 13 gated; FULL-001 adds payer-read and audit-event denial coverage and FULL-003 adds private registry denials; unrun locally because Java/Firebase CLI are unavailable) asserted `# tests 239`, `# pass 226` and
+3. `rules`: configured target is 240 emulator tests (227 executed when this gate runs, 13 gated; FULL-001 adds payer-read and audit-event denial coverage and FULL-003 adds private registry denials; unrun locally because Java/Firebase CLI are unavailable) asserted `# tests 240`, `# pass 227` and
    `# fail 0`, plus the static Storage-rules check. The count is pinned twice because the suite
    prints it twice; both pins are checked, because a guard that reads one of two tripwires cannot be
    right about the pair.
@@ -104,18 +107,24 @@ trip.
 ## 3. Coverage
 
 **Backend — four measurements that must never be quoted as each other.** Regenerate all four at once
-with `node scripts/report_coverage_transparency.mjs`. Measured on 2026-11-24 (after the Firestore field-mask and admin MFA boundary updates; Node 22.22.3):
+with `node scripts/report_coverage_transparency.mjs`. Measured locally on 2026-11-24 in this working tree (Node 22.22.3); this is not Emulator or hosted-CI evidence:
 
 | | Measurement | Tests | Line | Branch | Function | Enforced? |
 |---|---|---|---|---|---|---|
-| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2412 | **95.39 %** | 90.16 % | 94.95 % | **yes, 90/80/90** |
-| **B** | **Callable suite** — `test/callables/*.test.mjs` | 682 | `index.js` alone: 57.95 % | 69.38 % | 64.03 % | count-pinned, not coverage-gated |
+| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2425 | **95.40 %** | 90.19 % | 94.95 % | **yes, 90/80/90** |
+| **B** | **Callable suite** — `test/callables/*.test.mjs` | 713 | `index.js` alone: 60.46 % | 69.45 % | 66.22 % | count-pinned, not coverage-gated |
 | **C** | **Emulator integration** — handler + SOS tests | 311 + 7 | **not collected** | — | — | count-pinned |
-| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 3094 | **81.66 %** | 85.58 % | 88.05 % | **no floor; reported only** |
+| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 3138 | **82.56 %** | 85.36 % | 88.49 % | **no floor; reported only** |
 
-**A is the gate**, and it describes the pure cores, not the backend. At measurement it covers 139 of
-148 compiled modules. Those numbers count instrumented JavaScript modules, not test files; the
-`test/*.test.mjs` glob currently matches 149 pure-core test files in this checkout. `lib/index.js` is
+Historical baseline preserved: the earlier documented local measurement was 2,421 pure-core tests at
+95.40/90.17/94.95, 697 callables at 58.74/69.40/64.83, and 3,118 combined tests at
+81.95/85.50/88.25. The current tree adds four pure-core tests and sixteen callable cases over that
+baseline; among the follow-ups are pricing, appeal submission/decision, incident-intake authorization,
+and audit-atomicity regressions. Coverage floors and external acceptance claims did not change.
+
+**A is the gate**, and it describes the pure cores, not the backend. At measurement it covers 142 of
+151 compiled modules. Those numbers count instrumented JavaScript modules, not test files; the
+`test/*.test.mjs` glob currently matches 155 pure-core test files in this checkout. `lib/index.js` is
 **not** among the covered modules: it is {INDEX} of {TOTAL} compiled lines
 (**{PERCENT} %** of the artifact), loaded by the callable and emulator suites; its callable-suite
 measurement is above. A line is a run of characters ended by `\n` plus any final unterminated run —
@@ -193,26 +202,26 @@ follow-up, and it should be raised only against a measured number.
 
 1. **No device or instrumented test run.** `app/src/androidTest` holds the template only. Nothing
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
-2. **`lib/index.js` is the largest unmeasured surface.** It is {INDEX} of {TOTAL} compiled lines
-   ({PERCENT} %) and sits at 57.95 % lines, which is why the whole-codebase figure is 81.66 % against a
-   95.39 % pure-core gate. The 311 handler tests and 682 callable tests exercise the safety and money
+2. **`lib/index.js` is the largest surface outside the pure-core gate.** It is {INDEX} of {TOTAL} compiled lines
+   ({PERCENT} %) and sits at 60.46 % lines, while the whole-codebase figure is 82.56 % against a
+   95.40 % pure-core gate. The 311 handler tests and 713 callable tests exercise the safety and money
    callables; of the 158 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
-   test. (Figures remeasured in continuation iteration14 after PR #234 by running all three coverage scopes with
-   --experimental-test-coverage; prior PR #234 figures agreed with its CI annotation; the iteration7 code is locally verified only. The
-   previous text quoted 33.19 / 74.03 / 97.66 / 98 / 85 / 55 and every one of them had gone stale;
-   `report_coverage_transparency --check-docs` now reads this paragraph and refuses it when a figure
-   disagrees with the tree, so the next drift is a red build rather than a wrong document.) The pure
-   decisions behind them are, which is why this is second rather than first.
+   test. Current local figures were refreshed on 2026-11-24 with all three coverage scopes and
+   `--experimental-test-coverage`; this is not Emulator or hosted-CI evidence. The iteration14/PR #234
+   figures and variance notes below are historical context, not measurements of this tree. The earlier
+   text quoted 33.19 / 74.03 / 97.66 / 98 / 85 / 55 and every one had gone stale;
+   `report_coverage_transparency --check-docs` reads this paragraph and refuses it when a figure
+   disagrees with the tree. The pure decisions behind the callables are, which is why this is second
+   rather than first.
 
-   **The CI runner and a developer machine do not agree, and this is unresolved.** At one commit CI
-   measured 96.97 % pure-core where a developer machine measured 97.00 %, with an identical denominator —
-   about seven lines. Part of it is run-to-run nondeterminism rather than an environment difference: the
-   whole-codebase figure moved between two CI runs (75.84, then 75.86) with no document change in between.
-   Locally 97.00 % was stable over five runs, including serialised ones, so it did not reproduce here.
-   Until the cause is found, read any figure here as ±0.05, which is the tolerance
-   `report_coverage_transparency --check-docs` applies to a percentage (every COUNT stays exact) — and do
-   not clear a red coverage-doc step by copying a number from the machine in front of you, which is what
-   turned this step red twice.
+   **Historical execution-variance observation; current-commit comparison remains unverified.** At one
+   earlier commit CI measured 96.97 % pure-core where a developer machine measured 97.00 %, with an
+   identical denominator — about seven lines. Part of it was run-to-run nondeterminism rather than an
+   environment difference: the whole-codebase figure moved between two CI runs (75.84, then 75.86) with
+   no document change in between. Locally 97.00 % was stable over five runs, including serialised ones,
+   so it did not reproduce there. The current `report_coverage_transparency --check-docs` tolerance is
+   ±0.1 percentage points for measured coverage; counts remain exact. Do not treat those earlier values
+   as current measurements or clear a red coverage-doc step by copying a number from another tree.
 3. **No flake evidence for Android or rules suites.** The backend is run three times per PR; the other
    two layers are run once.
 4. **Provider contracts are untested** (MTN, Africa's Talking, Gemini, Maps): there are no sandbox

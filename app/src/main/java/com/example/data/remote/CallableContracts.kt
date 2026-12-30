@@ -141,9 +141,9 @@ object CallableContracts {
                 "rationale" to CallableValueType.STRING
             )
         ),
-        // INCIDENT-01: a safety report is filed on the server, because the server is what applies the
-        // severity policy and creates the account freeze the policy requires. `evidenceRefs` is a LIST
-        // of storage references, not URLs: the callable never dereferences them.
+        // INCIDENT-01: a safety report is filed on the server. The server applies severity and only
+        // freezes a named account after verifying the reporter/subject job relationship. `evidenceRefs`
+        // are storage references, not URLs; the callable never dereferences them.
         CallableContract(
             name = "reportIncident",
             required = mapOf(
@@ -157,13 +157,13 @@ object CallableContracts {
                 "evidenceRefs" to CallableValueType.LIST
             )
         ),
-        // Requirement 48: the appeal a frozen account can now make, and the decision on it.
-        //
-        // Both were unreachable before this: `enforcement.ts` modelled appeals from the start, and
-        // `reportIncident` writes `appealable: true`, but no screen and no callable ever opened a route. The
-        // statement is optional because a person may want to appeal the moment they are frozen; the
-        // rationale is required and long, because an outcome with no reason is not reviewable by the person
-        // it is about.
+        // Requirement 48: a subject discovers their own enforcement references and appeal outcomes from
+        // an authenticated, UID-scoped callable rather than having to guess or obtain an internal id.
+        CallableContract(name = "getMySafetyRestrictions"),
+        // Requirement 48: the appeal a restricted account can make. The enforcement reference is discovered
+        // through `getMySafetyRestrictions`; the server still verifies that the caller is the subject. The
+        // statement is optional because a person may appeal immediately; the decision rationale is required
+        // and long, because an outcome with no reason is not reviewable by the person it is about.
         CallableContract(
             name = "appealSafetyDecision",
             required = mapOf(

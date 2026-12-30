@@ -3473,6 +3473,9 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     data class SafetyAppealState(
         val enforcementRef: String = "",
         val statement: String = "",
+        val restrictions: List<FirebaseService.SafetyRestrictionRow> = emptyList(),
+        val isLoadingRestrictions: Boolean = false,
+        val restrictionsErrorMessage: String? = null,
         val isSending: Boolean = false,
         val filedMessage: String? = null,
         val errorMessage: String? = null
@@ -3494,6 +3497,37 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     fun openSafetyAppeal(enforcementRef: String = "") {
         _safetyAppeal.value = SafetyAppealState(enforcementRef = enforcementRef)
         _isSafetyAppealOpen.value = true
+        loadMySafetyRestrictions()
+    }
+
+    /** Load only the signed-in subject's own restrictions and appeal outcomes. */
+    fun loadMySafetyRestrictions() {
+        if (_safetyAppeal.value.isLoadingRestrictions) return
+        _safetyAppeal.value = _safetyAppeal.value.copy(
+            isLoadingRestrictions = true,
+            restrictionsErrorMessage = null
+        )
+        viewModelScope.launch {
+            try {
+                firebaseService.getMySafetyRestrictions().fold(
+                    onSuccess = { rows ->
+                        _safetyAppeal.value = _safetyAppeal.value.copy(
+                            restrictions = rows,
+                            isLoadingRestrictions = false,
+                            restrictionsErrorMessage = null
+                        )
+                    },
+                    onFailure = { error ->
+                        _safetyAppeal.value = _safetyAppeal.value.copy(
+                            isLoadingRestrictions = false,
+                            restrictionsErrorMessage = error.message ?: "Could not load your restrictions."
+                        )
+                    }
+                )
+            } finally {
+                _safetyAppeal.value = _safetyAppeal.value.copy(isLoadingRestrictions = false)
+            }
+        }
     }
 
     /** Typing a reference must not re-open or reset the sheet -- it only updates the field. */

@@ -507,9 +507,9 @@ test("C2: no production caller catches a mandatory audit failure", () => {
     // status write is the thing being attributed, so the record of who did it must be attempted after it
     // and its failure must not be swallowed. Re-walked with `enclosingTry`; both returned null.
     // 18 since Requirement 48 added `decideSafetyAppeal`, which records the operator's decision on an appeal
-    // against a safety restriction. It sits directly in the callable body with no surrounding try, so a failure
-    // to attribute propagates -- and it is deliberately the LAST write, after the appeal and the enforcement
-    // record have both moved, so the trail cannot claim a decision that a later failure would leave unapplied.
+    // against a safety restriction. It stages the appeal update, any enforcement expiry, and the operator
+    // audit in one caller-owned Firestore transaction. The call sits directly in that transaction callback
+    // with no surrounding try, so an audit failure aborts the decision and restriction update as well.
     // Re-walked with `enclosingTry`; returned null.
     //
     // 20 since Requirement 49 added `publishAnnouncement` and `withdrawAnnouncement`. Both audit AFTER

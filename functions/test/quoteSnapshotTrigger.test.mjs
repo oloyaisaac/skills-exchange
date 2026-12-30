@@ -29,12 +29,43 @@ test("quoteSnapshotTrigger: an accepted, priced job gets the policy's numbers", 
 });
 
 test("quoteSnapshotTrigger: materials are carried through and never charged", () => {
-  const decision = decidePricingSnapshot(accepted({ materialsSubtotal: 40_000 }));
+  const decision = decidePricingSnapshot(accepted({ materialsSubtotal: 40_000, grandTotal: 140_000 }));
+  assert.equal(decision.kind, "WRITE");
   const f = decision.fields;
   assert.equal(f.commissionUgx, 5_000, "the fee is on labour, unchanged by materials");
   assert.equal(f.maintenanceUgx, 5_000);
   assert.equal(f.customerTotalUgx, 140_000);
   assert.equal(f.workerNetEarningsUgx, 130_000, "90,000 net labour + the 40,000 of materials");
+});
+
+test("quoteSnapshotTrigger: additional charges reconcile through customer and worker totals, not the fee base", () => {
+  const decision = decidePricingSnapshot(accepted({
+    materialsSubtotal: 50_000,
+    additionalChargesUgx: 5_000,
+    grandTotal: 155_000,
+  }));
+  assert.equal(decision.kind, "WRITE");
+  const f = decision.fields;
+  assert.equal(f.additionalChargesUgx, 5_000);
+  assert.equal(f.commissionUgx, 5_000);
+  assert.equal(f.maintenanceUgx, 5_000);
+  assert.equal(f.platformFeeUgx, 10_000);
+  assert.equal(f.customerTotalUgx, 155_000);
+  assert.equal(f.workerNetEarningsUgx, 145_000);
+  assert.equal(f.commissionUgx + f.maintenanceUgx, f.platformFeeUgx);
+  assert.equal(f.customerTotalUgx - f.platformFeeUgx, f.workerNetEarningsUgx);
+});
+
+test("quoteSnapshotTrigger: a historical surcharge or conflicting collection amount is not re-priced", () => {
+  for (const patch of [
+    { platformFee: 10_000, grandTotal: 110_000 },
+    { grandTotal: 101_000 },
+    { grandTotal: "100000" },
+    { grandTotal: undefined, budget: 99_000 },
+    { escrowAmount: 100_000 },
+  ]) {
+    assert.equal(decidePricingSnapshot(accepted(patch)).kind, "REFUSE", JSON.stringify(patch));
+  }
 });
 
 test("quoteSnapshotTrigger: a job in any other status is left alone", () => {
@@ -69,7 +100,11 @@ test("quoteSnapshotTrigger: unusable figures are refused, never guessed", () => 
     ["boolean labour", accepted({ laborTotal: true })],
     ["boolean materials", accepted({ materialsSubtotal: false })],
     ["array materials", accepted({ materialsSubtotal: [1] })],
+    ["negative additional charges", accepted({ additionalChargesUgx: -1 })],
+    ["fractional additional charges", accepted({ additionalChargesUgx: 0.5 })],
+    ["null additional charges", accepted({ additionalChargesUgx: null })],
     ["unsafe combined total", accepted({ laborTotal: Number.MAX_SAFE_INTEGER, materialsSubtotal: 1 })],
+    ["unsafe additional total", accepted({ laborTotal: Number.MAX_SAFE_INTEGER - 1, additionalChargesUgx: 2 })],
   ]) {
     const decision = decidePricingSnapshot(job);
     assert.equal(decision.kind, "REFUSE", label);
@@ -108,24 +143,39 @@ test("quote snapshot commit refuses stale events and preserves all concurrently 
   const ref = { id: "job" };
   const event = accepted({ materialsSubtotal: 40_000, grandTotal: 140_000 });
   const decision = decidePricingSnapshot(event);
-  function fake(current, exists = true) {
+  function fake(current, exists = true, applyUpdates = false) {
     const calls = [];
+    let stored = current;
     const db = { runTransaction: async fn => {
       calls.push("transaction");
       return fn({
-        get: async got => { assert.equal(got, ref); return { exists, data: () => current }; },
-        update: (got, fields) => { assert.equal(got, ref); calls.push(fields); },
+        get: async got => { assert.equal(got, ref); return { exists, data: () => stored }; },
+        update: (got, fields) => {
+          assert.equal(got, ref);
+          calls.push(fields);
+          if (applyUpdates) stored = { ...stored, ...fields };
+        },
       });
     } };
-    return { db, calls };
+    return { db, calls, get current() { return stored; } };
   }
 
   const fresh = fake({ ...event, description: "unrelated change" });
   assert.equal((await commitQuotePricingSnapshot(fresh.db, ref, event)).kind, "WRITE");
   assert.deepEqual(fresh.calls, ["transaction", decision.fields]);
+
+  // A duplicate event delivered after the first commit is a no-op, not a second pricing write.
+  const replay = fake({ ...event }, true, true);
+  assert.equal((await commitQuotePricingSnapshot(replay.db, ref, event)).kind, "WRITE");
+  const firstCommit = { ...replay.current };
+  assert.equal((await commitQuotePricingSnapshot(replay.db, ref, event)).kind, "STALE");
+  assert.deepEqual(replay.current, firstCommit);
+  assert.deepEqual(replay.calls, ["transaction", decision.fields, "transaction"]);
+
   for (const changed of [
     { status: "IN_PROGRESS" }, { laborTotal: 120_000 }, { materialsSubtotal: 50_000 },
     { grandTotal: 150_000 }, { budget: 1 }, { escrowStatus: "DEPOSIT_PROMPTED" },
+    { platformFee: 10_000 }, { escrowAmount: 100_000 },
     { additionalChargesUgx: 1 }, { pricingSnapshotVersion: "agreement-version" },
     { commissionUgx: 9000 }, { workerNetEarningsUgx: 1 }, { pricingSnapshotSource: "agreement" },
   ]) {

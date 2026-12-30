@@ -70,7 +70,7 @@ const RUNNERS = [
   {
     script: "test",
     // The umbrella. It owns the flat pure-core files and additionally runs the callable suite so a
-    // single `npm test` executes everything (the 700 pin depends on that).
+    // single `npm test` executes everything (the 713 callable pin depends on that).
     owns: ["test/*.test.mjs"],
     includes: ["test:callables"],
     ciJob: "functions",

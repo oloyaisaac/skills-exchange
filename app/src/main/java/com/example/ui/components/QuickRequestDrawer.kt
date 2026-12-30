@@ -632,10 +632,11 @@ fun QuickRequestDrawer(
     }
     // ACCURACY: the budget field is the user's ceiling, but the price that gets stored is NOT that
     // number. JobMoney.split() treats `budget` as the spend ceiling and derives
-    // materials = budget - labour, then adds a platform fee on top of labour. When labour exceeds
-    // the budget the materials term clamps to 0 and the grand total can come out far ABOVE what was
-    // typed (50,000 typed, 2h x 60,000 labour -> 132,000 charged). The old review step echoed the
-    // typed number, so the user confirmed a price the job did not carry. Show the real total.
+    // materials = max(budget - labour, 0) and the customer total is labour + materials; the worker
+    // deduction is not added to the customer's price. When labour exceeds the budget, materials
+    // clamp to 0 and the total still exceeds what was typed (50,000 typed, 2h x 60,000 labour ->
+    // 120,000 customer total). The old review step echoed the raw typed number, so the user confirmed
+    // a price the job did not carry. Show the real total.
     val priceSplit = if (budgetValue != null && budgetValue > 0) {
         JobMoney.split(laborHours, laborRate, budgetValue, materialsProvidedBy)
     } else {

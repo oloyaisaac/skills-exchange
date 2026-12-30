@@ -1,13 +1,11 @@
 /**
- * SAFETY-013: an appeal is decided by `appeal.decide`, not by `incident.investigate`.
+ * SAFETY-013: both appeal discovery and decisions use `appeal.decide`, not `incident.investigate`.
  *
- * `decideSafetyAppeal` authorised on `incident.investigate`. The grant matrix gives `appeal.decide` to
- * `dispute_investigator` and gives `safety_officer` `incident.investigate` but deliberately NOT
- * `appeal.decide`, so a safety officer could decide an appeal the matrix reserves to a dispute
- * investigator. The capability existed and was enforced at zero call sites.
- *
- * These tests are at the callable level because the module-level `decideAppeal` was already correct --
- * the defect was which capability the callable asked for, which no unit test of the core could see.
+ * `decideSafetyAppeal` previously authorized on `incident.investigate`, while its grant-matrix contract
+ * reserves `appeal.decide` to `dispute_investigator`. After the decision gate was corrected, the queue
+ * still used the incident capability, leaving the named decision-maker unable to load it and letting a
+ * safety officer see actionable rows they could not decide. These callable regressions pin the role
+ * boundary and the sensitive-read audit classification together.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -45,8 +43,8 @@ function seeded(overrides = {}) {
         enforcementRef: "SAFETY-1",
         submittedBy: "worker-1",     // a different party; self-review is a separate rule
         submittedAt: now - 3_600_000,
-        // No `outcome` key: the core treats a PRESENT outcome as ALREADY_DECIDED, so "PENDING" is not
-        // the undecided state -- absence is. The deadline is what closes the window.
+        // Legacy pending shape: the core continues to treat a missing outcome as pending, while new
+        // submissions now write explicit null. A string outcome is a decision; the deadline closes the window.
         deadline: now + 3_600_000,
       },
     },
@@ -61,9 +59,65 @@ async function decide(caller, data = DECISION, store = seeded()) {
   return lib.decideSafetyAppeal.run(data, caller);
 }
 
-test("a dispute_investigator may decide an appeal (appeal.decide is theirs)", async () => {
-  const result = await decide(INVESTIGATOR);
-  assert.equal(typeof result, "object");
+test("a dispute_investigator commits the appeal, lifted restriction, and audit atomically", async () => {
+  const store = new FakeFirestore(seeded());
+  let failAuditCommit = true;
+  const runTransaction = store.runTransaction.bind(store);
+  store.runTransaction = (callback, ...args) => runTransaction((transaction) => callback({
+    ...transaction,
+    set(ref, value, options) {
+      if (failAuditCommit && ref.collectionPath === "admin_audit") {
+        const set = ref.set.bind(ref);
+        ref.set = async (...setArgs) => {
+          if (failAuditCommit) throw new Error("injected safety appeal decision audit failure");
+          return set(...setArgs);
+        };
+      }
+      return transaction.set(ref, value, options);
+    },
+  }), ...args);
+
+  const { lib } = await loadBackendWithFakeFirestore(store);
+  const input = { ...DECISION, outcome: "OVERTURNED" };
+  const originalExpiresAt = store.rows("enforcement_records").get("SAFETY-1").expiresAt;
+  await assert.rejects(
+    () => lib.decideSafetyAppeal.run(input, INVESTIGATOR),
+    (error) => {
+      assert.equal(error.code, "internal");
+      assert.match(error.message, /could not confirm.*saved together/i);
+      return true;
+    },
+  );
+  const afterFailure = store.rows("enforcement_appeals").get("APPEAL-1");
+  assert.equal("outcome" in afterFailure, false, "the failed transaction must leave the appeal pending");
+  assert.equal(afterFailure.rationale, undefined);
+  const recordAfterFailure = store.rows("enforcement_records").get("SAFETY-1");
+  assert.equal(recordAfterFailure.expiresAt, originalExpiresAt, "the failed transaction must not lift the restriction");
+  assert.equal(recordAfterFailure.liftedByAppeal, undefined);
+  assert.equal(store.rows("admin_audit").size, 0, "the failed transaction must not leave an audit-only row");
+
+  failAuditCommit = false;
+  const result = await lib.decideSafetyAppeal.run(input, INVESTIGATOR);
+  assert.deepEqual(result, { appealRef: "APPEAL-1", outcome: "OVERTURNED", restrictionLifted: true });
+  const decidedAppeal = store.rows("enforcement_appeals").get("APPEAL-1");
+  assert.equal(decidedAppeal.outcome, "OVERTURNED");
+  assert.equal(decidedAppeal.rationale, input.rationale);
+  assert.equal(decidedAppeal.decidedBy, INVESTIGATOR.auth.uid);
+  const liftedRecord = store.rows("enforcement_records").get("SAFETY-1");
+  assert.equal(liftedRecord.expiresAt, decidedAppeal.decidedAt);
+  assert.equal(liftedRecord.liftedByAppeal, "APPEAL-1");
+  assert.equal(store.rows("admin_audit").size, 1);
+  const [audit] = store.rows("admin_audit").values();
+  assert.equal(audit.action, "SAFETY_APPEAL_DECIDE");
+  assert.equal(audit.targetUid, "worker-1");
+  assert.equal(audit.actor, INVESTIGATOR.auth.uid);
+  assert.equal(audit.after.outcome, "OVERTURNED");
+
+  await assert.rejects(
+    () => lib.decideSafetyAppeal.run(input, INVESTIGATOR),
+    (error) => error.code === "failed-precondition",
+  );
+  assert.equal(store.rows("admin_audit").size, 1, "a duplicate decision must not create another audit row");
 });
 
 test("a safety_officer is REFUSED an appeal decision", async () => {
@@ -107,4 +161,137 @@ test("a refusal writes nothing: the appeal is still PENDING afterwards", async (
   await assert.rejects(() => lib.decideSafetyAppeal.run(DECISION, SAFETY));
   const after = store.collections.get("enforcement_appeals").get("APPEAL-1");
   assert.equal("outcome" in after, false, "a refused decision must not record an outcome");
+});
+
+test("the appeal queue and decision use the same grant-matrix capability", async () => {
+  const investigatorSeed = seeded();
+  investigatorSeed.enforcement_appeals["APPEAL-1"].outcome = null;
+  const investigatorStore = new FakeFirestore(investigatorSeed);
+  const { lib: investigatorLib } = await loadBackendWithFakeFirestore(investigatorStore);
+  const queue = await investigatorLib.getSafetyAppealQueue.run({}, INVESTIGATOR);
+  assert.equal(queue.rows.length, 1);
+  assert.equal(queue.rows[0].appealRef, "APPEAL-1");
+  assert.equal(queue.rows[0].actionable, true, "the queue's decision role can act on an eligible row");
+  const grantedRead = [...investigatorStore.rows("sensitive_access_ledger").values()]
+    .flatMap((ledger) => ledger.entries ?? [])
+    .find((entry) => entry.recordType === "safety_appeal");
+  assert.equal(grantedRead?.outcome, "GRANTED");
+  assert.equal(grantedRead?.purposeRef, "safety_appeal_queue");
+
+  const safetySeed = seeded();
+  safetySeed.enforcement_appeals["APPEAL-1"].outcome = null;
+  const safetyStore = new FakeFirestore(safetySeed);
+  const { lib: safetyLib } = await loadBackendWithFakeFirestore(safetyStore);
+  await assert.rejects(
+    () => safetyLib.getSafetyAppealQueue.run({}, SAFETY),
+    (error) => {
+      const { code, message } = errorCodeAndDetails(error);
+      assert.equal(code, "permission-denied");
+      assert.match(message, /appeal\.decide/);
+      return true;
+    },
+  );
+  const deniedRead = [...safetyStore.rows("sensitive_access_ledger").values()]
+    .flatMap((ledger) => ledger.entries ?? [])
+    .find((entry) => entry.recordType === "safety_appeal");
+  assert.equal(deniedRead?.outcome, "DENIED", "the refused queue read is attributed with the correct record type");
+  assert.equal(deniedRead?.resultCount, 0);
+});
+
+test("newly filed appeals use explicit null and appear in the pending queue", async () => {
+  const now = Date.now();
+  const store = new FakeFirestore({
+    enforcement_records: {
+      "SAFETY-NEW": {
+        targetUid: "worker-1",
+        action: "SUSPENSION",
+        policyRef: "SAFETY_INCIDENT",
+        evidenceRef: "incident-new",
+        actorUid: "officer-original",
+        issuedAt: now - 60_000,
+        expiresAt: now + 86_400_000,
+        appealable: true,
+        revoked: ["accept_job"],
+      },
+    },
+  });
+  const { lib } = await loadBackendWithFakeFirestore(store);
+  const filed = await lib.appealSafetyDecision.run(
+    { enforcementRef: "SAFETY-NEW", statement: "I have additional context for this incident." },
+    { auth: { uid: "worker-1", token: {} } },
+  );
+  const persisted = store.collections.get("enforcement_appeals").get(filed.appealRef);
+  assert.equal(persisted.outcome, null);
+
+  const queue = await lib.getSafetyAppealQueue.run({}, INVESTIGATOR);
+  assert.equal(queue.rows.length, 1);
+  assert.equal(queue.rows[0].appealRef, filed.appealRef);
+  assert.equal(queue.rows[0].decided, false);
+});
+
+test("appeal and audit commit atomically; an audit failure leaves the appeal retryable", async () => {
+  const now = Date.now();
+  const store = new FakeFirestore({
+    enforcement_records: {
+      "SAFETY-ATOMIC": {
+        targetUid: "worker-1",
+        action: "SUSPENSION",
+        policyRef: "SAFETY_INCIDENT",
+        evidenceRef: "incident-atomic",
+        actorUid: "officer-original",
+        issuedAt: now - 60_000,
+        expiresAt: now + 86_400_000,
+        appealable: true,
+        revoked: ["accept_job"],
+      },
+    },
+  });
+  let failAuditCommit = true;
+  const runTransaction = store.runTransaction.bind(store);
+  store.runTransaction = (callback, ...args) => runTransaction((transaction) => callback({
+    ...transaction,
+    create(ref, value) {
+      if (failAuditCommit && ref.collectionPath === "audit_logs") {
+        const create = ref.create.bind(ref);
+        ref.create = async (document) => {
+          if (failAuditCommit) throw new Error("injected appeal audit write failure");
+          return create(document);
+        };
+      }
+      return transaction.create(ref, value);
+    },
+  }), ...args);
+
+  const { lib } = await loadBackendWithFakeFirestore(store);
+  const input = {
+    enforcementRef: "SAFETY-ATOMIC",
+    statement: "I have additional context for this incident.",
+  };
+  const caller = { auth: { uid: "worker-1", token: {} } };
+  await assert.rejects(
+    () => lib.appealSafetyDecision.run(input, caller),
+    (error) => {
+      assert.equal(error.code, "internal");
+      assert.match(error.message, /could not confirm.*saved together/i);
+      return true;
+    },
+  );
+  assert.equal(store.rows("enforcement_appeals").size, 0, "the failed transaction must roll back the appeal");
+  assert.equal(store.rows("audit_logs").size, 0, "the failed transaction must not leave an audit-only row");
+
+  failAuditCommit = false;
+  const filed = await lib.appealSafetyDecision.run(input, caller);
+  assert.equal(filed.appealRef, "APL-SAFETY-ATOMIC");
+  assert.equal(store.rows("enforcement_appeals").size, 1);
+  assert.equal(store.rows("audit_logs").size, 1);
+  const [audit] = store.rows("audit_logs").values();
+  assert.equal(audit.appealRef, filed.appealRef);
+  assert.equal(audit.action, "SAFETY_APPEAL_SUBMITTED");
+
+  await assert.rejects(
+    () => lib.appealSafetyDecision.run(input, caller),
+    (error) => error.code === "already-exists",
+  );
+  assert.equal(store.rows("enforcement_appeals").size, 1, "a retry cannot replace the submitted statement");
+  assert.equal(store.rows("audit_logs").size, 1, "a retry cannot duplicate the audit row");
 });

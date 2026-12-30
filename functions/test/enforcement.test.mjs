@@ -129,7 +129,7 @@ test("the newest expiry governs when several records overlap", () => {
 test("the subject may appeal within the window", () => {
   const a = submitAppeal(suspension(), { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0 + DAY, windowMs: 14 * DAY });
   assert.equal(a.deadline, T0 + 15 * DAY);
-  assert.equal(a.outcome, undefined);
+  assert.equal(a.outcome, null, "new pending appeals persist the explicit null used by the queue filter");
 });
 
 test("a third party cannot appeal someone else's decision", () => {
@@ -217,10 +217,13 @@ test("an appeal cannot be applied to a different decision", () => {
   assert.throws(() => applyAppealOutcome(other, decided), /does not belong/);
 });
 
-test("an outcome-less appeal cannot be applied", () => {
+test("a pending appeal with either null or a legacy-missing outcome cannot be applied", () => {
   const s = suspension();
-  const a = submitAppeal(s, { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0, windowMs: 14 * DAY });
-  assert.throws(() => applyAppealOutcome(s, a), /no outcome/);
+  const pending = submitAppeal(s, { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0, windowMs: 14 * DAY });
+  const legacyPending = { ...pending };
+  delete legacyPending.outcome;
+  assert.throws(() => applyAppealOutcome(s, pending), /no outcome/);
+  assert.throws(() => applyAppealOutcome(s, legacyPending), /no outcome/);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -251,7 +254,7 @@ test("REQ-48: a safety freeze is appealable, and its subject can file an appeal"
   });
 
   assert.equal(appeal.enforcementRef, "SAFETY-abc123");
-  assert.equal(appeal.outcome, undefined, "filing an appeal decides nothing");
+  assert.equal(appeal.outcome, null, "filing an appeal marks it pending without inventing a decision");
   assert.ok(appeal.deadline > 5_000);
 });
 
@@ -352,6 +355,18 @@ test("REQ-48 queue: an unrelated operator gets an actionable row", () => {
   assert.equal(row.conflict, false);
   assert.equal(row.blockedReason, "");
   assert.ok(row.msRemaining > 0);
+});
+
+test("REQ-48 queue: an explicit null outcome is still pending and omitted from the display projection", () => {
+  const row = toAppealQueueRow({
+    appeal: appealFor({ outcome: null }),
+    record: freezeRecord(),
+    operatorUid: "officer-2",
+    now: 10_000,
+  });
+  assert.equal(row.decided, false);
+  assert.equal(row.actionable, true);
+  assert.equal(Object.hasOwn(row, "outcome"), false);
 });
 
 test("REQ-48 queue: the officer who issued the decision cannot decide the appeal", () => {

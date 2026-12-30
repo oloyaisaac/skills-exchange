@@ -104,6 +104,16 @@ test("canReadKyc matches the server's kyc.document.read grantees", () => {
   );
 });
 
+test("canReadTradeLicences matches the server's verification.licence grantees", () => {
+  const server = ADMIN_ROLES.filter((role) => GRANTS[role].includes("verification.licence"));
+  const rules = roleLiteralsIn("canReadTradeLicences");
+  assert.deepEqual(
+    [...rules].sort(),
+    [...server].sort(),
+    "direct Firestore licence readers must be exactly the roles that may review licences"
+  );
+});
+
 test("canReadDisputes matches the server's dispute.read grantees", () => {
   const server = ADMIN_ROLES.filter((role) => GRANTS[role].includes("dispute.read"));
   const rules = roleLiteralsIn("canReadDisputes");
@@ -133,16 +143,16 @@ test("canReadRecovery is the set of roles that may decide a recovery", () => {
 });
 
 test("the SEC-010 wiring helpers match the capabilities they claim to enforce", () => {
-  // GAP-006: these nine helpers were added when the flat `isAdmin()` gates were replaced. Each one names a
-  // role list that must equal the roles the SERVER gives the capability, or the console and the API drift:
-  // the console denies a read the API allows ("the console is broken"), or worse, allows one the API
-  // refuses and the operator learns the boundary is fake.
+  // GAP-006: these capability helpers map rules gates to the role grants the SERVER gives each capability.
+  // Each role list must match or the console and API drift: the console may deny an allowed read or expose
+  // data the API would refuse. Trade-licence reads now follow verification.licence independently of KYC reads.
   //
   // Two of these lists were WRONG on my first attempt -- I had put `dispute_investigator` in
   // `canReadIncidents` and `payment_administrator` in `canReconcileAudit` from reading the role names
   // rather than the table. This test is what caught both, which is the argument for writing it before
   // trusting the mapping.
   const expectations = {
+    canReadTradeLicences: "verification.licence",
     canReadIncidents: "incident.read",
     canInvestigateIncidents: "incident.investigate",
     canReadMessages: "message.read",

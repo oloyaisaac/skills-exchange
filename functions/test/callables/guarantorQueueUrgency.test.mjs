@@ -61,11 +61,10 @@ test("the oldest outstanding submission is returned even when newer ones crowd t
 
   assert.equal(ids.length, 10, "the requested page size is respected");
   assert.equal(ids[0], "worker_urgent", `the most urgent submission must be first; got ${ids.join(",")}`);
-  assert.equal(
-    result[0].guarantorsAwaitingReview,
-    true,
-    "the urgent row must be recognisable as an outstanding guarantor review"
-  );
+  assert.equal(result[0].guarantorStatus, "PENDING_REVIEW",
+    "the urgent row status already identifies the outstanding guarantor review");
+  assert.equal(Object.hasOwn(result[0], "guarantorsAwaitingReview"), false,
+    "do not duplicate the per-row status as an unused boolean disclosure");
 
   // And the page is the ten OLDEST, in order. The crowd runs from worker_000 (newest, 0h) down to
   // worker_058 (oldest of the crowd, 58h), so after the urgent row the order counts DOWN from 058.

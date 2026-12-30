@@ -1,0 +1,1929 @@
+{
+  "metadata": {
+    "title": "Standalone Skills Exchange Admin Dashboard — ADMIN50 execution register",
+    "snapshot_date": "2026-11-24",
+    "repository": "oloyaisaac/skills-exchange",
+    "current_branch": "arena/15535ed2-skills-exchange",
+    "head_at_snapshot": "9768379669c731175c20700c9840d171581de62f",
+    "base_commit_from_latest_arena_branch_note": "3a40682929f4b1a2d53dc491eb4c941a25c9a1d7",
+    "arena_branch_note_status": "pr_open",
+    "github_read_only_observation": "gh pr view 290 returned PR #290 state MERGED; this conflicts with the Arena branch note. No PR mutation was performed.",
+    "origin_main_at_snapshot": "a8dc8fa67c9138657c903196462da00701a29361",
+    "branch_policy": "All work remains on the current Arena branch. No branch/worktree switch, new branch, commit, push, merge, or close operation was performed.",
+    "commit_sha_policy": "Task commit_sha is null throughout because no task was committed in this pass; existing baseline commits are not misattributed as a new commit for these evidence records.",
+    "status_semantics": "DONE denotes the stated task-level acceptance in this local checkout only; it does not imply a commit, code review, staging acceptance, deployment, production readiness, or Kampala pilot readiness.",
+    "worktree_baseline_before_this_dashboard_change": "Index clean; 17 modified tracked paths and 5 untracked paths were observed. Those pre-existing KYC/role/rules changes and documentation were not restored, staged, or overwritten.",
+    "this_pass_dashboard_paths": [
+      "admin-dashboard/src/App.tsx",
+      "admin-dashboard/src/styles.css",
+      "admin-dashboard/package.json",
+      "admin-dashboard/scripts/check-production-demo.mjs"
+    ],
+    "this_pass_register_paths": [
+      "docs/verification/ADMIN50_EXECUTION_REGISTER.json",
+      "scripts/check_admin50_register.mjs"
+    ],
+    "this_pass_security_follow_up_paths": [
+      "functions/src/index.ts",
+      "functions/test/callables/operatorDashboardQueue.test.mjs",
+      "functions/test/callables/supportTicketsFlow.test.mjs",
+      "docs/security/TRADE_LICENCE_ACCESS_POLICY.md",
+      "docs/verification/ADMIN50_EXECUTION_REGISTER.json"
+    ],
+    "current_continuation_paths": [
+      "functions/src/index.ts",
+      "functions/test/callables/incidentCapability.test.mjs",
+      "functions/test/callables/operatorDashboardQueue.test.mjs",
+      "functions/test/callables/supportTicketsFlow.test.mjs",
+      "functions/test/sensitiveReadWiring.test.mjs",
+      "functions/test/adminDashboard.test.mjs",
+      "admin-dashboard/src/domain/records.ts",
+      "admin-dashboard/src/domain/records.test.ts",
+      "docs/security/TRADE_LICENCE_ACCESS_POLICY.md",
+      "scripts/adminGateDetection.mjs",
+      "scripts/check_admin_audit_written.mjs",
+      "functions/test/adminAuditClassification.test.mjs",
+      "admin-dashboard/src/firebase/adminApi.test.ts",
+      "functions/src/retention.ts",
+      "functions/test/dataRights.test.mjs",
+      "functions/test/callables/retentionProgressFlow.test.mjs",
+      "functions/test/callables/retentionSweep.test.mjs",
+      "docs/traceability.md",
+      "docs/triage/KAMPALA_PIVOT_MASTER_EXECUTION_2026-11-24.md"
+    ],
+    "preservation_checks": [
+      "prd.json and requirement_file.md remain unchanged; their story IDs, history, statuses, and owner decisions were not edited.",
+      "functions/coverage/tmp still has exactly 75 tracked historical paths and no working-tree changes.",
+      "The previously observed detached, dirty /tmp/skills-exchange-admin-dashboard worktree was not modified or cleaned."
+    ],
+    "deduplication_and_cross_link_policy": [
+      "docs/verification/ADMIN_DASHBOARD_50_TASKS.md is preserved as the earlier 01..50 tracker; ADMIN50 IDs are the current structured residual-work register, not a replacement of that file.",
+      "Prior implementation and PRD work is referenced in cross_links and actual_test_evidence; no completed work is reimplemented merely to create a new ID.",
+      "The 50 task IDs are exactly ADMIN50-001 through ADMIN50-050. Task status values are restricted to NOT_STARTED, IN_PROGRESS, TESTING, BLOCKED, and DONE.",
+      "PRD/requirements statuses are not task statuses and are not changed by this register."
+    ],
+    "preserved_product_records": {
+      "ADMIN-001": "UNVERIFIED",
+      "AUDIT-ADMIN-WEB": "BLOCKED",
+      "REM-132": "IN_PROGRESS",
+      "REM-039": "DONE; its risk-flag UI verification/status notes still conflict and were not reconciled here",
+      "kampala_pilot": "NO-GO on currently available evidence"
+    },
+    "latest_kyc_and_queue_security_snapshot": [
+      "The legacy getPendingVerificationQueue change is in the existing dirty worktree: it requires verification.review before queue reads, records a fixed-purpose sensitive-read event fail-closed, returns a nine-field application row allowlist, drops the per-row guarantorsAwaitingReview boolean, and retains the top-level aggregate.",
+      "No KYC/guarantor self-review or case-assignment policy was found wired to the queue/detail/decision flows; no such rule was inferred or added.",
+      "The standalone dashboard queue is a separate callable path with capability/role checks, minimized status/time projections, and fail-closed read auditing; the dashboard has no direct Firestore/Storage SDK reads.",
+      "This continuation found that getSosQueue accepted arbitrary non-empty purpose text and could return incidents after its sensitive-read audit write failed. It now requires the fixed purpose already sent by the mobile client and fails closed before returning incidents; FakeFirestore regressions cover invalid-purpose redaction and audit-write failure, not Emulator behavior.",
+      "Trade-licence direct reads are scoped to the existing verification.licence capability, but direct Rules reads cannot append the server sensitive-read ledger; Emulator verification and production Rules deployment remain absent.",
+      "Support-ticket operator queue and detail reads now require the sensitive-read ledger append to commit before returning ticket data. Injected FakeFirestore ledger failures were verified to return no ticket data; this is not Emulator or deployed integration evidence."
+    ],
+    "unresolved_owner_questions": [
+      "ADMIN50-034 scope reconciliation: the existing register row defines support-ticket lifecycle work, while the current iteration request names trade-licence direct Rules versus callable capability/audit review. Confirm the canonical ID-to-scope mapping before editing that task row or moving evidence/status. Until confirmed, preserve the current row and status.",
+      "Trade licence: should scoped reviewer direct reads remain possible despite being unaudited by the callable ledger, and if not, what approved callable-only read contract and client migration replaces them? Do not broaden access or remove worker self-reads without approval.",
+      "Trade licence: should workers retain direct self-reads of their own licence document? Preserve the current self-read unless an approved replacement and migration are specified.",
+      "Trade licence: what owner-approved migration/retirement policy applies to the legacy admin:true token with absent/empty adminRoles? Preserve the current fallback until an explicit decision."
+    ],
+    "current_validation_summary": {
+      "dashboard_unit_tests": "npm test in admin-dashboard: 3 files passed, 18/18 tests",
+      "dashboard_build_and_artifact_scan": "npm run check:production-demo: TypeScript/Vite production build passed; 3 dist assets scanned with no known fixture/address/Google Fonts markers",
+      "dashboard_dependency_audit": "Last recorded npm audit --audit-level=high reported 0 vulnerabilities; not rerun in this continuation",
+      "functions_full_suite": "npm test in functions during this continuation: test:fresh passed; 3,118/3,118 tests passed with 0 failures, cancellations, or skips (refreshed from the earlier 3,116 snapshot).",
+      "functions_build_and_lint": "npm run build, npm run lint, and test:fresh passed on the current source",
+      "focused_dashboard_security_tests": "node --test functions/test/callables/adminSurfaceCapabilities.test.mjs functions/test/callables/operatorDashboardQueue.test.mjs functions/test/callables/incidentCapability.test.mjs functions/test/adminDashboard.test.mjs passed 45/45; FakeFirestore/callable-handler evidence, not browser or deployed integration",
+      "support_ticket_tests": "node --test functions/test/callables/supportTicketsFlow.test.mjs passed 13/13; injected FakeFirestore sensitive-read ledger failures withheld operator queue/detail data; simulated evidence, not Emulator or deployed integration",
+      "admin_static_guards": "check_admin_audit_written and check_capability_enforcement passed: 17 mutating audited, 20 disclosing-read audited, 9 read-only classified, 53 admin-gated total; 47 capability-gated across 23 capabilities, 0 flat-claim admin callable, 5 party-scoped callables",
+      "admin50_register": "node scripts/check_admin50_register.mjs passed after the current evidence edits: 50 ordered IDs, five groups of 10, required fields/statuses, dependency references, and acyclic dependency graph",
+      "firestore_role_static_tests": "node --test functions/test/firestoreRulesRoleParity.test.mjs functions/test/rulesCollectionRoleMatrix.test.mjs functions/test/rulesRoleMatrix.test.mjs passed 41/41; source/predicate parity only, not Emulator evidence",
+      "storage_rules_structural_check": "node rules-test/storage.rules.check.mjs passed: 10 blocks and 10 headers; structural check only, not Storage Emulator behavior",
+      "tooling": "java, Firebase CLI, adb, Chromium/Chrome, and Firefox are unavailable; Firestore/Storage/Auth Emulator actor suites, Android device checks, browser tamper/accessibility/network tests, staging, and production callable/Rules verification remain blocked and were not run"
+    },
+    "firebase_and_hosting_boundary": [
+      "Firebase default/production alias is skills-exchange-f9189; staging alias is skills-exchange-staging-6b2d. No staging web-app ID or approved App Check site key is available in the inspected config/template.",
+      "The Vercel operator-preview project has saved build settings and SSO all_except_custom_domains; the default .vercel.app domain is verified but the deployment list is empty and runtime access is unverified. Preferred admin.skillsexchange.app is not assigned or deployed.",
+      "No production deployment, public exposure, operator provisioning, role grant, worker contact, or financial action was performed."
+    ],
+    "payment_boundary": "Merchant payment instructions and Job ID association only remain the approved scope. No provider API, escrow, automated verification, refund, payout, or real-money operation is authorized by this register.",
+    "commit_sha": null,
+    "status_counts": {
+      "NOT_STARTED": 2,
+      "IN_PROGRESS": 3,
+      "TESTING": 10,
+      "BLOCKED": 15,
+      "DONE": 20,
+      "total": 50
+    },
+    "allowed_statuses": [
+      "NOT_STARTED",
+      "IN_PROGRESS",
+      "TESTING",
+      "BLOCKED",
+      "DONE"
+    ],
+    "groups": [
+      "Repository / integration",
+      "Authentication / security",
+      "Firebase / data",
+      "Workflows / safety",
+      "Testing / staging / release"
+    ]
+  },
+  "tasks": [
+    {
+      "id": "ADMIN50-001",
+      "group": "Repository / integration",
+      "title": "Record the active repository, branch, head, and PR state",
+      "description": "Capture the real checkout and GitHub state before any dashboard change, and preserve the conflict between Arena branch metadata and the read-only GitHub result rather than changing PR state.",
+      "priority": "P0",
+      "dependencies": [],
+      "status": "DONE",
+      "modules_files": [
+        ".git metadata",
+        "docs/verification/ADMIN50_EXECUTION_REGISTER.json"
+      ],
+      "acceptance_criteria": [
+        "The current branch and HEAD are recorded exactly.",
+        "The branch-note/PR-state discrepancy is stated without a PR operation or inferred resolution."
+      ],
+      "required_tests": [
+        "git branch --show-current",
+        "git rev-parse HEAD",
+        "read-only gh pr view for the current PR"
+      ],
+      "actual_test_evidence": [
+        "Branch is arena/15535ed2-skills-exchange; HEAD is 9768379669c731175c20700c9840d171581de62f.",
+        "gh pr view 290 returned MERGED while the Arena note says pr_open; no merge/close/edit command was run."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy task 01",
+        "Arena branch note for the current session"
+      ]
+    },
+    {
+      "id": "ADMIN50-002",
+      "group": "Repository / integration",
+      "title": "Preserve unrelated dirty worktrees and historical artifacts",
+      "description": "Inventory pre-existing changes and protect them from dashboard integration work. Do not reset, clean, stash, blanket-restore, or stage unrelated work.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-001"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "root worktree",
+        "/tmp/skills-exchange-admin-dashboard",
+        "functions/coverage/tmp"
+      ],
+      "acceptance_criteria": [
+        "The prior dirty tree and detached worktree remain intact.",
+        "All 75 tracked functions/coverage/tmp paths remain tracked and unchanged."
+      ],
+      "required_tests": [
+        "git status --short",
+        "git worktree list",
+        "git ls-files functions/coverage/tmp",
+        "git status --short -- functions/coverage/tmp"
+      ],
+      "actual_test_evidence": [
+        "At baseline, 17 modified tracked paths and 5 untracked paths were recorded; this pass added only the four listed dashboard paths and did not touch the unrelated items.",
+        "functions/coverage/tmp contains 75 tracked paths and no reported working-tree change."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 02 and 09"
+      ]
+    },
+    {
+      "id": "ADMIN50-003",
+      "group": "Repository / integration",
+      "title": "Map the dashboard frontend-to-callable boundary",
+      "description": "Document what the Vite/React portal actually renders and which Firebase interfaces it uses, distinguishing present read-only queue contracts from unavailable modules.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-001"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "admin-dashboard/src/App.tsx",
+        "admin-dashboard/src/firebase/adminApi.ts",
+        "admin-dashboard/src/firebase/client.ts",
+        "admin-dashboard/src/domain/access.ts",
+        "functions/src/adminDashboard.ts",
+        "functions/src/index.ts"
+      ],
+      "acceptance_criteria": [
+        "Client data reads are callable-only; no direct Firestore or Storage SDK fallback is added.",
+        "Unavailable worker-directory, jobs/dispatch, audit-reader, decision, and activation surfaces remain explicitly unavailable or read-only."
+      ],
+      "required_tests": [
+        "Source/call-site review",
+        "Dashboard tests and production build"
+      ],
+      "actual_test_evidence": [
+        "Source review found getAdminAccess and getOperatorDashboardQueue calls and no dashboard Firestore/Storage SDK call.",
+        "Jobs & Dispatch and Audit & Reporting render BackendUnavailable instead of substituting a broader query.",
+        "Dashboard tests passed 12/12 and production build passed."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 03, 07, 23, and 27"
+      ]
+    },
+    {
+      "id": "ADMIN50-004",
+      "group": "Repository / integration",
+      "title": "Reconcile legacy tracker and PRD overlap without duplicating work",
+      "description": "Use the existing 01..50 dashboard tracker, PRD, requirements, security inventory, and current queue code as references; define this register around remaining evidence gates and explicitly cross-link existing implementation.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-003",
+        "ADMIN50-008"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md",
+        "prd.json",
+        "requirement_file.md",
+        "docs/security/KYC_DIRECT_ACCESS_INVENTORY_2026-11-24.md",
+        "docs/security/TRADE_LICENCE_ACCESS_POLICY.md"
+      ],
+      "acceptance_criteria": [
+        "The old tracker and master requirement files are preserved.",
+        "Every ADMIN50 row states a distinct residual outcome or a narrowly scoped evidence result and links relevant existing work instead of reimplementing it."
+      ],
+      "required_tests": [
+        "Review existing tracker and current PRD/requirements status records",
+        "Validate the new register IDs and schema"
+      ],
+      "actual_test_evidence": [
+        "Read the existing 50-row tracker and relevant PRD/requirements records; ADMIN-001, AUDIT-ADMIN-WEB, REM-132, and Kampala gates were preserved.",
+        "The new JSON register cross-links the old tracker and source records; its 50 IDs and field set were validated after creation."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 04, 08, and 50",
+        "prd.json — ADMIN-001, REM-039, REM-132"
+      ]
+    },
+    {
+      "id": "ADMIN50-005",
+      "group": "Repository / integration",
+      "title": "Confirm the dashboard already exists in the current branch tree",
+      "description": "Determine whether the dashboard needs an explicit transfer from the older detached worktree or is already present in the active branch; avoid cherry-picking or copying stale dirty content.",
+      "priority": "P1",
+      "dependencies": [
+        "ADMIN50-001",
+        "ADMIN50-002"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "admin-dashboard/",
+        "/tmp/skills-exchange-admin-dashboard/"
+      ],
+      "acceptance_criteria": [
+        "The tracked dashboard source is present in the active branch.",
+        "No files are copied from the old dirty worktree unless a reviewed allowlist later requires it."
+      ],
+      "required_tests": [
+        "git ls-files admin-dashboard",
+        "git diff HEAD origin/main -- admin-dashboard",
+        "Read-only worktree comparison"
+      ],
+      "actual_test_evidence": [
+        "21 dashboard files are tracked; the committed dashboard tree matches origin/main at the captured refs.",
+        "No copy/cherry-pick from the detached 3a406829 worktree was performed."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 03, 04, and 05"
+      ]
+    },
+    {
+      "id": "ADMIN50-006",
+      "group": "Repository / integration",
+      "title": "Check dashboard dependency and build hygiene",
+      "description": "Verify the dashboard package still installs/builds without introducing a known high-severity dependency issue; keep the Functions dependency review separate from the dashboard result.",
+      "priority": "P1",
+      "dependencies": [
+        "ADMIN50-003"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "admin-dashboard/package.json",
+        "admin-dashboard/package-lock.json"
+      ],
+      "acceptance_criteria": [
+        "The dashboard high-severity npm audit reports no vulnerabilities.",
+        "No dependency upgrade or credential/config value is added as part of this task."
+      ],
+      "required_tests": [
+        "npm --prefix admin-dashboard audit --audit-level=high",
+        "npm --prefix admin-dashboard run build"
+      ],
+      "actual_test_evidence": [
+        "Dashboard npm audit reported 0 vulnerabilities.",
+        "The TypeScript/Vite production build passed via check:production-demo."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy task 06"
+      ]
+    },
+    {
+      "id": "ADMIN50-007",
+      "group": "Repository / integration",
+      "title": "Obtain owner approval for dashboard architecture and access specification",
+      "description": "Record the approved technical architecture, access model, hosting/runtime protection, queue scope, privacy boundary, audit behavior, and recovery plan before treating the prototype as operational.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-003",
+        "ADMIN50-011"
+      ],
+      "status": "BLOCKED",
+      "modules_files": [
+        "docs/security/ADMIN_ROLE_PROVISIONING.md",
+        "requirement_file.md §10 and §14",
+        "prd.json — ADMIN-001"
+      ],
+      "acceptance_criteria": [
+        "A named owner approves a versioned architecture/access spec.",
+        "The spec distinguishes a prototype from a deployed portal and records unresolved access/policy decisions without inventing them."
+      ],
+      "required_tests": [
+        "Owner approval and document review; no automated substitute"
+      ],
+      "actual_test_evidence": [
+        "The separate-web platform direction is recorded, but no approved technical architecture/access specification is present; ADMIN-001 remains UNVERIFIED."
+      ],
+      "commit_sha": null,
+      "blocker": "Product-owner approval and named authorization are not available in this workspace.",
+      "cross_links": [
+        "prd.json — ADMIN-001",
+        "requirement_file.md §10, §14 Q10",
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy task 07"
+      ]
+    },
+    {
+      "id": "ADMIN50-008",
+      "group": "Repository / integration",
+      "title": "Keep master PRD and requirement history unchanged",
+      "description": "Preserve all story IDs, history, status notes, owner decisions, and master requirement content while the execution register tracks dashboard evidence separately.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-001"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "prd.json",
+        "requirement_file.md",
+        "TASKS.md"
+      ],
+      "acceptance_criteria": [
+        "No master story/requirement status is changed without passing its own acceptance criteria.",
+        "ADMIN-001, AUDIT-ADMIN-WEB, REM-132, and Kampala status remain unchanged."
+      ],
+      "required_tests": [
+        "git diff --quiet -- prd.json requirement_file.md",
+        "Story-status, coverage, and traceability guards"
+      ],
+      "actual_test_evidence": [
+        "Master docs have no diff; story-status guard passed for 403 stories, coverage guard passed for 403 stories, and traceability guard passed for 86 requirements.",
+        "The preserved statuses remain ADMIN-001 UNVERIFIED, AUDIT-ADMIN-WEB BLOCKED, REM-132 IN_PROGRESS, Kampala NO-GO."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy task 08",
+        "docs/triage/KAMPALA_PILOT_READINESS_2027-03-22.md"
+      ]
+    },
+    {
+      "id": "ADMIN50-009",
+      "group": "Repository / integration",
+      "title": "Reconcile branch-note status with GitHub without PR mutation",
+      "description": "Record the read-only PR result alongside Arena metadata so integration work is not based on a stale or contradictory branch label.",
+      "priority": "P1",
+      "dependencies": [
+        "ADMIN50-001"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "GitHub PR #290 metadata",
+        "docs/verification/ADMIN50_EXECUTION_REGISTER.json"
+      ],
+      "acceptance_criteria": [
+        "The conflict is recorded accurately.",
+        "No PR #289 or #290 update, close, merge, or branch change is made."
+      ],
+      "required_tests": [
+        "gh pr view 290 --json number,state,mergedAt,headRefName,baseRefName,url"
+      ],
+      "actual_test_evidence": [
+        "Read-only gh output for PR #290 returned state MERGED; Arena metadata says pr_open. The discrepancy is recorded and no PR action was taken."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy task 09",
+        "PR #290 (read-only observation)"
+      ]
+    },
+    {
+      "id": "ADMIN50-010",
+      "group": "Repository / integration",
+      "title": "Publish and validate the exact ADMIN50 register",
+      "description": "Create the canonical structured execution register with one row per distinct task, the mandatory fields, five groups, cross-links, actual evidence, and only the approved status vocabulary.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-004",
+        "ADMIN50-008"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "docs/verification/ADMIN50_EXECUTION_REGISTER.json",
+        "scripts/check_admin50_register.mjs"
+      ],
+      "acceptance_criteria": [
+        "The register contains exactly ADMIN50-001 through ADMIN50-050 once each.",
+        "Every task has title, description, priority, dependencies, status, modules/files, acceptance criteria, required tests, actual test evidence, commit SHA, blocker, and cross-links."
+      ],
+      "required_tests": [
+        "node scripts/check_admin50_register.mjs",
+        "Parse JSON",
+        "Assert contiguous unique IDs, exact count, required keys, five groups, and allowed task statuses"
+      ],
+      "actual_test_evidence": [
+        "node scripts/check_admin50_register.mjs passed: 50 ordered IDs, five groups of 10, required fields/statuses, valid dependency references, and an acyclic dependency graph.",
+        "JSON parsing and the exact allowed status count check passed."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md",
+        "prd.json",
+        "requirement_file.md"
+      ]
+    },
+    {
+      "id": "ADMIN50-011",
+      "group": "Authentication / security",
+      "title": "Verify the dashboard role allowlist and capability boundary",
+      "description": "Keep the dashboard’s technical role allowlist synchronized with server capability rules and distinguish that engineering allowlist from owner-approved operator assignments.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-003"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "functions/src/adminRoles.ts",
+        "functions/src/adminDashboard.ts",
+        "functions/test/adminDashboard.test.mjs",
+        "functions/test/callables/operatorDashboardQueue.test.mjs",
+        "admin-dashboard/src/domain/access.ts"
+      ],
+      "acceptance_criteria": [
+        "Only the current non-empty five-role subset is accepted by the dashboard gate.",
+        "Backend authorization remains authoritative; tests do not imply product-owner approval or real operator provisioning."
+      ],
+      "required_tests": [
+        "Focused dashboard/callable role tests",
+        "Capability enforcement guard",
+        "Role matrix tests"
+      ],
+      "actual_test_evidence": [
+        "Dashboard/queue/admin focused tests passed in the 45-test selection; capability guard reports 47 callables gated on 23 capabilities and no flat-claim admin callable.",
+        "The technical allowlist is still not owner-approved; that separate gate remains ADMIN50-007/012."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/security/ADMIN_ROLE_PROVISIONING.md",
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 11–15"
+      ]
+    },
+    {
+      "id": "ADMIN50-012",
+      "group": "Authentication / security",
+      "title": "Keep operational access approval blocked until the spec is approved",
+      "description": "Do not promote ADMIN-001 or enable an operational surface based on a platform choice, prototype, or backend helper; require the approved access specification and accountable owner decision.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-007",
+        "ADMIN50-011"
+      ],
+      "status": "BLOCKED",
+      "modules_files": [
+        "prd.json — ADMIN-001",
+        "requirement_file.md §10",
+        "docs/security/ADMIN_ROLE_PROVISIONING.md"
+      ],
+      "acceptance_criteria": [
+        "A versioned approved access/technical specification exists.",
+        "The five-role dashboard allowlist and high-impact powers have an explicit accountable approver."
+      ],
+      "required_tests": [
+        "Owner approval review; no automated test can supply authorization"
+      ],
+      "actual_test_evidence": [
+        "ADMIN-001 remains UNVERIFIED; no approved role allowlist/access spec was found in the reviewed records."
+      ],
+      "commit_sha": null,
+      "blocker": "Owner decision and approved technical/access specification are absent.",
+      "cross_links": [
+        "prd.json — ADMIN-001",
+        "docs/security/ADMIN_ROLE_PROVISIONING.md",
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 11, 12, and 20"
+      ]
+    },
+    {
+      "id": "ADMIN50-013",
+      "group": "Authentication / security",
+      "title": "Obtain named operator identities and provisioning authorization",
+      "description": "Inventory real staging operators only with owner-supplied identities, justification, approver, and verification evidence; do not bootstrap or auto-provision the first administrator.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-012",
+        "ADMIN50-021"
+      ],
+      "status": "BLOCKED",
+      "modules_files": [
+        "docs/security/ADMIN_ROLE_PROVISIONING.md",
+        "scripts/grant-admin.cjs",
+        ".firebaserc"
+      ],
+      "acceptance_criteria": [
+        "A named owner approves each identity and least-privilege role.",
+        "Any provisioning is performed by an authorized owner using the approved process and read-back; no agent creates accounts or grants claims."
+      ],
+      "required_tests": [
+        "Owner approval, controlled staging provisioning rehearsal, and read-back tests after authorization"
+      ],
+      "actual_test_evidence": [
+        "The documented roster template is empty; no real operator account or role was provisioned or queried."
+      ],
+      "commit_sha": null,
+      "blocker": "No named operator identities, owner approval, or approved staging project credentials are available.",
+      "cross_links": [
+        "docs/security/ADMIN_ROLE_PROVISIONING.md",
+        "prd.json — ADMIN-001",
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy task 20"
+      ]
+    },
+    {
+      "id": "ADMIN50-014",
+      "group": "Authentication / security",
+      "title": "Verify Firebase MFA enforcement at client and callable layers",
+      "description": "Confirm the web client requires a completed second-factor session and the backend independently rejects administrative calls without Firebase’s signed second-factor claim.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-011",
+        "ADMIN50-021",
+        "ADMIN50-022"
+      ],
+      "status": "TESTING",
+      "modules_files": [
+        "admin-dashboard/src/components/SignInCard.tsx",
+        "admin-dashboard/src/App.tsx",
+        "functions/src/adminRoles.ts",
+        "functions/test/callables/adminMfaEnforcement.test.mjs"
+      ],
+      "acceptance_criteria": [
+        "A client flag or enrollment alone never grants access.",
+        "Anonymous, first-factor-only, stale, and malformed MFA claims are denied before queue reads in a safe integration environment."
+      ],
+      "required_tests": [
+        "MFA callable unit tests",
+        "Firebase Auth Emulator or approved staging sign-in and callable denial matrix"
+      ],
+      "actual_test_evidence": [
+        "npm test in functions passed 3,115/3,115, including MFA callable denial cases; npm test in admin-dashboard passed 18/18.",
+        "No Auth Emulator or staging MFA sign-in/callable matrix was exercised."
+      ],
+      "commit_sha": null,
+      "blocker": "Firebase Emulator/staging configuration is unavailable; runtime MFA acceptance remains open.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 13, 19, and 22"
+      ]
+    },
+    {
+      "id": "ADMIN50-015",
+      "group": "Authentication / security",
+      "title": "Verify session revocation, expiry, and queue clearing",
+      "description": "Ensure revoked or changed sessions cannot keep stale queue data visible and sign-out/auth-state changes clear in-memory dashboard records.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-014",
+        "ADMIN50-016"
+      ],
+      "status": "TESTING",
+      "modules_files": [
+        "admin-dashboard/src/App.tsx",
+        "functions/src/adminRoles.ts",
+        "functions/test/callables/adminSessionRevocation.test.mjs"
+      ],
+      "acceptance_criteria": [
+        "Pre-revocation tokens are refused; post-revocation fresh sessions follow policy.",
+        "Stale asynchronous responses cannot repopulate queues after sign-out or identity change."
+      ],
+      "required_tests": [
+        "Session-revocation unit tests",
+        "Browser/Auth Emulator session-transition test"
+      ],
+      "actual_test_evidence": [
+        "Functions suite passed 3,115/3,115, including session-revocation unit cases; dashboard tests passed 18/18 and source review confirms queue clearing/request-epoch checks.",
+        "No browser/Auth Emulator session transition was run."
+      ],
+      "commit_sha": null,
+      "blocker": "Runtime browser/Auth Emulator verification is unavailable.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 15, 22, and 36"
+      ]
+    },
+    {
+      "id": "ADMIN50-016",
+      "group": "Authentication / security",
+      "title": "Enforce server-side capability checks across administrative callables",
+      "description": "Keep authorization before sensitive reads/writes and preserve party-scoped customer/provider routes when administrative gates are added.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-011"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "functions/src/index.ts",
+        "functions/src/adminRoles.ts",
+        "functions/test/callables/adminSurfaceCapabilities.test.mjs",
+        "scripts/check_capability_enforcement.mjs"
+      ],
+      "acceptance_criteria": [
+        "Administrative callable census is capability-gated rather than relying on a hidden client control.",
+        "Party-scoped owner/requester/provider access remains separate and tested."
+      ],
+      "required_tests": [
+        "Capability enforcement static guard",
+        "Focused callable allow/deny and read-order tests",
+        "Functions full suite"
+      ],
+      "actual_test_evidence": [
+        "check_capability_enforcement passed: 47 capability-gated callables across 23 capabilities, 0 admin callables left on flat claim, and 5 party-scoped callables confirmed.",
+        "Functions full suite passed 3,111/3,111; no Emulator claim is made."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/security/SEC_010_RULES_VERIFICATION.md",
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 13–17"
+      ]
+    },
+    {
+      "id": "ADMIN50-017",
+      "group": "Authentication / security",
+      "title": "Keep sensitive-read auditing purpose-bound and fail-closed",
+      "description": "Verify sensitive queue reads use server-fixed or validated purpose values, actor attribution, minimized results, and no data release after required audit failure.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-016"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "functions/src/index.ts",
+        "functions/src/adminDashboard.ts",
+        "functions/test/callables/operatorDashboardQueue.test.mjs",
+        "functions/test/callables/incidentCapability.test.mjs",
+        "functions/test/sensitiveReadWiring.test.mjs",
+        "functions/test/adminAuditClassification.test.mjs",
+        "scripts/check_admin_audit_written.mjs",
+        "scripts/adminGateDetection.mjs"
+      ],
+      "acceptance_criteria": [
+        "Disclosing callable categories are reviewed and disjoint from ordinary read-only classification.",
+        "Invalid purpose is rejected and a failed required audit append withholds queue results."
+      ],
+      "required_tests": [
+        "Audit-written static guard",
+        "Queue purpose/projection/audit-failure tests",
+        "Functions full suite"
+      ],
+      "actual_test_evidence": [
+        "Audit/capability guards passed: 17 mutating, 20 disclosing-read, 9 read-only, 53 total admin-gated; 47 capability-gated over 23 capabilities, 0 flat-claim admin callable, 5 party-scoped.",
+        "Focused SOS/audit wiring tests passed 23/23; the operator-dashboard queue suite passed 7/7; Functions npm test passed 3,115/3,115; Functions build and lint passed.",
+        "getSosQueue now validates the existing mobile fixed-purpose code, records denials with server-owned purpose/reason, and sets failClosed on grants; injected FakeFirestore ledger failure withheld incident data. Not Emulator evidence.",
+        "2026-11-24 current continuation: `node --test functions/test/adminAuditClassification.test.mjs` passed 5/5, including direct fixtures for isAdmin, authorizeAdmin, requireCapability, checkAdminCaller, hasAdminClaim, adminCan and actorCan, plus matcher-removal mutation probes. `node scripts/check_admin_audit_written.mjs` passed (17 mutating, 20 disclosing reads, 9 read-only, 53 gated). Node/static evidence only; not Rules Emulator evidence."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/security/KYC_DIRECT_ACCESS_INVENTORY_2026-11-24.md",
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 16–18"
+      ]
+    },
+    {
+      "id": "ADMIN50-018",
+      "group": "Authentication / security",
+      "title": "Keep local demo fixtures and third-party font requests out of production assets",
+      "description": "Remove the public Google Fonts import and compile local synthetic queue rows only into Vite development builds; add a production-asset scan so fixture IDs and the font hosts cannot silently return.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-003",
+        "ADMIN50-041"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "admin-dashboard/src/App.tsx",
+        "admin-dashboard/src/styles.css",
+        "admin-dashboard/package.json",
+        "admin-dashboard/scripts/check-production-demo.mjs"
+      ],
+      "acceptance_criteria": [
+        "Production bundle contains none of the known synthetic queue IDs or demo operator address.",
+        "Production assets contain no Google Fonts host reference.",
+        "The local demo remains gated by DEV plus the explicit local-demo setting; no production demo/data path is enabled."
+      ],
+      "required_tests": [
+        "npm --prefix admin-dashboard run check:production-demo",
+        "Dashboard unit tests",
+        "Inspect production asset markers"
+      ],
+      "actual_test_evidence": [
+        "Production TypeScript/Vite build passed and the scanner passed across 3 dist assets with no fixture/address/Google Fonts markers.",
+        "Dashboard tests passed 12/12; the initial scanner run found a retained demo operator string, so the demo session branch was narrowed and the check then passed."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 34, 37, 39, and 42",
+        "admin-dashboard/.env.example"
+      ]
+    },
+    {
+      "id": "ADMIN50-019",
+      "group": "Authentication / security",
+      "title": "Keep client navigation as presentation only, never authorization",
+      "description": "Verify client capability-based navigation improves usability while every callable repeats the server authorization and MFA checks before data access.",
+      "priority": "P1",
+      "dependencies": [
+        "ADMIN50-011",
+        "ADMIN50-016"
+      ],
+      "status": "TESTING",
+      "modules_files": [
+        "admin-dashboard/src/domain/access.ts",
+        "admin-dashboard/src/domain/access.test.ts",
+        "admin-dashboard/src/App.tsx",
+        "admin-dashboard/src/firebase/adminApi.test.ts",
+        "functions/src/adminRoles.ts",
+        "functions/src/index.ts",
+        "functions/test/callables/operatorDashboardQueue.test.mjs"
+      ],
+      "acceptance_criteria": [
+        "Direct callable attempts with missing capability or role are refused before queue reads.",
+        "Changing client state or rendering hidden controls cannot obtain protected results."
+      ],
+      "required_tests": [
+        "Capability/callable authorization tests",
+        "Browser tamper/direct-call integration test"
+      ],
+      "actual_test_evidence": [
+        "The Functions suite passed 3,116/3,116. Focused callable-handler tests passed 45/45 across adminSurfaceCapabilities, operatorDashboardQueue, incidentCapability, and adminDashboard; anonymous/non-MFA callers and callers lacking the required capability/role are refused before queue reads, caller-supplied capabilities/adminRoles in the request body are rejected before reads, and the four dashboard queue branches withhold rows on injected audit failure. Client tests remain limited to reviewed read endpoints with bounded arguments.",
+        "Dashboard tests passed 18/18; the TypeScript/Vite production build and artifact privacy scan passed across 3 assets. The direct-call evidence is Node/FakeFirestore handler testing, not Firebase callable HTTP, browser tampering, deployed direct-call, or staging evidence.",
+        "2026-11-24 current continuation: `npm --prefix admin-dashboard test` passed 18/18; `npm --prefix admin-dashboard run check:production-demo` passed TypeScript/Vite build and production-artifact privacy scan (3 assets). `npm --prefix functions test` passed build freshness and 3,118/3,118 Node tests; capability/audit/parity guards pass. This confirms local UI/domain tests and artifact contents only; browser tampering, Firebase callable HTTP, deployed direct-call and safe staging evidence remain outstanding, so status remains TESTING."
+      ],
+      "commit_sha": null,
+      "blocker": "Browser and safe staging integration evidence remain outstanding.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 19 and 22"
+      ]
+    },
+    {
+      "id": "ADMIN50-020",
+      "group": "Authentication / security",
+      "title": "Verify actual Vercel private-preview access protection",
+      "description": "Prove that the intended preview hostname and any custom domain require the approved operator access barrier; project settings alone are not runtime proof.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-007",
+        "ADMIN50-047"
+      ],
+      "status": "BLOCKED",
+      "modules_files": [
+        "Vercel project skills-exchange-operator-preview",
+        "admin-dashboard/vercel.json"
+      ],
+      "acceptance_criteria": [
+        "A deployment exists only after approved staging/security gates.",
+        "Unauthenticated and unauthorized browser requests are denied on the exact preview and custom hostnames."
+      ],
+      "required_tests": [
+        "Vercel deployment/domain inspection",
+        "Unauthenticated and unauthorized browser access tests"
+      ],
+      "actual_test_evidence": [
+        "Vercel project settings report SSO protection all_except_custom_domains, but deployment list is empty and runtime protection is unverified."
+      ],
+      "commit_sha": null,
+      "blocker": "No approved preview deployment or verified domain/SSO runtime behavior exists.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 41, 42, and 45"
+      ]
+    },
+    {
+      "id": "ADMIN50-021",
+      "group": "Firebase / data",
+      "title": "Obtain the approved staging Firebase web-app configuration",
+      "description": "Identify and verify the staging web app, project ID, auth domain, app ID, functions region, and App Check configuration without reading or inventing production secrets.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-007"
+      ],
+      "status": "BLOCKED",
+      "modules_files": [
+        ".firebaserc",
+        "firebase.json",
+        "admin-dashboard/.env.example",
+        "admin-dashboard/src/firebase/client.ts"
+      ],
+      "acceptance_criteria": [
+        "Every public web value is confirmed against the approved staging project/app.",
+        "No default/production alias or guessed web-app/App Check value is used."
+      ],
+      "required_tests": [
+        "Owner/config review",
+        "Firebase project/app identity verification",
+        "No-secret config validation"
+      ],
+      "actual_test_evidence": [
+        "Config maps staging to skills-exchange-staging-6b2d and production/default to skills-exchange-f9189; no approved staging web-app ID or App Check key was found."
+      ],
+      "commit_sha": null,
+      "blocker": "Owner-provided staging web-app and App Check settings are unavailable.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 21 and 43",
+        "firebase.json",
+        ".firebaserc"
+      ]
+    },
+    {
+      "id": "ADMIN50-022",
+      "group": "Firebase / data",
+      "title": "Validate App Check and Firebase web client initialization in staging",
+      "description": "Confirm the browser client fails closed when required Firebase/App Check config is absent and initializes only against approved staging values when configured.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-021"
+      ],
+      "status": "BLOCKED",
+      "modules_files": [
+        "admin-dashboard/src/firebase/client.ts",
+        "admin-dashboard/.env.example",
+        "admin-dashboard/vercel.json"
+      ],
+      "acceptance_criteria": [
+        "Missing config makes no backend request and discloses no secret.",
+        "Staging App Check tokens and callable origin are accepted only after owner-confirmed configuration."
+      ],
+      "required_tests": [
+        "Missing-config unit/browser test",
+        "Staging App Check/Auth callable smoke test"
+      ],
+      "actual_test_evidence": [
+        "Source requires the public web config and App Check site key and renders a no-config setup state; no staging App Check request was made."
+      ],
+      "commit_sha": null,
+      "blocker": "Task ADMIN50-021 is blocked; no approved staging values or runtime credentials are available.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 21, 22, and 43"
+      ]
+    },
+    {
+      "id": "ADMIN50-023",
+      "group": "Firebase / data",
+      "title": "Complete callable request/response contract validation",
+      "description": "Keep the browser transport limited to getAdminAccess and the scoped dashboard queue callable, validate returned unknown data at the client boundary, and keep exported callable names synchronized with backend contracts.",
+      "priority": "P1",
+      "dependencies": [
+        "ADMIN50-016",
+        "ADMIN50-021"
+      ],
+      "status": "IN_PROGRESS",
+      "modules_files": [
+        "admin-dashboard/src/firebase/adminApi.ts",
+        "admin-dashboard/src/firebase/adminApi.test.ts",
+        "admin-dashboard/src/domain/records.ts",
+        "admin-dashboard/src/domain/records.test.ts",
+        "functions/src/adminDashboard.ts",
+        "functions/src/index.ts",
+        "functions/test/adminDashboard.test.mjs",
+        "functions/test/callables/operatorDashboardQueue.test.mjs"
+      ],
+      "acceptance_criteria": [
+        "Only the reviewed callables are invoked by the dashboard.",
+        "Malformed envelopes/rows fail closed and deployed callable names/arguments match backend exports."
+      ],
+      "required_tests": [
+        "Client schema and malformed-response tests",
+        "Callable contract/export parity tests",
+        "Safe staging integration test"
+      ],
+      "actual_test_evidence": [
+        "Dashboard tests passed 18/18, including reviewed callable-name/argument tests and malformed queue envelope/row tests; the TypeScript/Vite production build and privacy scan passed across 3 assets. A source-level parity test still matches the two client callable names to Functions exports.",
+        "The current Functions suite passed 3,116/3,116 and includes callable contract/projection tests. No safe staging/deployed callable integration, browser response tampering, or live client-to-callable test was run; status remains IN_PROGRESS."
+      ],
+      "commit_sha": null,
+      "blocker": "Safe staging configuration is unavailable; deployed callable contract verification remains outstanding.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 23 and 24",
+        "functions/test/callables/operatorDashboardQueue.test.mjs"
+      ]
+    },
+    {
+      "id": "ADMIN50-024",
+      "group": "Firebase / data",
+      "title": "Keep Firestore rule role parity and collection wiring statically covered",
+      "description": "Maintain static role-matrix, malformed-claim, legacy behavior, and collection-helper wiring checks as source-level guards while clearly separating them from Emulator evidence.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-011"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "firestore.rules",
+        "functions/test/firestoreRulesRoleParity.test.mjs",
+        "functions/test/rulesCollectionRoleMatrix.test.mjs",
+        "functions/test/rulesRoleMatrix.test.mjs",
+        "scripts/check_capability_enforcement.mjs"
+      ],
+      "acceptance_criteria": [
+        "Server and Rules capability grants match for the covered role/collection matrix.",
+        "Static tests explicitly do not claim runtime Rules behavior."
+      ],
+      "required_tests": [
+        "Focused role/parity Node test selection",
+        "Rules static guards"
+      ],
+      "actual_test_evidence": [
+        "Role-parity, collection-role, and Rules matrix tests passed 41/41.",
+        "Capability static guard passed; Emulator actor tests remain a separate blocked task."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/security/TRADE_LICENCE_ACCESS_POLICY.md",
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 24, 31–32"
+      ]
+    },
+    {
+      "id": "ADMIN50-025",
+      "group": "Firebase / data",
+      "title": "Verify KYC queue minimization and read-audit contract",
+      "description": "Keep the dashboard KYC feed status/timestamp-only, excluding worker identity, raw NIN, phone, document paths, and free-form review notes; require role authorization and fail-closed sensitive-read audit.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-017",
+        "ADMIN50-023"
+      ],
+      "status": "TESTING",
+      "modules_files": [
+        "functions/src/adminDashboard.ts",
+        "functions/src/index.ts",
+        "functions/test/callables/operatorDashboardQueue.test.mjs",
+        "admin-dashboard/src/domain/records.ts",
+        "admin-dashboard/src/domain/records.test.ts",
+        "docs/security/KYC_DIRECT_ACCESS_INVENTORY_2026-11-24.md"
+      ],
+      "acceptance_criteria": [
+        "The callable returns only approved bounded fields and withholds data when required audit fails.",
+        "The frontend does not display raw identifiers or access evidence storage directly."
+      ],
+      "required_tests": [
+        "KYC projection and callable allow/deny tests",
+        "Audit append-failure test",
+        "Rules/Emulator actor test before runtime sign-off"
+      ],
+      "actual_test_evidence": [
+        "The Functions suite passed 3,116/3,116, including KYC/guarantor callable projection and audit cases. The three Firestore role/parity test files passed 41/41; the Storage structural checker passed with 10 blocks and 10 headers. Dashboard tests passed 18/18.",
+        "The KYC inventory still records direct Firestore/Storage Rules read paths that do not append the callable read ledger. These Node tests and structural checks are not Rules Emulator evidence; Firestore/Storage Emulator, staging, browser, and real KYC data checks were not run."
+      ],
+      "commit_sha": null,
+      "blocker": "Emulator and policy disposition for direct Rules reads remain outstanding.",
+      "cross_links": [
+        "docs/security/KYC_DIRECT_ACCESS_INVENTORY_2026-11-24.md — queue section",
+        "prd.json — KYC-001..005, SEC-003, SEC-010"
+      ]
+    },
+    {
+      "id": "ADMIN50-026",
+      "group": "Firebase / data",
+      "title": "Verify training summary contains no identity or evidence payload",
+      "description": "Retain the limited training status/timestamp feed and keep course evidence, worker identifiers, activation decisions, and evidence storage out of the dashboard projection.",
+      "priority": "P1",
+      "dependencies": [
+        "ADMIN50-023",
+        "ADMIN50-025"
+      ],
+      "status": "TESTING",
+      "modules_files": [
+        "functions/src/adminDashboard.ts",
+        "functions/test/adminDashboard.test.mjs",
+        "admin-dashboard/src/domain/records.ts",
+        "admin-dashboard/src/domain/records.test.ts",
+        "admin-dashboard/src/App.tsx"
+      ],
+      "acceptance_criteria": [
+        "The projection is an allowlist and normalizes unknown statuses.",
+        "The UI clearly says training completion/activation is not certified by this read-only feed."
+      ],
+      "required_tests": [
+        "Training projection tests",
+        "Dashboard unit/build checks",
+        "Staging response minimization test"
+      ],
+      "actual_test_evidence": [
+        "Functions suite passed 3,115/3,115 and dashboard tests passed 18/18, including training projection and malformed queue-response tests; production build/privacy scan passed across 3 assets.",
+        "No staging record or Emulator was used."
+      ],
+      "commit_sha": null,
+      "blocker": "Runtime staging verification is blocked by missing approved configuration.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy task 26",
+        "prd.json — KYC-003 and training-related records"
+      ]
+    },
+    {
+      "id": "ADMIN50-027",
+      "group": "Firebase / data",
+      "title": "Define a scoped jobs and dispatch read contract before showing data",
+      "description": "Do not fabricate an operator job queue or reuse customer-only queries; obtain a reviewed backend contract before enabling the Jobs & Dispatch dashboard module.",
+      "priority": "P1",
+      "dependencies": [
+        "ADMIN50-007",
+        "ADMIN50-023"
+      ],
+      "status": "BLOCKED",
+      "modules_files": [
+        "admin-dashboard/src/App.tsx",
+        "functions/src/adminDashboard.ts",
+        "functions/src/index.ts"
+      ],
+      "acceptance_criteria": [
+        "An owner-approved contract defines capability, purpose, field projection, bounds, and audit behavior.",
+        "Until then, the page remains explicitly unavailable and performs no data request."
+      ],
+      "required_tests": [
+        "Contract review",
+        "Backend allow/deny/projection/audit tests",
+        "Browser no-request test for unavailable module"
+      ],
+      "actual_test_evidence": [
+        "Source displays BackendUnavailable; no scoped operator jobs/dispatch read callable was found in the inspected surface."
+      ],
+      "commit_sha": null,
+      "blocker": "No reviewed backend contract or owner approval exists; no data source is inferred.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy task 27",
+        "functions/src/adminRoles.ts — job.monitor capability"
+      ]
+    },
+    {
+      "id": "ADMIN50-028",
+      "group": "Firebase / data",
+      "title": "Verify dispute queue purpose validation and status-only projection",
+      "description": "Require a validated case reference or fixed purpose code, record the sensitive read, and omit personal statements, evidence contents, and financial decision fields.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-017",
+        "ADMIN50-023"
+      ],
+      "status": "TESTING",
+      "modules_files": [
+        "functions/src/adminDashboard.ts",
+        "functions/src/index.ts",
+        "functions/test/callables/operatorDashboardQueue.test.mjs",
+        "admin-dashboard/src/domain/records.ts",
+        "admin-dashboard/src/domain/records.test.ts"
+      ],
+      "acceptance_criteria": [
+        "Only approved opaque references/fixed codes are accepted; free-text personal data is rejected.",
+        "Successful reads are audited and the projection contains no evidence/message or money fields."
+      ],
+      "required_tests": [
+        "Purpose validation tests",
+        "Projection and audit-failure tests",
+        "Safe staging integration test"
+      ],
+      "actual_test_evidence": [
+        "Functions suite passed 3,115/3,115, including dispute purpose/projection checks and audit-failure coverage; dashboard tests passed 18/18 with strict malformed-response rejection.",
+        "No staging or Emulator runtime was exercised."
+      ],
+      "commit_sha": null,
+      "blocker": "Staging and Emulator verification remain outstanding.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy task 28",
+        "functions/test/callables/operatorDashboardQueue.test.mjs"
+      ]
+    },
+    {
+      "id": "ADMIN50-029",
+      "group": "Firebase / data",
+      "title": "Complete support queue contract without claiming ticket workflow completion",
+      "description": "Keep the support feed limited to an opaque reference, safe state, and timestamps; separate queue visibility from ticket replies, status changes, and the complete REM-132 workflow.",
+      "priority": "P1",
+      "dependencies": [
+        "ADMIN50-023"
+      ],
+      "status": "IN_PROGRESS",
+      "modules_files": [
+        "functions/src/adminDashboard.ts",
+        "functions/src/index.ts",
+        "functions/test/callables/operatorDashboardQueue.test.mjs",
+        "functions/test/callables/supportTicketsFlow.test.mjs",
+        "admin-dashboard/src/domain/records.test.ts",
+        "admin-dashboard/src/App.tsx",
+        "prd.json — REM-132"
+      ],
+      "acceptance_criteria": [
+        "No subject, message content, owner identity, or document ID is returned.",
+        "REM-132 remains IN_PROGRESS until a person can open a ticket, receive a reference, use a reply path, and see audited operator actions."
+      ],
+      "required_tests": [
+        "Support projection tests",
+        "Full REM-132 workflow integration tests when approved"
+      ],
+      "actual_test_evidence": [
+        "The Functions suite passed 3,116/3,116; dashboard tests passed 18/18. Source exports customer create/reply and own-ticket reads plus operator queue/detail/update callables. `functions/test/callables/supportTicketsFlow.test.mjs` passed 13/13 FakeFirestore tests for minimized projections, owner scoping, lifecycle/idempotency, capability enforcement, and audited operator actions.",
+        "This continuation made operator queue/detail read-audit appends fail closed and verified injected FakeFirestore ledger failures withhold both responses. No approved assignment/escalation/audit-history policy, browser UI integration, deployed workflow, or staging evidence was added; REM-132 remains IN_PROGRESS and no status was changed."
+      ],
+      "commit_sha": null,
+      "blocker": "The complete authorized support-ticket workflow is not implemented or approved.",
+      "cross_links": [
+        "prd.json — REM-132",
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy task 29"
+      ]
+    },
+    {
+      "id": "ADMIN50-030",
+      "group": "Firebase / data",
+      "title": "Specify bounded overview and audit-report reads before implementation",
+      "description": "Keep overview counts limited to authorized queue results and leave audit history/reporting unavailable until a purpose-scoped, masked server contract exists.",
+      "priority": "P1",
+      "dependencies": [
+        "ADMIN50-017",
+        "ADMIN50-023"
+      ],
+      "status": "BLOCKED",
+      "modules_files": [
+        "admin-dashboard/src/App.tsx",
+        "functions/src/adminDashboard.ts",
+        "functions/src/index.ts"
+      ],
+      "acceptance_criteria": [
+        "Every displayed count has a source, capability, bound, freshness rule, and role visibility.",
+        "Audit history is never read directly from Firestore or Storage by the browser."
+      ],
+      "required_tests": [
+        "Owner contract review",
+        "Metric projection tests",
+        "Audit read authorization/audit tests"
+      ],
+      "actual_test_evidence": [
+        "The dashboard labels its overview as partial and returns BackendUnavailable for audit/reporting; no general audit-log read callable is wired."
+      ],
+      "commit_sha": null,
+      "blocker": "No approved metrics/audit read contract exists.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 30 and 47"
+      ]
+    },
+    {
+      "id": "ADMIN50-031",
+      "group": "Workflows / safety",
+      "title": "Resolve KYC/guarantor reviewer policy without inventing assignments",
+      "description": "Obtain an explicit policy for self-review, case assignment, and reviewer scope before adding such gates; do not treat an unwired generic helper as an effective workflow restriction.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-007",
+        "ADMIN50-025"
+      ],
+      "status": "BLOCKED",
+      "modules_files": [
+        "functions/src/index.ts",
+        "functions/src/adminRoles.ts",
+        "docs/security/KYC_DIRECT_ACCESS_INVENTORY_2026-11-24.md",
+        "prd.json"
+      ],
+      "acceptance_criteria": [
+        "The owner records whether self-review or assignment constraints apply to KYC/guarantor review.",
+        "No policy is copied from unrelated recovery/SAFETY-014 workflows without approval."
+      ],
+      "required_tests": [
+        "Owner policy review, then authorization-order and actor/subject tests"
+      ],
+      "actual_test_evidence": [
+        "Inventory/source review found no KYC/guarantor-specific assignment or self-review rule wired to those callables; no new restriction was added."
+      ],
+      "commit_sha": null,
+      "blocker": "Owner policy decision is absent; the generic canAccessEvidence helper is not wired into this workflow.",
+      "cross_links": [
+        "docs/security/KYC_DIRECT_ACCESS_INVENTORY_2026-11-24.md — pending verification queue",
+        "prd.json — SAFETY-014 and KYC records"
+      ]
+    },
+    {
+      "id": "ADMIN50-032",
+      "group": "Workflows / safety",
+      "title": "Keep training review separate from worker activation",
+      "description": "Do not treat a training status queue as certification evidence and do not add activation, suspension, or worker-contact actions without an approved contract and role policy.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-012",
+        "ADMIN50-026"
+      ],
+      "status": "TESTING",
+      "modules_files": [
+        "admin-dashboard/src/App.tsx",
+        "admin-dashboard/src/domain/records.test.ts",
+        "functions/src/adminDashboard.ts",
+        "functions/src/index.ts"
+      ],
+      "acceptance_criteria": [
+        "Training evidence is not disclosed in the summary feed.",
+        "Activation and suspend controls remain absent; any future action is server-authorized and audited."
+      ],
+      "required_tests": [
+        "Projection tests",
+        "Browser control-absence/direct-call tests",
+        "Authorized workflow tests before any action is added"
+      ],
+      "actual_test_evidence": [
+        "Functions suite passed 3,115/3,115 and dashboard suite passed 18/18, including training status/evidence-minimization projections; source still says training completion is not certified and activation/suspend controls are absent.",
+        "No browser control-absence or operational activation test was performed."
+      ],
+      "commit_sha": null,
+      "blocker": "Owner approval and end-to-end control-absence verification remain outstanding.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 26 and 32",
+        "prd.json — training/activation requirements"
+      ]
+    },
+    {
+      "id": "ADMIN50-033",
+      "group": "Workflows / safety",
+      "title": "Keep dispute and appeal dashboard paths read-only",
+      "description": "Prevent the queue-view portal from deciding disputes/appeals, exposing evidence contents, changing case status, or triggering financial effects.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-012",
+        "ADMIN50-028"
+      ],
+      "status": "TESTING",
+      "modules_files": [
+        "admin-dashboard/src/App.tsx",
+        "admin-dashboard/src/firebase/adminApi.ts",
+        "admin-dashboard/src/firebase/adminApi.test.ts",
+        "admin-dashboard/src/domain/records.test.ts",
+        "functions/src/index.ts",
+        "functions/test/callables/operatorDashboardQueue.test.mjs"
+      ],
+      "acceptance_criteria": [
+        "Only the audited status queue read is exposed in this prototype.",
+        "No decision/refund/settlement callable or UI control is reachable from the dashboard."
+      ],
+      "required_tests": [
+        "Source/API inventory",
+        "Queue projection tests",
+        "Browser network/action inspection"
+      ],
+      "actual_test_evidence": [
+        "Dashboard tests passed 18/18; Functions suite passed 3,115/3,115. Source/API review confirms the client exposes only the two read callables and the dispute UI has no settlement/appeal action controls.",
+        "No browser network/action capture was run."
+      ],
+      "commit_sha": null,
+      "blocker": "Browser integration inspection remains outstanding; product workflow approval is still pending.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy task 28",
+        "functions/src/adminDashboard.ts"
+      ]
+    },
+    {
+      "id": "ADMIN50-034",
+      "group": "Workflows / safety",
+      "title": "Complete support ticket reply and audited operator lifecycle only after approval",
+      "description": "Track the missing operator reply/status-change workflow separately from a privacy-safe queue summary and preserve REM-132 as incomplete until its full acceptance criteria pass.",
+      "priority": "P1",
+      "dependencies": [
+        "ADMIN50-007",
+        "ADMIN50-029"
+      ],
+      "status": "IN_PROGRESS",
+      "modules_files": [
+        "functions/src/index.ts",
+        "functions/src/adminDashboard.ts",
+        "admin-dashboard/src/App.tsx",
+        "prd.json — REM-132",
+        "requirement_file.md"
+      ],
+      "acceptance_criteria": [
+        "Ticket open/reference/reply/status/reopen semantics match REM-132.",
+        "Every operator action has server-side capability enforcement and an audit row; no worker/customer is contacted by this task."
+      ],
+      "required_tests": [
+        "Ticket lifecycle callable tests",
+        "Audit/write-failure tests",
+        "Privacy-safe UI integration tests"
+      ],
+      "actual_test_evidence": [
+        "Current feed is read-only and the UI says ticket detail/replies/status changes are not wired; REM-132 remains IN_PROGRESS.",
+        "No ticket mutation workflow test or external contact was performed."
+      ],
+      "commit_sha": null,
+      "blocker": "Approved ticket workflow/access policy and complete backend actions are absent.",
+      "cross_links": [
+        "prd.json — REM-132",
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy task 29"
+      ]
+    },
+    {
+      "id": "ADMIN50-035",
+      "group": "Workflows / safety",
+      "title": "Keep live emergency/SOS access outside the dashboard prototype",
+      "description": "Do not expose or acknowledge live incidents from this dashboard without explicit safety authorization, a dedicated protected contract, and audited operational procedures.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-016",
+        "ADMIN50-020"
+      ],
+      "status": "TESTING",
+      "modules_files": [
+        "admin-dashboard/src/App.tsx",
+        "functions/src/index.ts",
+        "functions/test/callables/incidentCapability.test.mjs"
+      ],
+      "acceptance_criteria": [
+        "The dashboard has no SOS queue or acknowledgement/clear action.",
+        "Backend incident routes continue to require their explicit incident capability and record sensitive reads."
+      ],
+      "required_tests": [
+        "Incident capability allow/deny tests",
+        "Dashboard route/API inventory",
+        "Safe runtime access test before any future exposure"
+      ],
+      "actual_test_evidence": [
+        "Focused incident/audit wiring tests passed 23/23; Functions suite passed 3,115/3,115. getSosQueue requires incident.read, validates its fixed purpose, and withholds data on injected audit failure; dashboard navigation/API contain no SOS surface.",
+        "FakeFirestore/unit evidence only; no live incident, staging actor, Emulator, or production account was accessed."
+      ],
+      "commit_sha": null,
+      "blocker": "Any operational emergency surface requires separate safety/owner approval and runtime verification.",
+      "cross_links": [
+        "docs/safety/SAFETY_DESK_RUNBOOK.md",
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 17 and 35"
+      ]
+    },
+    {
+      "id": "ADMIN50-036",
+      "group": "Workflows / safety",
+      "title": "Preserve the narrow payment boundary in the admin portal",
+      "description": "Allow only approved merchant payment instructions and Job ID association; keep provider APIs, escrow, automated verification, refunds, payouts, and real-money actions out of the dashboard.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-003",
+        "ADMIN50-007"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "admin-dashboard/src/App.tsx",
+        "admin-dashboard/src/firebase/adminApi.ts",
+        "admin-dashboard/src/domain/access.ts",
+        "prd.json",
+        "DECISIONS.md"
+      ],
+      "acceptance_criteria": [
+        "No payment/provider mutation endpoint or payment action control is wired in the dashboard.",
+        "The 10% revenue concept is not treated as authorization to collect money."
+      ],
+      "required_tests": [
+        "Dashboard source/API scan for payment mutation and provider calls",
+        "Production bundle scan"
+      ],
+      "actual_test_evidence": [
+        "Source search found no dashboard Firestore/Storage/payment-provider callable; payment terms occur only in access labels and explanatory no-action copy.",
+        "No payment behavior or provider configuration was changed."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy task 36",
+        "DECISIONS.md — payment and dashboard scope decisions"
+      ]
+    },
+    {
+      "id": "ADMIN50-037",
+      "group": "Workflows / safety",
+      "title": "Verify privacy-safe errors and stale-session queue clearing",
+      "description": "Keep failure messages bounded, clear cached queues on session changes, and ensure a failed callable or audit path cannot leave stale or falsely successful results visible.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-015",
+        "ADMIN50-017"
+      ],
+      "status": "TESTING",
+      "modules_files": [
+        "admin-dashboard/src/App.tsx",
+        "admin-dashboard/src/firebase/adminApi.ts",
+        "admin-dashboard/src/firebase/adminApi.test.ts",
+        "admin-dashboard/src/domain/records.test.ts",
+        "admin-dashboard/src/components/NoticePanel.tsx",
+        "functions/src/index.ts"
+      ],
+      "acceptance_criteria": [
+        "Session change invalidates in-flight responses and clears queue state.",
+        "Errors do not echo arbitrary private record text or imply an action succeeded."
+      ],
+      "required_tests": [
+        "Admin safe-message and queue-denial tests",
+        "Browser timeout/network/session-transition tests"
+      ],
+      "actual_test_evidence": [
+        "Functions suite passed 3,115/3,115, including audit-failure/no-data cases; dashboard tests passed 18/18, including fixed safe error messages. Source review confirms session epochs and queue clearing.",
+        "Browser network/session failure injection was not run."
+      ],
+      "commit_sha": null,
+      "blocker": "Browser-level failure injection and staging runtime tests remain unavailable.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 22 and 36",
+        "functions/test/callables/operatorDashboardQueue.test.mjs"
+      ]
+    },
+    {
+      "id": "ADMIN50-038",
+      "group": "Workflows / safety",
+      "title": "Resolve direct Firestore/Storage review-read policy and audit gap",
+      "description": "Use the access inventory to obtain owner/privacy disposition for direct Rules reads that bypass callable audit; do not assume a generic helper or role predicate constitutes an approved workflow restriction.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-017",
+        "ADMIN50-024",
+        "ADMIN50-031"
+      ],
+      "status": "BLOCKED",
+      "modules_files": [
+        "firestore.rules",
+        "storage.rules",
+        "docs/security/KYC_DIRECT_ACCESS_INVENTORY_2026-11-24.md",
+        "docs/security/TRADE_LICENCE_ACCESS_POLICY.md"
+      ],
+      "acceptance_criteria": [
+        "Owner/privacy decision explicitly addresses direct KYC, guarantor, licence, and storage reads and their audit semantics.",
+        "Runtime Rules tests prove the approved actor matrix before deployment."
+      ],
+      "required_tests": [
+        "Firestore/Storage Emulator actor tests",
+        "Owner/privacy review",
+        "Audit-boundary regression tests"
+      ],
+      "actual_test_evidence": [
+        "Source inventory documents direct read paths and that Rules reads do not append callable sensitive-read ledger events.",
+        "Static role tests passed 41/41; Emulator not run and no policy was changed."
+      ],
+      "commit_sha": null,
+      "blocker": "Owner/privacy disposition and Java/Firebase Emulator tooling are unavailable.",
+      "cross_links": [
+        "docs/security/KYC_DIRECT_ACCESS_INVENTORY_2026-11-24.md",
+        "docs/security/TRADE_LICENCE_ACCESS_POLICY.md",
+        "KP2-001 / KP2-002"
+      ]
+    },
+    {
+      "id": "ADMIN50-039",
+      "group": "Workflows / safety",
+      "title": "Run keyboard, screen-reader, contrast, and mobile layout checks",
+      "description": "Test the private portal’s sign-in, denied-access, queue, purpose-entry, and error states for accessibility and supported viewport behavior without using real operator data.",
+      "priority": "P1",
+      "dependencies": [
+        "ADMIN50-018",
+        "ADMIN50-023"
+      ],
+      "status": "NOT_STARTED",
+      "modules_files": [
+        "admin-dashboard/src/App.tsx",
+        "admin-dashboard/src/components/SignInCard.tsx",
+        "admin-dashboard/src/components/QueueTable.tsx",
+        "admin-dashboard/src/styles.css"
+      ],
+      "acceptance_criteria": [
+        "Keyboard-only and screen-reader paths reach all permitted actions and communicate errors/status changes.",
+        "Contrast/reflow checks pass at supported mobile and desktop widths."
+      ],
+      "required_tests": [
+        "Automated accessibility scan",
+        "Manual keyboard/screen-reader and responsive browser review"
+      ],
+      "actual_test_evidence": [],
+      "commit_sha": null,
+      "blocker": "No accessibility/browser audit was performed in this pass.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy task 38"
+      ]
+    },
+    {
+      "id": "ADMIN50-040",
+      "group": "Workflows / safety",
+      "title": "Preserve Kampala NO-GO and prohibit readiness claims from dashboard tests",
+      "description": "Keep the separate Kampala pilot decision at NO-GO until its real operational, legal, staffing, financial, Android, rules, and field evidence gates pass.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-007",
+        "ADMIN50-046",
+        "ADMIN50-047",
+        "ADMIN50-048"
+      ],
+      "status": "BLOCKED",
+      "modules_files": [
+        "docs/triage/KAMPALA_PILOT_READINESS_2027-03-22.md",
+        "prd.json",
+        "TASKS.md",
+        "requirement_file.md"
+      ],
+      "acceptance_criteria": [
+        "Kampala remains NO-GO unless the actual release gates are evidenced.",
+        "Dashboard build/unit tests are not described as pilot, staging, production, or field acceptance."
+      ],
+      "required_tests": [
+        "Review the authoritative readiness gate and evidence ledger; no code test substitutes for field approval"
+      ],
+      "actual_test_evidence": [
+        "Readiness file states NO-GO on available evidence; master PRD/requirements remain unchanged and no pilot claim was made."
+      ],
+      "commit_sha": null,
+      "blocker": "Required operational, owner, Emulator/device, legal, staffing, and deployment evidence is incomplete.",
+      "cross_links": [
+        "docs/triage/KAMPALA_PILOT_READINESS_2027-03-22.md",
+        "docs/triage/KAMPALA_PIVOT_PHASE_2_50_TASKS_2026-11-24.md"
+      ]
+    },
+    {
+      "id": "ADMIN50-041",
+      "group": "Testing / staging / release",
+      "title": "Run the dashboard unit suite on the active checkout",
+      "description": "Verify the current access-decision and queue-projection unit coverage after the dashboard privacy/build changes.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-003"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "admin-dashboard/src/domain/access.test.ts",
+        "admin-dashboard/src/domain/records.test.ts"
+      ],
+      "acceptance_criteria": [
+        "All dashboard unit tests pass with no skipped or failed tests.",
+        "Results are recorded as local unit evidence only."
+      ],
+      "required_tests": [
+        "npm --prefix admin-dashboard test"
+      ],
+      "actual_test_evidence": [
+        "Vitest passed 2 files and 12/12 tests after the App/CSS/package changes."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 34 and 40"
+      ]
+    },
+    {
+      "id": "ADMIN50-042",
+      "group": "Testing / staging / release",
+      "title": "Build and scan the production dashboard artifact",
+      "description": "Run TypeScript/Vite production build and fail if local synthetic queue identifiers, demo account text, or third-party Google Fonts hosts appear in deployable assets.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-018",
+        "ADMIN50-041"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "admin-dashboard/package.json",
+        "admin-dashboard/scripts/check-production-demo.mjs",
+        "admin-dashboard/src/App.tsx",
+        "admin-dashboard/src/styles.css"
+      ],
+      "acceptance_criteria": [
+        "The standard production build succeeds.",
+        "All generated production assets pass the fixture/external-font marker scan."
+      ],
+      "required_tests": [
+        "npm --prefix admin-dashboard run check:production-demo",
+        "git diff --check"
+      ],
+      "actual_test_evidence": [
+        "TypeScript and Vite production build passed; production fixture/privacy scan passed across 3 dist assets.",
+        "Scanner markers include the synthetic IDs/account and fonts.googleapis.com/fonts.gstatic.com; none were found."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 34, 37, 40, and 42"
+      ]
+    },
+    {
+      "id": "ADMIN50-043",
+      "group": "Testing / staging / release",
+      "title": "Run Functions build, lint, and administrative static guards",
+      "description": "Compile the current backend and run the source guards that census administrative audit writes and capability enforcement; keep this separate from Emulator verification.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-016",
+        "ADMIN50-017"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "functions/src/**",
+        "scripts/check_admin_audit_written.mjs",
+        "scripts/check_capability_enforcement.mjs",
+        "scripts/adminGateDetection.mjs",
+        "functions/test/adminAuditClassification.test.mjs"
+      ],
+      "acceptance_criteria": [
+        "Functions TypeScript build and lint pass.",
+        "Audit and capability guards report the expected gates with no flat-claim admin callable."
+      ],
+      "required_tests": [
+        "npm --prefix functions run build",
+        "npm --prefix functions run lint",
+        "node scripts/check_admin_audit_written.mjs",
+        "node scripts/check_capability_enforcement.mjs"
+      ],
+      "actual_test_evidence": [
+        "Functions build and lint passed; audit guard and capability guard passed in the current checkout.",
+        "Static results are not Rules Emulator or production evidence.",
+        "2026-11-24 current continuation: `npm --prefix functions run build -- --noEmit` (tsc type-check without writing ignored build output) PASS; `npm --prefix functions run lint` PASS; audit guard PASS; `node scripts/check_capability_enforcement.mjs` PASS (47 callables / 23 capabilities, 0 flat-claim admin callables, 5 party-scoped); `node scripts/check_admin_capability_parity.mjs` PASS (26 server gates retained, no native operator destinations). Static/local checks, not Emulator or production evidence."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy task 33"
+      ]
+    },
+    {
+      "id": "ADMIN50-044",
+      "group": "Testing / staging / release",
+      "title": "Run focused admin access, queue, MFA, session, and audit tests",
+      "description": "Exercise sensitive-read projections, denial-before-read behavior, purpose validation, audit failure, MFA, revocation, and incident capability checks through deterministic Node tests.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-014",
+        "ADMIN50-015",
+        "ADMIN50-016",
+        "ADMIN50-017"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "functions/test/adminDashboard.test.mjs",
+        "functions/test/callables/operatorDashboardQueue.test.mjs",
+        "functions/test/adminAuditClassification.test.mjs",
+        "functions/test/callables/incidentCapability.test.mjs",
+        "functions/test/callables/getAdminAccessCapabilities.test.mjs",
+        "functions/test/callables/adminMfaEnforcement.test.mjs",
+        "functions/test/callables/adminSessionRevocation.test.mjs"
+      ],
+      "acceptance_criteria": [
+        "All selected tests pass without skips/failures.",
+        "Evidence is labeled as unit/callable test evidence, not live Firebase behavior."
+      ],
+      "required_tests": [
+        "node --test on the seven focused administrative/callable files"
+      ],
+      "actual_test_evidence": [
+        "The focused selection passed 45/45 tests with zero failures, cancellations, or skips."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 13–19, 22–29, and 36"
+      ]
+    },
+    {
+      "id": "ADMIN50-045",
+      "group": "Testing / staging / release",
+      "title": "Run the full pure Functions suite after the security changes",
+      "description": "Run the entire current Functions Node suite with build-freshness verification so local authorization, audit, queue, and adjacent regression tests are not inferred from focused tests alone.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-043",
+        "ADMIN50-044"
+      ],
+      "status": "DONE",
+      "modules_files": [
+        "functions/test/*.test.mjs",
+        "functions/test/callables/*.test.mjs",
+        "scripts/check_build_freshness.mjs"
+      ],
+      "acceptance_criteria": [
+        "The full local suite and freshness guard pass.",
+        "Emulator/device/staging status remains reported separately."
+      ],
+      "required_tests": [
+        "npm --prefix functions test"
+      ],
+      "actual_test_evidence": [
+        "test:fresh passed; the full Functions suite passed 3,111/3,111 with zero failures, cancellations, or skips.",
+        "2026-11-24 current continuation: `npm --prefix functions test` passed freshness verification and 3,118/3,118 tests (0 failures, cancellations or skips). This is the local Node unit/callable suite, not Firebase Emulator, device, browser, staging, deployment or field evidence."
+      ],
+      "commit_sha": null,
+      "blocker": null,
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 33 and 40",
+        "docs/triage/KAMPALA_PIVOT_PHASE_2_50_TASKS_2026-11-24.md — KP2-003 evidence"
+      ]
+    },
+    {
+      "id": "ADMIN50-046",
+      "group": "Testing / staging / release",
+      "title": "Run Firebase Emulator and Android device acceptance when tooling is available",
+      "description": "Execute Firestore/Storage/Auth Emulator actor matrices and appropriate Android build/device checks; never substitute static tests, FakeFirestore, or source inspection for these gates.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-024"
+      ],
+      "status": "BLOCKED",
+      "modules_files": [
+        "rules-test/firestore.rules.test.mjs",
+        "functions/test/handlers.emulator.mjs",
+        "storage.rules",
+        "app/"
+      ],
+      "acceptance_criteria": [
+        "Real Emulator rules and auth tests pass on a supported JDK/Firebase CLI setup.",
+        "Device behavior is tested on an authorized device or documented supported CI emulator; no fabricated evidence."
+      ],
+      "required_tests": [
+        "Firestore and Storage Rules Emulator actor suites",
+        "Firebase Auth Emulator flow",
+        "Android compile/JVM/device tests as required"
+      ],
+      "actual_test_evidence": [
+        "No Emulator/device test was run. `java`, `firebase`, and `adb` are absent from PATH; this is a tooling blocker, not a test result."
+      ],
+      "commit_sha": null,
+      "blocker": "A supported JDK, Firebase CLI/Emulator runtime, and Android device or approved CI evidence are unavailable.",
+      "cross_links": [
+        "docs/security/TRADE_LICENCE_ACCESS_POLICY.md",
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 31–32 and 35"
+      ]
+    },
+    {
+      "id": "ADMIN50-047",
+      "group": "Testing / staging / release",
+      "title": "Run authenticated integration tests against approved Firebase staging",
+      "description": "After staging identity, web-app/App Check configuration, and authorized operator approval exist, validate sign-in, MFA, access, queue reads, denials, and audit behavior without touching production.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-013",
+        "ADMIN50-021",
+        "ADMIN50-022",
+        "ADMIN50-046"
+      ],
+      "status": "BLOCKED",
+      "modules_files": [
+        ".firebaserc",
+        "admin-dashboard/src/firebase/client.ts",
+        "functions/src/adminDashboard.ts",
+        "functions/src/adminRoles.ts"
+      ],
+      "acceptance_criteria": [
+        "The tested Firebase project is positively verified as staging.",
+        "Named authorized operators complete MFA and role-specific allow/deny tests; no production data is accessed."
+      ],
+      "required_tests": [
+        "Staging Auth/App Check smoke tests",
+        "Role-specific queue and audit integration matrix",
+        "Denied account and revoked-session tests"
+      ],
+      "actual_test_evidence": [
+        "No staging environment values, credentials, real operator accounts, or staging requests were used."
+      ],
+      "commit_sha": null,
+      "blocker": "Approved staging app/configuration, owner-authorized operator identities, and Emulator/runtime prerequisites are missing.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 21, 22, 43, and 46"
+      ]
+    },
+    {
+      "id": "ADMIN50-048",
+      "group": "Testing / staging / release",
+      "title": "Deploy only a verified private staging preview and test its access gate",
+      "description": "Do not deploy until all required owner, configuration, Emulator, and security gates pass; then verify actual SSO/runtime protection on the exact staging URL before sharing it.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-020",
+        "ADMIN50-021",
+        "ADMIN50-046",
+        "ADMIN50-047"
+      ],
+      "status": "BLOCKED",
+      "modules_files": [
+        "Vercel project skills-exchange-operator-preview",
+        "admin-dashboard/vercel.json",
+        "admin-dashboard/package.json"
+      ],
+      "acceptance_criteria": [
+        "Deployment target and project binding are confirmed as private staging.",
+        "Anonymous/unauthorized requests are denied and approved operators can access only permitted queues."
+      ],
+      "required_tests": [
+        "Vercel preview deploy (after gates only)",
+        "Unauthenticated and unauthorized browser access tests",
+        "Approved staging callable smoke tests"
+      ],
+      "actual_test_evidence": [
+        "Vercel reports no deployments; no deployment command was run and no URL was tested."
+      ],
+      "commit_sha": null,
+      "blocker": "Required private staging configuration, access approval, and Emulator/runtime checks have not passed.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 41–46",
+        "prd.json — ADMIN-001"
+      ]
+    },
+    {
+      "id": "ADMIN50-049",
+      "group": "Testing / staging / release",
+      "title": "Define staging monitoring, privacy-safe diagnostics, and rollback evidence",
+      "description": "Before any private preview is used, define alerting for access/audit failures, ensure logs do not leak identities or raw queue data, and rehearse rollback without production impact.",
+      "priority": "P1",
+      "dependencies": [
+        "ADMIN50-048"
+      ],
+      "status": "NOT_STARTED",
+      "modules_files": [
+        "Vercel project settings",
+        "functions/src/adminDashboard.ts",
+        "functions/src/index.ts",
+        "docs/"
+      ],
+      "acceptance_criteria": [
+        "Monitoring records security failures without exposing raw NIN, phone, document path, or ticket text.",
+        "A documented rollback restores the last verified private preview configuration."
+      ],
+      "required_tests": [
+        "Privacy/log review",
+        "Alert simulation",
+        "Staging rollback rehearsal"
+      ],
+      "actual_test_evidence": [],
+      "commit_sha": null,
+      "blocker": "No staging deployment exists to monitor or roll back; not started.",
+      "cross_links": [
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy tasks 47 and 48"
+      ]
+    },
+    {
+      "id": "ADMIN50-050",
+      "group": "Testing / staging / release",
+      "title": "Make the final readiness decision from verified gates only",
+      "description": "Provide a final evidence-based dashboard release assessment; keep the portal private, do not claim Kampala readiness, and preserve PRD statuses until each underlying acceptance criterion passes.",
+      "priority": "P0",
+      "dependencies": [
+        "ADMIN50-007",
+        "ADMIN50-013",
+        "ADMIN50-040",
+        "ADMIN50-046",
+        "ADMIN50-047",
+        "ADMIN50-048",
+        "ADMIN50-049"
+      ],
+      "status": "BLOCKED",
+      "modules_files": [
+        "docs/verification/ADMIN50_EXECUTION_REGISTER.json",
+        "prd.json",
+        "requirement_file.md",
+        "docs/triage/KAMPALA_PILOT_READINESS_2027-03-22.md"
+      ],
+      "acceptance_criteria": [
+        "All prerequisite owner, security, Emulator, staging, privacy, and rollback gates have explicit actual evidence.",
+        "No production deployment, public dashboard exposure, operator provisioning, worker contact, payment operation, or Kampala go-live claim occurs outside authorization."
+      ],
+      "required_tests": [
+        "Independent final evidence review",
+        "Gate-by-gate status and artifact validation",
+        "Owner sign-off where required"
+      ],
+      "actual_test_evidence": [
+        "Local unit/build/static checks passed as listed; Emulator, device, staging, deployment, operator, and field evidence remain absent.",
+        "Kampala remains NO-GO; ADMIN-001 UNVERIFIED, AUDIT-ADMIN-WEB BLOCKED, and REM-132 IN_PROGRESS."
+      ],
+      "commit_sha": null,
+      "blocker": "Owner approval, named operators, staging configuration, runtime Emulator/device checks, private preview verification, and rollback evidence remain outstanding.",
+      "cross_links": [
+        "docs/triage/KAMPALA_PILOT_READINESS_2027-03-22.md",
+        "prd.json — ADMIN-001 and REM-132",
+        "docs/verification/ADMIN_DASHBOARD_50_TASKS.md — legacy task 50"
+      ]
+    }
+  ]
+}

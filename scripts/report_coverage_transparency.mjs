@@ -18,7 +18,7 @@
  *   A. Pure-core gate      — `test/*.test.mjs`, `lib/**\/*.js`, the 90/80/90 gate.
  *   B. Callable suite      — `test/callables/*.test.mjs`; and `index.js` alone, which only it loads.
  *   C. Emulator suites     — real Firestore, **no coverage collected**; reported as N/A by design.
- *   D. Whole codebase      — all 700 tests, `lib/**\/*.js`, no floor. The honest overall figure.
+ *   D. Whole codebase      — all 3,138 tests, `lib/**\/*.js`, no floor. The honest overall figure.
  *
  * ## R16-4/C3: one definition of "line", and it is now checked
  *

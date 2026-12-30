@@ -194,6 +194,8 @@ test("each sensitive record maps to its own capability", () => {
   assert.equal(canAccessEvidence(pay, "kyc_document", "u1", "r1").ok, false);
   assert.equal(canAccessEvidence(actor(["support_officer"]), "support_ticket", "u1", "r1").ok, true);
   assert.equal(canAccessEvidence(actor(["support_officer"]), "support_ticket", "u1", "").ok, false);
+  assert.equal(canAccessEvidence(actor(["dispute_investigator"]), "safety_appeal", "u1", "appeal_queue").ok, true);
+  assert.equal(canAccessEvidence(actor(["safety_officer"]), "safety_appeal", "u1", "appeal_queue").ok, false);
 });
 
 // Role changes.

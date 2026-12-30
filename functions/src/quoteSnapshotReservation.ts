@@ -21,7 +21,7 @@ export async function commitQuotePricingSnapshot(
   if (decision.kind !== "WRITE") return decision;
 
   const pinned = new Set([
-    "status", "additionalChargesUgx", "grandTotal", "budget", "escrowStatus",
+    "status", "additionalChargesUgx", "grandTotal", "budget", "escrowStatus", "platformFee", "escrowAmount",
     ...Object.keys(decision.fields),
   ]);
   return db.runTransaction(async tx => {

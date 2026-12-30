@@ -158,6 +158,14 @@ test("the SOS queue records its reads, and names them as SOS reads", () => {
 
   // ...and the count of what was disclosed, not merely that a read happened.
   assert.match(handler, /resultCount:\s*incidents\.length/);
+
+  // The currently shipped mobile client sends this fixed value. The server validates it rather than
+  // accepting caller text into the ledger, and withholds the incidents if the required append fails.
+  assert.match(source, /const SOS_QUEUE_PURPOSE_REF = "operator_sos_queue_refresh"/);
+  assert.match(handler, /suppliedPurposeRef !== SOS_QUEUE_PURPOSE_REF/);
+  const grantedAudit = handler.slice(handler.indexOf('outcome: "GRANTED"'));
+  assert.match(grantedAudit, /resultCount:\s*incidents\.length,\s*failClosed:\s*true/);
+  assert.match(grantedAudit, /failClosedMessage:\s*"The emergency queue could not be audited\. No incident data was returned\."/);
 });
 
 test("the sensitive-read recorder is told the record type by every caller", () => {
@@ -176,6 +184,51 @@ test("sos_incident is a sensitive record mapped to incident.read", () => {
   const roles = fs.readFileSync(new URL("../src/adminRoles.ts", import.meta.url), "utf8");
   assert.match(roles, /\|\s*"sos_incident"/, "sos_incident must be a SensitiveRecord member");
   assert.match(roles, /sos_incident:\s*"incident\.read"/, "reading an emergency requires incident.read");
+});
+
+test("the safety appeal queue uses appeal.decide and records a distinct fail-closed read", () => {
+  const source = fs.readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  const start = source.indexOf("export const getSafetyAppealQueue =");
+  const end = source.indexOf("\n});", start);
+  const handler = source.slice(start, end);
+  assert.match(handler, /requireCapability\(context, "appeal\.decide"\)/);
+  assert.match(handler, /recordType:\s*"safety_appeal"/);
+  assert.match(handler, /outcome:\s*"DENIED"/);
+  assert.match(handler, /outcome:\s*"GRANTED"/);
+  assert.match(handler, /failClosed:\s*true/);
+  assert.equal((handler.match(/recordSensitiveRead\(/g) || []).length, 2);
+
+  const roles = fs.readFileSync(new URL("../src/adminRoles.ts", import.meta.url), "utf8");
+  assert.match(roles, /\|\s*"safety_appeal"/);
+  assert.match(roles, /safety_appeal:\s*"appeal\.decide"/);
+});
+
+test("getPendingVerificationQueue has a fixed-purpose, fail-closed disclosure audit and mobile allowlist", () => {
+  const source = fs.readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  const checker = fs.readFileSync(new URL("../../scripts/check_admin_audit_written.mjs", import.meta.url), "utf8");
+  const auditReads = checker.match(/const MUST_AUDIT_READ = \[([\s\S]*?)\];/)?.[1] ?? "";
+  const readOnly = checker.match(/const READ_ONLY = \[([\s\S]*?)\];/)?.[1] ?? "";
+  const start = source.indexOf("export const getPendingVerificationQueue =");
+  const end = source.indexOf("\n});", start);
+  const handler = source.slice(start, end);
+
+  assert.ok(auditReads.includes("\"getPendingVerificationQueue\""));
+  assert.ok(!readOnly.includes("\"getPendingVerificationQueue\""));
+  assert.match(handler, /const actorUid = await requireCapability\(context, "verification\.review"\)/);
+  assert.match(handler, /const purposeRef = "verification:pending_queue"/);
+  assert.match(handler, /recordType:\s*"admin_verification_queue"/);
+  assert.match(handler, /resultCount:\s*projectedApplications\.length/);
+  assert.match(handler, /failClosed:\s*true/);
+  assert.match(handler, /projectedApplications = applications\.map\(projectAdminVerificationQueueRow\)/);
+  assert.match(handler, /riskFlags:\s*riskByWorker/);
+  assert.equal((handler.match(/recordSensitiveRead\(/g) || []).length, 1,
+    "the fixed-purpose grant is audited once; capability refusals use the shared refusal recorder");
+  assert.doesNotMatch(handler, /purposeRef:\s*data|typeof data\?\.purposeRef/,
+    "the caller cannot choose the recorded purpose");
+
+  const roles = fs.readFileSync(new URL("../src/adminRoles.ts", import.meta.url), "utf8");
+  assert.match(roles, /\|\s*"admin_verification_queue"/);
+  assert.match(roles, /admin_verification_queue:\s*"verification\.review"/);
 });
 
 test("getGuarantorSubmission is classified as an audited KYC detail read", () => {

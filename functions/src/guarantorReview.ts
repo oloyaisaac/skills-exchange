@@ -167,7 +167,7 @@ export interface AdminSubmissionView {
   readonly photoUrlTtlSeconds: number;
 }
 
-/** One row of `getPendingVerificationQueue`. */
+/** Internal merged queue row used by the legacy mobile and status-only dashboard projections. */
 export interface AdminQueueRow {
   readonly userId: string;
   readonly fullLegalName: string;
@@ -186,6 +186,41 @@ export interface AdminQueueRow {
   readonly ninVerificationStatus: string;
   readonly guarantorsAwaitingReview: boolean;
   readonly sortTimestamp: number;
+}
+
+/**
+ * Public row returned by the legacy mobile verification queue.
+ *
+ * Keep this allowlist aligned with AdminVerificationRow in AdminQueueSheet.kt: identity/status labels,
+ * review feedback, and the display timestamp are used by that consumer. Storage paths, SLA internals,
+ * and guarantor identity-status/count metadata are not needed in the list response; details remain on
+ * the separately capability- and purpose-gated callable.
+ */
+export type AdminVerificationQueueRow = Pick<
+  AdminQueueRow,
+  | "userId"
+  | "fullLegalName"
+  | "nationalIdNumberMasked"
+  | "status"
+  | "submittedAt"
+  | "reviewFeedback"
+  | "guarantorStatus"
+  | "guarantorSubmittedAt"
+  | "sortTimestamp"
+>;
+
+export function projectAdminVerificationQueueRow(row: AdminQueueRow): AdminVerificationQueueRow {
+  return {
+    userId: row.userId,
+    fullLegalName: row.fullLegalName,
+    nationalIdNumberMasked: row.nationalIdNumberMasked,
+    status: row.status,
+    submittedAt: row.submittedAt,
+    reviewFeedback: row.reviewFeedback,
+    guarantorStatus: row.guarantorStatus,
+    guarantorSubmittedAt: row.guarantorSubmittedAt,
+    sortTimestamp: row.sortTimestamp,
+  };
 }
 
 // ============================ primitives ============================

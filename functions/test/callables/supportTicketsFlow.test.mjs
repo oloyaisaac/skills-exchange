@@ -219,6 +219,53 @@ test("support officers can read ticket details with a purpose audit but cannot i
   assert.equal(refusals[0].denialReason, "SELF_ACCESS");
 });
 
+test("operator queue and ticket detail withhold data when the sensitive-read audit append fails", async () => {
+  const cases = [
+    {
+      name: "queue",
+      data: {},
+      invoke: (lib, data) => lib.getSupportTicketQueue.run(data, OPERATOR()),
+      expectedMessage: /support queue could not be audited/i,
+      seed: seededTicket("OPEN", OWNER_UID),
+    },
+    {
+      name: "detail",
+      data: { reference: REFERENCE },
+      invoke: (lib, data) => lib.getSupportTicketDetails.run(data, OPERATOR()),
+      expectedMessage: /support ticket read could not be audited/i,
+      seed: {
+        ...seededTicket("OPEN", OWNER_UID),
+        "support_tickets/SUP-261124-222/messages": {
+          initial: { authorUid: OWNER_UID, authorKind: "CUSTOMER", message: "Private detail must not be returned without an audit row.", createdAt: NOW },
+        },
+      },
+    },
+  ];
+
+  for (const entry of cases) {
+    const { store, lib } = await harness(entry.seed);
+    const originalRunTransaction = store.runTransaction.bind(store);
+    store.runTransaction = (callback, ...args) => originalRunTransaction((tx) => callback({
+      ...tx,
+      get: async (ref) => {
+        if (ref.collectionPath === "sensitive_access_ledger") throw new Error("injected sensitive-read audit failure");
+        return tx.get(ref);
+      },
+    }), ...args);
+
+    await assert.rejects(
+      () => entry.invoke(lib, entry.data),
+      (error) => {
+        assert.equal(errorCodeAndDetails(error).code, "internal", `${entry.name} must fail closed`);
+        assert.match(error.message, entry.expectedMessage);
+        assert.match(error.message, /no ticket data was returned/i);
+        return true;
+      }
+    );
+    assert.equal(store.rows("sensitive_access_ledger").size, 0, `${entry.name} cannot return data without a ledger append`);
+  }
+});
+
 test("operator replies preserve status, are idempotent, and audit owner, reference and action without message text", async () => {
   const { store, lib } = await harness(seededTicket("WAITING_FOR_USER", OWNER_UID));
   const request = {

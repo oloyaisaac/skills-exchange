@@ -64,9 +64,44 @@ export function toTimestamp(value: unknown): number | null {
   return null;
 }
 
-function rowsFromPayload(payload: unknown): Record<string, unknown>[] {
-  if (!isRecord(payload) || !Array.isArray(payload.rows)) return [];
-  return payload.rows.filter(isRecord);
+type DashboardQueueKind = "kyc" | "training" | "disputes" | "support";
+
+function isNullableTimestamp(value: unknown): boolean {
+  return value === null || (typeof value === "number" && Number.isFinite(value) && value > 0);
+}
+
+function invalidQueueResponse(): Error {
+  return new Error("The operator queue response could not be validated.");
+}
+
+/** Reject malformed envelopes/rows rather than presenting a protocol failure as an empty queue. */
+function rowsFromPayload(payload: unknown, expectedKind: DashboardQueueKind): Record<string, unknown>[] {
+  if (!isRecord(payload) || payload.kind !== expectedKind || !Array.isArray(payload.rows) ||
+      typeof payload.count !== "number" || !Number.isSafeInteger(payload.count) || payload.count < 0 ||
+      payload.count !== payload.rows.length || typeof payload.hasMore !== "boolean" ||
+      payload.rows.some((row) => !isRecord(row))) {
+    throw invalidQueueResponse();
+  }
+
+  const rows = payload.rows as Record<string, unknown>[];
+  for (const row of rows) {
+    if (typeof row.status !== "string" || row.status.trim() === "" ||
+        !isNullableTimestamp(row.createdAt) || !isNullableTimestamp(row.updatedAt) ||
+        !isNullableTimestamp(row.deadline)) {
+      throw invalidQueueResponse();
+    }
+    if (expectedKind === "kyc" && row.reviewType !== "KYC" && row.reviewType !== "GUARANTOR") {
+      throw invalidQueueResponse();
+    }
+    if (expectedKind === "training" && row.status !== "IN_PROGRESS" && row.status !== "UNCONFIRMED") {
+      throw invalidQueueResponse();
+    }
+    if (expectedKind === "disputes" && row.appealState !== "NONE" && row.appealState !== "FILED" &&
+        row.appealState !== "UPHELD" && row.appealState !== "OVERTURNED") {
+      throw invalidQueueResponse();
+    }
+  }
+  return rows;
 }
 
 function safeQueueRecord(input: {
@@ -86,14 +121,14 @@ function safeQueueRecord(input: {
 
 /** Re-project the server allowlist; never retain arbitrary callable response properties. */
 export function projectKycRows(payload: unknown): QueueRecord[] {
-  return rowsFromPayload(payload).map((row, index) => ({
+  return rowsFromPayload(payload, "kyc").map((row, index) => ({
     ...safeQueueRecord({ id: `kyc-${index + 1}`, label: `KYC item ${index + 1}`, row }),
     detail: row.reviewType === "GUARANTOR" ? "Guarantor review pending" : "KYC submission",
   }));
 }
 
 export function projectTrainingRows(payload: unknown): QueueRecord[] {
-  return rowsFromPayload(payload).map((row, index) => ({
+  return rowsFromPayload(payload, "training").map((row, index) => ({
     ...safeQueueRecord({ id: `training-${index + 1}`, label: `Training review ${index + 1}`, row }),
     detail: "Training review requested",
   }));
@@ -105,7 +140,7 @@ function safeDisputeReference(value: unknown, index: number): string {
 }
 
 export function projectDisputeRows(payload: unknown): QueueRecord[] {
-  return rowsFromPayload(payload).map((row, index) => {
+  return rowsFromPayload(payload, "disputes").map((row, index) => {
     const appealState = typeof row.appealState === "string" ? row.appealState : "NONE";
     const detail = appealState === "FILED"
       ? "Appeal filed"
@@ -129,7 +164,7 @@ function safeSupportReference(value: unknown, index: number): string {
 }
 
 export function projectSupportRows(payload: unknown): QueueRecord[] {
-  return rowsFromPayload(payload).map((row, index) => ({
+  return rowsFromPayload(payload, "support").map((row, index) => ({
     ...safeQueueRecord({
       id: `support-${index + 1}`,
       label: safeSupportReference(row.reference, index),
@@ -140,9 +175,12 @@ export function projectSupportRows(payload: unknown): QueueRecord[] {
 }
 
 export function countFromPayload(payload: unknown, field: string, arrayField: string): number {
-  if (!isRecord(payload)) return 0;
+  if (!isRecord(payload)) throw invalidQueueResponse();
   const count = payload[field];
-  if (typeof count === "number" && Number.isFinite(count) && count >= 0) return count;
   const rows = payload[arrayField];
-  return Array.isArray(rows) ? rows.length : 0;
+  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0 ||
+      !Array.isArray(rows) || count !== rows.length) {
+    throw invalidQueueResponse();
+  }
+  return count;
 }

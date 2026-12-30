@@ -46,6 +46,7 @@ import {
   maskIdentifier,
   normalizeNinStatus,
   projectGuarantorForAdmin,
+  projectAdminVerificationQueueRow,
   projectQueueRow,
   projectSubmissionForAdmin,
   readWorkerId,
@@ -878,6 +879,32 @@ test("queue: the queue never carries a full NIN — only the masked form", () =>
   );
   // A worker without a KYC document on file simply masks to nothing.
   assert.equal(rows.find((row) => row.userId === "worker-c").nationalIdNumberMasked, "");
+});
+
+test("mobile queue projection keeps consumed review fields and omits document paths and unused metadata", () => {
+  const internal = buildQueueRows(queueFixture()).find((row) => row.userId === "worker-a");
+  const projected = projectAdminVerificationQueueRow(internal);
+
+  assert.deepEqual(Object.keys(projected).sort(), [
+    "fullLegalName",
+    "guarantorStatus",
+    "guarantorSubmittedAt",
+    "nationalIdNumberMasked",
+    "reviewFeedback",
+    "sortTimestamp",
+    "status",
+    "submittedAt",
+    "userId",
+  ].sort());
+  assert.equal(projected.userId, "worker-a");
+  assert.equal(projected.fullLegalName, "Amina Worker");
+  assert.equal(projected.nationalIdNumberMasked, "*".repeat(NIN.length - 2) + "AB");
+  assert.equal(Object.hasOwn(projected, "guarantorsAwaitingReview"), false,
+    "the row status already carries this fact; do not duplicate an unused per-row flag");
+  assert.doesNotMatch(JSON.stringify(projected), /idFrontStoragePath|idBackStoragePath|front\.jpg|back\.jpg/);
+  for (const field of ["slaDeadline", "kycOnFile", "guarantorCount", "ninVerificationStatus"]) {
+    assert.equal(Object.hasOwn(projected, field), false, `${field} is not needed in the mobile list projection`);
+  }
 });
 
 test("detail: a single guarantor projection falls back safely on a sparse record", () => {

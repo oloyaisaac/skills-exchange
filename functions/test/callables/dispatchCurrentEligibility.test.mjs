@@ -4,7 +4,7 @@ import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFire
 import { blockIdFor } from "../../lib/blocking.js";
 import { attemptDocumentId } from "../../lib/matching/persistence.js";
 
-async function fixture({ provider = {}, kyc = { status: "APPROVED" }, job = {}, missing = false, blockedBy = null } = {}) {
+async function fixture({ provider = {}, kyc = { status: "APPROVED" }, job = {}, missing = false, blockedBy = null, enforcementRecords = {} } = {}) {
   const now = Date.now();
   const attemptId = attemptDocumentId("job", 1);
   const store = new FakeFirestore({
@@ -15,6 +15,7 @@ async function fixture({ provider = {}, kyc = { status: "APPROVED" }, job = {}, 
     blocked_users: blockedBy ? { [blockIdFor(blockedBy, blockedBy === "owner" ? "worker" : "owner")]: { blockerUid: blockedBy } } : {},
     dispatch_attempts: { [attemptId]: { jobId: "job", attemptNumber: 1, radiusKm: 5,
       candidateUids: ["worker"], status: "ACTIVE", deadline: now + 25000, createdAt: now } },
+    enforcement_records: enforcementRecords,
   });
   const { lib } = await loadBackendWithFakeFirestore(store);
   const accept = (context = { auth: { uid: "worker", token: {} } }, payload = { jobId: "job", attemptNumber: 1, workerUid: "attacker" }) =>
@@ -80,6 +81,50 @@ async function fixture({ provider = {}, kyc = { status: "APPROVED" }, job = {}, 
     assert.equal(job.status, "REQUESTED");
     assert.equal(job.assignedProviderUid, undefined);
     assert.equal((await f.store.collection("dispatch_attempts").doc(f.attemptId).get()).get("status"), "ACTIVE");
+  });
+
+  test("an active enforcement record blocks new accept_job even if the provider profile is active", async () => {
+    const now = Date.now();
+    const f = await fixture({
+      enforcementRecords: {
+        safety_freeze: {
+          targetUid: "worker",
+          action: "SUSPENSION",
+          policyRef: "SAFETY_INCIDENT",
+          actorUid: "system:safety-intake",
+          issuedAt: now - 1_000,
+          expiresAt: now + 60_000,
+          appealable: true,
+          revoked: ["accept_job"],
+        },
+      },
+    });
+
+    await assert.rejects(f.accept(), error => error.code === "failed-precondition");
+    assert.equal((await f.store.collection("providers").doc("worker").get()).get("isActivated"), true);
+    assert.equal((await f.store.collection("jobs").doc("job").get()).get("assignedProviderUid"), undefined);
+    assert.equal((await f.store.collection("dispatch_attempts").doc(f.attemptId).get()).get("status"), "ACTIVE");
+  });
+
+  test("an expired enforcement record no longer blocks accept_job", async () => {
+    const now = Date.now();
+    const f = await fixture({
+      enforcementRecords: {
+        old_safety_freeze: {
+          targetUid: "worker",
+          action: "SUSPENSION",
+          policyRef: "SAFETY_INCIDENT",
+          actorUid: "system:safety-intake",
+          issuedAt: now - 120_000,
+          expiresAt: now - 60_000,
+          appealable: true,
+          revoked: ["accept_job"],
+        },
+      },
+    });
+
+    assert.equal((await f.accept()).workerUid, "worker");
+    assert.equal((await f.store.collection("jobs").doc("job").get()).get("assignedProviderUid"), "worker");
   });
 
   test(`FULL-025 real callable: legacy suspension refuses historical contact without mutation`, async () => {

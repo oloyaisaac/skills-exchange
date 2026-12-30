@@ -134,7 +134,7 @@ const SERVER_CAPABILITIES = [
   ["resolveSosIncident", "incident.investigate"],
   ["getIncapacityQueue", "incident.read"],
   ["getImpersonationQueue", "incident.read"],
-  ["getSafetyAppealQueue", "incident.investigate"],
+  ["getSafetyAppealQueue", "appeal.decide"],
   ["decideSafetyAppeal", "appeal.decide"],
   ["getDataAccessQueue", "privacy.request.read"],
   ["getMaintenanceStatus", "platform.maintenance"],

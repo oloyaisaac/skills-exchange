@@ -49,17 +49,24 @@ test("HIGH and CRITICAL severities produce an immediate action", () => {
 });
 
 test("a report needs no job, no subject and no evidence", () => {
-  const { report } = fileIncident({
+  const input = {
     incidentId: "INC-2",
     reporterUid: "u",
     type: "unsafe_conditions",
     severity: "LOW",
     narrative: "The address given was an empty plot with no lighting and I did not feel safe.",
     createdAt: NOW,
-  });
+  };
+  const { report } = fileIncident(input);
   assert.equal(report.subjectUid, undefined);
   assert.equal(report.jobId, undefined);
   assert.deepEqual(report.evidenceRefs, []);
+
+  assert.equal(fileIncident({ ...input, incidentId: "INC-HIGH", severity: "HIGH" }).immediateAction, "NONE");
+  assert.equal(
+    fileIncident({ ...input, incidentId: "INC-CRITICAL", severity: "CRITICAL" }).immediateAction,
+    "PAGE_SAFETY_OFFICER",
+  );
 });
 
 test("a short narrative is refused", () => {

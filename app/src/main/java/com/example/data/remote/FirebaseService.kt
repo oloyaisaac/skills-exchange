@@ -1961,14 +1961,13 @@ class FirebaseService(private val context: Context? = null) {
     /**
      * INCIDENT-01: file a safety incident on the server.
      *
-     * This is the call the whole safety policy hangs from. `incidentReporting` decides that a HIGH
-     * severity freezes the named account and a CRITICAL one also pages the safety officer, and the
-     * server does both at intake — the client cannot, and must not imply it has. `severity` and `type`
-     * are passed through as the server's own vocabulary rather than mapped here, so a new severity
-     * cannot be silently mislabelled by an out-of-date build.
+     * The server owns the severity policy: HIGH can freeze a named account and CRITICAL also pages the
+     * safety officer. A named account is accepted only when the authenticated reporter and subject are
+     * verified participants in the referenced job; the client cannot assert that relationship. `severity`
+     * and `type` pass through in the server's vocabulary rather than being mapped here.
      *
-     * `subjectUid` is optional: a person who felt unsafe somewhere reports the place, not a person, and
-     * naming nobody must still file.
+     * `subjectUid` and `jobId` are optional together: a person can still report a place or an unknown
+     * person without triggering an account freeze.
      */
     suspend fun reportIncident(
         type: String,
@@ -2022,16 +2021,80 @@ class FirebaseService(private val context: Context? = null) {
         data class Rejected(val reason: String) : AppealOutcome()
     }
 
+    /** A restriction and the authenticated subject's own appeal status. */
+    data class SafetyRestrictionRow(
+        val enforcementRef: String,
+        val action: String,
+        val policyRef: String,
+        val issuedAt: Long,
+        val expiresAt: Long?,
+        val active: Boolean,
+        val revokedCapabilities: List<String>,
+        val appealable: Boolean,
+        val appealStatus: String,
+        val appealRef: String?,
+        val appealDeadline: Long?,
+        val appealOutcome: String?,
+        val appealRationale: String?,
+        val canAppeal: Boolean
+    )
+
     /**
-     * Requirement 48: appeal a safety freeze.
+     * Requirement 48: load restriction references and appeal outcomes for the signed-in subject only.
      *
-     * This exists because `reportIncident` freezes an account (with `appealable: true`) and nothing could
-     * appeal it: `enforcement.ts` had `submitAppeal` and `decideAppeal` and neither was ever reachable, so a
-     * worker suspended by a report had no route at all. A decision a person cannot answer is not one the
-     * platform is entitled to make.
+     * The caller sends no target UID. The server derives it from Firebase Auth, returns a deliberately
+     * small projection, and exposes a submitted rationale only back to the person who wrote the appeal.
+     */
+    suspend fun getMySafetyRestrictions(): Result<List<SafetyRestrictionRow>> {
+        val callable = "getMySafetyRestrictions"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable))
+                .await()
+            val data = result.data as? Map<*, *>
+                ?: throw IllegalStateException("The restriction response was malformed.")
+            val rawRows = data["rows"] as? List<*>
+                ?: throw IllegalStateException("The restriction list was not returned.")
+            val rows = rawRows.map { raw ->
+                val row = raw as? Map<*, *>
+                    ?: throw IllegalStateException("A restriction row was malformed.")
+                SafetyRestrictionRow(
+                    enforcementRef = row["enforcementRef"] as? String
+                        ?: throw IllegalStateException("A restriction reference was missing."),
+                    action = row["action"] as? String ?: "UNKNOWN",
+                    policyRef = row["policyRef"] as? String ?: "",
+                    issuedAt = (row["issuedAt"] as? Number)?.toLong() ?: 0L,
+                    expiresAt = (row["expiresAt"] as? Number)?.toLong(),
+                    active = row["active"] as? Boolean ?: false,
+                    revokedCapabilities = (row["revokedCapabilities"] as? List<*>)
+                        .orEmpty().filterIsInstance<String>(),
+                    appealable = row["appealable"] as? Boolean ?: false,
+                    appealStatus = row["appealStatus"] as? String ?: "NOT_SUBMITTED",
+                    appealRef = row["appealRef"] as? String,
+                    appealDeadline = (row["appealDeadline"] as? Number)?.toLong(),
+                    appealOutcome = row["appealOutcome"] as? String,
+                    appealRationale = row["appealRationale"] as? String,
+                    canAppeal = row["canAppeal"] as? Boolean ?: false
+                )
+            }
+            Result.success(rows)
+        } catch (e: FirebaseFunctionsException) {
+            Result.failure(IllegalStateException(e.message ?: "Could not load your restrictions."))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            Result.failure(IllegalStateException("We could not reach the server, so your restriction list is not loaded."))
+        }
+    }
+
+    /**
+     * Requirement 48: appeal a safety restriction.
      *
-     * `enforcementRef` is what the person was shown when they were told about the restriction. The server
-     * decides whether they are the subject; this never guesses.
+     * The server verifies that the caller is the subject and writes the appeal with its audit record in one
+     * transaction. The reference is selected from the caller's own restriction list or entered manually; this
+     * client never guesses it.
      */
     suspend fun appealSafetyDecision(
         enforcementRef: String,

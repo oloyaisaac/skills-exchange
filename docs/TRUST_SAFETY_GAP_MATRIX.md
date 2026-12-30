@@ -1,22 +1,37 @@
 # Trust, Safety, Privacy and Payments — Gap Matrix
 
-**Date:** 2026-11-24 (re-verified after merging the branch's earlier history and `origin/main` @ `00cf672`)
+**Date:** 2026-11-24 (re-verified after merging `origin/main` @ `a8dc8fa6`; local Functions verification refreshed)
 **Branch:** `arena/15535ed2-skills-exchange`
 
-> **Post-merge verification.** After the merge that reconciled this branch with its earlier
-> audit history and with `origin/main`, the numbers below were re-run at HEAD: `tsc` 0 errors and
-> `node --test` **1479/1479 passing** across `functions/test/` (1387 pure-core + 92 callable).
+> **Historical post-merge snapshot retained, not current verification:** at the earlier post-merge
+> review, the reconciled tree had `tsc` 0 errors and `node --test` **1479/1479 passing** across
+> `functions/test/` (1387 pure-core + 92 callable). That count describes the earlier tree.
 >
-> **Re-measured 2026-11-24.** The figures in this paragraph had drifted badly — it said 944 tests,
-> 74 of 75 guards, and a 98.27% coverage gate, none of which was true any more. Corrected here
-> rather than left as a "snapshot", because a document that advertises stale numbers as verified
-> evidence is worse than one with no numbers: it is the claim an operator would quote. Current:
-> **149 of 150** guards green, the one being `check_lint_report.mjs`, which needs a JDK-produced
-> lint report this environment cannot produce (the Android CI job covers it); coverage gate
-> **97.75 / 90.50 / 97.64** over the pure-core suite. Nothing here is carried over unverified.
-> (`scripts/check_doc_guard_count.mjs` measures both numbers, so this line cannot go stale again
-> without failing the build — it had gone stale twice: 112 was correct before
-> `check_capability_enforcement` was added, and nobody updated it.)
+> **Earlier continuation checkpoint (2026-11-24; retained):** Functions TypeScript build and lint passed;
+> `npm --prefix functions test` passed **3124/3124** (2,424 pure-core + 700 callables), including the
+> focused incident-intake callable tests **2/2**. That checkpoint measured pure-core coverage
+> **95.40 / 90.19 / 94.95**, callables **60.09 / 69.24 / 65.82**, and whole-codebase
+> **82.49 / 85.44 / 88.49** (line / branch / function). These are local Node and FakeFirestore results,
+> not Firestore Emulator or production evidence.
+>
+> **Latest Requirement 48 follow-up verification (2026-11-24):** Functions TypeScript build and lint passed;
+> `npm --prefix functions test` passed **3138/3138**; and `npm --prefix functions run test:coverage` passed
+> its 90/80/90 floor with `lib/**/*.js` coverage at **95.40 / 90.19 / 94.95** (line / branch / function).
+> `npm run guard` passed **95 assertions**. The suite covers authenticated self-restriction discovery, the
+> aligned `appeal.decide` queue/decision gate, and active/expired `accept_job` enforcement cases. These are
+> local Node/FakeFirestore and static-check results. No Firestore Emulator or Android build was run; the
+> available environment has no Java or Gradle executable. This is not production or field verification.
+>
+> **Earlier guard snapshot retained:** this section previously recorded 149 of 150 guards and a
+> pure-core coverage measurement of **97.75 / 90.50 / 97.64**. Those values describe an earlier tree,
+> not the current suite. The current `scripts/*.mjs` glob contains 152 files; the tree-derived expected
+> guard tally is **151 of 152**, with `check_lint_report.mjs` the documented JDK-dependent exception.
+> That tally is not a claim that every script was rerun in this continuation. Earlier in this review,
+> `npm run guard` passed 95 assertions, `npm run guard:workflow` parsed 3 workflows, the Admin50
+> register checker passed, and focused traceability/document/story/trust checks passed.
+> (`scripts/check_doc_guard_count.mjs` derives the expected denominator from the script glob and keeps
+> the one documented toolchain exception explicit; it is a count check, not evidence that all scripts
+> executed.)
 **Scope of this pass:** Phases 1–8 of the brief, limited to work that can be executed and observed in
 this environment. See §0 for why that limit exists and what it excludes.
 
@@ -31,7 +46,7 @@ that a reader can reproduce with one command, and every "not implemented" claim 
 | Constraint | Consequence | How it is recorded |
 |---|---|---|
 | No Java runtime (`java: command not found`) | 113 Kotlin files cannot be compiled; no Android UI can be built, run or screenshot-tested | Every Android item is **BLOCKED**, never "done" |
-| No Firestore emulator (needs Java) | `firestore.rules` edits cannot be executed against the 140-declaration rules suite, so a rules change would be an unverified claim | **No rules file was edited.** Rules gaps are BLOCKED |
+| No local Firestore emulator (needs Java) | This branch changes direct reads of `trade_licences`; the rules change was not executed locally | The configured CI rules job runs 240 cases (227 executable, 13 gated Storage); only its PR check can validate this edit against the Emulator |
 | No Firebase project / service account | No callable can be deployed or invoked end to end; nothing here has ever run against a real backend | Integration items are **UNWIRED**, not done |
 | No MTN MoMo sandbox credentials | No collection, payout or refund can be exercised; no real money is moved anywhere in this work | Payments integration is **BLOCKED** |
 
@@ -49,7 +64,7 @@ document.
 | 1 | Commission / platform fee policy | **IMPLEMENTED, UNWIRED** | `functions/src/commission.ts` | 24 |
 | 1a | Shared fee calculator (one rounding rule for four call sites) | **WIRED** (`pricing.ts`, `feeLedger.ts`, `momoCollection.ts`, `workerDeductedQuote.ts` all call it) | `functions/src/platformFee.ts` | 7 |
 | 2 | Administrative role matrix, least privilege | **WIRED** (`requireCapability` gates 47 callable surfaces; 0 on the flat claim, pinned by `check_capability_enforcement.mjs`) | `functions/src/adminRoles.ts` -> `requireCapability` in `index.ts` | 35 |
-| 3 | Enforcement, suspension, appeals | **WIRED** (`buildEnforcement` at `index.ts:5723`) | `functions/src/enforcement.ts` | 26 |
+| 3 | Enforcement, suspension, appeals | **PARTLY WIRED** (`reportIncident` and appeal callables use the model; `acceptDispatch` now gates `accept_job` through `isRestrictedAt`; other capabilities and the requested per-user enforcement store remain unwired) | `functions/src/enforcement.ts`, `functions/src/index.ts` | 26 |
 | 4 | Consent ledger, versioned legal documents | **IMPLEMENTED, UNWIRED** | `functions/src/consentLedger.ts` | 19 |
 | 5 | Versioned job agreement and amendments | **WIRED** | `functions/src/jobAgreement.ts` | 21 |
 | 6 | Location privacy and public provider card | **WIRED** (`getWorkerWhereabouts`) | `functions/src/locationPrivacy.ts` | 26 |
@@ -213,12 +228,13 @@ when it called least privilege WIRED while 2 of 21 capabilities were enforced.
 
 ### 2.3 Enforcement and appeals — `enforcement.ts`
 
-**Now:** `WARNING` (recorded, removes nothing), `RESTRICTION`, `SUSPENSION`, `TERMINATION`. A timed
+**Policy core:** `WARNING` (recorded, removes nothing), `RESTRICTION`, `SUSPENSION`, `TERMINATION`. A timed
 restriction lifts itself at `expiresAt`; `TERMINATION` is refused without an evidence reference and
 refused *with* an expiry (a permanent action with a date is a contradiction). `SUSPENSION` deliberately
 keeps `sign_in`, because an account that cannot log in cannot appeal — which is what the brief's §18
 requires. Appeals run inside a window with self-review banned and three outcomes
-(`UPHELD`/`OVERTURNED`/`REDUCED`); an overturned appeal keeps the original decision on record.
+(`UPHELD`/`OVERTURNED`/`REDUCED`); an overturned appeal keeps the original decision on record. This is
+pure-core behavior; it does not prove a production gate reads the records. See §2.10 for the live boundary.
 
 **Design invariant worth stating:** nothing here deletes a record. Suspension is a capability
 restriction, never a data deletion.
@@ -277,12 +293,11 @@ be represented as law until a Ugandan lawyer confirms the period.
 
 ### 2.10 Incident reporting — `incidentReporting.ts`
 
-**Now:** `HIGH` freezes the account, `CRITICAL` also pages a safety officer — mechanically, before any
-human reads the report. A report needs no job, no subject and no evidence (a person who felt unsafe
-during arrangement must be able to report). Triage needs a named owner and a configured SLA;
-`ACTION_TAKEN` is refused without an enforcement reference; the view shown to the reported party cannot
-contain the reporter or the incident id. A safety freeze is read through `enforcement.isRestrictedAt`,
-so there are not two competing freeze flags that can disagree.
+**Policy core:** `HIGH` maps to an immediate freeze and `CRITICAL` also maps to a safety-officer page; the pure module permits reporting without a job, subject or evidence, requires a named triage owner/SLA, requires an enforcement reference for `ACTION_TAKEN`, and projects a reporter-free public view.
+
+**Live intake boundary:** the Android `SafetyIncidentSheet` is composed in `MainScreen` and calls the `reportIncident` callable, but `MainScreen` passes only type, severity and narrative — no `subjectUid` or `jobId`. The UI can file a HIGH/CRITICAL report without naming an account; in that route the handler does not create an enforcement record or deactivate a provider, although CRITICAL still writes an `sms_admin_alerts` page request. This follow-up now reports `NONE` for a HIGH report without a subject and `PAGE_SAFETY_OFFICER` for a CRITICAL report without a subject, with explicit no-freeze wording; a callable FakeFirestore regression covers both. No Emulator verification has been obtained. The callable requires authentication and enforced App Check. It now derives the reporter only from auth, applies a 10-calls/minute per-UID rate limit, validates optional subject/job fields, and checks any job reference against the stored participant UIDs before intake writes. A named subject requires a real job that includes both the authenticated reporter and the other participant; a job-only report also requires the reporter to be a participant. A named subject without a job and mismatched participants fail closed. The handler does not independently resolve the subject through Firebase Auth; the relationship evidence is the job document. FakeFirestore callable tests cover the refused and allowed bindings, authenticated reporter attribution, and the 10/11 rate-limit boundary. These are local tests, not an Emulator abuse reproduction or Emulator verification. For a direct callable request that does name a subject, the handler writes a top-level `enforcement_records` document, separately changes an existing active provider's `isActivated` flag, and only afterward writes the incident and (for CRITICAL) page request; these are not one transaction. The current follow-up defers a provider-suspension audit error until after writing `safety_incidents/{incidentId}` and any critical page; an injected FakeFirestore regression verifies the provider remains deactivated, the enforcement/incident records and CRITICAL page persist, and the callable then returns the audit error. Failures in other individual writes can still leave partial state; transaction-backed atomicity is not established. The handler hard-codes a 72-hour intake expiry; approval of that duration was not established in this review.
+
+**Appeal and lifecycle boundary:** the appeal submission and decision callables use the enforcement core and top-level `enforcement_appeals` / `enforcement_records`. Android has a subject-facing appeal form. It now calls `getMySafetyRestrictions`, which derives the subject UID from auth and returns only that person's enforcement references and their own appeal status/outcome; the form can select a returned case and retains manual reference entry as a fallback. FakeFirestore callable tests cover caller-scoped projection, active/expired state, pending legacy/null appeal outcomes, and decision rationale. This is not Emulator or Android-build evidence. `reportIncident` still returns the incident reference to the reporter; the subject discovers the enforcement reference through the new self-read callable instead of relying on that response. New appeal submissions now persist `outcome: null`, matching the queue's `outcome == null` filter; the projection treats both explicit-null and legacy-missing outcomes as pending. A callable FakeFirestore regression covers a new submission followed by queue retrieval. Real Firestore query behavior and retrieval of legacy documents written without the field remain unverified because no Emulator run has covered missing-versus-null semantics; historical queue coverage is not claimed. A queue callable and view-model methods exist, but `SafetyAppealQueueSheet` is not composed into a screen. SAFETY-013 now gives both queue and decision callables the same `appeal.decide` capability (`dispute_investigator` and `super_admin` in the scoped matrix); `safety_officer` can investigate incidents but cannot browse or decide appeals. The queue audit uses its distinct `safety_appeal` record type and withholds rows if the granted-read audit append fails. `toAppealQueueRow.actionable` still covers record, deadline and conflict state rather than duplicating the role gate; queue authorization now ensures only decision-capable operators receive those rows. The documented legacy unscoped-admin fallback remains a separate, broader migration boundary. For both OVERTURNED and REDUCED, `decideSafetyAppeal` sets `expiresAt` to the current time, making REDUCED equivalent to immediate expiry in this handler rather than using the distinct pure-core `applyAppealOutcome` behavior. Neither appeal outcome nor the 72-hour record expiry restores `providers.isActivated`. `appealSafetyDecision` now creates the appeal and its `audit_logs` row in one Firestore transaction. Its FakeFirestore regression injects audit-write failure and verifies both records roll back, a retry saves both, and a later duplicate remains `already-exists`; this is not Emulator evidence. `decideSafetyAppeal` now reads the appeal and enforcement record in a Firestore transaction and commits the appeal outcome, the optional enforcement-expiry update, and its `admin_audit` row together. Its FakeFirestore regression injects an audit-write failure and verifies none of those changes remain; retry commits the decision once and a later duplicate is refused. This does not change the existing outcome semantics: both OVERTURNED and REDUCED expire the restriction immediately, and neither restores `providers.isActivated`. Focused callable tests cover decision-role authorization, submission-to-queue, and rollback/retry/duplicate behavior for both submission and decision audit transactions; these are FakeFirestore results, not Emulator evidence. Separately, `acceptDispatch` now reads matching top-level `enforcement_records` inside its assignment transaction and uses `isRestrictedAt(..., "accept_job", ...)`; FakeFirestore regressions cover an active restriction and an expired one. This is a narrow gate only: records have not moved to the requested `users/{uid}/enforcement` store, other capabilities (`post_job`, `send_message`, `receive_payout`, `submit_review`) are not all gated, and Firebase sign-in is unchanged. `setWorkerActivationStatus(activate=true)` still does not consult active enforcement records and can re-enable the provider projection; the `acceptDispatch` restriction check blocks new dispatch acceptance while an enforcement record remains active. `publicIncidentView` is not called by the intake handler, and the existing `reports` store/lifecycle remains separate. Appeal submission/audit and decision/optional-expiry/audit atomicity are covered only by FakeFirestore; incident-intake mutations remain separately written, and no Emulator evidence was obtained here. The code also sets a 28-day appeal window, whose owner approval was not established in this review.
 
 ### 2.11 Review moderation — `reviewModeration.ts`
 

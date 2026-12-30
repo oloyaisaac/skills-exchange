@@ -1,20 +1,16 @@
 package com.example.data.remote
 
 /**
- * GAP-026 / D-2026-11-24-48: the server's price for a job, as the client received it.
+ * GAP-026 / D-2026-11-24-48: parsed response shape for the standalone `priceJobQuote` callable.
  *
- * THE POINT OF THIS TYPE IS THAT IT CANNOT BE BUILT WITHOUT THE SERVER.
+ * The connected production quote-acceptance path is `respondToQuote` -> backend `decideJobQuote`,
+ * which derives and commits the pricing snapshot server-side; it does not use this DTO or the
+ * `PriceSource` seam. This DTO is used by the legacy Room-only compatibility helper and its tests.
+ * Local `JobMoney` calculations remain for estimates and some displays, but neither those figures nor
+ * an instance constructed by a client is payout authority.
  *
- * Before this, the client was the pricing authority: `JobMoney` computed the 10% deduction, the
- * repository wrote `laborTotal`/`platformFee`/`grandTotal` onto the job row, and the backend
- * validated the stored totals afterwards. The arithmetic was right, but the first number a resident
- * saw was a local calculation, and `priceJobQuote` -- the only implementation that reads the approved
- * policy -- had no caller. A policy change would have had to be made twice, in two languages, and
- * the second one could be forgotten.
- *
- * Every field here is parsed from the callable's response. Nothing is derived locally, and no
- * property of this class exposes a rate constant: a screen can render the split but cannot recompute
- * it, so "the client decided the commission" is not a mistake this type permits.
+ * Every field in the Firebase adapter is parsed from the callable response. The local checks below can
+ * verify that response is internally consistent, but they do not recompute the policy rates.
  *
  * [policyVersion] travels with the figures because a price is only meaningful under the policy that
  * produced it. A snapshot quoting one version while the live code charges another is the defect

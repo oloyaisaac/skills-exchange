@@ -44,9 +44,11 @@ import com.example.ui.theme.Slate900
  *
  * This is deliberately NOT the "report this user" dialog. That one files a complaint about the quality
  * of someone's work through `reportUser`, and an operator reads it later. This one goes to
- * `reportIncident`, where the server freezes the named account at intake for a HIGH severity and also
- * pages the safety officer for a CRITICAL one. The two forms must not be merged: they have different
- * consequences, and a person choosing between them is entitled to know which one they are using.
+ * `reportIncident`, where HIGH/CRITICAL can freeze a named account only when the authenticated reporter
+ * and the named person are verified as participants in the same job; a CRITICAL report also pages the
+ * safety officer. This general-purpose sheet sends no subject or job, so its reports do not freeze an account.
+ * The two forms must not be merged: they have different consequences, and a person choosing between
+ * them is entitled to know which one they are using.
  *
  * Two rules are enforced here because the server's honesty depends on them:
  *
@@ -106,6 +108,7 @@ fun SafetyIncidentSheet(
         "NONE" -> stringResource(R.string.incident_action_none)
         "FREEZE_ACCOUNT" -> stringResource(R.string.incident_action_freeze_account)
         "FREEZE_AND_PAGE_SAFETY_OFFICER" -> stringResource(R.string.incident_action_freeze_and_page_safety_officer)
+        "PAGE_SAFETY_OFFICER" -> stringResource(R.string.incident_action_page_safety_officer)
         else -> null
     }
 

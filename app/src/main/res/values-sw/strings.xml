@@ -35,11 +35,12 @@
     <string name="incident_submit">Tuma kwa timu ya usalama</string>
     <string name="incident_sending">Inatuma…</string>
     <string name="incident_cancel">Ghairi</string>
-    <string name="incident_high_warning">Ripoti ya Juu inazuia akaunti unayoitaja wakati inachunguzwa. Ripoti ya Hatari sana pia inamwita afisa wa usalama aliye zamu.</string>
+    <string name="incident_high_warning">Fomu hii haitaji akaunti wala kazi, kwa hiyo haitazuia akaunti. Ripoti ya Hatari sana pia humjulisha afisa wa usalama aliye zamu.</string>
 
     <string name="incident_action_none">Ripoti yako imerekodiwa na imepangwa kwa timu ya usalama. Hakuna akaunti iliyozuiwa.</string>
     <string name="incident_action_freeze_account">Ripoti yako imerekodiwa na akaunti uliyoitaja imezuiwa wakati inachunguzwa. Hawawezi kupokea kazi.</string>
     <string name="incident_action_freeze_and_page_safety_officer">Ripoti yako imerekodiwa, akaunti uliyoitaja imezuiwa, na afisa wa usalama aliye zamu ameitwa.</string>
+    <string name="incident_action_page_safety_officer">Ripoti yako muhimu imerekodiwa na afisa wa usalama ameitwa. Hakuna akaunti iliyozuiwa kwa sababu hukutaja mtu yeyote.</string>
 
     <string name="escrow_release_action">Idhinisha na Toa (%1$s)</string>
     <string name="escrow_releasing">Inatoa kwa seva...</string>
@@ -284,7 +285,25 @@
     <string name="appeal_title">Kata rufaa dhidi ya kizuizi</string>
     <string name="appeal_explainer">Kama tulizuia akaunti yako kwa sababu ya ripoti ya usalama, unaweza kuomba mtu asiyeshiriki kuangalia tena. Tueleze kilichotokea kwa upande wako.</string>
     <string name="appeal_reference_label">Kumbukumbu kutoka kwa ujumbe wa kizuizi</string>
-    <string name="appeal_reference_help">Inaanza na SAFETY- ikifuatiwa na herufi na namba. Utaipata kwenye ujumbe unaokueleza kuhusu kizuizi.</string>
+    <string name="appeal_reference_help">Chagua kizuizi hapo juu, au weka kumbukumbu yake ya SAFETY- ikiwa unayo.</string>
+    <string name="appeal_cases_title">Rekodi za vizuizi vyako</string>
+    <string name="appeal_cases_loading">Inapakia historia ya vizuizi vyako…</string>
+    <string name="appeal_cases_empty">Hakuna rekodi ya kizuizi iliyopatikana kwa akaunti hii.</string>
+    <string name="appeal_cases_refresh">Onyesha upya orodha ya vizuizi</string>
+    <string name="appeal_case_reference">Kumbukumbu: %1$s</string>
+    <string name="appeal_case_active">Kizuizi hiki bado kinafanya kazi.</string>
+    <string name="appeal_case_expired">Muda wa kizuizi hiki umeisha.</string>
+    <string name="appeal_case_pending">Rufaa yako inasubiri kupitiwa.</string>
+    <string name="appeal_case_decided">Mkaguzi ameamua: %1$s.</string>
+    <string name="appeal_case_not_appealable">Uamuzi huu haujawekwa kuwa wa kukatiwa rufaa.</string>
+    <string name="appeal_case_rationale">Sababu ya mkaguzi: %1$s</string>
+    <string name="appeal_case_use">Tumia kumbukumbu hii</string>
+    <string name="appeal_action_suspension">Kusimamishwa kwa akaunti</string>
+    <string name="appeal_action_restriction">Kizuizi cha akaunti</string>
+    <string name="appeal_action_termination">Kusitishwa kwa akaunti</string>
+    <string name="appeal_action_warning">Onyo</string>
+    <string name="appeal_action_unknown">Uamuzi wa usalama</string>
+    <string name="appeal_outcome_unknown">uamuzi umerekodiwa</string>
     <string name="appeal_statement_label">Ungependa mkaguzi ajue nini? (si lazima)</string>
     <string name="appeal_submit">Tuma rufaa yangu</string>
     <string name="appeal_sending">Inatuma...</string>

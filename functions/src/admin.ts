@@ -79,8 +79,8 @@ export type AdminAuditAction =
   // Requirement 48: a safety restriction was appealed, or an appeal against one was decided.
   //
   // DECIDE is the operator action and shares the dispute-appeal shape, but it is a separate value because the
-  // two are governed by different modules and a narrower capability (`incident.investigate`). Folding them
-  // together would make "which appeals did this officer decide" unanswerable across the two pipelines.
+  // two are governed by different modules and narrower capabilities (`appeal.decide` versus `dispute.decide`).
+  // Folding them together would make "which appeals did this officer decide" unanswerable across the pipelines.
   | "SAFETY_APPEAL_DECIDE"
   // SAFETY-014: the final decision on an account recovery. Its own action rather than reusing
   // DATA_ACCESS, because a recovery changes who controls an account and the audit must name that act.
@@ -266,10 +266,12 @@ export const ADMIN_AUDIT_ACTIONS: readonly AdminAuditAction[] = [
   // `ANNOUNCEMENT_PUBLISHED`/`ANNOUNCEMENT_WITHDRAWN` (Requirement 49).
   //
   // That is a latent defect of exactly the kind this repository's guards exist to catch, found only because
-  // adding a sixth action made the test exercise the list. The comment stays so the next person adding an
-  // action checks BOTH places -- and the test that compares the two is the real fix.
+  // adding a sixth action made the test exercise the list. The same review also found that GAP-010 declared
+  // `TRADE_LICENCE_DECIDE` in the type and callable but omitted it from this runtime array, so its first audit
+  // attempt failed validation. Keep every typed action in this array and exercise new actions through tests.
   "SAFETY_APPEAL_DECIDE",
   "RECOVERY_DECIDE",
+  "TRADE_LICENCE_DECIDE",
   "MAINTENANCE_ENTERED",
   "MAINTENANCE_EXITED",
   "ANNOUNCEMENT_PUBLISHED",
