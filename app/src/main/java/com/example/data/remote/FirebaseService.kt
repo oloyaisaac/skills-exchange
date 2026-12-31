@@ -6058,7 +6058,9 @@ class FirebaseService(private val context: Context? = null) {
      *
      * Written to `users/{uid}` — the authenticated owner may create/update their own
      * document (see `firestore.rules` MODULE 2). Worker KYC/activation is intentionally NOT
-     * stored here: `worker_kyc` is the authoritative, admin-controlled source.
+     * stored here: `worker_kyc` is the authoritative, admin-controlled source. The user document also
+     * carries server-owned eligibility and legacy hold fields, so this identity mirror must merge its
+     * declared fields rather than replace the entire document and erase a decision.
      */
     suspend fun saveUserIdentity(profile: UserProfileEntity): Boolean {
         val db = firestore ?: return false
@@ -6077,7 +6079,8 @@ class FirebaseService(private val context: Context? = null) {
                     "backupContactName" to profile.backupContactName,
                     "backupContactPhone" to profile.backupContactPhone,
                     "updatedAtTimestamp" to System.currentTimeMillis()
-                )
+                ),
+                com.google.firebase.firestore.SetOptions.merge()
             ).await()
             true
         } catch (cancelled: kotlinx.coroutines.CancellationException) {

@@ -188,6 +188,17 @@ const seedEnforcementState = async (uid, overrides = {}) => env.withSecurityRule
   await setDoc(doc(context.firestore(), "users", uid, "enforcement", "current"), enforcementState(uid, overrides));
 });
 
+// Rules seed data only: the production activation writer is the atomic Admin callable. Direct quote tests
+// that are about a different gate must explicitly establish this prerequisite rather than inheriting an
+// inactive/default provider row and passing for the wrong reason.
+const seedActivatedProviders = async (...uids) => env.withSecurityRulesDisabled(async (context) => {
+  const db = context.firestore();
+  for (const uid of uids) {
+    await setDoc(doc(db, "users", uid), { fullName: "Worker" }, { merge: true });
+    await setDoc(doc(db, "providers", uid), { name: "Worker", isActivated: true }, { merge: true });
+  }
+});
+
 const as = (uid, token) => env.authenticatedContext(uid, token).firestore();
 
 /**
@@ -262,6 +273,7 @@ test("accept_job Rules gate blocks direct quote creation from a restricted worke
     proposedHours: 2, totalQuoteMinor: 40000, status: "PENDING",
   });
 
+  await seedActivatedProviders(WORKER);
   await seedEnforcementState(WORKER, { restrictionUntil: { accept_job: new Date(Date.now() + 60_000) } });
   await assertFails(quote("quote_accept_job_restricted"));
 
@@ -948,11 +960,28 @@ test("unverified profile deletion requires fresh auth while decision records req
   await assertFails(deleteDoc(doc(as(OWNER, freshAuth()), "users", OWNER)));
 });
 
-test("nobody can grant themselves a privileged flag", async () => {
+test("nobody can grant or clear a privileged or legacy suspension flag", async () => {
   const db = as(OWNER, freshAuth());
   await assertFails(updateDoc(doc(db, "users", OWNER), { admin: true }));
   await assertFails(updateDoc(doc(db, "users", OWNER), { isWorkerActivated: true }));
   await assertFails(updateDoc(doc(db, "users", OWNER), { workerKycStatus: "APPROVED" }));
+
+  const legacyHoldFields = ["suspended", "isSuspended", "isRestricted"];
+  for (const field of legacyHoldFields) {
+    await assertFails(updateDoc(doc(db, "users", OWNER), { [field]: true }));
+  }
+  // Clearing a flag is just as sensitive as setting it: an old hold cannot be laundered away by
+  // editing the profile before the canonical-state reconciliation scans the account.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await updateDoc(doc(context.firestore(), "users", OWNER), {
+      suspended: true,
+      isSuspended: true,
+      isRestricted: true,
+    });
+  });
+  for (const field of legacyHoldFields) {
+    await assertFails(updateDoc(doc(db, "users", OWNER), { [field]: false }));
+  }
 });
 
 // FINDING SEC-1 (final review): the payout destination was owner-writable, which defeated both
@@ -1033,15 +1062,22 @@ test("SEC-1: a brand-new account cannot be created already verified for payout",
 });
 
 // AUDIT-R19 (Admin): `create` was owner-only with no field restriction, so the very first write of a
-// brand-new account could carry a privileged flag that `update` would refuse. Same five fields.
-test("a brand-new account cannot be created with privileged flags already set", async () => {
-  for (const userId of ["newbie_admin", "newbie_kyc", "newbie_activated", "newbie_training"]) {
+// brand-new account could carry a privileged flag that `update` would refuse. The same denylist guards
+// both paths, including the legacy suspension markers.
+test("a brand-new account cannot be created with privileged or legacy suspension flags", async () => {
+  for (const userId of [
+    "newbie_admin", "newbie_kyc", "newbie_activated", "newbie_training",
+    "newbie_suspended", "newbie_is_suspended", "newbie_restricted",
+  ]) {
     const db = as(userId, freshAuth());
     const privileged = {
       newbie_admin: { admin: true },
       newbie_kyc: { workerKycStatus: "APPROVED" },
       newbie_activated: { isWorkerActivated: true },
       newbie_training: { trainingCompleted: true },
+      newbie_suspended: { suspended: true },
+      newbie_is_suspended: { isSuspended: true },
+      newbie_restricted: { isRestricted: true },
     }[userId];
     await assertFails(
       setDoc(doc(db, "users", userId), { fullName: "New", phoneNumber: "+256700000009", ...privileged })
@@ -2685,6 +2721,8 @@ test("quote authorization follows canonical KYC status and only falls back to le
       await setDoc(doc(db, "users", uid, "enforcement", "current"), enforcementState(uid));
     }
   });
+  await seedActivatedProviders(approvable, rejectedWithStaleApproval, approvedWithStaleRejection,
+    malformedCanonical, paddedCanonical, legacyOnly);
 
   const quote = {
     jobId: openJob,
@@ -2726,12 +2764,71 @@ test("quote authorization follows canonical KYC status and only falls back to le
     await setDoc(doc(db, "users", "worker_kyc_pending", "enforcement", "current"),
       enforcementState("worker_kyc_pending"));
   });
+  await seedActivatedProviders("worker_kyc_pending");
   await assertFails(
     setDoc(doc(as("worker_kyc_pending", freshAuth()), "job_quotes", "quote_from_unapproved"), {
       ...quote,
       workerId: "worker_kyc_pending",
     })
   );
+});
+
+test("FULL-021: direct Firestore quote creates require current provider activation, not KYC alone", async () => {
+  const inactive = "worker_quote_inactive_activation";
+  const active = "worker_quote_active_activation";
+  const missingProvider = "worker_quote_missing_provider";
+  const malformedProvider = "worker_quote_malformed_provider";
+  const legacyHoldCases = ["users", "providers"].flatMap((collectionName) =>
+    ["suspended", "isSuspended", "isRestricted"].map((field) => ({
+      collectionName,
+      field,
+      uid: `worker_quote_legacy_${collectionName}_${field}`,
+    })));
+  const workerIds = [inactive, active, missingProvider, malformedProvider,
+    ...legacyHoldCases.map(({ uid }) => uid)];
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    for (const uid of workerIds) {
+      await setDoc(doc(db, "worker_kyc", uid), { status: "APPROVED" });
+      await setDoc(doc(db, "users", uid), { fullName: "Worker" });
+      await setDoc(doc(db, "users", uid, "enforcement", "current"), enforcementState(uid));
+    }
+    await setDoc(doc(db, "providers", inactive), { isActivated: false });
+    await setDoc(doc(db, "providers", active), { isActivated: true });
+    // Deliberately no providers/{uid} document for missingProvider.
+    await setDoc(doc(db, "providers", malformedProvider), { isActivated: "true" });
+    for (const { collectionName, field, uid } of legacyHoldCases) {
+      await setDoc(doc(db, "providers", uid), { isActivated: true });
+      await updateDoc(doc(db, collectionName, uid), { [field]: true });
+    }
+  });
+
+  const quote = (workerId, id) => setDoc(doc(as(workerId, freshAuth()), "job_quotes", id), {
+    jobId: JOB_REQUEST,
+    workerId,
+    workerName: "Worker",
+    proposedRate: 20000,
+    proposedHours: 2,
+    totalQuoteMinor: 40000,
+    status: "PENDING",
+  });
+
+  // Approved KYC and a clear enforcement aggregate do not grant direct Rules authority while the
+  // provider is inactive/absent/malformed, or when a legacy server-owned hold remains on either row.
+  await assertFails(quote(inactive, "quote_inactive_provider_refused"));
+  await assertFails(quote(missingProvider, "quote_missing_provider_refused"));
+  await assertFails(quote(malformedProvider, "quote_malformed_provider_refused"));
+  for (const { collectionName, field, uid } of legacyHoldCases) {
+    await assertFails(quote(uid, `quote_legacy_${collectionName}_${field}_refused`));
+  }
+  await assertSucceeds(quote(active, "quote_active_provider_control"));
+
+  // A later server-side deactivation closes a fresh direct-create attempt; the earlier proposal is not
+  // rewritten, and the Rules path does not cache its first eligibility decision.
+  await env.withSecurityRulesDisabled(context => updateDoc(doc(context.firestore(), "providers", active), {
+    isActivated: false,
+  }));
+  await assertFails(quote(active, "quote_after_provider_deactivation_refused"));
 });
 
 /**
@@ -2775,6 +2872,7 @@ test("a refused job cannot be quoted on, and an ordinary job still can", async (
     await setDoc(doc(db, "worker_kyc", quoter), { status: "APPROVED" });
     await setDoc(doc(db, "users", quoter, "enforcement", "current"), enforcementState(quoter));
   });
+  await seedActivatedProviders(quoter);
 
   const quote = (jobId) => ({
     jobId,
@@ -2816,6 +2914,7 @@ test("a job hidden without the REFUSED marker is also not quotable", async () =>
     await setDoc(doc(db, "worker_kyc", quoter), { status: "APPROVED" });
     await setDoc(doc(db, "users", quoter, "enforcement", "current"), enforcementState(quoter));
   });
+  await seedActivatedProviders(quoter);
   await assertFails(
     setDoc(doc(as(quoter, freshAuth()), "job_quotes", "quote_gap009_hidden"), {
       jobId: hiddenJob,
@@ -2857,8 +2956,12 @@ test("GAP-010: an unlicensed worker cannot quote for a regulated trade, and can 
     await setDoc(doc(db, "jobs", carpentryJob), openJob("Carpentry"));
     await setDoc(doc(db, "worker_kyc", licensed), { status: "APPROVED" });
     await setDoc(doc(db, "worker_kyc", unlicensed), { status: "APPROVED" });
+    await setDoc(doc(db, "users", licensed), { fullName: "Worker" });
+    await setDoc(doc(db, "users", unlicensed), { fullName: "Worker" });
     await setDoc(doc(db, "users", licensed, "enforcement", "current"), enforcementState(licensed));
     await setDoc(doc(db, "users", unlicensed, "enforcement", "current"), enforcementState(unlicensed));
+    await setDoc(doc(db, "providers", licensed), { isActivated: true });
+    await setDoc(doc(db, "providers", unlicensed), { isActivated: true });
     // Only the licensed worker holds one, and only for Electrical.
     await setDoc(doc(db, "trade_licences", `${licensed}_Electrical`), {
       trade: "Electrical",
@@ -2912,7 +3015,9 @@ test("GAP-010: a licence for the wrong trade, an unapproved licence and an expir
     }));
     for (const uid of [plumber, pending, expired]) {
       await setDoc(doc(db, "worker_kyc", uid), { status: "APPROVED" });
+      await setDoc(doc(db, "users", uid), { fullName: "Worker" });
       await setDoc(doc(db, "users", uid, "enforcement", "current"), enforcementState(uid));
+      await setDoc(doc(db, "providers", uid), { isActivated: true });
     }
     // A plumbing licence on an electrical job. A single "has a licence" boolean would let this through.
     await setDoc(doc(db, "trade_licences", `${plumber}_Plumbing`), {
@@ -4672,6 +4777,7 @@ test("GAP-026: a quote's fee stamp must be internally consistent, and legacy quo
   await env.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await setDoc(doc(db, "worker_kyc", worker), { status: "APPROVED" });
+    await setDoc(doc(db, "providers", worker), { isActivated: true });
     await setDoc(doc(db, "users", worker), {
       adultConfirmed: true,
       ageConfirmedAt: Date.now() - 60_000,
@@ -5084,6 +5190,7 @@ test("pending and accepted quotes cannot be deleted by any client actor", async 
 });
 
 test("quote mutation denial retains the legacy pending-create and party-read controls", async () => {
+  await seedActivatedProviders(WORKER);
   const id = "full039_quote_control";
   await assertSucceeds(setDoc(doc(as(WORKER), "job_quotes", id), {
     jobId: JOB_REQUEST, workerId: WORKER, workerName: "Worker",
@@ -5102,6 +5209,7 @@ const pendingQuoteSubmission = (extra = {}) => ({
 });
 
 test("quote creation is an explicit pending proposal, never a pre-decided case", async () => {
+  await seedActivatedProviders(WORKER);
   const db = as(WORKER);
   await assertSucceeds(setDoc(doc(db, "job_quotes", "q17_pending_control"), pendingQuoteSubmission()));
   let counter = 0;
@@ -5119,6 +5227,7 @@ test("quote creation is an explicit pending proposal, never a pre-decided case",
 test("quote creation cannot smuggle authority fields or a different payload id, even for privileged clients", async () => {
   // Own-worker positive controls matter: a missing KYC or worker-id mismatch must not mask the gate.
   await env.withSecurityRulesDisabled(ctx => setDoc(doc(ctx.firestore(), "worker_kyc", ADMIN), { status: "APPROVED" }));
+  await seedActivatedProviders(WORKER, ADMIN);
   let counter = 0;
   for (const [uid, db] of [
     [WORKER, as(WORKER)], [ADMIN, as(ADMIN, adminAuth())],
@@ -5136,6 +5245,7 @@ test("quote creation cannot smuggle authority fields or a different payload id, 
 });
 
 test("quote creation admits optional proposal metadata but rejects malformed or unsafe numeric values", async () => {
+  await seedActivatedProviders(WORKER);
   const db = as(WORKER);
   await assertSucceeds(setDoc(doc(db, "job_quotes", "q17_metadata_control"), pendingQuoteSubmission({
     id: "q17_metadata_control", workerName: "Worker", notes: "Two hours", submittedAt: Date.now(), respondedAt: 0,

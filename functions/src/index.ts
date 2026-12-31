@@ -11488,9 +11488,12 @@ export const getSafetyAppealQueue = functions.runWith(callable()).https.onCall(a
  * the issuer and appellant as reviewers (`SELF_REVIEW`), and this callable must not bypass that rule; a
  * violation is returned as an explicit precondition failure.
  *
- * OVERTURNED or REDUCED lifts the restriction by expiring the enforcement record. That write is the same
- * field `isRestrictedAt` reads, so there is still exactly one notion of "cannot accept work". The appeal
- * outcome, optional expiry, and operator audit are committed in one transaction.
+ * OVERTURNED lifts only this decision's revocations and rebuilds the aggregate from all remaining
+ * enforcement history. REDUCED is deliberately refused here: the callable has no separately approved
+ * reduced-expiry field or policy, and treating the decision timestamp as an expiry would silently turn a
+ * reduction into an immediate lift. No appeal or restriction write is made for that outcome until the
+ * owner defines the missing rule. Accepted appeal decisions and any restriction changes commit with the
+ * operator audit in one transaction.
  */
 export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
@@ -11523,6 +11526,12 @@ export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(asy
     throw new functions.https.HttpsError(
       "invalid-argument",
       `Outcome must be one of ${APPEAL_OUTCOMES.join(", ")}.`
+    );
+  }
+  if (outcome === "REDUCED") {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "REDUCED is unavailable until an approved reduced-expiry policy is defined. No appeal outcome or restriction change was recorded."
     );
   }
   // A decision with no reason is not reviewable by the person it is about, which defeats the point.
@@ -11576,7 +11585,7 @@ export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(asy
         throw new functions.https.HttpsError("failed-precondition", String(e?.message || e));
       }
 
-      const liftsRestriction = outcome === "OVERTURNED" || outcome === "REDUCED";
+      const liftsRestriction = outcome === "OVERTURNED";
       const enforcementFenceRef = liftsRestriction
         ? db.collection(ENFORCEMENT_FENCE_COLLECTION).doc(record.targetUid)
         : undefined;
@@ -11598,12 +11607,10 @@ export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(asy
 
       transaction.update(appealDocumentRef, { ...decided, rationale });
 
-      // OVERTURNED clears this decision's revocations; REDUCED shortens a timed decision to the
-      // review time. The same transaction writes that retained history and its authoritative aggregate.
+      // OVERTURNED clears only this decision's revocations. The same transaction writes the retained
+      // history and rebuilds its authoritative aggregate; no other enforcement record is modified.
       if (liftsRestriction && enforcementFenceRef && enforcementFence && enforcementState && enforcementHistory) {
-        const recordPatch: { revoked?: readonly string[]; expiresAt?: number; liftedByAppeal: string } = outcome === "OVERTURNED"
-          ? { revoked: [], liftedByAppeal: appealRef }
-          : { expiresAt: decidedAt, liftedByAppeal: appealRef };
+        const recordPatch = { revoked: [], liftedByAppeal: appealRef } as const;
         transaction.update(recordDocumentRef, recordPatch);
         const projectedRecords = enforcementRecordsFromQuery(enforcementHistory).map((historyRecord) =>
           historyRecord.enforcementRef === record.enforcementRef
@@ -11623,11 +11630,11 @@ export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(asy
         capability: "appeal.decide",
         reason: rationale,
         before: { appealRef, outcome: "PENDING" },
-        after: { outcome, restrictionLifted: outcome !== "UPHELD" },
+        after: { outcome, restrictionLifted: outcome === "OVERTURNED" },
         transaction,
       });
 
-      return { appealRef, outcome, restrictionLifted: outcome !== "UPHELD" };
+      return { appealRef, outcome, restrictionLifted: outcome === "OVERTURNED" };
     });
   } catch (error: any) {
     if (error instanceof functions.https.HttpsError) throw error;

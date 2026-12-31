@@ -199,8 +199,14 @@ class SecurityRulesInvariantsTest {
     }
 
     @Test
-    fun `privileged fields and the money ledger stay server-owned`() {
+    fun `legacy hold fields, privileged fields and the money ledger stay server-owned`() {
         assertTrue(firestore.contains("touchesPrivilegedUserFields()"))
+        val userUpdateFields = block(firestore, "function touchesPrivilegedUserFields()")
+        val userCreateFields = block(firestore, "function createsPrivilegedUserFields()")
+        for (field in listOf("suspended", "isSuspended", "isRestricted")) {
+            assertTrue("$field must be protected on user updates", userUpdateFields.contains("'$field'"))
+            assertTrue("$field must be protected on user creation", userCreateFields.contains("'$field'"))
+        }
         val transactions = block(firestore, "match /momo_transactions/{txId}")
         assertTrue(
             "clients cannot create ledger rows",

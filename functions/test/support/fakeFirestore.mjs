@@ -30,7 +30,7 @@ const SENTINEL_DOC_ID = "__name__";
 /** Field paths used in queries are top-level names in this backend; keep the mapping explicit. */
 function fieldValue(data, field) {
   if (String(field) === SENTINEL_DOC_ID) return data.__path ?? data.__id;
-  return data[field];
+  return typeof field === "string" && field.includes(".") ? getFieldPath(data, field) : data[field];
 }
 
 function compare(a, b) {
@@ -224,6 +224,13 @@ class Query {
     if (values.length === 1 && typeof values[0]?.data === "function") {
       const snap = values[0];
       values = this.order.map(({ field }) => String(field) === SENTINEL_DOC_ID ? snap.ref.path : snap.get(field));
+    } else if (values.length === 1 && typeof values[0] === "string" && this.order.length === 1 &&
+        String(this.order[0].field) === SENTINEL_DOC_ID && typeof this.groupId !== "string") {
+      // Firestore accepts a document ID string as the cursor for a single-collection
+      // `orderBy(FieldPath.documentId())`. Query results carry full paths internally so the fake uses
+      // the same cursor representation after accepting that public SDK form. Collection-group IDs are
+      // path-shaped and intentionally keep their supplied cursor.
+      values = [`${this.collectionPath}/${values[0]}`];
     }
     if (values.length !== this.order.length) throw new Error("FakeFirestore: incomplete cursor");
     const next = this._derive(this.filters, this.limitCount, this.order);

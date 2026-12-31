@@ -118,7 +118,8 @@ fun SafetyAppealQueueSheet(
 
                         Text(text = stringResource(R.string.appeal_queue_outcome_label), fontSize = 12.sp, color = Slate700)
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf("OVERTURNED", "REDUCED", "UPHELD").forEach { value ->
+                            // The server refuses REDUCED until its replacement-expiry policy and input are approved.
+                            listOf("OVERTURNED", "UPHELD").forEach { value ->
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.fillMaxWidth().clickable { onOutcomeChange(value) }
@@ -132,7 +133,6 @@ fun SafetyAppealQueueSheet(
                                         // own does not tell an operator that somebody's income resumes.
                                         text = when (value) {
                                             "OVERTURNED" -> stringResource(R.string.appeal_outcome_overturned)
-                                            "REDUCED" -> stringResource(R.string.appeal_outcome_reduced)
                                             else -> stringResource(R.string.appeal_outcome_upheld)
                                         },
                                         fontSize = 12.sp,

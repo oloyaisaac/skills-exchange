@@ -617,6 +617,30 @@ service cloud.firestore {
           get(/databases/$(database)/documents/worker_kyc/$(request.auth.uid)).data);
     }
 
+    // FULL-021: the direct legacy proposal path is independently authorized by Rules, so an approved KYC
+    // record alone cannot make an inactive or not-yet-activated account quotable. `isActivated` is
+    // server-owned on providers/{uid}; only the atomic activation callable can set it. A missing provider
+    // row or a missing/non-boolean field is not evidence of activation.
+    function isWorkerProviderActivated() {
+      return isAuthenticated() &&
+        exists(/databases/$(database)/documents/providers/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/providers/$(request.auth.uid)).data.get('isActivated', false) == true;
+    }
+
+    // Match quoteWorkflow's compatibility gate while legacy hold rows remain in use. The aliases are
+    // server-only on both user and provider documents; missing fields are the normal non-held state,
+    // while explicit true or a malformed non-boolean value does not satisfy strict false equality.
+    function hasNoLegacyWorkerHold(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid)) &&
+        get(/databases/$(database)/documents/users/$(uid)).data.get('suspended', false) == false &&
+        get(/databases/$(database)/documents/users/$(uid)).data.get('isSuspended', false) == false &&
+        get(/databases/$(database)/documents/users/$(uid)).data.get('isRestricted', false) == false &&
+        exists(/databases/$(database)/documents/providers/$(uid)) &&
+        get(/databases/$(database)/documents/providers/$(uid)).data.get('suspended', false) == false &&
+        get(/databases/$(database)/documents/providers/$(uid)).data.get('isSuspended', false) == false &&
+        get(/databases/$(database)/documents/providers/$(uid)).data.get('isRestricted', false) == false;
+    }
+
     // GAP-010: the trades that need a licence are duplicated ON PURPOSE in three places -- this list,
     // `functions/src/tradeLicensing.ts` (the reasoning and the tests) and the client's
     // `TradeLicensing` -- because a rule cannot import TypeScript and a callable cannot read rules.
@@ -681,11 +705,16 @@ service cloud.firestore {
       // freely editable, because those are data the person is the authority on and a wrong value is a
       // clerical error rather than a claim about who they are.
       //
+      // SAFETY-003 / INT-013: legacy `suspended`, `isSuspended`, and `isRestricted` fields remain read by
+      // quote eligibility while older accounts are reconciled. They are not canonical history, but an
+      // owner who could clear them before the migration ran could launder an old hold into an empty
+      // projection. Keep them server-only until policy-approved reconciliation replaces that fallback.
+      //
       // The field list stays on ONE line deliberately: `scripts/check_rules_field_parity.mjs` bounds
       // this helper at its first closing brace and reads the list with a single-line regex, and a guard
       // that silently stops seeing a list is worse than a long line.
       return request.resource.data.diff(resource.data).affectedKeys()
-        .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted', 'phoneVerified', 'momoNumberVerified', 'momoNumber', 'momoNumberUpdatedAt', 'phoneNumberVerifiedAt']);
+        .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted', 'phoneVerified', 'momoNumberVerified', 'momoNumber', 'momoNumberUpdatedAt', 'phoneNumberVerifiedAt', 'suspended', 'isSuspended', 'isRestricted']);
     }
 
     // AUDIT-R19: the create-side twin of the rule above. `create` has no prior document, so it cannot
@@ -699,7 +728,7 @@ service cloud.firestore {
       // because a brand-new account created with `phoneVerified: true` and a `momoNumber` would skip
       // verification just as effectively as an update would.
       return request.resource.data.keys()
-        .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted', 'phoneVerified', 'momoNumberVerified', 'momoNumber', 'momoNumberUpdatedAt', 'phoneNumberVerifiedAt']);
+        .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted', 'phoneVerified', 'momoNumberVerified', 'momoNumber', 'momoNumberUpdatedAt', 'phoneNumberVerifiedAt', 'suspended', 'isSuspended', 'isRestricted']);
     }
 
     // GAP-008 AC2: the age confirmation is SERVER-WRITTEN, so it is protected separately from the
@@ -894,6 +923,8 @@ service cloud.firestore {
         && isPendingQuoteSubmission()
         && enforcementAllows(request.auth.uid, 'accept_job')
         && isWorkerKycApproved()
+        && isWorkerProviderActivated()
+        && hasNoLegacyWorkerHold(request.auth.uid)
         && request.resource.data.workerId == request.auth.uid
         && request.resource.data.jobId is string
         && exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId))
