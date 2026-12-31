@@ -96,8 +96,8 @@
 +>
 +> **Earlier guard snapshot retained:** this section previously recorded 149 of 150 guards and a
 > pure-core coverage measurement of **97.75 / 90.50 / 97.64**. Those values describe an earlier tree,
-> not the current suite. The current `scripts/*.mjs` glob contains 152 files; the tree-derived expected
-> guard tally is **151 of 152**, with `check_lint_report.mjs` the documented JDK-dependent exception.
+> not the current suite. The current `scripts/*.mjs` glob contains 154 files; the tree-derived expected
+> guard tally is **153 of 154**, with `check_lint_report.mjs` the documented JDK-dependent exception.
 > That tally is not a claim that every script was rerun in this continuation. Earlier in this review,
 > `npm run guard` passed 95 assertions, `npm run guard:workflow` parsed 3 workflows, the Admin50
 > register checker passed, and focused traceability/document/story/trust checks passed.
