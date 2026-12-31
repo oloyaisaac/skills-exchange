@@ -476,6 +476,7 @@ async function reset() {
   // state delete or corrupt this projection explicitly; it is never inferred from a profile row.
   await seedEnforcementState("worker_1");
   await seedEnforcementState("resident_1");
+  await seedEnforcementState(STRANGER.auth.uid);
 }
 
 async function seedConfirmablePayment(id = "atomic-success", jobOverrides = {}, paymentOverrides = {}) {
