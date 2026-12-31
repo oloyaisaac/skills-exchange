@@ -1,0 +1,3 @@
+run: 52991985063
+commit: 3ce0cf0fb614770de672292d1282b879fee33442
+source: firestore-rules

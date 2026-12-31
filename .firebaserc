@@ -1,0 +1,7 @@
+{
+  "projects": {
+    "default": "skills-exchange-f9189",
+    "production": "skills-exchange-f9189",
+    "staging": "skills-exchange-staging-6b2d"
+  }
+}

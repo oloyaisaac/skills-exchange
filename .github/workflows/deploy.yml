@@ -1,0 +1,489 @@
+# N9: deploy the security rules, indexes and Cloud Functions to Firebase.
+#
+# Why this exists: `firebase.json` has declared the targets all along, but nothing in the repository
+# ever ran `firebase deploy`. CI compiled the functions and executed both rule suites against the
+# emulator, and the hardened `firestore.rules` — the file that stops a user granting themselves KYC
+# approval — was never applied to any project. A rules file that is never deployed protects nothing.
+# (A non-compiling rules file also cannot be deployed, which is how that defect stayed invisible: see
+# PR #60, `const` / `is array` in firestore.rules.)
+#
+# This workflow is deliberately manual-only:
+#
+#   * There is no `push` or `pull_request` trigger. Merging or pushing to `main` cannot deploy
+#     production, regardless of whether credentials are configured.
+#   * Only dispatches launched from the trusted `main` workflow definition execute jobs, and the
+#     deployment ref must be reachable from `main`; the target defaults to the `staging` alias.
+#     Production requires selecting `production` AND checking `confirm_production` explicitly.
+#   * It re-runs the same verification CI gates, in this job, so a deployment cannot ship something
+#     those checks would reject. It does not trust "CI was green earlier".
+#   * It only *checks* instead of deploying when the service-account secret is absent, and says so
+#     prominently (warning annotation + workflow summary + step name), rather than silently passing.
+#     No automatic main-push deployment depends on this configuration gap.
+#
+# Required repository configuration (one-time, by an owner):
+#   secret   FIREBASE_SERVICE_ACCOUNT       JSON key for a service account with the roles
+#                                           "Firebase Rules Admin", "Cloud Functions Admin",
+#                                           "Service Account User" and "Cloud Datastore Index Admin"
+#                                           on project skills-exchange-f9189.
+#   secret   GEMINI_API_KEY                 the transcription key (functions define it as a secret)
+#
+# The project ids come from the closed `staging` / `production` aliases in `.firebaserc`, by design,
+# so each dispatched target is reviewable in the repository rather than hidden in CI settings.
+
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Ref to deploy (must be a commit already on main)"
+        required: true
+        type: string
+      # REM-009: the target must be choosable, and it must resolve through an ALIAS rather than a
+      # raw project string. Passing an arbitrary input straight to `--project` can silently fall back
+      # to the default project (production) when the value is empty; map the closed choice to a named
+      # alias instead, and keep staging as the default.
+      environment:
+        description: "Target alias (verify staging project isolation; production contains residents' data)"
+        required: true
+        default: "staging"
+        type: choice
+        options:
+          - staging
+          - production
+      confirm_production:
+        description: "Explicitly authorize a production deploy (required when environment is production)"
+        required: false
+        default: false
+        type: boolean
+
+# Never let two deployments race: two concurrent `firebase deploy` runs on the same project can
+# interleave rules and functions and leave the project in a mixed state.
+concurrency:
+  group: firebase-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    name: Verify before deploying
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Canonical catalogue and generated outputs are current
+        run: npm run catalog:verify
+
+      # The rules must COMPILE before anything is shipped. N9 existed partly because the rules had
+      # never been applied, and they could not have been applied because they did not parse; this
+      # gate makes that failure mode impossible to reintroduce silently.
+      - name: Rules compile and their suite passes
+        run: |
+          set -euo pipefail
+          npm ci --prefix rules-test
+          npm install --no-save --no-audit --no-fund firebase-tools@13
+          npx firebase emulators:exec --config firebase.json --only firestore \
+            --project demo-skills-exchange "npm --prefix rules-test test"
+
+      - name: Storage rules structural check
+        run: node rules-test/storage.rules.check.mjs
+
+      - name: Functions build and their tests pass
+        run: |
+          set -euo pipefail
+          npm ci --prefix functions
+          npm --prefix functions run build
+          npm --prefix functions test
+
+  # ---------------------------------------------------------------------------------------------
+  # MSG-030: the configuration preflight.
+  #
+  # The investigation found the Deploy workflow reporting `success` while steps 6-8 were skipped and
+  # step 9 -- "Report that nothing was deployed" -- carried the job. Two separate defects sat behind
+  # that: the run's *name* claimed a deployment either way, and nothing checked the deployment's own
+  # inputs before attempting it, so a missing `UGATEXT_SENDER_ID` would only have surfaced as silent
+  # degradation inside a deployed function.
+  #
+  # This job answers one question, before anything is shipped: are the inputs this codebase needs to
+  # run messaging actually present? It never prints a value -- `secrets.*` cannot be echoed
+  # conditionally without a real risk of leaking it into a log on an error path, so each check reports
+  # only `present`/`absent`, and the sender ID (not a secret) is checked for *shape*, never echoed.
+  #
+  # A missing service account is reported as NOT DEPLOYED. An absent/malformed sender ID and a partial
+  # UgaText credential pair fail closed before Firebase commands. If both optional UgaText API secrets
+  # are absent, Firebase commands are still attempted rules-first; Firebase may reject the functions
+  # deploy if its required secret values are not provisioned. This manual-only workflow cannot turn
+  # ordinary main pushes into deploys.
+  # ---------------------------------------------------------------------------------------------
+  preflight:
+    if: github.ref == 'refs/heads/main'
+    name: Check deployment configuration
+    runs-on: ubuntu-latest
+    outputs:
+      service_account_present: ${{ steps.check.outputs.service_account }}
+      sender_id_present: ${{ steps.check.outputs.sender_id }}
+      sender_id_valid: ${{ steps.check.outputs.sender_id_valid }}
+      credentials_present: ${{ steps.check.outputs.credentials }}
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Inspect configuration (presence and shape only, never values)
+        id: check
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          SENDER_ID: ${{ vars.UGATEXT_SENDER_ID }}
+          CLIENT_ID: ${{ secrets.UGATEXT_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.UGATEXT_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          present() { [ -n "${1:-}" ] && echo true || echo false; }
+
+          SA="$(present "${SERVICE_ACCOUNT:-}")"
+          SENDER="$(present "${SENDER_ID:-}")"
+          SENDER_VALID=false
+          echo "service_account=$SA" >> "$GITHUB_OUTPUT"
+
+          # The sender ID is ordinary configuration (a repository *variable*, not a secret). It is
+          # checked with the same rule the deployed code applies, so a malformed value is caught here
+          # rather than by every send being refused at runtime.
+          if [ "$SENDER" = "true" ]; then
+            if printf '%s' "$SENDER_ID" | grep -Eq '^[A-Za-z0-9]{3,11}$'; then
+              SENDER_VALID=true
+              echo "sender_id=present" >> "$GITHUB_OUTPUT"
+              echo "sender_id_valid=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "sender_id=present" >> "$GITHUB_OUTPUT"
+              echo "sender_id_valid=false" >> "$GITHUB_OUTPUT"
+              echo "::error title=UGATEXT_SENDER_ID is malformed::The repository variable UGATEXT_SENDER_ID is set but is not 3-11 alphanumeric characters. UgaText will not have approved this value, so every send would be refused at runtime. Fix the variable; do not work around it."
+            fi
+          else
+            echo "sender_id=absent" >> "$GITHUB_OUTPUT"
+            echo "sender_id_valid=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          # Both credentials must arrive together: a half-written pair is a mistake, not a state.
+          if [ -n "${CLIENT_ID:-}" ] && [ -n "${CLIENT_SECRET:-}" ]; then
+            echo "credentials=present" >> "$GITHUB_OUTPUT"
+          elif [ -n "${CLIENT_ID:-}" ] || [ -n "${CLIENT_SECRET:-}" ]; then
+            echo "credentials=partial" >> "$GITHUB_OUTPUT"
+            echo "::error title=UgaText credentials are half-configured::Exactly one of UGATEXT_CLIENT_ID / UGATEXT_CLIENT_SECRET is set in Secret Manager. A partial pair cannot authenticate; set both."
+          else
+            echo "credentials=absent" >> "$GITHUB_OUTPUT"
+          fi
+
+          if [ "$SA" = "true" ] && [ "$SENDER_VALID" = "true" ] && [ -n "${CLIENT_ID:-}" ] && [ -n "${CLIENT_SECRET:-}" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Summarise configuration state
+        run: |
+          set -euo pipefail
+          {
+            echo "## Configuration for ${{ github.event.inputs.environment || 'staging' }}"
+            echo ""
+            echo "| Input | Where it lives | State |"
+            echo "| --- | --- | --- |"
+            echo "| \`FIREBASE_SERVICE_ACCOUNT\` | Repository secret | ${{ steps.check.outputs.service_account == 'true' && '**present**' || '**MISSING**' }} |"
+            echo "| \`UGATEXT_SENDER_ID\` | Repository variable | ${{ steps.check.outputs.sender_id == 'present' && (steps.check.outputs.sender_id_valid == 'true' && '**present, valid**' || '**present, MALFORMED**') || '**MISSING**' }} |"
+            echo "| \`UGATEXT_CLIENT_ID\` / \`_SECRET\` | Secret Manager | ${{ steps.check.outputs.credentials == 'present' && '**present**' || (steps.check.outputs.credentials == 'partial' && '**PARTIAL**' || '**MISSING**') }} |"
+            echo ""
+            if [ "${{ steps.check.outputs.service_account }}" != "true" ]; then
+              echo "No Firebase deployment will run: the repository-level service-account secret is not available to preflight. See \`docs/ops/UGATEXT_CREDENTIALS.md\`."
+            elif [ "${{ steps.check.outputs.sender_id }}" != "present" ] || [ "${{ steps.check.outputs.sender_id_valid }}" != "true" ]; then
+              echo "The deploy job will stop before Firebase commands because the sender-ID parameter is absent or malformed."
+            else
+              echo "The deploy job may deploy to the selected alias if checks and the production confirmation pass. UgaText credential state is shown above; this table is not production-readiness approval."
+            fi
+            echo ""
+            echo "Values are never printed: presence and shape only."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail preflight for a partial UgaText credential pair
+        if: steps.check.outputs.credentials == 'partial'
+        run: |
+          echo "The preflight summary shows one UgaText API credential without its pair. Configure both values or neither before dispatching."
+          exit 1
+
+  deploy:
+    # MSG-030: the job name is computed from the credential check, so a run that skipped the deploy
+    # cannot be quoted as "Deploy rules, indexes and functions -- success". GitHub reports the overall
+    # run as `success` whenever every step that ran succeeded, and "Report that nothing was deployed"
+    # is a step that succeeded at reporting. A name is what a human reads in the run list; make it
+    # say what happened. The `deploy` output below is what any automation must gate on.
+    name: >-
+      ${{ needs.preflight.outputs.service_account_present == 'true'
+          && 'Deploy rules, indexes and functions'
+          || 'NOT DEPLOYED (FIREBASE_SERVICE_ACCOUNT missing)' }}
+    needs: [verify, preflight]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ github.event.inputs.environment || 'staging' }}
+    outputs:
+      deployed: ${{ steps.deploy.outcome == 'success' }}
+      reason: ${{ steps.deploy.outcome == 'success' && 'deployed' || (needs.preflight.outputs.service_account_present == 'true' && steps.credential.outputs.present == 'true' && 'deployment_not_completed' || 'missing_service_account') }}
+    # The workflow default is read-only, but the diagnostics step below force-pushes a record to
+    # `ci-logs` on failure (this sandbox cannot read Actions log blobs). Without this grant the push
+    # exits 128 and the failure arrives with no explanation -- see `ci.yml`, which documents the same
+    # trap. It is scoped to this job rather than the workflow.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # A ref that is not on main must never be deployed, even by manual dispatch: the dispatch input
+      # is user-supplied and this is the one gate that cannot be skipped.
+      #
+      # R29: this used to fetch `--depth=1`. `merge-base --is-ancestor` can only answer from the
+      # commit graph it has, and a depth-1 clone of main contains exactly one commit -- so the check
+      # was really "is the target main's tip", and every other legitimate main commit was refused as
+      # "not on main". It failed closed, which is why it was never noticed: the guard was safe and
+      # quietly unusable, and a release engineer rolling back to an earlier good commit on main got
+      # told they were deploying something unreviewed. Fetch full history for the branch being
+      # checked. Reproduced in a scratch repo: an older on-main commit was REFUSED at depth 1 and
+      # ACCEPTED once the history was there.
+      #
+      # The two failure modes are now reported differently, because "you may not deploy this" and
+      # "this checkout cannot prove where the commit came from" need different fixes.
+      - name: Refuse to deploy anything not reachable from main
+        run: |
+          set -euo pipefail
+          target="${{ github.event.inputs.ref || github.sha }}"
+          # `actions/checkout` gives a depth-1 clone, and a plain `git fetch` into a shallow clone
+          # stays shallow -- the history is still absent and the check still refuses everyone but the
+          # tip. This has to widen the clone, which is the only way `--is-ancestor` has anything to
+          # walk. Cheap: main's full history is a few hundred commits.
+          git fetch --no-tags --unshallow --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main \
+            || git fetch --no-tags --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main
+          if ! git cat-file -e "${target}^{commit}" 2>/dev/null; then
+            echo "::error::commit $target is not present after fetching main; cannot verify it, refusing"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$target" origin/main; then
+            echo "::error::$target is not on main; refusing to deploy"
+            exit 1
+          fi
+          echo "deploying $target (reachable from main)"
+
+      - name: Require explicit confirmation for production
+        env:
+          DEPLOY_ENV: ${{ github.event.inputs.environment || 'staging' }}
+          CONFIRM_PRODUCTION: ${{ github.event.inputs.confirm_production || 'false' }}
+        run: |
+          set -euo pipefail
+          if [ "$DEPLOY_ENV" = "production" ] && [ "$CONFIRM_PRODUCTION" != "true" ]; then
+            echo "::error title=Production confirmation required::Select confirm_production when dispatching a production deploy. No deployment was attempted."
+            exit 1
+          fi
+
+      - name: Check the deploy credential is configured
+        id: credential
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "${SERVICE_ACCOUNT:-}" ]; then
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::FIREBASE_SERVICE_ACCOUNT is not available to this job, so this run deployed nothing. Live Firebase state was not verified. See the header of .github/workflows/deploy.yml for the service-account roles required."
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install firebase-tools
+        if: needs.preflight.outputs.service_account_present == 'true' && steps.credential.outputs.present == 'true'
+        run: npm install --no-save --no-audit --no-fund firebase-tools@13
+
+      - name: Prepare functions and secrets
+        if: needs.preflight.outputs.service_account_present == 'true' && steps.credential.outputs.present == 'true'
+        run: |
+          set -euo pipefail
+          npm ci --prefix functions
+          npm --prefix functions run build
+
+      # MSG-028: `UGATEXT_SENDER_ID` is a `defineString` parameter, and a parameter's value reaches a
+      # deployed function from `functions/.env` (or a CLI prompt). This job runs on a fresh checkout
+      # where that file does not exist -- it is gitignored -- so without this step the parameter would
+      # be empty, `loadUgaTextConfig` would refuse to build a provider, and every UgaText send would be
+      # skipped. That is precisely the S-1 defect: a fully-credentialed deployment sending nothing.
+      #
+      # The value is NOT a secret. It is the approved Sender ID, which appears in every SMS a recipient
+      # receives; it is stored as a repository *variable* so it is reviewable and auditable rather than
+      # hidden in Secret Manager with the credentials. It is written with restricted permissions and
+      # removed in the same job, so it cannot leak into an artefact.
+      - name: Write the deployment parameter file
+        if: needs.preflight.outputs.service_account_present == 'true' && steps.credential.outputs.present == 'true'
+        env:
+          SENDER_ID: ${{ vars.UGATEXT_SENDER_ID }}
+          SMS_PROVIDER_EXPECTED: ${{ vars.SMS_PROVIDER_EXPECTED }}
+          OTP_ENABLED: ${{ vars.UGATEXT_OTP_ENABLED }}
+          OTP_SERVICE_ID: ${{ vars.UGATEXT_OTP_SERVICE_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SENDER_ID:-}" ]; then
+            echo "::error title=UGATEXT_SENDER_ID is not set::The parameter is empty, so the deployed provider cannot be constructed and NO UgaText SMS would be sent. Add the approved Sender ID as the repository variable UGATEXT_SENDER_ID. See docs/ops/UGATEXT_CREDENTIALS.md."
+            exit 1
+          fi
+          # Validate every value before writing dotenv: repository variables must not inject
+          # additional lines or enable a different transport/test mode.
+          if ! [[ "$SENDER_ID" =~ ^[A-Za-z0-9]{3,11}$ ]]; then
+            echo "::error::UGATEXT_SENDER_ID has an invalid shape"
+            exit 1
+          fi
+          if [ -n "${SMS_PROVIDER_EXPECTED:-}" ] && [ "$SMS_PROVIDER_EXPECTED" != "ugatext" ]; then
+            echo "::error::SMS_PROVIDER_EXPECTED must be ugatext"
+            exit 1
+          fi
+          OTP_ENABLED="${OTP_ENABLED:-false}"
+          OTP_SERVICE_ID="${OTP_SERVICE_ID:-default}"
+          if [ "$OTP_ENABLED" != "true" ] && [ "$OTP_ENABLED" != "false" ]; then
+            echo "::error::UGATEXT_OTP_ENABLED must be true or false"
+            exit 1
+          fi
+          if ! [[ "$OTP_SERVICE_ID" =~ ^[A-Za-z0-9_-]{1,128}$ ]]; then
+            echo "::error::UGATEXT_OTP_SERVICE_ID has an invalid shape"
+            exit 1
+          fi
+          if [ "$OTP_ENABLED" != "true" ]; then
+            echo "::warning::UgaText OTP is disabled; phone sign-in will be unavailable. Set UGATEXT_OTP_ENABLED only after Verify approval."
+          fi
+          umask 077
+          {
+            printf 'UGATEXT_SENDER_ID=%s\n' "$SENDER_ID"
+            printf 'UGATEXT_OTP_ENABLED=%s\n' "$OTP_ENABLED"
+            printf 'UGATEXT_OTP_SERVICE_ID=%s\n' "$OTP_SERVICE_ID"
+            printf 'UGATEXT_OTP_TEST_MODE=false\n'
+            # Declared intent. With this set, the deployed code writes a durable alert to
+            # `sms_admin_alerts` if it ever finds itself unable to send over UgaText, instead of
+            # logging a line nobody reads. See `messaging/configuration.ts`.
+            if [ -n "${SMS_PROVIDER_EXPECTED:-}" ]; then
+              printf 'SMS_PROVIDER_EXPECTED=%s\n' "$SMS_PROVIDER_EXPECTED"
+            else
+              printf 'SMS_PROVIDER_EXPECTED=ugatext\n'
+            fi
+          } > functions/.env
+          echo "Wrote functions/.env with 5 parameter(s); no value is echoed to this log."
+
+      # REM-009: resolve the target ONCE, from the declared alias, and fail loudly if the alias is
+      # missing. `node -p require(...)` on a missing key prints "undefined" and exits 0, which would
+      # send `--project undefined` to firebase instead of stopping.
+      - name: Resolve the deploy target
+        id: target
+        env:
+          DEPLOY_ENV: ${{ github.event.inputs.environment || 'staging' }}
+        run: |
+          set -euo pipefail
+          project="$(node -e "
+            const rc = JSON.parse(require('node:fs').readFileSync('.firebaserc', 'utf8'));
+            const env = process.env.DEPLOY_ENV;
+            const id = (rc.projects || {})[env];
+            if (!id) { console.error('no alias named ' + env + ' in .firebaserc'); process.exit(1); }
+            process.stdout.write(id);
+          ")"
+          # A staging deploy must not be able to name production, even if the alias file is wrong.
+          if [ "$DEPLOY_ENV" = "staging" ] && [ "$project" = "skills-exchange-f9189" ]; then
+            echo "::error::the staging alias resolves to the PRODUCTION project; refusing to deploy"
+            exit 1
+          fi
+          echo "project=$project" >> "$GITHUB_OUTPUT"
+          echo "Deploying to $DEPLOY_ENV ($project)"
+
+      - name: Deploy
+        id: deploy
+        if: needs.preflight.outputs.service_account_present == 'true' && steps.credential.outputs.present == 'true'
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ github.workspace }}/.firebase-service-account.json
+          SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          # Written to a file outside version control and deleted in a trap, so the key cannot leak
+          # into later steps, artefacts or logs.
+          umask 077
+          trap 'rm -f "$GOOGLE_APPLICATION_CREDENTIALS"' EXIT
+          printf '%s' "$SERVICE_ACCOUNT" > "$GOOGLE_APPLICATION_CREDENTIALS"
+
+          # Rules and indexes first: if the function deploy fails afterwards, the security boundary is
+          # already the hardened one rather than the stale one.
+          npx firebase deploy --only firestore:rules,firestore:indexes,storage \
+            --project "${{ steps.target.outputs.project }}" --non-interactive
+
+          npx firebase deploy --only functions \
+            --project "${{ steps.target.outputs.project }}" \
+            --non-interactive --force
+
+      - name: Remove the parameter file
+        if: always()
+        run: rm -f functions/.env
+
+      # A missing credential is a CONFIGURATION GAP, not a deploy failure.
+      #
+      # This step reports a missing credential as a configuration gap rather than pretending a
+      # Firebase command failed. The workflow is manual-only now, so the prior push-to-main failure
+      # mode cannot recur; the job name, warning, summary and `deployed` output still make the skipped
+      # deploy explicit. A green manual run is not deployment evidence.
+      - name: Report that nothing was deployed
+        if: needs.preflight.outputs.service_account_present != 'true' || steps.credential.outputs.present != 'true'
+        run: |
+          {
+            echo "## Nothing was deployed"
+            echo ""
+            echo "The required repository-level \`FIREBASE_SERVICE_ACCOUNT\` was not available to preflight, so the Firebase Deploy step was blocked and this run deployed **nothing**."
+            echo ""
+            echo "This run did not apply rules or functions to Firebase. The project's current live state"
+            echo "was not verified here; check it independently before relying on the repository rules."
+            echo ""
+            echo "An owner must add the secret described at the top of \`.github/workflows/deploy.yml\`."
+            echo "Once it exists, an owner must manually dispatch this workflow; pushes and merges to \`main\` never deploy."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=Nothing deployed::This run deployed nothing because the required service-account secret was unavailable; live Firebase state must be checked separately."
+
+      - name: Note the configuration gap in the job summary
+        if: needs.preflight.outputs.service_account_present != 'true' || steps.credential.outputs.present != 'true'
+        run: |
+          {
+            echo "**Deploy job outcome: SKIPPED — nothing was deployed.**"
+            echo ""
+            echo "This is a configuration gap, not a build failure. The job is green because its *checks*"
+            echo "passed; the \`Deploy\` step did not run at all. Do not read a green tick here as proof"
+            echo "that the rules are live; verify the Firebase project separately."
+            echo ""
+            echo "The preflight job's table names the input that is missing."
+            echo "A real deploy failure still fails this job — see the diagnostics step below."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Only reached when an actual deployment attempt failed: `cancelled()` keeps a superseded run
+      # from pushing noise, and `credential.present` keeps the configuration gap out of this path.
+      - name: Publish deploy diagnostics on failure
+        if: failure() && cancelled() == false && needs.preflight.outputs.service_account_present == 'true' && steps.credential.outputs.present == 'true'
+        working-directory: ${{ github.workspace }}
+        run: |
+          # Same channel CI uses: this sandbox cannot read Actions log blobs, so a failure must leave
+          # a readable record on the `ci-logs` branch.
+          mkdir -p ci-logs
+          {
+            printf 'run: %s\ncommit: %s\nsource: deploy\n' "$GITHUB_RUN_ID" "$GITHUB_SHA"
+          } > ci-logs/deploy.README.txt
+          git config user.email "ci@users.noreply.github.com"
+          git config user.name "CI diagnostics"
+          git checkout --orphan ci-logs-deploy
+          git add -f ci-logs
+          git commit -m "ci: deploy diagnostics for $GITHUB_SHA"
+          git push -f origin HEAD:ci-logs-deploy
