@@ -58,11 +58,12 @@ export function unboundedListeners(source, label) {
  *
  * The rule: a server read that returns a SET must either carry a server-side filter that makes the
  * prefix equal to the answer (`where(...)`, so the query selects exactly the rows the question is
- * about), or use `limit(1)` for an existence check. A bare `.limit(n)` on a collection is a scan with
- * a disguised ceiling.
+ * about), use `limit(1)` for an existence check, or be an explicitly cursor-paginated page ordered by
+ * document ID (`orderBy(FieldPath.documentId())` plus `startAfter(...)`). A bare `.limit(n)` on a
+ * collection is a scan with a disguised ceiling.
  *
  * `limit(FILE_CONSTANT)` and `limit(MAX_*)` are treated as backstops when the same call chain also
- * filters; they are still reported if they do not.
+ * filters or uses a stable document-ID cursor; they are still reported if they do not.
  */
 export function serverSideQueries(source, label) {
   const problems = [];
@@ -95,7 +96,11 @@ export function serverSideQueries(source, label) {
     // of that document (one user's push tokens, one user's consent receipts), not of the platform.
     // The bug class is about a query whose cap competes with GLOBAL row count.
     const scopedToParentDoc = /\.doc\(/.test(body.slice(0, body.indexOf(".limit(")));
-    if (!hasServerFilter && !scopedToParentDoc) {
+    // A stable document-ID ordering plus a cursor is a page in a full traversal, not a disguised
+    // global ceiling. The caller must return/advance that cursor; a limit without both pieces still
+    // fails this guard. This is used by the bounded enforcement-state reconciliation CLI.
+    const hasDocumentIdCursor = /\.orderBy\([^)]*documentId\(\)\)/.test(body) && /\.startAfter\(/.test(body);
+    if (!hasServerFilter && !scopedToParentDoc && !hasDocumentIdCursor) {
       const line = source.slice(0, start).split("\n").length;
       problems.push(
         `${label}:${line}: collection(${match[1].trim()}) reads a set with limit(${arg}) and NO .where(...) — ` +
@@ -151,6 +156,16 @@ function runSelfTest() {
   expect(
     "server: a filtered set read passes",
     serverSideQueries('await db.collection("guarantors").where("workerKycId", "in", chunk).get();', "fixed.ts").problems,
+    false,
+  );
+  expect(
+    "server: stable document-ID cursor pages pass without a set filter",
+    serverSideQueries(
+      'let pageQuery = db.collection("users").orderBy(firestore.FieldPath.documentId()); ' +
+        'if (afterUid !== null) pageQuery = pageQuery.startAfter(afterUid); ' +
+        'const page = await pageQuery.limit(pageSize).get();',
+      "reconcile.ts",
+    ).problems,
     false,
   );
   expect(

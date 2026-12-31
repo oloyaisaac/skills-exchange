@@ -617,28 +617,24 @@ service cloud.firestore {
           get(/databases/$(database)/documents/worker_kyc/$(request.auth.uid)).data);
     }
 
-    // FULL-021: the direct legacy proposal path is independently authorized by Rules, so an approved KYC
-    // record alone cannot make an inactive or not-yet-activated account quotable. `isActivated` is
-    // server-owned on providers/{uid}; only the atomic activation callable can set it. A missing provider
-    // row or a missing/non-boolean field is not evidence of activation.
-    function isWorkerProviderActivated() {
-      return isAuthenticated() &&
-        exists(/databases/$(database)/documents/providers/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/providers/$(request.auth.uid)).data.get('isActivated', false) == true;
-    }
-
-    // Match quoteWorkflow's compatibility gate while legacy hold rows remain in use. The aliases are
-    // server-only on both user and provider documents; missing fields are the normal non-held state,
-    // while explicit true or a malformed non-boolean value does not satisfy strict false equality.
-    function hasNoLegacyWorkerHold(uid) {
-      return exists(/databases/$(database)/documents/users/$(uid)) &&
-        get(/databases/$(database)/documents/users/$(uid)).data.get('suspended', false) == false &&
-        get(/databases/$(database)/documents/users/$(uid)).data.get('isSuspended', false) == false &&
-        get(/databases/$(database)/documents/users/$(uid)).data.get('isRestricted', false) == false &&
-        exists(/databases/$(database)/documents/providers/$(uid)) &&
-        get(/databases/$(database)/documents/providers/$(uid)).data.get('suspended', false) == false &&
-        get(/databases/$(database)/documents/providers/$(uid)).data.get('isSuspended', false) == false &&
-        get(/databases/$(database)/documents/providers/$(uid)).data.get('isRestricted', false) == false;
+    // FULL-021 / SAFETY-003: the direct legacy proposal path is independently authorized by Rules, so
+    // approved KYC alone cannot make an inactive account or one with a retained hold quotable. Bind each
+    // row's snapshot once: quote eligibility sits beside the KYC, enforcement, job, and trade checks, and
+    // re-reading the same maps for every alias exhausted Rules' 1000-expression budget on licensed trades.
+    // A missing row, missing activation, explicit hold, or malformed non-boolean hold fails closed.
+    function workerCanCreateQuote(uid) {
+      let userPath = /databases/$(database)/documents/users/$(uid);
+      let providerPath = /databases/$(database)/documents/providers/$(uid);
+      let user = get(userPath).data;
+      let provider = get(providerPath).data;
+      return exists(userPath) && exists(providerPath) &&
+        provider.get('isActivated', false) == true &&
+        user.get('suspended', false) == false &&
+        user.get('isSuspended', false) == false &&
+        user.get('isRestricted', false) == false &&
+        provider.get('suspended', false) == false &&
+        provider.get('isSuspended', false) == false &&
+        provider.get('isRestricted', false) == false;
     }
 
     // GAP-010: the trades that need a licence are duplicated ON PURPOSE in three places -- this list,
@@ -923,8 +919,7 @@ service cloud.firestore {
         && isPendingQuoteSubmission()
         && enforcementAllows(request.auth.uid, 'accept_job')
         && isWorkerKycApproved()
-        && isWorkerProviderActivated()
-        && hasNoLegacyWorkerHold(request.auth.uid)
+        && workerCanCreateQuote(request.auth.uid)
         && request.resource.data.workerId == request.auth.uid
         && request.resource.data.jobId is string
         && exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId))
