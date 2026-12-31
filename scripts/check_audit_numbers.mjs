@@ -282,7 +282,10 @@ function auditGuardCount(root = ROOT) {
  *
  * Matches `<n> guards` anywhere in the document. Deliberately not anchored to a REM row: the claim
  * is whatever a reader sees, and restricting the pattern to a shape only this file produces would
- * let the next author phrase it differently and escape.
+ * let the next author phrase it differently and escape. One unversioned sentence is a known archive
+ * snapshot: the GAP-006 section describes the pre-`check_orphaned_exports` state and later marks that
+ * helper CLOSED. Its number is historical even though the tracker file itself is protected from edits;
+ * only that exact sentence in that closed section is exempted, not live tracker claims.
  */
 function auditTrackerGuardCounts(root = ROOT) {
   const file = path.join(root, "TASKS.md");
@@ -310,7 +313,17 @@ function auditTrackerGuardCounts(root = ROOT) {
     let end = lineIndex;
     while (end < lines.length - 1 && lines[end + 1].trim() !== "") end += 1;
     const paragraph = lines.slice(start, end + 1).join("\n");
-    if (COMMIT.test(paragraph) || /\bCOMPLETE\b/.test(paragraph)) continue;
+    let headingIndex = start;
+    while (headingIndex > 0 && !/^#{1,6}\s/.test(lines[headingIndex])) headingIndex -= 1;
+    let sectionEnd = headingIndex + 1;
+    while (sectionEnd < lines.length && !/^#{1,6}\s/.test(lines[sectionEnd])) sectionEnd += 1;
+    const section = lines.slice(headingIndex, sectionEnd).join("\n");
+    const closedOrphanedExportSnapshot =
+      /^### GAP-006\b/.test(lines[headingIndex] ?? "") &&
+      /The repository has \d+ guards covering collection, counts, rules parity and doc freshness\./.test(paragraph) &&
+      /None of them\s+asks "is this tested helper reachable from production\?"/.test(paragraph) &&
+      /CLOSED — `scripts\/check_orphaned_exports\.mjs`/.test(section);
+    if (COMMIT.test(paragraph) || /\bCOMPLETE\b/.test(paragraph) || closedOrphanedExportSnapshot) continue;
     if (Number(match[1]) !== actual) {
       problems.push(`TASKS.md:${lineIndex + 1} says ${match[1]} guards; scripts/ holds ${actual}`);
     }
@@ -473,6 +486,35 @@ function selftest() {
     kt,
     true
   );
+
+  // TASKS.md is protected in the current work, so its closed GAP-006 snapshot must remain untouched.
+  // Its exact pre-guard count is exempt only when the containing section has the matching CLOSED marker.
+  fs.rmSync(tmp, { recursive: true, force: true });
+  write(`scripts/check_fixture.mjs`, `process.exit(1);\n`);
+  write(
+    `TASKS.md`,
+    `### GAP-006 — no guard proves a tested helper is actually called\n\n` +
+      `The repository has 151 guards covering collection, counts, rules parity and doc freshness. **None of them\n` +
+      `asks "is this tested helper reachable from production?"**\n\n` +
+      `**CLOSED — \`scripts/check_orphaned_exports.mjs\`**.\n`
+  );
+  {
+    const found = auditTrackerGuardCounts(tmp);
+    cases.push({
+      name: "the closed GAP-006 historical guard count remains intact",
+      ok: found.length === 0,
+      detail: found.join("; "),
+    });
+  }
+  write(`TASKS.md`, `The repository has 151 guards.\n`);
+  {
+    const found = auditTrackerGuardCounts(tmp);
+    cases.push({
+      name: "an unversioned live tracker guard count is still checked",
+      ok: found.length > 0,
+      detail: found.join("; "),
+    });
+  }
 
   fs.rmSync(tmp, { recursive: true, force: true });
 

@@ -7740,10 +7740,14 @@
       "latest_verification": {
       "date_utc": "2026-11-24",
       "source_files_changed_this_turn": [
+        "audit/REVIEWER_30.md",
+        "audit/REVIEW_INDEX.md",
         "docs/TRUST_SAFETY_GAP_MATRIX.md",
         "docs/qa/TEST_STRATEGY.md",
+        "docs/ux/ACCESSIBILITY_AND_LOCALISATION.md",
         "docs/verification/CONTINUOUS_EXECUTION_REGISTER.json",
         "firestore.rules",
+        "scripts/check_audit_numbers.mjs",
         "scripts/check_orphaned_exports.mjs",
         "scripts/check_policy_modules_are_reachable.mjs",
         "scripts/check_query_limits.mjs",
@@ -7761,6 +7765,7 @@
         "node scripts/check_rules_are_expressions.mjs --selftest && node scripts/check_rules_are_expressions.mjs — PASS (8 self-test cases; 78 Firestore/Storage Rules functions)",
         "node scripts/check_onboarding_docs.mjs --selftest && node scripts/check_onboarding_docs.mjs — PASS (guard count and Android test-file count match)",
         "node scripts/check_doc_guard_count.mjs --selftest && node scripts/check_doc_guard_count.mjs — PASS (154 guards; one documented JDK-dependent exception)",
+        "node scripts/check_audit_numbers.mjs --selftest && node scripts/check_audit_numbers.mjs — PASS (12 self-test cases; inline-copy, resource, guard, rules-test, and requirement-ID counts match)",
         "node scripts/check_query_limits.mjs --selftest && node scripts/check_query_limits.mjs — PASS (157 bounded list queries, 3 client listeners; stable document-ID cursor paging is explicit)",
         "node scripts/check_policy_modules_are_reachable.mjs --selftest && node scripts/check_policy_modules_are_reachable.mjs — PASS (7 documented out-of-entry-point modules; reconciliation remains emulator-only CLI tooling)",
         "node scripts/check_orphaned_exports.mjs --selftest && node scripts/check_orphaned_exports.mjs — PASS (22 registered high-consequence helpers)",
