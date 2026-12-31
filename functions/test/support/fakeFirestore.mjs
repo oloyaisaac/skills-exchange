@@ -574,23 +574,70 @@ export class FakeFirestore {
   batch() {
     const store = this;
     const ops = [];
-    return {
-      set(ref, value) {
-        ops.push(() => ref.set(value));
+    const batch = {
+      set(ref, value, options) {
+        ops.push({ kind: "set", ref, value, options });
+        return batch;
       },
-      update(ref, value) {
-        ops.push(() => ref.update(value));
+      create(ref, value) {
+        ops.push({ kind: "create", ref, value });
+        return batch;
       },
-      delete(ref) {
-        ops.push(() => {
-          const rows = store.collections.get(ref.collectionPath);
-          if (rows) rows.delete(ref.id);
-        });
+      update(ref, value, precondition) {
+        ops.push({ kind: "update", ref, value, precondition });
+        return batch;
+      },
+      delete(ref, precondition) {
+        ops.push({ kind: "delete", ref, precondition });
+        return batch;
       },
       async commit() {
-        for (const op of ops) await op();
+        // A batch is one Firestore commit, not a series of visible writes. Keep it under the same
+        // commit mutex as transactions and roll every touched row/version back if any precondition or
+        // document operation fails. Returning write results preserves the SDK contract used by CAS code.
+        const previousCommit = store.commitTail ?? Promise.resolve();
+        let releaseCommit;
+        store.commitTail = new Promise(resolve => { releaseCommit = resolve; });
+        await previousCommit;
+        const savedRows = new Map();
+        const writeCount = store.writes.length;
+        for (const op of ops) {
+          const key = `${op.ref.collectionPath}/${op.ref.id}`;
+          if (!savedRows.has(key)) {
+            const rows = store.collections.get(op.ref.collectionPath);
+            savedRows.set(key, {
+              collectionPath: op.ref.collectionPath,
+              id: op.ref.id,
+              value: rows && rows.has(op.ref.id) ? { ...rows.get(op.ref.id) } : undefined,
+              version: store.versionOf(op.ref),
+            });
+          }
+        }
+        try {
+          const results = [];
+          for (const op of ops) {
+            if (op.kind === "set") results.push(await op.ref.set(op.value, op.options));
+            else if (op.kind === "create") results.push(await op.ref.create(op.value));
+            else if (op.kind === "update") results.push(await op.ref.update(op.value, op.precondition));
+            else results.push(await op.ref.delete(op.precondition));
+          }
+          return results;
+        } catch (error) {
+          for (const saved of savedRows.values()) {
+            const rows = store.collections.get(saved.collectionPath);
+            if (saved.value === undefined) rows?.delete(saved.id);
+            else rows?.set(saved.id, saved.value);
+            if (!store.versions) store.versions = new Map();
+            store.versions.set(`${saved.collectionPath}/${saved.id}`, saved.version);
+          }
+          store.writes.length = writeCount;
+          throw error;
+        } finally {
+          releaseCommit();
+        }
       },
     };
+    return batch;
   }
 
     /**

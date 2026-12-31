@@ -23,6 +23,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from "../support/fakeFirestore.mjs";
+import { buildEnforcementState } from "../../lib/enforcement.js";
 
 const TOKEN = (uid, roles) => ({ auth: { uid, token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid, adminRoles: roles } } });
 
@@ -40,6 +41,7 @@ function seeded(isActivated = false) {
     worker_training: { [WORKER]: { status: "COMPLETED" } },
     providers: { [WORKER]: { isActivated, userId: WORKER } },
     users: { [WORKER]: { role: "worker" } },
+    [`users/${WORKER}/enforcement`]: { current: buildEnforcementState([], WORKER, 1) },
   };
 }
 

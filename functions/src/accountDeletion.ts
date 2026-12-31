@@ -18,6 +18,8 @@ export const SINGLE_DOC_COLLECTIONS = [
   "worker_kyc",
   "worker_training",
   "providers",
+  // Internal concurrency metadata only; the actual enforcement records are retained separately.
+  "enforcement_fences",
   "guarantor_submissions",
   // Published profile drafts are keyed directly by the owning Firebase UID.
   "provider_directory",
@@ -244,7 +246,7 @@ export const ERASURE_STEPS: readonly string[] = [
   "Verify ownership of every requested job id before touching it.",
   "Write a server-only account-deletion interaction lock before erasure; retain it on incomplete cleanup and timestamp it after success.",
   "Purge Cloud Storage: users/{uid}/, avatars/{uid}/, public_provider_photos/{uid}/ and jobs/{jobId}/ for the verified jobs.",
-  "Purge Firestore personal documents (users/{uid} + sub-collections, worker_kyc, worker_training, providers, provider_directory, guarantor_submissions).",
+  "Purge Firestore personal documents (users/{uid} + sub-collections, worker_kyc, worker_training, providers, internal enforcement_fences, provider_directory, guarantor_submissions).",
   "Purge chat: every message in the account's own jobs, every message the account wrote in jobs it worked on, and both sides of public-provider contact threads.",
   "Purge query-scoped records: guarantors, notifications, job quotes, public-provider requests and verified service decisions.",
   "Redact -- not delete -- disputes on either side of the account: identity fields are replaced and the complaint, timeline and outcome are kept.",

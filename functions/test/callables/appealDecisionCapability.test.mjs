@@ -11,6 +11,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from "../support/fakeFirestore.mjs";
+import { buildEnforcementState } from "../../lib/enforcement.js";
 
 const TOKEN = (uid, roles) => ({ auth: { uid, token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid, adminRoles: roles } } });
 const SAFETY = TOKEN("safety_1", ["safety_officer"]);
@@ -22,11 +23,23 @@ const LEGACY = { auth: { uid: "legacy_1", token: { admin: true, firebase: { sign
 const NOT_ADMIN = { auth: { uid: "worker_1", token: {} } };
 
 /** The sanction an appeal is about, plus the appeal itself, both seeded in the fake store. */
+function withCanonicalStates(seed) {
+  const rows = seed.enforcement_records ?? {};
+  const records = Object.entries(rows).map(([enforcementRef, data]) => ({ ...data, enforcementRef }));
+  const uids = new Set(["worker-1", ...records.map(record => record.targetUid).filter(uid => typeof uid === "string")]);
+  const states = Object.fromEntries([...uids].map(uid => [
+    `users/${uid}/enforcement`,
+    { current: buildEnforcementState(records.filter(record => record.targetUid === uid), uid, 1) },
+  ]));
+  return { ...seed, ...states };
+}
+
 function seeded(overrides = {}) {
   const now = Date.now();
-  return {
+  return withCanonicalStates({
     enforcement_records: {
       "SAFETY-1": {
+        enforcementRef: "SPOOFED-REFERENCE",
         targetUid: "worker-1",
         action: "SUSPENSION",
         policyRef: "SAFETY_INCIDENT",
@@ -35,6 +48,7 @@ function seeded(overrides = {}) {
         issuedAt: now - 86_400_000,
         expiresAt: now + 86_400_000,
         appealable: true,
+        revoked: ["post_job", "accept_job", "send_message", "receive_payout", "submit_review"],
         status: "ACTIVE",
       },
     },
@@ -49,7 +63,7 @@ function seeded(overrides = {}) {
       },
     },
     ...overrides,
-  };
+  });
 }
 
 const DECISION = { appealRef: "APPEAL-1", outcome: "UPHELD", rationale: "The evidence supports the sanction that was imposed." };
@@ -59,8 +73,28 @@ async function decide(caller, data = DECISION, store = seeded()) {
   return lib.decideSafetyAppeal.run(data, caller);
 }
 
-test("a dispute_investigator commits the appeal, lifted restriction, and audit atomically", async () => {
-  const store = new FakeFirestore(seeded());
+test("a dispute_investigator commits the appeal atomically without clearing an independent restriction", async () => {
+  const initial = seeded({
+    providers: { "worker-1": { isActivated: false } },
+    worker_kyc: { "worker-1": { status: "APPROVED" } },
+    worker_training: { "worker-1": { status: "COMPLETED" } },
+  });
+  const independentExpiresAt = Date.now() + 172_800_000;
+  initial.enforcement_records["SAFETY-OTHER"] = {
+    targetUid: "worker-1",
+    action: "SUSPENSION",
+    policyRef: "INDEPENDENT_SAFETY_CASE",
+    actorUid: "another-officer",
+    issuedAt: Date.now() - 60_000,
+    expiresAt: independentExpiresAt,
+    appealable: true,
+    revoked: ["post_job", "accept_job", "send_message", "receive_payout", "submit_review"],
+  };
+  const allInitialRecords = Object.entries(initial.enforcement_records)
+    .map(([enforcementRef, data]) => ({ ...data, enforcementRef }));
+  initial["users/worker-1/enforcement"].current =
+    buildEnforcementState(allInitialRecords, "worker-1", 1);
+  const store = new FakeFirestore(initial);
   let failAuditCommit = true;
   const runTransaction = store.runTransaction.bind(store);
   store.runTransaction = (callback, ...args) => runTransaction((transaction) => callback({
@@ -94,6 +128,7 @@ test("a dispute_investigator commits the appeal, lifted restriction, and audit a
   const recordAfterFailure = store.rows("enforcement_records").get("SAFETY-1");
   assert.equal(recordAfterFailure.expiresAt, originalExpiresAt, "the failed transaction must not lift the restriction");
   assert.equal(recordAfterFailure.liftedByAppeal, undefined);
+  assert.equal(store.rows("enforcement_fences").size, 0, "the failed transaction must not advance the activation fence");
   assert.equal(store.rows("admin_audit").size, 0, "the failed transaction must not leave an audit-only row");
 
   failAuditCommit = false;
@@ -104,14 +139,34 @@ test("a dispute_investigator commits the appeal, lifted restriction, and audit a
   assert.equal(decidedAppeal.rationale, input.rationale);
   assert.equal(decidedAppeal.decidedBy, INVESTIGATOR.auth.uid);
   const liftedRecord = store.rows("enforcement_records").get("SAFETY-1");
-  assert.equal(liftedRecord.expiresAt, decidedAppeal.decidedAt);
+  assert.equal(liftedRecord.expiresAt, originalExpiresAt, "overturning clears this record rather than rewriting its original term");
+  assert.deepEqual(liftedRecord.revoked, []);
   assert.equal(liftedRecord.liftedByAppeal, "APPEAL-1");
+  assert.equal(store.rows("users/worker-1/enforcement").get("current").restrictionUntil.accept_job.toMillis(), independentExpiresAt,
+    "the aggregate keeps the independent overlapping restriction after one appeal is overturned");
+  assert.equal(store.rows("enforcement_fences").get("worker-1").revision, 1,
+    "the appeal lift and activation fence advance in one transaction");
   assert.equal(store.rows("admin_audit").size, 1);
   const [audit] = store.rows("admin_audit").values();
   assert.equal(audit.action, "SAFETY_APPEAL_DECIDE");
   assert.equal(audit.targetUid, "worker-1");
   assert.equal(audit.actor, INVESTIGATOR.auth.uid);
+  assert.equal(audit.capability, "appeal.decide");
   assert.equal(audit.after.outcome, "OVERTURNED");
+  const independent = store.rows("enforcement_records").get("SAFETY-OTHER");
+  assert.equal(independent.expiresAt, independentExpiresAt, "overturning one appeal cannot shorten another restriction");
+  assert.equal(independent.liftedByAppeal, undefined);
+  assert.equal(store.rows("providers").get("worker-1").isActivated, false, "appeal lift does not auto-reactivate the worker");
+
+  await assert.rejects(
+    () => lib.setWorkerActivationStatus.run({
+      userId: "worker-1", activate: true, reason: "A separate active restriction still applies to this worker.",
+    }, SUPER),
+    error => error.code === "failed-precondition" && /active account restriction/i.test(error.message),
+  );
+  assert.equal(store.rows("providers").get("worker-1").isActivated, false);
+  assert.equal([...store.rows("admin_audit").values()].filter(row => row.action === "WORKER_ACTIVATE").length, 0);
+  assert.equal(store.rows("notifications").size, 0);
 
   await assert.rejects(
     () => lib.decideSafetyAppeal.run(input, INVESTIGATOR),
@@ -145,8 +200,17 @@ test("a non-administrator cannot decide an appeal", async () => {
   await assert.rejects(() => decide(NOT_ADMIN), (e) => errorCodeAndDetails(e).code === "permission-denied");
 });
 
-test("super_admin retains the ability to decide", async () => {
-  assert.equal(typeof (await decide(SUPER)), "object");
+test("UPHELD is a denied appeal outcome and leaves the original restriction active", async () => {
+  const store = new FakeFirestore(seeded());
+  const { lib } = await loadBackendWithFakeFirestore(store);
+  const originalExpiresAt = store.rows("enforcement_records").get("SAFETY-1").expiresAt;
+  const result = await lib.decideSafetyAppeal.run(DECISION, SUPER);
+  assert.deepEqual(result, { appealRef: "APPEAL-1", outcome: "UPHELD", restrictionLifted: false });
+  const appeal = store.rows("enforcement_appeals").get("APPEAL-1");
+  assert.equal(appeal.outcome, "UPHELD");
+  const record = store.rows("enforcement_records").get("SAFETY-1");
+  assert.equal(record.expiresAt, originalExpiresAt, "denying the appeal cannot end the restriction early");
+  assert.equal(record.liftedByAppeal, undefined);
 });
 
 test("a legacy admin token still passes the migration boundary", async () => {
@@ -200,7 +264,7 @@ test("the appeal queue and decision use the same grant-matrix capability", async
 
 test("newly filed appeals use explicit null and appear in the pending queue", async () => {
   const now = Date.now();
-  const store = new FakeFirestore({
+  const store = new FakeFirestore(withCanonicalStates({
     enforcement_records: {
       "SAFETY-NEW": {
         targetUid: "worker-1",
@@ -211,17 +275,20 @@ test("newly filed appeals use explicit null and appear in the pending queue", as
         issuedAt: now - 60_000,
         expiresAt: now + 86_400_000,
         appealable: true,
-        revoked: ["accept_job"],
+        revoked: ["post_job", "accept_job", "send_message", "receive_payout", "submit_review"],
       },
     },
-  });
+  }));
   const { lib } = await loadBackendWithFakeFirestore(store);
+  const originalExpiresAt = store.rows("enforcement_records").get("SAFETY-NEW").expiresAt;
   const filed = await lib.appealSafetyDecision.run(
     { enforcementRef: "SAFETY-NEW", statement: "I have additional context for this incident." },
     { auth: { uid: "worker-1", token: {} } },
   );
   const persisted = store.collections.get("enforcement_appeals").get(filed.appealRef);
   assert.equal(persisted.outcome, null);
+  assert.equal(store.rows("enforcement_records").get("SAFETY-NEW").expiresAt, originalExpiresAt, "pending appeal cannot change enforcement expiry");
+  assert.equal(store.rows("enforcement_records").get("SAFETY-NEW").liftedByAppeal, undefined);
 
   const queue = await lib.getSafetyAppealQueue.run({}, INVESTIGATOR);
   assert.equal(queue.rows.length, 1);
@@ -231,7 +298,7 @@ test("newly filed appeals use explicit null and appear in the pending queue", as
 
 test("appeal and audit commit atomically; an audit failure leaves the appeal retryable", async () => {
   const now = Date.now();
-  const store = new FakeFirestore({
+  const store = new FakeFirestore(withCanonicalStates({
     enforcement_records: {
       "SAFETY-ATOMIC": {
         targetUid: "worker-1",
@@ -242,10 +309,10 @@ test("appeal and audit commit atomically; an audit failure leaves the appeal ret
         issuedAt: now - 60_000,
         expiresAt: now + 86_400_000,
         appealable: true,
-        revoked: ["accept_job"],
+        revoked: ["post_job", "accept_job", "send_message", "receive_payout", "submit_review"],
       },
     },
-  });
+  }));
   let failAuditCommit = true;
   const runTransaction = store.runTransaction.bind(store);
   store.runTransaction = (callback, ...args) => runTransaction((transaction) => callback({

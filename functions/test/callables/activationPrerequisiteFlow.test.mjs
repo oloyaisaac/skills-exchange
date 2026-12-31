@@ -2,21 +2,38 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFirestore.mjs";
+import { buildEnforcementState } from "../../lib/enforcement.js";
 const VERIFIER = { auth: { uid: "verifier", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, adminRoles: ["verification_officer"] } } };
 const SAFETY = { auth: { uid: "safety", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, adminRoles: ["safety_officer"] } } };
+const REPORTER = { auth: { uid: "reporter", token: {} } };
 const request = { userId: "worker", activate: true, reason: "KYC and training verified by the operator" };
 async function fixture(options = {}) {
+  const history = Object.entries(options.enforcement_records ?? {}).map(([enforcementRef, data]) => ({
+    ...data,
+    enforcementRef,
+  }));
   const store = new FakeFirestore({ users: { worker: {} }, worker_kyc: { worker: { status: "APPROVED" } },
-    worker_training: { worker: { status: "COMPLETED" } }, providers: { worker: { isActivated: false, name: "Worker" } }, ...options });
+    worker_training: { worker: { status: "COMPLETED" } }, providers: { worker: { isActivated: false, name: "Worker" } },
+    "users/worker/enforcement": { current: buildEnforcementState(history.filter(row => row.targetUid === "worker"), "worker", 1) },
+    ...options });
   const { lib } = await loadBackendWithFakeFirestore(store);
-  return { store, activate: (data = request, context = VERIFIER) => lib.setWorkerActivationStatus.run(data, context) };
+  return {
+    store,
+    activate: (data = request, context = VERIFIER) => lib.setWorkerActivationStatus.run(data, context),
+    suspend: (data = { userId: "worker", activate: false, reason: "Safety review requires a temporary hold." }, context = SAFETY) =>
+      lib.setWorkerActivationStatus.run(data, context),
+    report: (data, context = REPORTER) => lib.reportIncident.run(data, context),
+  };
 }
 function mutateBeforeCommit(store, change) {
   const run = store.runTransaction.bind(store);
   let injected = false;
   store.runTransaction = fn => run(async tx => {
     const result = await fn(tx);
-    if (!injected) { injected = true; await change(); }
+    if (!injected) {
+      injected = true;
+      await change();
+    }
     return result;
   });
   return () => injected;
@@ -38,6 +55,173 @@ test("FULL-055: activation rejects KYC revoked between prerequisite read and pro
   await assert.rejects(activate(), e => e.code === "failed-precondition");
   assert.equal(injected(), true);
   assert.equal(store.rows("providers").get("worker").isActivated, false);
+  assert.equal(store.rows("admin_audit").size, 0);
+  assert.equal(store.rows("notifications").size, 0);
+});
+
+test("FULL-055: account-deletion locks refuse worker activation", async () => {
+  for (const status of ["PURGING", "PURGED"]) {
+    const { store, activate } = await fixture({
+      account_deletion_locks: { worker: { status, startedAt: Date.now() } },
+    });
+    await assert.rejects(
+      activate(),
+      error => error.code === "failed-precondition" && /being deleted or has been purged/i.test(error.message),
+    );
+    assert.equal(store.rows("providers").get("worker").isActivated, false);
+    assert.equal(store.rows("admin_audit").size, 0);
+    assert.equal(store.rows("notifications").size, 0);
+    assert.equal(store.rows("enforcement_fences").size, 0);
+  }
+});
+
+test("FULL-055: an account-deletion lock created during activation forces a safe retry and refusal", async () => {
+  const { store, activate } = await fixture();
+  const injected = mutateBeforeCommit(store, () => store.collection("account_deletion_locks").doc("worker")
+    .create({ status: "PURGING", startedAt: Date.now() }));
+
+  await assert.rejects(
+    activate(),
+    error => error.code === "failed-precondition" && /being deleted or has been purged/i.test(error.message),
+  );
+  assert.equal(injected(), true);
+  assert.equal(store.rows("account_deletion_locks").get("worker").status, "PURGING");
+  assert.equal(store.rows("providers").get("worker").isActivated, false);
+  assert.equal(store.rows("admin_audit").size, 0);
+  assert.equal(store.rows("notifications").size, 0);
+  assert.equal(store.rows("enforcement_fences").size, 0,
+    "the activation retry may not leave a coordination marker or grant behind");
+});
+
+test("SAFETY-003 / INT-013: an administrative suspension fences a concurrent activation", async () => {
+  const { store, activate, suspend } = await fixture();
+  const injected = mutateBeforeCommit(store, () => suspend());
+
+  await assert.rejects(
+    activate(),
+    error => error.code === "aborted" && /changed by someone else/i.test(error.message),
+  );
+  assert.equal(injected(), true);
+  assert.equal(store.rows("providers").get("worker").isActivated, false);
+  assert.equal(store.rows("enforcement_fences").get("worker").revision, 1,
+    "the suspension and its fence token commit together");
+  assert.equal([...store.rows("admin_audit").values()].filter(row => row.action === "WORKER_SUSPEND").length, 1);
+  assert.equal([...store.rows("admin_audit").values()].filter(row => row.action === "WORKER_ACTIVATE").length, 0,
+    "the stale activation may not commit an audit or grant");
+  assert.deepEqual([...store.rows("notifications").values()].map(row => row.type), ["SUSPENDED"]);
+});
+
+test("SAFETY-003 / INT-013: overlapping restrictions and a pending appeal cannot authorize repeated activation", async () => {
+  const now = Date.now();
+  const { store, activate } = await fixture({
+    enforcement_records: {
+      "SAFETY-active": {
+        targetUid: "worker", action: "SUSPENSION", policyRef: "SAFETY_INCIDENT",
+        actorUid: "system:safety-intake", issuedAt: now - 1_000, expiresAt: now + 60_000,
+        appealable: true, revoked: ["post_job", "accept_job", "send_message", "receive_payout", "submit_review"],
+      },
+      "OTHER-active": {
+        targetUid: "worker", action: "RESTRICTION", policyRef: "OTHER_POLICY",
+        actorUid: "another-admin", issuedAt: now - 1_000, expiresAt: now + 120_000,
+        appealable: true, revoked: ["post_job", "accept_job", "send_message", "submit_review"],
+      },
+    },
+    enforcement_appeals: {
+      "APPEAL-pending": {
+        enforcementRef: "SAFETY-active", submittedBy: "worker", submittedAt: now - 500,
+        deadline: now + 60_000, outcome: null,
+      },
+    },
+  });
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await assert.rejects(activate(), error => error.code === "failed-precondition" && /active account restriction/i.test(error.message));
+  }
+  assert.equal(store.rows("providers").get("worker").isActivated, false);
+  assert.equal(store.rows("enforcement_records").get("SAFETY-active").expiresAt, now + 60_000);
+  assert.equal(store.rows("enforcement_records").get("OTHER-active").expiresAt, now + 120_000);
+  assert.equal(store.rows("admin_audit").size, 0);
+  assert.equal(store.rows("notifications").size, 0);
+  assert.equal(store.writes.length, 0, "retries must not create side effects or clear either restriction");
+
+  const unavailable = await fixture();
+  const run = unavailable.store.runTransaction.bind(unavailable.store);
+  unavailable.store.runTransaction = callback => run(transaction => callback({
+    ...transaction,
+    get: async reference => {
+      if (reference.collectionPath === "users/worker/enforcement" && reference.id === "current") {
+        throw new Error("injected enforcement aggregate failure");
+      }
+      return transaction.get(reference);
+    },
+  }));
+  await assert.rejects(
+    unavailable.activate(),
+    error => error.code === "internal" && error.details?.reason === "ACTIVATION_COMMIT_UNCONFIRMED",
+  );
+  assert.equal(unavailable.store.rows("providers").get("worker").isActivated, false);
+  assert.equal(unavailable.store.rows("admin_audit").size, 0);
+  assert.equal(unavailable.store.rows("notifications").size, 0);
+  assert.equal(unavailable.store.rows("admin_audit_reconciliation").size, 1, "the failed read is visible for reconciliation");
+
+  const intake = await fixture({
+    jobs: { job_1: { postedByUid: REPORTER.auth.uid, assignedProviderUid: "worker", status: "IN_PROGRESS" } },
+  });
+  const filed = await intake.report({
+    type: "assault_or_threat", severity: "HIGH",
+    narrative: "The worker threatened me during the visit and would not leave when I asked.",
+    subjectUid: "worker", jobId: "job_1",
+  });
+  assert.equal(filed.immediateAction, "FREEZE_ACCOUNT");
+  assert.equal(intake.store.rows("providers").get("worker").isActivated, false);
+  assert.equal(intake.store.rows("enforcement_records").size, 1);
+  assert.equal(intake.store.rows("enforcement_fences").get("worker").revision, 1);
+  await assert.rejects(
+    intake.activate(),
+    error => error.code === "failed-precondition" && /active account restriction/i.test(error.message),
+  );
+  assert.equal(intake.store.rows("providers").get("worker").isActivated, false);
+});
+
+test("SAFETY-003 / INT-013: expiry permits only an explicit eligible activation, not automatic restoration", async () => {
+  const now = Date.now();
+  const { store, activate } = await fixture({
+    enforcement_records: {
+      "SAFETY-expired": {
+        targetUid: "worker", action: "SUSPENSION", policyRef: "SAFETY_INCIDENT",
+        actorUid: "system:safety-intake", issuedAt: now - 120_000, expiresAt: now - 60_000,
+        appealable: true, revoked: ["post_job", "accept_job", "send_message", "receive_payout", "submit_review"],
+      },
+    },
+  });
+
+  assert.equal(store.rows("providers").get("worker").isActivated, false, "expiry alone does not restore activation");
+  assert.deepEqual(await activate(), { success: true, userId: "worker", isActivated: true });
+  assert.equal(store.rows("providers").get("worker").isActivated, true, "only this explicit, authorized call activates");
+  assert.equal(store.rows("enforcement_records").get("SAFETY-expired").expiresAt, now - 60_000, "historical evidence is preserved");
+});
+
+test("SAFETY-003 / INT-013: reportIncident fences an empty activation query when no provider exists", async () => {
+  const { store, activate, report } = await fixture({
+    providers: {},
+    jobs: { job_1: { postedByUid: REPORTER.auth.uid, assignedProviderUid: "worker", status: "IN_PROGRESS" } },
+  });
+  let incident;
+  const injected = mutateBeforeCommit(store, async () => {
+    incident = await report({
+      type: "assault_or_threat", severity: "HIGH",
+      narrative: "The worker threatened me during the visit and would not leave when I asked.",
+      subjectUid: "worker", jobId: "job_1",
+    });
+  });
+
+  await assert.rejects(activate(), error => error.code === "failed-precondition" && /active account restriction/i.test(error.message));
+  assert.equal(injected(), true);
+  assert.equal(incident.immediateAction, "FREEZE_ACCOUNT");
+  assert.equal(store.rows("enforcement_records").size, 1);
+  assert.equal(store.rows("enforcement_fences").get("worker").revision, 1);
+  assert.equal(store.rows("providers").has("worker"), false,
+    "the retry must refuse before creating a provider projection for a restricted account");
   assert.equal(store.rows("admin_audit").size, 0);
   assert.equal(store.rows("notifications").size, 0);
 });

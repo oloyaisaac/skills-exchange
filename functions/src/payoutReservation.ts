@@ -1,4 +1,5 @@
 import type { Firestore } from "firebase-admin/firestore";
+import { enforcementStateDocumentPath, isRestrictedAt } from "./enforcement";
 import type { JobRecordPayout, PayoutRecord } from "./momoDisbursement";
 
 /**
@@ -20,7 +21,7 @@ export async function reservePayoutTransaction(
   record: PayoutRecord,
   expectedJob: JobRecordPayout,
   serverTimestamp: () => unknown
-): Promise<"reserved" | "already_reserved" | "job_changed"> {
+): Promise<"reserved" | "already_reserved" | "job_changed" | "recipient_restricted"> {
   const ref = db.collection("payouts").doc(record.payoutId);
   const jobRef = db.collection("jobs").doc(record.jobId);
   const clean: Record<string, unknown> = {};
@@ -48,6 +49,18 @@ export async function reservePayoutTransaction(
     if (!job || pinned.some((key) => !Object.is(job[key], expectedJob[key]))) {
       return "job_changed" as const;
     }
+
+    // `record.workerId` is always the person receiving the transfer (including a CASHOUT user).
+    // The restriction snapshot is read in the same claim transaction, so a concurrent restriction
+    // creation conflicts rather than allowing a stale check to reserve a payout.
+    const recipientStateRef = db.doc(enforcementStateDocumentPath(record.workerId));
+    const recipientStateSnap = await tx.get(recipientStateRef);
+    if (isRestrictedAt(
+      recipientStateSnap.exists ? recipientStateSnap.data() : undefined,
+      record.workerId,
+      "receive_payout",
+      Date.now(),
+    )) return "recipient_restricted" as const;
 
     const kind = record.payoutKind || "RELEASE";
     if (kind === "RELEASE" || kind === "ADVANCE") {

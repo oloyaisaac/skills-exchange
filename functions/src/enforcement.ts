@@ -70,6 +70,8 @@ export interface EnforcementAct {
 export interface EnforcementRecord extends EnforcementAct {
   /** Capabilities actually removed, materialised so a later grant-matrix change cannot widen it. */
   revoked: readonly Capability[];
+  /** Appeal reference when an operator changed the stored effect of this decision. */
+  liftedByAppeal?: string;
 }
 
 /** A warning can never be the reason an account is blocked, so it revokes nothing. */
@@ -77,8 +79,17 @@ export function buildEnforcement(act: EnforcementAct): EnforcementRecord {
   if (!ENFORCEMENT_ACTIONS.includes(act.action)) {
     throw new Error(`unknown enforcement action: ${String(act.action)}`);
   }
+  if (typeof act.enforcementRef !== "string" || act.enforcementRef.trim() === "") {
+    throw new Error("an enforcement act must have a stable reference");
+  }
+  if (typeof act.targetUid !== "string" || act.targetUid.trim() === "") {
+    throw new Error("an enforcement act must name its target account");
+  }
   if (typeof act.actorUid !== "string" || act.actorUid.trim() === "") {
     throw new Error("an enforcement act must record the administrator who made it");
+  }
+  if (typeof act.appealable !== "boolean") {
+    throw new Error("an enforcement act must state whether it is appealable");
   }
   if (act.targetUid === act.actorUid) {
     throw new Error("an administrator cannot enforce against their own account");
@@ -111,34 +122,188 @@ export function buildEnforcement(act: EnforcementAct): EnforcementRecord {
   return { ...act, revoked: REMOVES[act.action] };
 }
 
+/** A runtime string is not valid evidence unless it carries a non-empty identifier. */
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+
 /**
- * The only access decision callers should make. An expired timed restriction stops restricting.
- *
- * `TERMINATION` never expires. `WARNING` never restricts. A timed record with no `expiresAt` cannot
- * exist (see `buildEnforcement`), so there is no ambiguous branch here.
+ * Firestore is the trust boundary for a record read, not the TypeScript type assertion at its callsite.
+ * Validate the complete durable shape before a timer or appeal-state field can grant a capability.
  */
-export function isRestrictedAt(
+function isWellFormedEnforcementRecord(value: unknown): value is EnforcementRecord {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  if (!isNonEmptyString(record.enforcementRef) || !isNonEmptyString(record.targetUid) ||
+      !isNonEmptyString(record.actorUid) || record.targetUid === record.actorUid ||
+      !isNonEmptyString(record.policyRef) || typeof record.issuedAt !== "number" ||
+      !Number.isFinite(record.issuedAt) || typeof record.appealable !== "boolean" ||
+      !ENFORCEMENT_ACTIONS.includes(record.action as EnforcementAction)) return false;
+
+  if (record.evidenceRef !== undefined && !isNonEmptyString(record.evidenceRef)) return false;
+  if (record.liftedByAppeal !== undefined && !isNonEmptyString(record.liftedByAppeal)) return false;
+  if (!Array.isArray(record.revoked) || record.revoked.some((capability) =>
+    typeof capability !== "string" || !(RESTRICTABLE_CAPABILITIES as readonly string[]).includes(capability)
+  )) return false;
+
+  const action = record.action as EnforcementAction;
+  if (action === "TERMINATION") {
+    if (record.expiresAt !== undefined || !isNonEmptyString(record.evidenceRef)) return false;
+  } else if (action === "SUSPENSION" || action === "RESTRICTION") {
+    if (typeof record.expiresAt !== "number" || !Number.isFinite(record.expiresAt) ||
+        record.expiresAt <= record.issuedAt) return false;
+  } else if (record.expiresAt !== undefined &&
+      (typeof record.expiresAt !== "number" || !Number.isFinite(record.expiresAt))) {
+    return false;
+  }
+
+  // A reviewed appeal may explicitly clear the stored revocations while retaining both the original
+  // decision and the appeal reference. Every other action must retain exactly the capability set
+  // produced by buildEnforcement; a truncated/empty suspension array must never turn into permission.
+  const expected = REMOVES[action];
+  if (record.revoked.length === 0 && isNonEmptyString(record.liftedByAppeal)) return true;
+  if (record.revoked.length !== expected.length) return false;
+  const actual = new Set(record.revoked);
+  return actual.size === expected.length && expected.every((capability) => actual.has(capability));
+}
+
+function appealMatchesDecision(appeal: Appeal, record: EnforcementRecord): boolean {
+  return isNonEmptyString(appeal.appealRef) &&
+    isNonEmptyString(appeal.enforcementRef) && appeal.enforcementRef === record.enforcementRef &&
+    isNonEmptyString(appeal.submittedBy) && appeal.submittedBy === record.targetUid &&
+    Number.isFinite(appeal.submittedAt) && Number.isFinite(appeal.deadline) &&
+    appeal.deadline > appeal.submittedAt;
+}
+
+/**
+ * The Rules-readable per-user aggregate at `users/{uid}/enforcement/current`.
+ *
+ * Top-level `enforcement_records` remain durable history, but capability decisions read this one
+ * server-owned document. A single finite `restrictionUntil` per capability is the maximum expiry among
+ * overlapping timed records; permanent restrictions are represented separately. This makes expiry a
+ * clock comparison, not a scheduled mutation, and lets Rules make the same decision as callables.
+ */
+export interface EnforcementState {
+  schemaVersion: 1;
+  targetUid: string;
+  revision: number;
+  permanentCapabilities: readonly Capability[];
+  restrictionUntil: Readonly<Partial<Record<Capability, number | { toMillis(): number }>>>;
+}
+
+export const ENFORCEMENT_STATE_SUBCOLLECTION = "enforcement";
+export const ENFORCEMENT_STATE_DOCUMENT_ID = "current";
+
+/** A valid Firestore document path: users/{uid}/enforcement/current. */
+export function enforcementStateDocumentPath(uid: string): string {
+  if (!isNonEmptyString(uid) || uid.includes("/")) throw new Error("a valid UID is required for enforcement state");
+  return `users/${uid}/${ENFORCEMENT_STATE_SUBCOLLECTION}/${ENFORCEMENT_STATE_DOCUMENT_ID}`;
+}
+
+function epochMillis(value: unknown): number | undefined {
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  if (value !== null && typeof value === "object" && typeof (value as { toMillis?: unknown }).toMillis === "function") {
+    try {
+      const millis = (value as { toMillis: () => unknown }).toMillis();
+      return typeof millis === "number" && Number.isFinite(millis) ? millis : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+/** Validate the complete snapshot before an absent key can mean "not restricted". */
+export function isWellFormedEnforcementState(value: unknown, uid: string): value is EnforcementState {
+  if (value === null || typeof value !== "object" || Array.isArray(value) || !isNonEmptyString(uid)) return false;
+  const state = value as Record<string, unknown>;
+  if (state.schemaVersion !== 1 || state.targetUid !== uid ||
+      typeof state.revision !== "number" || !Number.isSafeInteger(state.revision) || state.revision < 0 ||
+      !Array.isArray(state.permanentCapabilities) ||
+      !state.permanentCapabilities.every((capability) =>
+        typeof capability === "string" && (RESTRICTABLE_CAPABILITIES as readonly string[]).includes(capability)
+      ) || new Set(state.permanentCapabilities).size !== state.permanentCapabilities.length ||
+      state.restrictionUntil === null || typeof state.restrictionUntil !== "object" ||
+      Array.isArray(state.restrictionUntil)) return false;
+
+  const permanent = new Set(state.permanentCapabilities as string[]);
+  for (const [capability, expiry] of Object.entries(state.restrictionUntil as Record<string, unknown>)) {
+    if (!(RESTRICTABLE_CAPABILITIES as readonly string[]).includes(capability) ||
+        permanent.has(capability) || epochMillis(expiry) === undefined) return false;
+  }
+  return true;
+}
+
+/**
+ * Rebuild the aggregate from durable decision history during an authorized writer or migration.
+ *
+ * This function is not an access check. Production capability gates use only `isRestrictedAt(state, ...)`;
+ * durable history is read here solely to rebuild the projection after an authorized decision write or
+ * during migration/reconciliation. Invalid same-subject history aborts the rebuild rather than producing
+ * an accidentally permissive state. Expired timestamps are retained in the small projection: expiry is
+ * evaluated against the caller's clock, so no scheduled cleanup or time-dependent migration is needed.
+ */
+export function buildEnforcementState(
   records: readonly EnforcementRecord[],
+  uid: string,
+  revision: number,
+): EnforcementState {
+  if (!Array.isArray(records) || !isNonEmptyString(uid) ||
+      !Number.isSafeInteger(revision) || revision < 0) {
+    throw new Error("enforcement state rebuild requires a valid subject and revision");
+  }
+
+  const permanent = new Set<Capability>();
+  const restrictionUntil: Partial<Record<Capability, number>> = {};
+  for (const candidate of records) {
+    if (candidate === null || typeof candidate !== "object" || Array.isArray(candidate)) {
+      throw new Error("enforcement history contains a malformed record");
+    }
+    const targetUid = (candidate as Record<string, unknown>).targetUid;
+    if (!isNonEmptyString(targetUid)) throw new Error("enforcement history contains a record without a subject");
+    if (targetUid !== uid) continue;
+    if (!isWellFormedEnforcementRecord(candidate)) {
+      throw new Error("enforcement history contains a malformed record for this subject");
+    }
+    if (candidate.revoked.length === 0 || candidate.action === "WARNING") continue;
+    if (candidate.action === "TERMINATION") {
+      for (const capability of candidate.revoked) permanent.add(capability);
+      continue;
+    }
+    for (const capability of candidate.revoked) {
+      restrictionUntil[capability] = Math.max(restrictionUntil[capability] ?? Number.NEGATIVE_INFINITY, candidate.expiresAt!);
+    }
+  }
+  for (const capability of permanent) delete restrictionUntil[capability];
+
+  return {
+    schemaVersion: 1,
+    targetUid: uid,
+    revision,
+    permanentCapabilities: [...permanent].sort(),
+    restrictionUntil,
+  };
+}
+
+/** The only capability access decision callers should make. Missing or malformed state fails closed. */
+export function isRestrictedAt(
+  state: unknown,
   uid: string,
   capability: Capability,
   now: number,
 ): boolean {
-  for (const record of records) {
-    if (record.targetUid !== uid) continue;
-    if (!record.revoked.includes(capability)) continue;
-    if (record.action === "TERMINATION") return true;
-    if (typeof record.expiresAt === "number" && record.expiresAt > now) return true;
-  }
-  return false;
+  if (!isWellFormedEnforcementState(state, uid) ||
+      !(RESTRICTABLE_CAPABILITIES as readonly string[]).includes(capability) || !Number.isFinite(now)) return true;
+  if (state.permanentCapabilities.includes(capability)) return true;
+  const expiry = state.restrictionUntil[capability];
+  if (expiry === undefined) return false;
+  const expiryMillis = epochMillis(expiry);
+  return expiryMillis === undefined || expiryMillis > now;
 }
 
 /** Which capabilities a user currently lacks, for the "what is restricted" explanation in §18(2). */
-export function restrictedCapabilities(
-  records: readonly EnforcementRecord[],
-  uid: string,
-  now: number,
-): Capability[] {
-  return RESTRICTABLE_CAPABILITIES.filter((cap) => isRestrictedAt(records, uid, cap, now));
+export function restrictedCapabilities(state: unknown, uid: string, now: number): Capability[] {
+  return RESTRICTABLE_CAPABILITIES.filter((capability) => isRestrictedAt(state, uid, capability, now));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -171,21 +336,34 @@ export function submitAppeal(
   record: EnforcementRecord,
   input: { appealRef: string; submittedBy: string; submittedAt: number; windowMs: number },
 ): Appeal {
+  if (!isWellFormedEnforcementRecord(record)) {
+    throw new Error("the decision record is incomplete or malformed");
+  }
   if (!record.appealable) {
     throw new Error("the decision is not appealable; it was issued as final");
   }
   if (input.submittedBy !== record.targetUid) {
     throw new Error("only the subject of a decision may appeal it");
   }
+  if (!isNonEmptyString(input.appealRef)) {
+    throw new Error("an appeal must have a stable reference");
+  }
+  if (!Number.isFinite(input.submittedAt)) {
+    throw new Error("appeal submission time must be a finite epoch-millisecond timestamp");
+  }
   if (!Number.isFinite(input.windowMs) || input.windowMs <= 0) {
     throw new Error("the appeal window must be a positive duration");
+  }
+  const deadline = input.submittedAt + input.windowMs;
+  if (!Number.isFinite(deadline) || deadline <= input.submittedAt) {
+    throw new Error("the appeal deadline must be a finite time after submission");
   }
   return {
     appealRef: input.appealRef,
     enforcementRef: record.enforcementRef,
     submittedBy: input.submittedBy,
     submittedAt: input.submittedAt,
-    deadline: input.submittedAt + input.windowMs,
+    deadline,
     outcome: null,
   };
 }
@@ -209,9 +387,21 @@ export function checkAppealDecidable(
   if (appeal.outcome !== undefined && appeal.outcome !== null) {
     return { ok: false, reason: "ALREADY_DECIDED" };
   }
-  if (!ENFORCEMENT_ACTIONS.includes(record.action)) return { ok: false, reason: "NOT_APPEALABLE" };
-  if (!record.appealable) return { ok: false, reason: "NOT_APPEALABLE" };
-  if (!APPEAL_OUTCOMES.includes(decision.outcome)) return { ok: false, reason: "NOT_APPEALABLE" };
+  if (!isWellFormedEnforcementRecord(record) || !record.appealable) {
+    return { ok: false, reason: "NOT_APPEALABLE" };
+  }
+  // A permanent termination has no expiry field to shorten. Without an explicit policy-defined
+  // replacement action, REDUCED would either leave the permanent ban in force or invent a duration.
+  if (decision.outcome === "REDUCED" && record.action === "TERMINATION") {
+    return { ok: false, reason: "NOT_APPEALABLE" };
+  }
+  if (!appealMatchesDecision(appeal, record)) {
+    return { ok: false, reason: appeal.submittedBy === record.targetUid ? "NOT_APPEALABLE" : "WRONG_PARTY" };
+  }
+  if (!APPEAL_OUTCOMES.includes(decision.outcome) || !isNonEmptyString(decision.decidedBy) ||
+      !Number.isFinite(decision.decidedAt) || decision.decidedAt < appeal.submittedAt) {
+    return { ok: false, reason: "NOT_APPEALABLE" };
+  }
   if (decision.decidedAt > appeal.deadline) return { ok: false, reason: "WINDOW_CLOSED" };
   if (decision.decidedBy === record.actorUid) return { ok: false, reason: "SELF_REVIEW" };
   if (decision.decidedBy === appeal.submittedBy) return { ok: false, reason: "SELF_REVIEW" };
@@ -232,13 +422,19 @@ export function applyAppealOutcome(record: EnforcementRecord, appeal: Appeal): E
   if (appeal.enforcementRef !== record.enforcementRef) {
     throw new Error("appeal does not belong to this decision");
   }
+  if (appeal.outcome === "REDUCED" && record.action === "TERMINATION") {
+    throw new Error("a permanent termination cannot be reduced without a time-limited policy decision");
+  }
   if (appeal.outcome === "OVERTURNED") {
-    return { ...record, revoked: [] };
+    // Keep the original decision but bind the cleared revocation list to its appeal reference. Without
+    // that durable marker an empty suspension list is indistinguishable from a malformed record, which
+    // the access gate must continue to treat as restrictive.
+    return { ...record, revoked: [], liftedByAppeal: appeal.appealRef };
   }
   if (appeal.outcome === "REDUCED") {
     // Reduced keeps the record and shortens it to the reduction window, which the caller supplies by
     // passing an appeal whose `decidedAt` is the new end date. Expiry is then enforced by the clock.
-    return { ...record, expiresAt: appeal.decidedAt };
+    return { ...record, expiresAt: appeal.decidedAt, liftedByAppeal: appeal.appealRef };
   }
   return record;
 }
@@ -301,8 +497,11 @@ export function toAppealQueueRow(input: {
 }): AppealQueueRow {
   const { appeal, record, operatorUid, now } = input;
   const decided = appeal.outcome !== undefined && appeal.outcome !== null;
-  const msRemaining = appeal.deadline - now;
-  const expired = !decided && msRemaining <= 0;
+  const clockValid = Number.isFinite(now) && Number.isFinite(appeal.deadline);
+  const msRemaining = clockValid ? appeal.deadline - now : 0;
+  const expired = !decided && (!clockValid || msRemaining <= 0);
+  const submittedAt = Number.isFinite(appeal.submittedAt) ? appeal.submittedAt : 0;
+  const deadline = Number.isFinite(appeal.deadline) ? appeal.deadline : 0;
 
   let conflict = false;
   let blockedReason = "";
@@ -310,6 +509,12 @@ export function toAppealQueueRow(input: {
     blockedReason = "already decided";
   } else if (!record) {
     blockedReason = "the decision this appeals no longer exists";
+  } else if (!isWellFormedEnforcementRecord(record)) {
+    blockedReason = "the underlying decision record is malformed";
+  } else if (!appealMatchesDecision(appeal, record)) {
+    blockedReason = "the appeal record is incomplete or does not match this decision";
+  } else if (!isNonEmptyString(operatorUid) || !Number.isFinite(now)) {
+    blockedReason = "the reviewer identity or decision clock is unavailable";
   } else if (operatorUid === record.actorUid) {
     conflict = true;
     blockedReason = "you issued the decision being appealed";
@@ -323,13 +528,15 @@ export function toAppealQueueRow(input: {
   }
 
   return {
-    appealRef: appeal.appealRef,
-    enforcementRef: appeal.enforcementRef,
-    submittedBy: appeal.submittedBy,
-    submittedAt: appeal.submittedAt,
-    deadline: appeal.deadline,
+    appealRef: isNonEmptyString(appeal.appealRef) ? appeal.appealRef : "",
+    enforcementRef: isNonEmptyString(appeal.enforcementRef) ? appeal.enforcementRef : "",
+    submittedBy: isNonEmptyString(appeal.submittedBy) ? appeal.submittedBy : "",
+    submittedAt,
+    deadline,
     decided,
-    ...(appeal.outcome === undefined || appeal.outcome === null ? {} : { outcome: appeal.outcome }),
+    ...(APPEAL_OUTCOMES.includes(appeal.outcome as AppealOutcome)
+      ? { outcome: appeal.outcome as AppealOutcome }
+      : {}),
     msRemaining,
     expired,
     conflict,

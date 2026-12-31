@@ -23,6 +23,7 @@ import assert from "node:assert/strict";
 
 import { buildAdminAuditRecord, sanitizeReason, REASON_MIN_LENGTH, REASON_MAX_LENGTH } from "../../lib/admin.js";
 import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from "../support/fakeFirestore.mjs";
+import { buildEnforcementState } from "../../lib/enforcement.js";
 
 const ADMIN = { auth: { uid: "admin_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "admin_1" } } };
 const VERIFIER = { auth: { uid: "verifier_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, uid: "verifier_1", adminRoles: ["verification_officer"] } } };
@@ -40,6 +41,7 @@ function seeded(isActivated = false) {
     worker_training: { [WORKER]: { status: "COMPLETED" } },
     providers: { [WORKER]: { isActivated, userId: WORKER } },
     users: { [WORKER]: { role: "worker" } },
+    [`users/${WORKER}/enforcement`]: { current: buildEnforcementState([], WORKER, 1) },
   };
 }
 
@@ -337,18 +339,19 @@ test("a malformed request is still an argument error even with no reason", async
   assert.match(refused.message, /Missing required parameters/);
 });
 
-test("a recorded decision still notifies the worker", async () => {
+test("a recorded decision notifies the worker and advances the shared activation fence", async () => {
   const { fake, load } = withBackend(seeded(true));
   const { lib } = await load();
   await lib.setWorkerActivationStatus.run({ userId: WORKER, activate: false, reason: GOOD_REASON }, SAFETY);
   const notes = [...fake.rows("notifications").values()];
   assert.ok(notes.some((n) => n.type === "SUSPENDED"), "the notification path is unchanged by the reason rule");
+  assert.equal(fake.rows("enforcement_fences").get(WORKER).revision, 1,
+    "the explicit suspension and its activation fence commit atomically");
 });
 
-test("a suspension raised by a dispute resolution carries a reason that names the dispute", async () => {
-  // `resolveDispute` is the OTHER writer of WORKER_SUSPEND, and it does not have an operator typing a
-  // reason -- it has the dispute being decided. The fallback must still satisfy the new rule, or a
-  // legitimate suspension through arbitration would fail its audit and be rolled back.
+test("a suspension raised by dispute resolution is recorded and advances the activation fence", async () => {
+  // `resolveDispute` is the OTHER writer of WORKER_SUSPEND. The dispute and a stated rationale are the
+  // evidence here; this test exercises the live writer rather than conditionally accepting policy refusal.
   const fake = new FakeFirestore({
     ...seeded(false),
     disputes: {
@@ -356,23 +359,77 @@ test("a suspension raised by a dispute resolution carries a reason that names th
         reportedBy: "resident_1",
         reportedUserId: WORKER,
         status: "OPEN",
-        mutualRelease: true,
+        evidence: [
+          { evidenceRef: "e1", uploadedBy: "resident_1", uploadedAt: 1, kind: "image", bytes: 2048, contentHash: "a".repeat(64) },
+        ],
       },
     },
   });
   const { lib } = await loadBackendWithFakeFirestore(fake);
 
-  const refused = await refusal(
-    lib.resolveDispute.run(
-      { disputeId: "dispute_1", resolution: "Resolved", resolutionType: "WORKER_SUSPENDED" },
-      ADMIN
-    )
+  const result = await lib.resolveDispute.run(
+    {
+      disputeId: "dispute_1",
+      resolution: "RESOLVED",
+      resolutionType: "WORKER_SUSPENDED",
+      adminNotes: "The submitted evidence supports a worker suspension decision.",
+    },
+    ADMIN,
   );
-  // Whether this particular fixture reaches the suspension branch is not the point of the assertion
-  // below; what matters is that if it suspended, the row carries a reason.
-  if (!refused) {
-    const row = auditRows(fake).find((r) => r.action === "WORKER_SUSPEND");
-    assert.ok(row, "a suspension through arbitration must still be recorded");
-    assert.ok(typeof row.reason === "string" && row.reason.length > 0, "and it must say why");
-  }
+  assert.equal(result.success, true);
+  assert.equal(fake.rows("providers").get(WORKER).isActivated, false);
+  assert.equal(fake.rows("enforcement_fences").get(WORKER).revision, 1,
+    "the dispute suspension and its activation fence commit atomically");
+  const row = auditRows(fake).find((entry) => entry.action === "WORKER_SUSPEND");
+  assert.ok(row, "a suspension through arbitration must still be recorded");
+  assert.equal(row.targetUid, WORKER);
+  assert.equal(row.reason, "The submitted evidence supports a worker suspension decision.",
+    "the audit preserves the operator's stated rationale");
+});
+
+test("a dispute suspension fences a concurrent KYC/training activation", async () => {
+  const fake = new FakeFirestore({
+    ...seeded(false),
+    disputes: {
+      dispute_1: {
+        reportedBy: "resident_1",
+        reportedUserId: WORKER,
+        status: "OPEN",
+        evidence: [
+          { evidenceRef: "e1", uploadedBy: "resident_1", uploadedAt: 1, kind: "image", bytes: 2048, contentHash: "a".repeat(64) },
+        ],
+      },
+    },
+  });
+  const { lib } = await loadBackendWithFakeFirestore(fake);
+  const resolve = () => lib.resolveDispute.run({
+    disputeId: "dispute_1",
+    resolution: "RESOLVED",
+    resolutionType: "WORKER_SUSPENDED",
+    adminNotes: "The submitted evidence supports a worker suspension decision.",
+  }, ADMIN);
+  let injected = false;
+  const runTransaction = fake.runTransaction.bind(fake);
+  fake.runTransaction = callback => runTransaction(async transaction => {
+    const result = await callback(transaction);
+    if (!injected) {
+      injected = true;
+      await resolve();
+    }
+    return result;
+  });
+
+  await assert.rejects(
+    lib.setWorkerActivationStatus.run(
+      { userId: WORKER, activate: true, reason: "KYC and mandatory training were verified for this worker." },
+      VERIFIER,
+    ),
+    error => error.code === "aborted" && /changed by someone else/i.test(error.message),
+  );
+  assert.equal(injected, true);
+  assert.equal(fake.rows("disputes").get("dispute_1").status, "RESOLVED");
+  assert.equal(fake.rows("providers").get(WORKER).isActivated, false);
+  assert.equal(fake.rows("enforcement_fences").get(WORKER).revision, 1);
+  assert.equal(auditRows(fake).filter(row => row.action === "WORKER_ACTIVATE").length, 0,
+    "the stale activation cannot commit after dispute-driven suspension");
 });

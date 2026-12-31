@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { RATE_POLICIES } from "../../lib/rateLimit.js";
+import { buildEnforcementState } from "../../lib/enforcement.js";
 import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFirestore.mjs";
 
 const SUBJECT = { auth: { uid: "subject_1", token: {} } };
@@ -17,12 +18,18 @@ function activeRecord(targetUid, issuedAt, expiresAt) {
     issuedAt,
     expiresAt,
     appealable: true,
-    revoked: ["accept_job", "post_job"],
+    revoked: ["post_job", "accept_job", "send_message", "receive_payout", "submit_review"],
   };
 }
 
 async function fixture(seed = {}) {
-  const store = new FakeFirestore(seed);
+  const records = Object.entries(seed.enforcement_records ?? {}).map(([enforcementRef, data]) => ({ ...data, enforcementRef }));
+  const uids = new Set(["subject_1", ...records.map(record => record.targetUid).filter(uid => typeof uid === "string")]);
+  const canonicalStates = Object.fromEntries([...uids].map(uid => [
+    `users/${uid}/enforcement`,
+    { current: buildEnforcementState(records.filter(record => record.targetUid === uid), uid, 1) },
+  ]));
+  const store = new FakeFirestore({ ...seed, ...canonicalStates });
   const { lib } = await loadBackendWithFakeFirestore(store);
   return { store, getMine: (context = SUBJECT) => lib.getMySafetyRestrictions.run({}, context) };
 }

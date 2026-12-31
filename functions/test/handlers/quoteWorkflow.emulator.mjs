@@ -21,7 +21,10 @@ async function clean() {
     const docs = await db.collection(collection).where("jobId", "==", jobId).get();
     for (const doc of docs.docs) await doc.ref.delete();
   }
-  for (const uid of [owner, worker, other]) for (const collection of ["users", "providers", "worker_kyc"]) await db.collection(collection).doc(uid).delete();
+  for (const uid of [owner, worker, other]) {
+    for (const collection of ["users", "providers", "worker_kyc"]) await db.collection(collection).doc(uid).delete();
+    await db.doc(`users/${uid}/enforcement/current`).delete();
+  }
   await db.collection("jobs").doc(jobId).delete();
 }
 test.beforeEach(async () => {
@@ -29,6 +32,13 @@ test.beforeEach(async () => {
   await db.collection("platform_config").doc("features").delete();
   for (const uid of [owner, worker, other]) {
     await db.collection("users").doc(uid).set({ fullName: uid, adultConfirmed: true, ageConfirmedAt: 1, agePolicyVersion: AGE_POLICY_VERSION });
+    await db.doc(`users/${uid}/enforcement/current`).set({
+      schemaVersion: 1,
+      targetUid: uid,
+      revision: 1,
+      permanentCapabilities: [],
+      restrictionUntil: {},
+    });
     if (uid !== owner) {
       // Production provider sync intentionally omits the reviewer-owned KYC status; quote eligibility
       // must read this canonical record rather than rely on a provider-catalogue mirror.

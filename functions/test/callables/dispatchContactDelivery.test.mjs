@@ -5,6 +5,7 @@ import { encode } from "../../lib/matching/geohash.js";
 import { attemptDocumentId } from "../../lib/matching/persistence.js";
 import { blockIdFor } from "../../lib/blocking.js";
 import { buildPending } from "../../lib/messaging/queue.js";
+import { buildEnforcementState } from "../../lib/enforcement.js";
 
 async function fixture({ delayed = false, prefs = {}, job = {}, blocks = {}, user = {}, kyc = { status: "APPROVED" } } = {}) {
   const now = Date.now();
@@ -20,6 +21,7 @@ async function fixture({ delayed = false, prefs = {}, job = {}, blocks = {}, use
       geohash: encode({ lat: 0.3477, lng: 32.5826 }, 4) } },
     worker_kyc: kyc == null ? {} : { worker: kyc },
     users: { worker: { phoneNumber: "256700000001", notificationPrefs: prefs, ...user } },
+    "users/worker/enforcement": { current: buildEnforcementState([], "worker", 1) },
     // Private pushes require a real registered device. Four-hour-old registration keeps the
     // uncertain-channel timing exercised below, without the removed profile-only bookkeeping.
     "users/worker/push_tokens": { device: {token:"fcm_worker_token_0123456789abcdefgh",notificationsAllowed:true,updatedAt:now-4*60*60*1000,createdAt:now-4*60*60*1000} },

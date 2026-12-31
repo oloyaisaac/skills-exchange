@@ -9,6 +9,7 @@ import { requiresLicence } from "./tradeLicensing";
 import { OPEN_TO_WORKERS } from "./matching/jobStatusVocabulary";
 import { workerKycIsApproved } from "./matching/kycStatus";
 import { toEpochMs } from "./matching/persistence";
+import { enforcementStateDocumentPath, isRestrictedAt } from "./enforcement.js";
 
 export const QUOTE_WORKFLOW_VERSION = "server-quote-v1";
 type Row = Record<string, any>;
@@ -108,13 +109,26 @@ async function writeGate(db: Firestore, tx: Transaction, uid: string, now: numbe
   }
 }
 async function eligible(db: Firestore, tx: Transaction, uid: string, job: Row, now: number): Promise<string> {
-  const [user, provider, kyc, outgoing, incoming] = await Promise.all([
+  const [user, provider, kyc, outgoing, incoming, enforcementState, enforcementFence] = await Promise.all([
     tx.get(db.collection("users").doc(uid)), tx.get(db.collection("providers").doc(uid)),
     tx.get(db.collection("worker_kyc").doc(uid)),
     tx.get(db.collection("blocked_users").doc(blockIdFor(uid, job.postedByUid))),
     tx.get(db.collection("blocked_users").doc(blockIdFor(job.postedByUid, uid))),
+    tx.get(db.doc(enforcementStateDocumentPath(uid))),
+    tx.get(db.collection("enforcement_fences").doc(uid)),
   ]);
+  // The aggregate is the restriction authority and conflicts with every update to it. The legacy
+  // fence remains coordination metadata for flag-only activation/deactivation writers.
+  void enforcementFence;
   const p = provider.data() ?? {}, u = user.data() ?? {}, k = kyc.data() ?? {};
+  if (isRestrictedAt(
+    enforcementState.exists ? enforcementState.data() : undefined,
+    uid,
+    "accept_job",
+    now,
+  )) {
+    fail("A current account restriction prevents this worker from accepting jobs.");
+  }
   if (decideRegistrationAge({ adultConfirmed: u.adultConfirmed, confirmedAt: u.ageConfirmedAt, policyVersion: u.agePolicyVersion, now }).kind !== "ALLOW") fail("The worker must confirm current age eligibility.");
   if (!user.exists || !provider.exists || !kyc.exists || p.isActivated !== true || !workerKycIsApproved(k) ||
       [p, u].some(row => row.suspended === true || row.isSuspended === true || row.isRestricted === true) ||

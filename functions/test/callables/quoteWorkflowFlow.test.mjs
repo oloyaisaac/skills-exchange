@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFirestore.mjs";
+import { buildEnforcementState } from "../../lib/enforcement.js";
 import { AGE_POLICY_VERSION } from "../../lib/ageEligibility.js";
 import { blockIdFor } from "../../lib/blocking.js";
 import { computeQuote, validateStoredQuote } from "../../lib/pricing.js";
@@ -9,7 +10,15 @@ const adult = { adultConfirmed: true, ageConfirmedAt: 1, agePolicyVersion: AGE_P
 const proposal = extra => ({ jobId: "job", proposedRate: 25000, proposedHours: 2, notes: "Labour only", ...extra });
 const shown = quote => Object.fromEntries(["id", "jobId", "workerId", "workerName", "proposedRate", "proposedHours", "totalQuoteMinor", "notes", "submittedAt"].map(k => [k, quote[k]]));
 async function fixture(extra = {}) {
+  const history = Object.entries(extra.enforcement_records ?? {}).map(([enforcementRef, data]) => ({
+    ...data,
+    enforcementRef,
+  }));
+  const stateFor = uid => buildEnforcementState(history.filter(record => record.targetUid === uid), uid, 1);
   const store = new FakeFirestore({ users: { owner: { ...adult, fullName: "Owner" }, worker: { ...adult, fullName: "Worker" }, other: { ...adult, fullName: "Other" } },
+    "users/owner/enforcement": { current: stateFor("owner") },
+    "users/worker/enforcement": { current: stateFor("worker") },
+    "users/other/enforcement": { current: stateFor("other") },
     providers: { worker: { isActivated: true }, other: { isActivated: true } },
     worker_kyc: { worker: { status: "APPROVED" }, other: { status: "APPROVED" } },
     jobs: { job: { postedByUid: "owner", status: "REQUESTED", escrowStatus: "QUOTE_PENDING", category: "Cleaning", title: "Clean", laborTotal: 1 } }, ...extra });
@@ -21,6 +30,31 @@ async function fixture(extra = {}) {
 }
 const row = (store, collection, id) => store.collections.get(collection)?.get(id);
 const refused = e => ["failed-precondition", "not-found", "invalid-argument"].includes(e.code);
+function injectAfterTransactionBody(store, change) {
+  const original = store.runTransaction.bind(store);
+  let injected = false;
+  store.runTransaction = callback => original(async transaction => {
+    const result = await callback(transaction);
+    if (!injected) {
+      injected = true;
+      await change();
+    }
+    return result;
+  });
+  return () => injected;
+}
+async function seedSafetyJob(store) {
+  await store.collection("jobs").doc("safety-job").set({
+    postedByUid: "owner", assignedProviderUid: "worker", status: "IN_PROGRESS",
+  });
+}
+async function reportWorkerRestriction(lib) {
+  return lib.reportIncident.run({
+    type: "assault_or_threat", severity: "HIGH",
+    narrative: "The worker threatened me during the visit and would not leave when asked.",
+    subjectUid: "worker", jobId: "safety-job",
+  }, auth("owner"));
+}
 
 test("FULL-021 quotes: all three callables require auth before data reads", async () => {
   const { store, lib } = await fixture();
@@ -179,9 +213,25 @@ test("FULL-021 quotes: every displayed term, parent and owner are checked before
   await assert.rejects(lib.respondToQuote.run({ jobId: "job", quoteId: quote.id, accept: true,
     shownTerms: shown(quote), pricingPolicyVersion: "attacker-selected" }, auth("owner")), refused);
   assert.equal(store.writes.length, writes); assert.equal(row(store, "jobs", "job").status, "QUOTED");
+
+  // A legacy direct-client PENDING proposal has no server workflow receipt. It can never be upgraded
+  // into an authoritative assignment by forging the displayed terms or calling the decision endpoint.
+  const legacyProposal = {
+    id: "client-created-legacy", jobId: "job", workerId: "worker", workerName: "Worker",
+    proposedRate: 25_000, proposedHours: 2, totalQuoteMinor: 5_000_000,
+    notes: "Legacy pending proposal", submittedAt: Date.now(), status: "PENDING", respondedAt: 0,
+  };
+  await store.collection("job_quotes").doc(legacyProposal.id).set(legacyProposal);
+  const beforeLegacyDecision = { ...row(store, "jobs", "job") };
+  const writesBeforeLegacyDecision = store.writes.length;
+  await assert.rejects(decide(legacyProposal), refused);
+  assert.deepEqual(row(store, "jobs", "job"), beforeLegacyDecision);
+  assert.equal(row(store, "job_quotes", legacyProposal.id).status, "PENDING");
+  assert.equal(store.writes.length, writesBeforeLegacyDecision);
 });
 
-test("FULL-021 quotes: account, activation, KYC, block and current moderation gates refuse submission", async () => {
+test("FULL-021 quotes: account, activation, KYC, enforcement, block and current moderation gates refuse submission", async () => {
+  const now = Date.now();
   const variants = [
     { providers: { worker: { isActivated: false } } },
     { worker_kyc: {} },
@@ -191,12 +241,48 @@ test("FULL-021 quotes: account, activation, KYC, block and current moderation ga
     { users: { worker: { ...adult, fullName: "Worker", suspended: true } } },
     { blocked_users: { [blockIdFor("owner", "worker")]: { blockerUid: "owner", blockedUid: "worker" } } },
     { blocked_users: { [blockIdFor("worker", "owner")]: { blockerUid: "worker", blockedUid: "owner" } } },
+    { enforcement_records: { "active-suspension": {
+      targetUid: "worker", action: "SUSPENSION", policyRef: "SAFETY_INCIDENT", actorUid: "safety",
+      issuedAt: now - 1_000, expiresAt: now + 60_000, appealable: true,
+      revoked: ["post_job", "accept_job", "send_message", "receive_payout", "submit_review"],
+    } } },
+    { "users/worker/enforcement": { current: {
+      schemaVersion: 1, targetUid: "worker", revision: 2, permanentCapabilities: [],
+      restrictionUntil: { accept_job: "tomorrow" },
+    } } },
     { platform_config: { features: { pausedCapabilities: ["NEW_WORK"] } } },
   ];
   for (const extra of variants) {
     const { submit, store } = await fixture(extra); await assert.rejects(submit(), refused);
     assert.equal(row(store, "jobs", "job").status, "REQUESTED"); assert.equal(store.writes.length, 0);
   }
+  const expiredAt = now - 60_000;
+  const expired = await fixture({ enforcement_records: { "expired-suspension": {
+    targetUid: "worker", action: "SUSPENSION", policyRef: "SAFETY_INCIDENT", actorUid: "safety",
+    issuedAt: now - 120_000, expiresAt: expiredAt, appealable: true,
+    revoked: ["post_job", "accept_job", "send_message", "receive_payout", "submit_review"],
+  } } });
+  const { quote: afterExpiry } = await expired.submit();
+  assert.equal((await expired.decide(afterExpiry)).quote.status, "ACCEPTED");
+  assert.equal(row(expired.store, "enforcement_records", "expired-suspension").expiresAt, expiredAt,
+    "an expired record stays historical and does not need to be rewritten");
+
+  const unavailable = await fixture();
+  const run = unavailable.store.runTransaction.bind(unavailable.store);
+  unavailable.store.runTransaction = callback => run(transaction => callback({
+    ...transaction,
+    get: async reference => {
+      if (reference.collectionPath === "users/worker/enforcement" && reference.id === "current") {
+        throw new Error("injected quote enforcement aggregate failure");
+      }
+      return transaction.get(reference);
+    },
+  }));
+  await assert.rejects(unavailable.submit(), /injected quote enforcement aggregate failure/);
+  assert.equal(row(unavailable.store, "jobs", "job").status, "REQUESTED");
+  assert.equal(unavailable.store.rows("job_quotes").size, 0);
+  assert.equal(unavailable.store.writes.length, 0, "failed enforcement reads cannot create a quote");
+
   for (const patch of [{ postedByUid: "worker" }, { moderationStatus: "REFUSED" }, { isVisible: false }, { status: "COMPLETED" },
     { moneyMovementFrozen: true }, { timersSuspended: true }, { expiresAt: 1 }, { expiresAt: "unknown" },
     { assignedProviderUid: "other" }, { escrowStatus: "FUNDS_LOCKED_IN_ESCROW" }, { activeCollectionId: "pending" }, { escrowAmount: 50000 }]) {
@@ -236,6 +322,72 @@ test("FULL-021 quotes: stale eligibility and hidden historic money/dispute/agree
   const { submit, decide, store } = await fixture(); const { quote } = await submit();
   await store.collection("providers").doc("worker").update({ isActivated: false });
   await assert.rejects(decide(quote), refused);
+
+  const restricted = await fixture();
+  const { quote: pending } = await restricted.submit();
+  const restrictedAt = Date.now();
+  const newSuspension = {
+    enforcementRef: "new-suspension",
+    targetUid: "worker", action: "SUSPENSION", policyRef: "SAFETY_INCIDENT", actorUid: "safety",
+    issuedAt: restrictedAt - 1_000, expiresAt: restrictedAt + 60_000,
+    appealable: true, revoked: ["post_job", "accept_job", "send_message", "receive_payout", "submit_review"],
+  };
+  await restricted.store.collection("enforcement_records").doc("new-suspension").set(newSuspension);
+  const priorState = row(restricted.store, "users/worker/enforcement", "current");
+  const existingHistory = [...restricted.store.rows("enforcement_records")]
+    .map(([enforcementRef, data]) => ({ ...data, enforcementRef }));
+  await restricted.store.collection("users/worker/enforcement").doc("current").set(
+    buildEnforcementState(existingHistory, "worker", priorState.revision + 1),
+  );
+  const writesBeforeRefusal = restricted.store.writes.length;
+  await assert.rejects(
+    restricted.decide(pending),
+    error => error.code === "failed-precondition" && /account restriction/i.test(error.message),
+  );
+  assert.equal(row(restricted.store, "jobs", "job").status, "QUOTED");
+  assert.equal(row(restricted.store, "job_quotes", pending.id).status, "PENDING");
+  assert.equal(restricted.store.writes.length, writesBeforeRefusal, "the newly restricted worker cannot be assigned");
+
+  const unavailable = await fixture();
+  const { quote: awaitingDecision } = await unavailable.submit();
+  const run = unavailable.store.runTransaction.bind(unavailable.store);
+  unavailable.store.runTransaction = callback => run(transaction => callback({
+    ...transaction,
+    get: async reference => {
+      if (reference.collectionPath === "users/worker/enforcement" && reference.id === "current") {
+        throw new Error("injected acceptance enforcement aggregate failure");
+      }
+      return transaction.get(reference);
+    },
+  }));
+  const writesBeforeFailure = unavailable.store.writes.length;
+  await assert.rejects(unavailable.decide(awaitingDecision), /injected acceptance enforcement aggregate failure/);
+  assert.equal(row(unavailable.store, "jobs", "job").status, "QUOTED");
+  assert.equal(row(unavailable.store, "job_quotes", awaitingDecision.id).status, "PENDING");
+  assert.equal(unavailable.store.writes.length, writesBeforeFailure, "lookup failure cannot commit an assignment or price");
+});
+
+test("SAFETY-003 / INT-013: incident-created restrictions fence quote submission and acceptance", async () => {
+  for (const stage of ["submission", "acceptance"]) {
+    const f = await fixture();
+    await seedSafetyJob(f.store);
+    const quote = stage === "acceptance" ? (await f.submit()).quote : null;
+    const injected = injectAfterTransactionBody(f.store, () => reportWorkerRestriction(f.lib));
+
+    await assert.rejects(
+      stage === "submission" ? f.submit() : f.decide(quote),
+      error => error.code === "failed-precondition" && /account restriction/i.test(error.message),
+    );
+    assert.equal(injected(), true);
+    assert.equal([...f.store.rows("enforcement_records").values()].some(record => record.targetUid === "worker"), true);
+    assert.equal(f.store.rows("safety_incidents").size, 1);
+    assert.equal(row(f.store, "enforcement_fences", "worker")?.revision, 1);
+    assert.ok(f.store.reads.some(read => read.doc === "enforcement_fences/worker"),
+      "both quote write paths must read the shared fence inside their transaction");
+    assert.equal(row(f.store, "jobs", "job").status, stage === "submission" ? "REQUESTED" : "QUOTED");
+    assert.equal(f.store.rows("job_quotes").size, stage === "submission" ? 0 : 1);
+    if (quote) assert.equal(row(f.store, "job_quotes", quote.id).status, "PENDING");
+  }
 });
 
 test("FULL-021 quotes: partial pricing snapshots and inconsistent stored proposal refuse, no repair", async () => {

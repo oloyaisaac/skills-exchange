@@ -92,6 +92,21 @@ test("the server binds reporter identity and permits a named freeze only for the
     jobs: { job_1: JOB },
     providers: { worker_1: { isActivated: true, category: "plumbing" } },
   });
+  const batches = [];
+  const runTransaction = store.runTransaction.bind(store);
+  store.runTransaction = operation => runTransaction(async transaction => {
+    const paths = [];
+    const instrumented = { ...transaction };
+    for (const method of ["create", "set", "update"]) {
+      instrumented[method] = (reference, ...args) => {
+        paths.push(`${reference.collectionPath}/${reference.id}`);
+        return transaction[method](reference, ...args);
+      };
+    }
+    const value = await operation(instrumented);
+    batches.push(paths);
+    return value;
+  });
 
   const result = await report({
     type: "assault_or_threat",
@@ -109,6 +124,12 @@ test("the server binds reporter identity and permits a named freeze only for the
   assert.equal(incident.subjectUid, "worker_1");
   assert.equal(store.rows("providers").get("worker_1").isActivated, false);
   assert.equal(store.rows("enforcement_records").size, 1);
+  assert.equal(store.rows("enforcement_fences").get("worker_1").revision, 1,
+    "the record and provider projection advance the shared activation fence atomically");
+  assert.ok(batches.some(paths =>
+    paths.includes("enforcement_records/SAFETY-" + result.incidentId) &&
+    paths.includes("enforcement_fences/worker_1") && paths.includes("providers/worker_1")),
+  "the incident record, fencing token and active-provider deactivation share one transaction");
 });
 
 test("a job reference without caller participation is refused even when no subject is named", async () => {

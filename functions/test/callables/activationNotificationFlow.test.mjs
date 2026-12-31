@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFirestore.mjs";
+import { buildEnforcementState } from "../../lib/enforcement.js";
 
 const VERIFIER = { auth: { uid: "verifier", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, adminRoles: ["verification_officer"] } } };
 const SAFETY = { auth: { uid: "safety", token: { admin: true, firebase: { sign_in_second_factor: "phone" }, adminRoles: ["safety_officer"] } } };
 const request = { userId: "worker", activate: true, reason: "KYC and training verified by the operator" };
 async function fixture() {
   const store = new FakeFirestore({ providers: { worker: { isActivated: false, name: "Worker" } },
+    "users/worker/enforcement": { current: buildEnforcementState([], "worker", 1) },
     worker_kyc: { worker: { status: "APPROVED" } }, worker_training: { worker: { status: "COMPLETED" } } });
   const { lib } = await loadBackendWithFakeFirestore(store);
   return { store, activate: (data = request, context = VERIFIER) => lib.setWorkerActivationStatus.run(data, context) };

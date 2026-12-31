@@ -19,6 +19,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { FakeFirestore, loadBackendWithFakeFirestore, errorCodeAndDetails } from "../support/fakeFirestore.mjs";
+import { buildEnforcementState } from "../../lib/enforcement.js";
 
 const ADMIN = { auth: { uid: "admin_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" } } } };
 const WORKER = "worker_1";
@@ -32,6 +33,7 @@ function seeded(extra = {}) {
     users: {
       [WORKER]: { role: "worker" },
     },
+    [`users/${WORKER}/enforcement`]: { current: buildEnforcementState([], WORKER, 1) },
     worker_kyc: {
       // GAP-008: a KYC record carries the age evidence, because `reviewWorkerApplication` refuses to
       // APPROVE without it. A fixture with no date of birth is not modelling a real review -- it is

@@ -118,7 +118,7 @@ jobs:
             # count so a discovery break is red here too, exactly as the emulator jobs do.
             grep -qx "# fail 0" "/tmp/unit-run-$run.log"
             # Full Functions suite: pure-core tests plus callable tests, count pinned by check_suite_counts.
-            grep -qx "# pass 3138" "/tmp/unit-run-$run.log"
+            grep -qx "# pass 3173" "/tmp/unit-run-$run.log"
             echo "::endgroup::"
           done
           first=$(grep "^# pass " /tmp/unit-run-1.log)
@@ -209,7 +209,7 @@ jobs:
           set -o pipefail
           npm run test:callables 2>&1 | tee /tmp/callables.log | grep -E "^# (pass|fail) "
           grep -qx "# fail 0" /tmp/callables.log
-          grep -qx "# pass 713" "/tmp/callables.log"
+          grep -qx "# pass 728" "/tmp/callables.log"
 
   supply-chain:
     name: Supply chain (SBOM, licences, hygiene)
@@ -282,7 +282,7 @@ jobs:
           # The step only passes when exactly the handler tests ran and none failed: an exact count
           # makes a suite that silently runs nothing a failure rather than a green check.
           [ "$status" -eq 0 ] || exit "$status"
-          grep -qx "# pass 311" "$RUNNER_TEMP/handlers.log"
+          grep -qx "# pass 312" "$RUNNER_TEMP/handlers.log"
           grep -qx "# fail 0" "$RUNNER_TEMP/handlers.log"
 
       # A failing handler test is worth more than a red mark: this sandbox cannot read GitHub's log
@@ -387,11 +387,11 @@ jobs:
           # green while executing no rules assertion at all. Pin the count, and pin it to `tests` as
           # well so `pass` and `tests` cannot disagree.
           grep -qx "# fail 0" "$RUNNER_TEMP/rules.log"
-          # The configured suite has 240 test cases: 227 executable by default and 13 gated
-          # Storage cases. FULL-003 adds registry-denial coverage; exact TAP totals are pinned below.
+          # The configured suite has 244 test cases: 231 executable by default and 13 gated
+          # Storage cases. The direct-write enforcement gates are included in the executed count.
           # The gated Storage cases remain disabled for the documented storage/unknown emulator issue.
-          grep -qx "# tests 240" "$RUNNER_TEMP/rules.log"
-          grep -qx "# pass 227" "$RUNNER_TEMP/rules.log"
+          grep -qx "# tests 244" "$RUNNER_TEMP/rules.log"
+          grep -qx "# pass 231" "$RUNNER_TEMP/rules.log"
 
       # R07: this sandbox cannot read GitHub's log blobs, so a failing rules run used to be an
       # undiagnosable red mark. Publish the log, exactly as the handler job does, so the failing

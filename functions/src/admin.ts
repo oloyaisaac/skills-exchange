@@ -6,7 +6,13 @@
 // device. The callable below lets the client ask the server whether the signed-in account actually
 // holds the claim, and the provisioning script leaves an audit record.
 
-import { LEGACY_ADMIN_ROLES, capabilitiesFor, readAdminRolesClaim } from "./adminRoles";
+import {
+  ADMIN_CAPABILITIES,
+  LEGACY_ADMIN_ROLES,
+  capabilitiesFor,
+  readAdminRolesClaim,
+  type AdminCapability,
+} from "./adminRoles";
 
 export interface AdminAuditRecord {
   action: AdminAuditAction;
@@ -20,6 +26,8 @@ export interface AdminAuditRecord {
   /** The values that changed, for actions that mutate a record. */
   before?: unknown;
   after?: unknown;
+  /** The server-enforced capability authorizing this decision, when the path is role-gated. */
+  capability?: AdminCapability;
 }
 
 /**
@@ -125,6 +133,7 @@ export interface AdminAuditInput {
   reason?: unknown;
   before?: unknown;
   after?: unknown;
+  capability?: unknown;
 }
 
 export function hasAdminClaim(token: unknown): boolean {
@@ -363,6 +372,12 @@ export function buildAdminAuditRecord(input: AdminAuditInput, now: number): Admi
     throw new Error("actor is required for the audit trail");
   }
   const record: AdminAuditRecord = { action: action as AdminAuditAction, targetUid, actor, at: now };
+  if (input.capability !== undefined) {
+    if (typeof input.capability !== "string" || !(ADMIN_CAPABILITIES as readonly string[]).includes(input.capability)) {
+      throw new Error("capability must be a declared admin capability");
+    }
+    record.capability = input.capability as AdminCapability;
+  }
   // Claim changes carry the resulting claim; other actions do not fabricate one.
   if (action === "GRANT" || action === "REVOKE") {
     record.claims = { admin: action === "GRANT" };

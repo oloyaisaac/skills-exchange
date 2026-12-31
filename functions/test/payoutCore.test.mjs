@@ -69,6 +69,9 @@ function makeDeps({ job = fundedJob(), pending = null, providerStatus = 202, tok
       async getJob() {
         return job ? { ...job } : null;
       },
+      async canReceivePayout() {
+        return true;
+      },
       async acquireToken() {
         calls.token += 1;
         if (tokenFails) return { ok: false, error: "token exchange failed" };
@@ -297,6 +300,20 @@ test("cashout: malformed requests are refused before the provider is contacted",
   assert.equal((await initiateWithdrawalPayout({ withdrawalId: "WD-1", uid: "", amountUgx: 15000, msisdn: WORKER_MSISDN, env: SANDBOX_ENV }, deps)).error.code, "unauthenticated");
   assert.equal((await initiateWithdrawalPayout({ withdrawalId: "WD-1", uid: WORKER_ID, amountUgx: 0.5, msisdn: WORKER_MSISDN, env: SANDBOX_ENV }, deps)).error.code, "invalid_argument");
   assert.equal(calls.token, 0);
+});
+
+test("cashout: restricted recipient is stopped before provider credentials or payout reservation", async () => {
+  const { deps, calls } = makeDeps();
+  deps.canReceivePayout = async uid => uid !== WORKER_ID;
+  const result = await initiateWithdrawalPayout(
+    { withdrawalId: "WD-restricted", uid: WORKER_ID, amountUgx: 15000, msisdn: WORKER_MSISDN, env: SANDBOX_ENV },
+    deps,
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "recipient_restricted");
+  assert.equal(calls.token, 0);
+  assert.equal(calls.reserves.length, 0);
+  assert.equal(calls.request, 0);
 });
 
 // ------------------------------------------------------------- release front end
