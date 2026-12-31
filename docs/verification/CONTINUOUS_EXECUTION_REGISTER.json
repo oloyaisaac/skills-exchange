@@ -7740,10 +7740,12 @@
       "latest_verification": {
       "date_utc": "2026-11-24",
       "source_files_changed_this_turn": [
+        "docs/verification/CONTINUOUS_EXECUTION_REGISTER.json",
         "firestore.rules",
         "scripts/check_orphaned_exports.mjs",
         "scripts/check_policy_modules_are_reachable.mjs",
-        "scripts/check_query_limits.mjs"
+        "scripts/check_query_limits.mjs",
+        "scripts/check_rules_are_expressions.mjs"
       ],
       "commands": [
         "npm --prefix functions run build — PASS (TypeScript compile; prior local run)",
@@ -7754,6 +7756,7 @@
         "node scripts/check_capability_enforcement.mjs — PASS (47 callable gates, 23 capabilities, 0 flat-claim gates, 5 party-scoped callables)",
         "node scripts/check_moderation_is_enforced.mjs — PASS",
         "node scripts/check_rules_field_parity.mjs — PASS",
+        "node scripts/check_rules_are_expressions.mjs --selftest && node scripts/check_rules_are_expressions.mjs — PASS (8 self-test cases; 78 Firestore/Storage Rules functions)",
         "node scripts/check_query_limits.mjs --selftest && node scripts/check_query_limits.mjs — PASS (157 bounded list queries, 3 client listeners; stable document-ID cursor paging is explicit)",
         "node scripts/check_policy_modules_are_reachable.mjs --selftest && node scripts/check_policy_modules_are_reachable.mjs — PASS (7 documented out-of-entry-point modules; reconciliation remains emulator-only CLI tooling)",
         "node scripts/check_orphaned_exports.mjs --selftest && node scripts/check_orphaned_exports.mjs — PASS (22 registered high-consequence helpers)",
