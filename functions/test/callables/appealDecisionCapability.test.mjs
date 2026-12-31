@@ -213,6 +213,33 @@ test("UPHELD is a denied appeal outcome and leaves the original restriction acti
   assert.equal(record.liftedByAppeal, undefined);
 });
 
+test("REDUCED is refused without an approved reduced-expiry rule and leaves the appeal pending", async () => {
+  const store = new FakeFirestore(seeded());
+  const { lib } = await loadBackendWithFakeFirestore(store);
+  const originalAppeal = structuredClone(store.rows("enforcement_appeals").get("APPEAL-1"));
+  const originalRecord = structuredClone(store.rows("enforcement_records").get("SAFETY-1"));
+  const originalState = structuredClone(store.rows("users/worker-1/enforcement").get("current"));
+
+  await assert.rejects(
+    () => lib.decideSafetyAppeal.run({ ...DECISION, outcome: "REDUCED" }, INVESTIGATOR),
+    (error) => {
+      assert.equal(error.code, "failed-precondition");
+      assert.match(error.message, /approved reduced-expiry policy/i);
+      assert.match(error.message, /No appeal outcome or restriction change was recorded/);
+      return true;
+    },
+  );
+
+  assert.deepEqual(store.rows("enforcement_appeals").get("APPEAL-1"), originalAppeal,
+    "the appeal remains byte-for-byte pending rather than claiming a reduced decision");
+  assert.deepEqual(store.rows("enforcement_records").get("SAFETY-1"), originalRecord,
+    "the historical decision and its expiry/revocations are unchanged");
+  assert.deepEqual(store.rows("users/worker-1/enforcement").get("current"), originalState,
+    "the canonical aggregate and revision are unchanged");
+  assert.equal(store.rows("enforcement_fences").size, 0, "a refused reduction must not advance the activation fence");
+  assert.equal(store.rows("admin_audit").size, 0, "a refused reduction must not record a decision that did not happen");
+});
+
 test("a legacy admin token still passes the migration boundary", async () => {
   // The fallback must keep working until the migration completes; otherwise this hardening would be
   // the outage the design warns about.

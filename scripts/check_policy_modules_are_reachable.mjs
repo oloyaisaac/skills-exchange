@@ -45,6 +45,11 @@ export const KNOWN_UNREACHABLE = {
     "take 20,000 on a 100,000 job. It became unreachable when four DEAD imports of it were removed from " +
     "index.ts; `check_platform_fee_single_source` now refuses any live import of it. Kept rather than " +
     "deleted because `decideFeeStamp` is still the reference for the stamp rules firestore.rules enforces.",
+  "enforcementReconciliation.ts":
+    "Deliberately not imported by the deployed Functions entry point. It is consumed only by " +
+    "scripts/reconcile_enforcement_states.mjs, whose guard requires a loopback Firestore Emulator and " +
+    "a demo-* project for both dry-run and explicit --apply. No emulator reconciliation was run; do not " +
+    "wire this operator-only tool into a production callable or use it on real records without separate approval.",
   "commission.ts":
     "the configurable, effective-dated fee-policy resolver. The MODEL question this used to block is " +
     "ANSWERED (D-2026-11-24-48: worker pays 5% + 5% of labour, customer pays nothing). What remains is " +

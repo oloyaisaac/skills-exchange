@@ -1,5 +1,6 @@
 /**
- * firestore.rules / storage.rules must COMPILE: every function body is a single return expression.
+ * firestore.rules / storage.rules function bodies must be valid Rules v2 functions: up to ten `let`
+ * bindings followed by exactly one `return` expression, with no control flow.
  *
  * WHY THIS EXISTS. The first emulator run this repository ever had on rules containing `hasRole()` (CI
  * run on PR #221) failed with:
@@ -13,21 +14,16 @@
  *       return <expression>;
  *     }
  *
- * That is valid in TypeScript, in Kotlin, in the surrounding prose -- and an absolute compile error in
- * the rules language, where a function body must be ONE expression and control flow does not exist. The
- * emulator compiles the whole file before serving a single request, so one such function takes down
- * every rule in the file: not just the rules that call it.
+ * That is valid in TypeScript and Kotlin but not in the Rules language. Rules v2 permits a bounded set
+ * of `let` bindings, then one return expression; it has no `if`, loops, lambdas, or multiple returns.
+ * The emulator compiles the whole file before serving a single request, so one invalid function takes
+ * down every rule in the file, not just the rules that call it.
  *
  * This defect survived five phases and 130 guards because every local check was structural (braces
- * balance, every function has a `return`, every helper is called). All of those were true. None of them
- * asked the only question that mattered: is this a valid expression? The lesson is not "add one more
- * check" -- it is that a static re-implementation of a language will happily accept code the language
- * rejects, and the emulator is the only real compiler.
- *
- * So this guard is deliberately narrow and syntactic: it catches the specific constructs the rules
- * language does not have, in the one position that silently breaks the whole file. It cannot prove the
- * file compiles. Only the emulator can, and `docs/security/SEC_010_RULES_VERIFICATION.md` records that
- * distinction rather than letting this guard stand in for it.
+ * balance, every function has a `return`, every helper is called). The guard remains deliberately
+ * narrow: it catches unsupported control flow and invalid binding/return structure, but it cannot prove
+ * the file compiles. Only the Emulator can, and `docs/security/SEC_010_RULES_VERIFICATION.md` records
+ * that distinction rather than letting this guard stand in for it.
  *
  * Usage: node scripts/check_rules_are_expressions.mjs [--selftest]
  */
@@ -71,7 +67,6 @@ const FORBIDDEN = [
   { pattern: /\belse\b/, what: "an `else` branch" },
   { pattern: /\bfor\s*\(/, what: "a `for` loop" },
   { pattern: /\bwhile\s*\(/, what: "a `while` loop" },
-  { pattern: /\blet\s+/, what: "a `let` binding" },
   { pattern: /\bconst\s+/, what: "a `const` binding" },
   { pattern: /=>/, what: "a lambda" },
 ];
@@ -82,17 +77,24 @@ export function problemsIn(text) {
     for (const { pattern, what } of FORBIDDEN) {
       if (pattern.test(body)) {
         problems.push(
-          `function ${name}() contains ${what}. A rules function body must be a SINGLE return ` +
-            `expression -- no control flow, no bindings. The emulator rejects the ENTIRE file, so every ` +
-            `rule stops working, not just the ones calling this function.`
+          `function ${name}() contains ${what}. A rules function permits bounded \`let\` bindings but ` +
+            `no control flow; the emulator rejects the ENTIRE file, so every rule stops working, not ` +
+            `just the ones calling this function.`
         );
       }
     }
-    const returns = body.match(/\breturn\b/g) ?? [];
+    const returns = [...body.matchAll(/\breturn\b/g)];
     if (returns.length !== 1) {
       problems.push(
         `function ${name}() has ${returns.length} \`return\` statements; a rules function needs exactly one.`
       );
+    }
+    const bindings = [...body.matchAll(/\blet\s+([A-Za-z_][\w]*)\s*=/g)];
+    if (bindings.length > 10) {
+      problems.push(`function ${name}() has ${bindings.length} \`let\` bindings; Rules v2 permits at most 10.`);
+    }
+    if (returns.length === 1 && bindings.some((binding) => binding.index > returns[0].index)) {
+      problems.push(`function ${name}() has a \`let\` binding after its return expression.`);
     }
   }
   return problems;
@@ -126,8 +128,19 @@ if (process.argv.includes("--selftest")) {
       expect: 0,
     },
     {
-      name: "a let binding is caught",
-      source: "function f() {\n  let x = 1;\n  return x;\n}",
+      name: "Rules v2 accepts let bindings before the single return",
+      source: "function f() {\n  let x = 1;\n  let y = 2;\n  return x < y;\n}",
+      expect: 0,
+    },
+    {
+      name: "Rules v2 rejects more than ten let bindings",
+      source: "function f() {\n  let a = 0; let b = 0; let c = 0; let d = 0; let e = 0; " +
+        "let f = 0; let g = 0; let h = 0; let i = 0; let j = 0; let k = 0;\n  return true;\n}",
+      expect: 1,
+    },
+    {
+      name: "Rules v2 rejects a let binding after return",
+      source: "function f() {\n  return true;\n  let x = 1;\n}",
       expect: 1,
     },
   ];
@@ -156,9 +169,9 @@ if (problems.length > 0) {
   console.error(`check_rules_are_expressions: FAILED (${problems.length} problem(s))`);
   for (const p of problems) console.error(`  - ${p}`);
   console.error(
-    "\nThe rules language has no statements, only expressions. A function with control flow does not fail " +
-      "the rule that calls it -- it fails EVERY rule in the file, because the emulator compiles the whole " +
-      "file up front. Rewrite the body as one return expression."
+    "\nRules v2 allows at most ten `let` bindings before one return expression, but no control flow. An " +
+      "invalid function does not fail only its caller -- it fails EVERY rule in the file because the " +
+      "emulator compiles the whole file up front. Rewrite the function to the supported form."
   );
   process.exit(1);
 }

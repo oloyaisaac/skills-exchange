@@ -409,6 +409,12 @@ const KNOWN_UNWIRED_MODULES = [
   // a function that should not exist on the platform at all. Listed rather than deleted because it is
   // real, tested and used; it just has no entry point in the deployed bundle, by design.
   "restoreValidation.ts",
+  // Operator-only enforcement reconciliation: this module is loaded by the explicit CLI wrapper under
+  // scripts/reconcile_enforcement_states.mjs, not by the deployed Functions entry point. That wrapper
+  // requires a loopback Firestore Emulator and a demo-* project for both dry-run and explicit --apply;
+  // no emulator reconciliation was run, and this module must not become a production callable or run
+  // against real records without separate approval.
+  "enforcementReconciliation.ts",
   // Real-world failure scenarios 3 and 8. Both are PURE decision modules with no callable yet: the callables
   // that would use them (`fileIncapacityReport`, `reportImpersonation`) need an operator queue UI that does
   // not exist, and wiring a callable that writes records nobody can read is worse than not wiring it. The

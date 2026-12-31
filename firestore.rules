@@ -617,6 +617,26 @@ service cloud.firestore {
           get(/databases/$(database)/documents/worker_kyc/$(request.auth.uid)).data);
     }
 
+    // FULL-021 / SAFETY-003: the direct legacy proposal path is independently authorized by Rules, so
+    // approved KYC alone cannot make an inactive account or one with a retained hold quotable. Bind each
+    // row's snapshot once: quote eligibility sits beside the KYC, enforcement, job, and trade checks, and
+    // re-reading the same maps for every alias exhausted Rules' 1000-expression budget on licensed trades.
+    // A missing row, missing activation, explicit hold, or malformed non-boolean hold fails closed.
+    function workerCanCreateQuote(uid) {
+      let userPath = /databases/$(database)/documents/users/$(uid);
+      let providerPath = /databases/$(database)/documents/providers/$(uid);
+      let user = get(userPath).data;
+      let provider = get(providerPath).data;
+      return exists(userPath) && exists(providerPath) &&
+        provider.get('isActivated', false) == true &&
+        user.get('suspended', false) == false &&
+        user.get('isSuspended', false) == false &&
+        user.get('isRestricted', false) == false &&
+        provider.get('suspended', false) == false &&
+        provider.get('isSuspended', false) == false &&
+        provider.get('isRestricted', false) == false;
+    }
+
     // GAP-010: the trades that need a licence are duplicated ON PURPOSE in three places -- this list,
     // `functions/src/tradeLicensing.ts` (the reasoning and the tests) and the client's
     // `TradeLicensing` -- because a rule cannot import TypeScript and a callable cannot read rules.
@@ -681,11 +701,16 @@ service cloud.firestore {
       // freely editable, because those are data the person is the authority on and a wrong value is a
       // clerical error rather than a claim about who they are.
       //
+      // SAFETY-003 / INT-013: legacy `suspended`, `isSuspended`, and `isRestricted` fields remain read by
+      // quote eligibility while older accounts are reconciled. They are not canonical history, but an
+      // owner who could clear them before the migration ran could launder an old hold into an empty
+      // projection. Keep them server-only until policy-approved reconciliation replaces that fallback.
+      //
       // The field list stays on ONE line deliberately: `scripts/check_rules_field_parity.mjs` bounds
       // this helper at its first closing brace and reads the list with a single-line regex, and a guard
       // that silently stops seeing a list is worse than a long line.
       return request.resource.data.diff(resource.data).affectedKeys()
-        .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted', 'phoneVerified', 'momoNumberVerified', 'momoNumber', 'momoNumberUpdatedAt', 'phoneNumberVerifiedAt']);
+        .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted', 'phoneVerified', 'momoNumberVerified', 'momoNumber', 'momoNumberUpdatedAt', 'phoneNumberVerifiedAt', 'suspended', 'isSuspended', 'isRestricted']);
     }
 
     // AUDIT-R19: the create-side twin of the rule above. `create` has no prior document, so it cannot
@@ -699,7 +724,7 @@ service cloud.firestore {
       // because a brand-new account created with `phoneVerified: true` and a `momoNumber` would skip
       // verification just as effectively as an update would.
       return request.resource.data.keys()
-        .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted', 'phoneVerified', 'momoNumberVerified', 'momoNumber', 'momoNumberUpdatedAt', 'phoneNumberVerifiedAt']);
+        .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted', 'phoneVerified', 'momoNumberVerified', 'momoNumber', 'momoNumberUpdatedAt', 'phoneNumberVerifiedAt', 'suspended', 'isSuspended', 'isRestricted']);
     }
 
     // GAP-008 AC2: the age confirmation is SERVER-WRITTEN, so it is protected separately from the
@@ -894,6 +919,7 @@ service cloud.firestore {
         && isPendingQuoteSubmission()
         && enforcementAllows(request.auth.uid, 'accept_job')
         && isWorkerKycApproved()
+        && workerCanCreateQuote(request.auth.uid)
         && request.resource.data.workerId == request.auth.uid
         && request.resource.data.jobId is string
         && exists(/databases/$(database)/documents/jobs/$(request.resource.data.jobId))

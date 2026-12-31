@@ -55,7 +55,7 @@ Before R12 the app had **one** string resource. R12 introduced the first **15** 
 `res/values-sw/` locale, covering copy a user cannot afford to misunderstand: the panic and stand-down
 labels, the emergency dispatch heading, the release action and its failure, the offline banner, the
 safety desk title and empty state, and the four onboarding landmarks. The locale has since grown to
-**1,395** base string resources and **1,367** `stringResource(...)` call sites; the current UI tree
+**1,395** base string resources and **1,366** `stringResource(...)` call sites; the current UI tree
 also has **174** inline sentences across **192** composables, below the frozen 187-sentence ceiling.
 
 User-facing strings are used through `stringResource(...)` in `OfflineStatusBar`,

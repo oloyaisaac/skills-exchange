@@ -121,6 +121,19 @@ class JobSyncPolicyTest {
     }
 
     @Test
+    fun `the user identity mirror merges and cannot erase server-owned enforcement markers`() {
+        val service = repoFile("app/src/main/java/com/example/data/remote/FirebaseService.kt").readText()
+        val sync = service.substring(
+            service.indexOf("suspend fun saveUserIdentity("),
+            service.indexOf("suspend fun fetchUserIdentity(")
+        )
+        assertTrue("profile sync must preserve server-owned account fields", sync.contains("SetOptions.merge()"))
+        for (flag in listOf("suspended", "isSuspended", "isRestricted")) {
+            assertFalse("the client identity payload must not write legacy hold flag $flag", sync.contains("\"$flag\" to"))
+        }
+    }
+
+    @Test
     fun `the rules and the client agree on the server-only escrow states`() {
         val rules = repoFile("firestore.rules").readText()
         for (status in JobSyncPolicy.SERVER_ONLY_ESCROW_STATUSES - setOf("REFUND_PENDING", "REFUNDED")) {

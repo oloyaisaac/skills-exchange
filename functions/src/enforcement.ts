@@ -390,9 +390,10 @@ export function checkAppealDecidable(
   if (!isWellFormedEnforcementRecord(record) || !record.appealable) {
     return { ok: false, reason: "NOT_APPEALABLE" };
   }
-  // A permanent termination has no expiry field to shorten. Without an explicit policy-defined
-  // replacement action, REDUCED would either leave the permanent ban in force or invent a duration.
-  if (decision.outcome === "REDUCED" && record.action === "TERMINATION") {
+  // REDUCED needs an existing timed restriction. A warning revokes nothing, and a termination has no
+  // expiry to shorten; neither can be reduced by changing a deadline.
+  if (decision.outcome === "REDUCED" &&
+      record.action !== "RESTRICTION" && record.action !== "SUSPENSION") {
     return { ok: false, reason: "NOT_APPEALABLE" };
   }
   if (!appealMatchesDecision(appeal, record)) {
@@ -415,15 +416,19 @@ export function checkAppealDecidable(
  * than deleting the decision, because §18 requires an auditable decision record to survive. Deleting
  * it would erase the fact that a mistake was made and corrected.
  */
-export function applyAppealOutcome(record: EnforcementRecord, appeal: Appeal): EnforcementRecord {
+export function applyAppealOutcome(
+  record: EnforcementRecord,
+  appeal: Appeal,
+  reducedExpiresAt?: number,
+): EnforcementRecord {
   if (appeal.outcome === undefined || appeal.outcome === null) {
     throw new Error("appeal has no outcome to apply");
   }
+  if (!isWellFormedEnforcementRecord(record)) {
+    throw new Error("the decision record is incomplete or malformed");
+  }
   if (appeal.enforcementRef !== record.enforcementRef) {
     throw new Error("appeal does not belong to this decision");
-  }
-  if (appeal.outcome === "REDUCED" && record.action === "TERMINATION") {
-    throw new Error("a permanent termination cannot be reduced without a time-limited policy decision");
   }
   if (appeal.outcome === "OVERTURNED") {
     // Keep the original decision but bind the cleared revocation list to its appeal reference. Without
@@ -432,9 +437,19 @@ export function applyAppealOutcome(record: EnforcementRecord, appeal: Appeal): E
     return { ...record, revoked: [], liftedByAppeal: appeal.appealRef };
   }
   if (appeal.outcome === "REDUCED") {
-    // Reduced keeps the record and shortens it to the reduction window, which the caller supplies by
-    // passing an appeal whose `decidedAt` is the new end date. Expiry is then enforced by the clock.
-    return { ...record, expiresAt: appeal.decidedAt, liftedByAppeal: appeal.appealRef };
+    if (record.action !== "RESTRICTION" && record.action !== "SUSPENSION") {
+      throw new Error("only a timed restriction can be reduced");
+    }
+    if (!Number.isFinite(appeal.decidedAt) || !Number.isFinite(reducedExpiresAt)) {
+      throw new Error("REDUCED requires an explicit finite replacement expiry");
+    }
+    if (reducedExpiresAt! <= Math.max(record.issuedAt, appeal.decidedAt!) || reducedExpiresAt! >= record.expiresAt!) {
+      throw new Error("a reduced expiry must remain in the future and precede the original expiry");
+    }
+    // The decision time and replacement deadline are distinct facts. Reusing `decidedAt` as the expiry
+    // silently made every REDUCED decision an immediate lift, so the caller must supply the shortened
+    // deadline explicitly. The deadline still expires by the same server-clock comparison.
+    return { ...record, expiresAt: reducedExpiresAt, liftedByAppeal: appeal.appealRef };
   }
   return record;
 }

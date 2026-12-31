@@ -8783,6 +8783,7 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
   // One live dispute per job per raiser. Without this a caller can file unlimited disputes on one
   // job, and `settlementPermitted` treats any open dispute as a reason not to settle -- so filing
   // repeatedly is a way to freeze a worker's money indefinitely.
+  const alreadyFiledMessage = "You already have an open dispute on this job. Add evidence to it instead.";
   const live = await db
     .collection("disputes")
     .where("jobId", "==", jobId)
@@ -8791,10 +8792,7 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
     .limit(1)
     .get();
   if (!live.empty) {
-    throw new functions.https.HttpsError(
-      "already-exists",
-      "You already have an open dispute on this job. Add evidence to it instead."
-    );
+    throw new functions.https.HttpsError("already-exists", alreadyFiledMessage);
   }
 
   const disputeRef = db.collection("disputes").doc();
@@ -8832,67 +8830,101 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
   const referenceDayKey = caseReferenceDay(record.submittedAt);
   const referenceCounter = db.collection("case_reference_sequences").doc(`DSP-${referenceDayKey}`);
   let publicReference = "";
-  await db.runTransaction(async tx => {
-    const currentJob = await tx.get(db.collection("jobs").doc(jobId));
-    const lock = await tx.get(filingLock);
-    const current = currentJob.data() ?? {};
-    if (!currentJob.exists || current.postedByUid !== ownerUid ||
-        (current.assignedProviderUid ?? current.workerId) !== workerUid) {
-      throw new functions.https.HttpsError("failed-precondition", "Job parties changed; review and file again.");
-    }
-    if (lock.exists) {
-      const previousId = lock.get("lastDisputeId");
-      if (lock.get("jobId") !== jobId || lock.get("reportedBy") !== callerUid ||
-          typeof previousId !== "string" || !previousId || previousId.includes("/")) {
-        throw new functions.https.HttpsError("failed-precondition", "Dispute filing history needs review.");
+  try {
+    await db.runTransaction(async tx => {
+      const currentJob = await tx.get(db.collection("jobs").doc(jobId));
+      const lock = await tx.get(filingLock);
+      const current = currentJob.data() ?? {};
+      if (!currentJob.exists || current.postedByUid !== ownerUid ||
+          (current.assignedProviderUid ?? current.workerId) !== workerUid) {
+        throw new functions.https.HttpsError("failed-precondition", "Job parties changed; review and file again.");
       }
-      const previous = await tx.get(db.collection("disputes").doc(previousId));
-      if (!previous.exists || previous.get("jobId") !== jobId || previous.get("reportedBy") !== callerUid) {
-        throw new functions.https.HttpsError("failed-precondition", "Dispute filing history needs review.");
+      if (lock.exists) {
+        const previousId = lock.get("lastDisputeId");
+        if (lock.get("jobId") !== jobId || lock.get("reportedBy") !== callerUid ||
+            typeof previousId !== "string" || !previousId || previousId.includes("/")) {
+          throw new functions.https.HttpsError("failed-precondition", "Dispute filing history needs review.");
+        }
+        const previous = await tx.get(db.collection("disputes").doc(previousId));
+        if (!previous.exists || previous.get("jobId") !== jobId || previous.get("reportedBy") !== callerUid) {
+          throw new functions.https.HttpsError("failed-precondition", "Dispute filing history needs review.");
+        }
+        // Unknown states cannot establish that an earlier dispute has ended.
+        if (!["RESOLVED", "WITHDRAWN"].includes(previous.get("status"))) {
+          throw new functions.https.HttpsError("already-exists", "You already have an open dispute on this job. Add evidence to it instead.");
+        }
       }
-      // Unknown states cannot establish that an earlier dispute has ended.
-      if (!["RESOLVED", "WITHDRAWN"].includes(previous.get("status"))) {
-        throw new functions.https.HttpsError("already-exists", "You already have an open dispute on this job. Add evidence to it instead.");
+      const sequenceSnapshot = await tx.get(referenceCounter);
+      const priorSequence = sequenceSnapshot.exists ? sequenceSnapshot.get("lastSequence") : 0;
+      if (!Number.isSafeInteger(priorSequence) || (priorSequence as number) < 0 ||
+          (priorSequence as number) >= Number.MAX_SAFE_INTEGER) {
+        throw new functions.https.HttpsError(
+          "failed-precondition",
+          "Dispute reference sequence needs reconciliation before another filing."
+        );
       }
-    }
-    const sequenceSnapshot = await tx.get(referenceCounter);
-    const priorSequence = sequenceSnapshot.exists ? sequenceSnapshot.get("lastSequence") : 0;
-    if (!Number.isSafeInteger(priorSequence) || (priorSequence as number) < 0 ||
-        (priorSequence as number) >= Number.MAX_SAFE_INTEGER) {
-      throw new functions.https.HttpsError(
-        "failed-precondition",
-        "Dispute reference sequence needs reconciliation before another filing."
-      );
-    }
-    const nextSequence = (priorSequence as number) + 1;
-    publicReference = makeCaseReferenceFor("DISPUTE", record.submittedAt, nextSequence);
+      const nextSequence = (priorSequence as number) + 1;
+      publicReference = makeCaseReferenceFor("DISPUTE", record.submittedAt, nextSequence);
 
-    tx.create(disputeRef, {
-      // Keep the live keys used by rules, filing locks, notifications and older clients. The workflow
-      // aliases are additive: settlement can read either generation without rewriting historical rows.
-      // `reference` is a separate public handle; it never replaces the Firestore id or the migration aliases.
-      jobId,
-      jobRef: jobId,
-      reportedBy: callerUid,
-      raisedBy: callerUid,
-      reportedUserId: respondentUid,
-      respondentUid,
-      reference: publicReference,
-      status: "AWAITING_RESPONSE",
-      category: record.category,
-      description: record.description,
-      responseDeadline: record.responseDeadline,
-      submittedAt: record.submittedAt,
-      evidence: [],
-      createdAt: admin.firestore.FieldValue.serverTimestamp(),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      tx.create(disputeRef, {
+        // Keep the live keys used by rules, filing locks, notifications and older clients. The workflow
+        // aliases are additive: settlement can read either generation without rewriting historical rows.
+        // `reference` is a separate public handle; it never replaces the Firestore id or the migration aliases.
+        jobId,
+        jobRef: jobId,
+        reportedBy: callerUid,
+        raisedBy: callerUid,
+        reportedUserId: respondentUid,
+        respondentUid,
+        reference: publicReference,
+        status: "AWAITING_RESPONSE",
+        category: record.category,
+        description: record.description,
+        responseDeadline: record.responseDeadline,
+        submittedAt: record.submittedAt,
+        evidence: [],
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      tx.set(referenceCounter, {
+        lastSequence: nextSequence,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      tx.set(filingLock, { jobId, reportedBy: callerUid, lastDisputeId: disputeRef.id });
     });
-    tx.set(referenceCounter, {
-      lastSequence: nextSequence,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true });
-    tx.set(filingLock, { jobId, reportedBy: callerUid, lastDisputeId: disputeRef.id });
-  });
+  } catch (error) {
+    const errorCode = (error as { code?: unknown } | null)?.code;
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    const transactionContention =
+      errorCode === 10 ||
+      errorCode === "10" ||
+      errorCode === "aborted" ||
+      errorCode === "ABORTED" ||
+      /\bABORTED\b|too much contention/i.test(errorMessage);
+    if (!transactionContention) throw error;
+
+    // Concurrent handlers can exhaust Firestore's finite transaction retry budget after another
+    // handler commits the live dispute. Re-read the invariant and surface the conflict the caller
+    // can act on, rather than leaking a transient contention error from a filing that already lost.
+    let anotherLiveDisputeExists = false;
+    try {
+      const raced = await db
+        .collection("disputes")
+        .where("jobId", "==", jobId)
+        .where("reportedBy", "==", callerUid)
+        .where("status", "in", LIVE_DISPUTE_STATUSES)
+        .limit(1)
+        .get();
+      anotherLiveDisputeExists = !raced.empty;
+    } catch {
+      // Preserve the transaction failure when its confirming read also fails; never turn an
+      // unconfirmed write into success.
+    }
+    if (anotherLiveDisputeExists) {
+      throw new functions.https.HttpsError("already-exists", alreadyFiledMessage);
+    }
+    throw error;
+  }
 
   // Tell the respondent. Best-effort and after the write: a notification failure must not lose a
   // dispute that has already been recorded, and must not be reported to the filer as a failure to
@@ -11488,9 +11520,12 @@ export const getSafetyAppealQueue = functions.runWith(callable()).https.onCall(a
  * the issuer and appellant as reviewers (`SELF_REVIEW`), and this callable must not bypass that rule; a
  * violation is returned as an explicit precondition failure.
  *
- * OVERTURNED or REDUCED lifts the restriction by expiring the enforcement record. That write is the same
- * field `isRestrictedAt` reads, so there is still exactly one notion of "cannot accept work". The appeal
- * outcome, optional expiry, and operator audit are committed in one transaction.
+ * OVERTURNED lifts only this decision's revocations and rebuilds the aggregate from all remaining
+ * enforcement history. REDUCED is deliberately refused here: the callable has no separately approved
+ * reduced-expiry field or policy, and treating the decision timestamp as an expiry would silently turn a
+ * reduction into an immediate lift. No appeal or restriction write is made for that outcome until the
+ * owner defines the missing rule. Accepted appeal decisions and any restriction changes commit with the
+ * operator audit in one transaction.
  */
 export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
@@ -11523,6 +11558,12 @@ export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(asy
     throw new functions.https.HttpsError(
       "invalid-argument",
       `Outcome must be one of ${APPEAL_OUTCOMES.join(", ")}.`
+    );
+  }
+  if (outcome === "REDUCED") {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "REDUCED is unavailable until an approved reduced-expiry policy is defined. No appeal outcome or restriction change was recorded."
     );
   }
   // A decision with no reason is not reviewable by the person it is about, which defeats the point.
@@ -11576,7 +11617,7 @@ export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(asy
         throw new functions.https.HttpsError("failed-precondition", String(e?.message || e));
       }
 
-      const liftsRestriction = outcome === "OVERTURNED" || outcome === "REDUCED";
+      const liftsRestriction = outcome === "OVERTURNED";
       const enforcementFenceRef = liftsRestriction
         ? db.collection(ENFORCEMENT_FENCE_COLLECTION).doc(record.targetUid)
         : undefined;
@@ -11598,12 +11639,10 @@ export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(asy
 
       transaction.update(appealDocumentRef, { ...decided, rationale });
 
-      // OVERTURNED clears this decision's revocations; REDUCED shortens a timed decision to the
-      // review time. The same transaction writes that retained history and its authoritative aggregate.
+      // OVERTURNED clears only this decision's revocations. The same transaction writes the retained
+      // history and rebuilds its authoritative aggregate; no other enforcement record is modified.
       if (liftsRestriction && enforcementFenceRef && enforcementFence && enforcementState && enforcementHistory) {
-        const recordPatch: { revoked?: readonly string[]; expiresAt?: number; liftedByAppeal: string } = outcome === "OVERTURNED"
-          ? { revoked: [], liftedByAppeal: appealRef }
-          : { expiresAt: decidedAt, liftedByAppeal: appealRef };
+        const recordPatch = { revoked: [], liftedByAppeal: appealRef } as const;
         transaction.update(recordDocumentRef, recordPatch);
         const projectedRecords = enforcementRecordsFromQuery(enforcementHistory).map((historyRecord) =>
           historyRecord.enforcementRef === record.enforcementRef
@@ -11623,11 +11662,11 @@ export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(asy
         capability: "appeal.decide",
         reason: rationale,
         before: { appealRef, outcome: "PENDING" },
-        after: { outcome, restrictionLifted: outcome !== "UPHELD" },
+        after: { outcome, restrictionLifted: outcome === "OVERTURNED" },
         transaction,
       });
 
-      return { appealRef, outcome, restrictionLifted: outcome !== "UPHELD" };
+      return { appealRef, outcome, restrictionLifted: outcome === "OVERTURNED" };
     });
   } catch (error: any) {
     if (error instanceof functions.https.HttpsError) throw error;

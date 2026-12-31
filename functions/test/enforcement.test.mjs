@@ -314,15 +314,36 @@ test("UPHELD leaves the restriction running", () => {
   assert.equal(restricted([kept], "worker-1", "accept_job", T0 + 2 * DAY), true);
 });
 
-test("REDUCED brings the end date forward in the projection", () => {
+test("REDUCED uses a separate replacement expiry and keeps the restriction active until that deadline", () => {
   const s = suspension();
   const a = submitAppeal(s, { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0, windowMs: 14 * DAY });
   const decided = decideAppeal(a, s, { outcome: "REDUCED", decidedBy: "admin-2", decidedAt: T0 + 2 * DAY });
-  const reduced = applyAppealOutcome(s, decided);
+  const reducedExpiresAt = T0 + 5 * DAY;
+  const reduced = applyAppealOutcome(s, decided, reducedExpiresAt);
   const state = stateOf([reduced], "worker-1", 2);
-  assert.equal(state.restrictionUntil.accept_job, T0 + 2 * DAY);
-  assert.equal(isRestrictedAt(state, "worker-1", "accept_job", T0 + 3 * DAY), false);
-  assert.equal(isRestrictedAt(state, "worker-1", "accept_job", T0 + DAY), true);
+  assert.equal(state.restrictionUntil.accept_job, reducedExpiresAt);
+  assert.equal(isRestrictedAt(state, "worker-1", "accept_job", T0 + 3 * DAY), true);
+  assert.equal(isRestrictedAt(state, "worker-1", "accept_job", T0 + 6 * DAY), false);
+});
+
+test("REDUCED without an explicit future, shorter expiry is refused", () => {
+  const s = suspension();
+  const a = submitAppeal(s, { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0, windowMs: 14 * DAY });
+  const decided = decideAppeal(a, s, { outcome: "REDUCED", decidedBy: "admin-2", decidedAt: T0 + 2 * DAY });
+  assert.throws(() => applyAppealOutcome(s, decided), /explicit finite replacement expiry/);
+  assert.throws(() => applyAppealOutcome(s, decided, T0 + 2 * DAY), /future and precede/);
+  assert.throws(() => applyAppealOutcome(s, decided, T0 + 8 * DAY), /future and precede/);
+});
+
+test("a warning with no revoked capabilities cannot be reduced by changing an expiry", () => {
+  const warning = buildEnforcement({ ...base, action: "WARNING" });
+  const appeal = submitAppeal(warning, {
+    appealRef: "AP-WARN", submittedBy: "worker-1", submittedAt: T0, windowMs: 14 * DAY,
+  });
+  const decision = { outcome: "REDUCED", decidedBy: "admin-2", decidedAt: T0 + DAY };
+  assert.deepEqual(checkAppealDecidable(appeal, warning, decision), { ok: false, reason: "NOT_APPEALABLE" });
+  assert.throws(() => applyAppealOutcome(warning, { ...appeal, outcome: "REDUCED", ...decision }, T0 + 2 * DAY),
+    /only a timed restriction/);
 });
 
 test("lifting one overlapping record preserves the other record's restriction", () => {
