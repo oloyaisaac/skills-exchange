@@ -3872,12 +3872,39 @@ representation safety and integer minor units, not new business rate/hour policy
 agreement. Existing eligibility/job/actor/moderation/licence/stamp predicates, read permissions and
 update/delete denials unchanged. Metadata/stamp consistency does not establish server provenance.
 
-No live Android Firestore quote writer, canonical decision/withdrawal/operator endpoint or policy
-invented. SDK cleanup unaffected; no historical reconciliation. Real rules/operator compatibility
-required before narrowing deploy, including explicit rejection of legacy nonconforming payloads.
+Current-source correction: Android has no direct Firestore `job_quotes` writer; its production
+submit/respond/readback paths call `submitQuote`, `respondToQuote`, and `getQuoteState`. These are the
+canonical lifecycle for server-versioned quotes. There is still no client withdrawal or operator-
+resolution endpoint and no historical reconciliation. SDK cleanup is unaffected. Real rules/operator
+compatibility is required before narrowing deploy, including explicit rejection of legacy
+nonconforming payloads.
 5 new SOURCE cases,6 source probes1failure each restored;3 real-rules cases/control paths written
 but unrun locally. Read roles, canonical lifecycle/amount/consent, historical data and remaining
 FULL-039 sinks remain open. IMPLEMENTING and NOT READY, no new commit/push/deploy/provider/fee/flag.
+
+
+### Direct-create / callable compatibility review (source-only; policy still open)
+
+The current checked-in Android submit path calls `submitQuote`; the old Room helper is internal and has
+no production caller. Firestore Rules nevertheless still authorize constrained direct `job_quotes`
+creates as `PENDING`, with no authority fields. The direct Rules schema cannot write the callable's
+`workflowVersion`, and direct creation does not atomically update the parent job's quote revision/status.
+The callable stamps `server-quote-v1`; `respondToQuote` rejects a row without that version before any
+write. `getQuoteState` does return direct rows: the Android decoder displays a well-shaped versionless
+row as `AMOUNT_REVIEW_REQUIRED`, which has no accept/reject buttons. A minimally shaped Rules-valid row
+may omit `workerName`, `notes`, or `submittedAt`, which the strict decoder requires and can therefore
+make the whole quote-state response unconfirmed. A direct `PENDING` row also blocks that worker's
+later callable submission for the same job. Thus direct creation is not compatible with the callable
+decision/submission lifecycle, even though both use the same collection.
+
+The direct Rules route checks KYC and job/moderation/licence/stamp predicates, but not all callable
+gates (including current age/activation, pair blocking, capability pause, and enforcement checks).
+`onJobQuoteCreated` is a post-create block cleanup, not an atomic authorization or decision path. No
+current checked-in Android direct-create caller depends on this route. Recommendation: do not make the
+decision callable upgrade or accept an unprovenanced direct proposal. Whether to keep allowing NEW
+direct proposals for older deployed clients, or disable that create route after a compatibility check,
+remains an owner choice; existing rows need an explicit reconciliation policy either way. No Rules or
+PRD change was made. No Firestore Emulator or Android build was run for this source review.
 
 
 ## D-2026-11-24-67 — Identity-read capability is not decision-write or erasure authority

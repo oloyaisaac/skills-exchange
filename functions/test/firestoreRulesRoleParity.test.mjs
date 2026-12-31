@@ -268,6 +268,12 @@ test("no rule grants a sensitive collection on the flat isAdmin() alone", () => 
       `${collection}'s read must not be the flat isAdmin()`
     );
   }
+  const fenceStart = RULES.search(/match \/enforcement_fences\/\{/);
+  assert.ok(fenceStart > -1, "the activation/enforcement transaction fence must have an explicit rule");
+  const fenceRest = RULES.slice(fenceStart + 10);
+  const nextMatch = fenceRest.search(/\n    match \//);
+  const fenceBlock = nextMatch > -1 ? fenceRest.slice(0, nextMatch) : fenceRest;
+  assert.match(fenceBlock, /allow read, write: if false;/, "the internal fence must be client-inaccessible");
 });
 
 test("platform_config is writable by super_admin only", () => {

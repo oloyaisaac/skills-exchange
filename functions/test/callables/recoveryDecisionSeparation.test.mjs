@@ -75,16 +75,36 @@ test("safety_officer holds recovery.decide and can grant a reviewed request", as
   assert.equal(result.decidedBy, "safety_a");
 });
 
+test("a recovery decision audit names the capability that authorized the grant", async () => {
+  const store = new FakeFirestore(seeded());
+  const { lib } = await loadBackendWithFakeFirestore(store);
+  await lib.decideAccountRecovery.run({ requestId: "REQ-1", reason: REASON }, SAFETY_A);
+  const [audit] = store.rows("admin_audit").values();
+  assert.equal(audit.action, "RECOVERY_DECIDE");
+  assert.equal(audit.actor, "safety_a");
+  assert.equal(audit.capability, "recovery.decide");
+});
+
 test("a support_officer may review but NOT decide (recovery.review is not recovery.decide)", async () => {
   // The privilege boundary. This caller reviewed the request in the fixture and is refused anyway; the
-  // refusal is on the CAPABILITY, so it holds even for a request they never touched.
-  const error = await decide(SUPPORT).then(
+  // refusal is on the CAPABILITY, so it holds even for a request they never touched. The attempted
+  // decision must also be attributed in the hash-chained access ledger, as SAFETY-014 requires.
+  const store = new FakeFirestore(seeded());
+  const { lib } = await loadBackendWithFakeFirestore(store);
+  const error = await lib.decideAccountRecovery.run({ requestId: "REQ-1", reason: REASON }, SUPPORT).then(
     () => null,
     (e) => e
   );
   assert.ok(error, "a support_officer must not be able to decide a recovery");
   assert.match(errorCodeAndDetails(error).code, /permission-denied/);
   assert.match(error.message, /recovery\.decide/);
+  const ledger = store.rows("sensitive_access_ledger");
+  const denial = [...ledger.values()].flatMap(doc => doc.entries ?? []).find(entry =>
+    entry.actorUid === "support_1" && entry.outcome === "DENIED" && /recovery_decide:REQ-1/.test(entry.purposeRef ?? ""));
+  assert.ok(denial, "the capability refusal must be recorded in the hash-chained ledger");
+  assert.equal(denial.recordType, "account_recovery");
+  assert.equal(store.rows("account_recovery_requests").get("REQ-1").status, "UNDER_REVIEW",
+    "a refused decision must not mutate the request");
 });
 
 test("a dispute_investigator cannot decide a recovery", async () => {

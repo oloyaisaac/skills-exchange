@@ -17,6 +17,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFirestore.mjs";
+import { buildEnforcementState } from "../../lib/enforcement.js";
 
 const ADMIN = { auth: { uid: "admin_1", token: { admin: true, firebase: { sign_in_second_factor: "phone" } } } };
 const OTHER_ADMIN = { auth: { uid: "admin_2", token: { admin: true, firebase: { sign_in_second_factor: "phone" } } } };
@@ -29,6 +30,7 @@ function seeded(extra = {}) {
     // The worker exists as a user. `reviewWorkerApplication` refuses a KYC decision about a worker who
     // does not exist (D2), so a fixture without this row is not modelling a real review at all.
     users: { [WORKER]: { role: "worker" } },
+    [`users/${WORKER}/enforcement`]: { current: buildEnforcementState([], WORKER, 1) },
     worker_kyc: { [WORKER]: { status: "PENDING_REVIEW", workerId: WORKER, dateOfBirth: "1990-04-12", adultConfirmed: true } },
     worker_training: { [WORKER]: { status: "COMPLETED" } },
     providers: { [WORKER]: { isActivated: false, userId: WORKER } },

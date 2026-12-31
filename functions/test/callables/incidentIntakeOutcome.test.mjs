@@ -38,6 +38,7 @@ test("HIGH/CRITICAL reports without a subject never claim a freeze; CRITICAL sti
     "PAGE_SAFETY_OFFICER",
   );
   assert.equal(store.rows("enforcement_records").size, 0, "no subject means there is no account to freeze");
+  assert.equal(store.rows("enforcement_fences").size, 0, "page-only reports do not create account coordination state");
   assert.equal(store.rows("sms_admin_alerts").size, 1, "the CRITICAL report still pages safety");
 });
 
@@ -79,5 +80,7 @@ test("a failed suspension audit still persists the incident and critical page be
   assert.equal(incident.immediateAction, "FREEZE_AND_PAGE_SAFETY_OFFICER");
   assert.equal(incident.enforcementRef, enforcement.enforcementRef);
   assert.equal(enforcement.sourceIncidentId, incident.incidentId);
+  assert.equal(store.rows("enforcement_fences").get(subjectUid).revision, 1,
+    "the retained enforcement record and its transaction fence survive a later audit failure");
   assert.equal(store.rows("sms_admin_alerts").size, 1, "the CRITICAL page is committed before the error returns");
 });

@@ -1,4 +1,5 @@
 import type { Firestore } from "firebase-admin/firestore";
+import { enforcementStateDocumentPath, isRestrictedAt } from "./enforcement";
 import { decideMaterialAdvance, type AdvanceDecision } from "./materialAdvance";
 
 type AllowedAdvance = Extract<AdvanceDecision, { kind: "ALLOW" }>;
@@ -18,7 +19,7 @@ export async function reserveMaterialAdvanceSlot(
     provider: string;
   },
   serverTimestamp: () => unknown,
-): Promise<"reserved" | "already_exists" | "job_changed"> {
+): Promise<"reserved" | "already_exists" | "job_changed" | "recipient_restricted"> {
   const jobRef = db.collection("jobs").doc(input.jobId);
   const releaseRef = db.collection("payouts").doc(`PAYOUT-${input.jobId}`);
   const slotRef = db.collection("materialAdvances").doc(input.jobId);
@@ -37,6 +38,14 @@ export async function reserveMaterialAdvanceSlot(
     if (current.kind !== "ALLOW" || current.amountUgx !== input.expected.amountUgx ||
         current.workerUid !== input.expected.workerUid ||
         current.materialsSubtotal !== input.expected.materialsSubtotal) return "job_changed" as const;
+    const enforcementStateRef = db.doc(enforcementStateDocumentPath(current.workerUid));
+    const enforcementStateSnap = await tx.get(enforcementStateRef);
+    if (isRestrictedAt(
+      enforcementStateSnap.exists ? enforcementStateSnap.data() : undefined,
+      current.workerUid,
+      "receive_payout",
+      Date.now(),
+    )) return "recipient_restricted" as const;
     tx.create(slotRef, {
       jobId: input.jobId,
       workerId: current.workerUid,

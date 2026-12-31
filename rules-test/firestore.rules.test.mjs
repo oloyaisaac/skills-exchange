@@ -45,6 +45,14 @@ const freshAuth = () => ({ auth_time: nowSeconds() });
 const staleAuth = () => ({ auth_time: nowSeconds() - 3600 });
 const adminAuth = () => ({ admin: true, auth_time: nowSeconds() });
 const roleAuth = (...roles) => ({ admin: true, adminRoles: roles, auth_time: nowSeconds() });
+const enforcementState = (uid, overrides = {}) => ({
+  schemaVersion: 1,
+  targetUid: uid,
+  revision: 1,
+  permanentCapabilities: [],
+  restrictionUntil: {},
+  ...overrides,
+});
 
 const baseJob = (overrides = {}) => ({
   postedByUid: OWNER,
@@ -85,6 +93,10 @@ test.beforeEach(async () => {
       assignedProviderId: null,
     }));
     await setDoc(doc(db, "users", OWNER), { fullName: "Owner", phoneNumber: "+256700000001" });
+    // Client write gates consult only this bounded, server-owned aggregate. History remains separate.
+    for (const uid of [OWNER, WORKER, STRANGER, ADMIN]) {
+      await setDoc(doc(db, "users", uid, "enforcement", "current"), enforcementState(uid));
+    }
     // Legacy-only rows remain in fixtures so the compatibility fallback is exercised, but only
     // when canonical `status` is absent. A conflicting `status` always wins; the dedicated KYC
     // authorization test below pins the current server-written shape and stale-alias rejection.
@@ -172,6 +184,10 @@ test.beforeEach(async () => {
   });
 });
 
+const seedEnforcementState = async (uid, overrides = {}) => env.withSecurityRulesDisabled(async (context) => {
+  await setDoc(doc(context.firestore(), "users", uid, "enforcement", "current"), enforcementState(uid, overrides));
+});
+
 const as = (uid, token) => env.authenticatedContext(uid, token).firestore();
 
 /**
@@ -193,6 +209,71 @@ const confirmAge = async (uid) => {
 };
 
 const anon = () => env.unauthenticatedContext().firestore();
+
+test("the canonical enforcement aggregate is readable only by its subject and never client-writable", async () => {
+  const own = doc(as(OWNER, freshAuth()), "users", OWNER, "enforcement", "current");
+  const other = doc(as(STRANGER, freshAuth()), "users", OWNER, "enforcement", "current");
+  await assertSucceeds(getDoc(own));
+  await assertFails(getDoc(other));
+  await assertFails(setDoc(own, enforcementState(OWNER)));
+  await assertFails(updateDoc(own, { permanentCapabilities: ["post_job"] }));
+  await assertFails(deleteDoc(own));
+});
+
+test("post_job Rules gate uses the canonical aggregate, fails closed, and honors expiry", async () => {
+  await confirmAge(OWNER);
+  const create = (id) => setDoc(doc(as(OWNER, freshAuth()), "jobs", id), {
+    postedByUid: OWNER, status: "REQUESTED", escrowStatus: "QUOTE_PENDING", budget: 50000,
+  });
+
+  await seedEnforcementState(OWNER, { restrictionUntil: { post_job: new Date(Date.now() + 60_000) } });
+  await assertFails(create("job_post_job_restricted"));
+
+  await seedEnforcementState(OWNER, { restrictionUntil: { post_job: new Date(Date.now() - 60_000) } });
+  await assertSucceeds(create("job_post_job_expired"));
+
+  await env.withSecurityRulesDisabled(ctx => deleteDoc(doc(ctx.firestore(), "users", OWNER, "enforcement", "current")));
+  await assertFails(create("job_post_job_missing_state"));
+
+  await seedEnforcementState(OWNER, { restrictionUntil: { post_job: 1 } });
+  await assertFails(create("job_post_job_malformed_state"));
+});
+
+test("send_message Rules gate the direct job-chat write on canonical state", async () => {
+  const create = (id) => setDoc(doc(as(OWNER, freshAuth()), "jobs", JOB, "messages", id), {
+    senderId: OWNER, text: "message", jobId: JOB, timestamp: 7,
+  });
+  await seedEnforcementState(OWNER, { restrictionUntil: { send_message: new Date(Date.now() + 60_000) } });
+  await assertFails(create("message_restricted"));
+
+  await seedEnforcementState(OWNER, { restrictionUntil: { send_message: new Date(Date.now() - 60_000) } });
+  await assertSucceeds(create("message_expired"));
+
+  await env.withSecurityRulesDisabled(ctx => deleteDoc(doc(ctx.firestore(), "users", OWNER, "enforcement", "current")));
+  await assertFails(create("message_missing_state"));
+
+  await seedEnforcementState(OWNER, { restrictionUntil: { send_message: "not-a-timestamp" } });
+  await assertFails(create("message_malformed_state"));
+});
+
+test("accept_job Rules gate blocks direct quote creation from a restricted worker", async () => {
+  const quote = (id) => setDoc(doc(as(WORKER, freshAuth()), "job_quotes", id), {
+    jobId: JOB_REQUEST, workerId: WORKER, workerName: "Worker", proposedRate: 20000,
+    proposedHours: 2, totalQuoteMinor: 40000, status: "PENDING",
+  });
+
+  await seedEnforcementState(WORKER, { restrictionUntil: { accept_job: new Date(Date.now() + 60_000) } });
+  await assertFails(quote("quote_accept_job_restricted"));
+
+  await seedEnforcementState(WORKER, { restrictionUntil: { accept_job: new Date(Date.now() - 60_000) } });
+  await assertSucceeds(quote("quote_accept_job_expired"));
+
+  await env.withSecurityRulesDisabled(ctx => deleteDoc(doc(ctx.firestore(), "users", WORKER, "enforcement", "current")));
+  await assertFails(quote("quote_accept_job_missing_state"));
+
+  await seedEnforcementState(WORKER, { permanentCapabilities: ["accept_job"] });
+  await assertFails(quote("quote_accept_job_permanent"));
+});
 
 test("reconciliation cases require fresh admin reads and are client-immutable", async () => {
   const caseDoc = (db) => doc(db, "reconciliation_cases", "case1");
@@ -2599,6 +2680,10 @@ test("quote authorization follows canonical KYC status and only falls back to le
       status: " APPROVED ", kycStatus: "APPROVED",
     });
     await setDoc(doc(db, "worker_kyc", legacyOnly), { kycStatus: "APPROVED" });
+    for (const uid of [approvable, rejectedWithStaleApproval, approvedWithStaleRejection,
+      malformedCanonical, paddedCanonical, legacyOnly]) {
+      await setDoc(doc(db, "users", uid, "enforcement", "current"), enforcementState(uid));
+    }
   });
 
   const quote = {
@@ -2636,7 +2721,10 @@ test("quote authorization follows canonical KYC status and only falls back to le
 
   // And the gate still does its job: a worker the admin has NOT approved cannot quote.
   await env.withSecurityRulesDisabled(async (ctx) => {
-    await setDoc(doc(ctx.firestore(), "worker_kyc", "worker_kyc_pending"), { status: "PENDING" });
+    const db = ctx.firestore();
+    await setDoc(doc(db, "worker_kyc", "worker_kyc_pending"), { status: "PENDING" });
+    await setDoc(doc(db, "users", "worker_kyc_pending", "enforcement", "current"),
+      enforcementState("worker_kyc_pending"));
   });
   await assertFails(
     setDoc(doc(as("worker_kyc_pending", freshAuth()), "job_quotes", "quote_from_unapproved"), {
@@ -2685,6 +2773,7 @@ test("a refused job cannot be quoted on, and an ordinary job still can", async (
       isVisible: false,
     }));
     await setDoc(doc(db, "worker_kyc", quoter), { status: "APPROVED" });
+    await setDoc(doc(db, "users", quoter, "enforcement", "current"), enforcementState(quoter));
   });
 
   const quote = (jobId) => ({
@@ -2725,6 +2814,7 @@ test("a job hidden without the REFUSED marker is also not quotable", async () =>
       isVisible: false,
     }));
     await setDoc(doc(db, "worker_kyc", quoter), { status: "APPROVED" });
+    await setDoc(doc(db, "users", quoter, "enforcement", "current"), enforcementState(quoter));
   });
   await assertFails(
     setDoc(doc(as(quoter, freshAuth()), "job_quotes", "quote_gap009_hidden"), {
@@ -2767,6 +2857,8 @@ test("GAP-010: an unlicensed worker cannot quote for a regulated trade, and can 
     await setDoc(doc(db, "jobs", carpentryJob), openJob("Carpentry"));
     await setDoc(doc(db, "worker_kyc", licensed), { status: "APPROVED" });
     await setDoc(doc(db, "worker_kyc", unlicensed), { status: "APPROVED" });
+    await setDoc(doc(db, "users", licensed, "enforcement", "current"), enforcementState(licensed));
+    await setDoc(doc(db, "users", unlicensed, "enforcement", "current"), enforcementState(unlicensed));
     // Only the licensed worker holds one, and only for Electrical.
     await setDoc(doc(db, "trade_licences", `${licensed}_Electrical`), {
       trade: "Electrical",
@@ -2820,6 +2912,7 @@ test("GAP-010: a licence for the wrong trade, an unapproved licence and an expir
     }));
     for (const uid of [plumber, pending, expired]) {
       await setDoc(doc(db, "worker_kyc", uid), { status: "APPROVED" });
+      await setDoc(doc(db, "users", uid, "enforcement", "current"), enforcementState(uid));
     }
     // A plumbing licence on an electrical job. A single "has a licence" boolean would let this through.
     await setDoc(doc(db, "trade_licences", `${plumber}_Plumbing`), {
@@ -3015,6 +3108,7 @@ test("an enforcement record is server-written and readable only by its target an
       appealable: true,
       revoked: ["post_job", "accept_job", "send_message", "receive_payout", "submit_review"],
     });
+    await setDoc(doc(ctx.firestore(), "enforcement_fences", WORKER), { revision: 1 });
   });
 
   // §18(2): the restricted account must be able to see what was restricted and appeal it.
@@ -3034,6 +3128,13 @@ test("an enforcement record is server-written and readable only by its target an
       expiresAt: 1,
     })
   );
+
+  // The fence is transaction coordination, not a user-facing safety record. Even the subject and an
+  // administrator cannot inspect or alter the per-account revision marker from a client.
+  await assertFails(getDoc(doc(as(WORKER, freshAuth()), "enforcement_fences", WORKER)));
+  await assertFails(getDoc(doc(as(ADMIN, { admin: true }), "enforcement_fences", WORKER)));
+  await assertFails(setDoc(doc(as(WORKER, freshAuth()), "enforcement_fences", WORKER), { revision: 0 }));
+  await assertFails(deleteDoc(doc(as(ADMIN, { admin: true }), "enforcement_fences", WORKER)));
 });
 
 /**
@@ -4056,7 +4157,9 @@ test("Item C: a paused NEW_WORK capability refuses a new job and allows the exis
   await confirmAge("uid_owner");
 
   await env.withSecurityRulesDisabled(async (context) => {
-    await setDoc(doc(context.firestore(), "platform_config", "features"), {
+    const db = context.firestore();
+    await setDoc(doc(db, "users", "uid_owner", "enforcement", "current"), enforcementState("uid_owner"));
+    await setDoc(doc(db, "platform_config", "features"), {
       pausedCapabilities: ["NEW_WORK"],
     });
   });
@@ -4094,6 +4197,7 @@ test("Item C: a MISSING pausedCapabilities field means open, not closed", async 
   });
 
   await confirmAge("uid_owner");
+  await seedEnforcementState("uid_owner");
   await assertSucceeds(
     setDoc(doc(as("uid_owner", freshAuth()), "jobs", "job_missing_field"), {
       postedByUid: "uid_owner",
@@ -4118,6 +4222,7 @@ test("Item C: a paused MESSAGING capability refuses a new message but leaves the
       assignedProviderUid: "uid_worker",
       status: "IN_PROGRESS",
     });
+    await setDoc(doc(db, "users", "uid_worker", "enforcement", "current"), enforcementState("uid_worker"));
     // An existing message must stay readable: hiding a conversation someone needs for a dispute is its
     // own harm, and the whole point of pausing MESSAGING is to stop NEW traffic.
     await setDoc(doc(db, "jobs", "job_chat", "messages", "msg_old"), {
@@ -4171,6 +4276,7 @@ test("Item C: reopening one capability does not reopen or close the others", asy
   const owner = as("uid_owner2", freshAuth());
   // GAP-008 AC3: this test proves a job CAN still be posted while a different capability is paused.
   await confirmAge("uid_owner2");
+  await seedEnforcementState("uid_owner2");
 
   await env.withSecurityRulesDisabled(async (context) => {
     // PAYMENTS still paused; MESSAGING reopened. A single shared boolean would get this wrong, which is
@@ -4451,6 +4557,7 @@ test("GAP-008: a job cannot be posted by an account with no age confirmation", a
   const unconfirmed = "uid_unconfirmed_gap008";
   const confirmed = "uid_confirmed_gap008";
   await confirmAge(confirmed);
+  await seedEnforcementState(confirmed);
 
   const draft = (owner) => ({
     postedByUid: owner,
@@ -4492,6 +4599,9 @@ test("GAP-008: an affirmation with no timestamp does not count as confirmed", as
       ageConfirmedAt: 0,
       agePolicyVersion: "2026-11-24",
     });
+    for (const uid of [noStamp, future, zero]) {
+      await setDoc(doc(db, "users", uid, "enforcement", "current"), enforcementState(uid));
+    }
   });
 
   const draft = (owner) => ({
@@ -4567,6 +4677,7 @@ test("GAP-026: a quote's fee stamp must be internally consistent, and legacy quo
       ageConfirmedAt: Date.now() - 60_000,
       agePolicyVersion: "2026-11-24",
     });
+    await setDoc(doc(db, "users", worker, "enforcement", "current"), enforcementState(worker));
     await setDoc(doc(db, "jobs", job), baseJob({
       status: "REQUESTED",
       escrowStatus: "QUOTE_PENDING",

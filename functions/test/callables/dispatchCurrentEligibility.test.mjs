@@ -3,13 +3,16 @@ import assert from "node:assert/strict";
 import { FakeFirestore, loadBackendWithFakeFirestore } from "../support/fakeFirestore.mjs";
 import { blockIdFor } from "../../lib/blocking.js";
 import { attemptDocumentId } from "../../lib/matching/persistence.js";
+import { buildEnforcementState } from "../../lib/enforcement.js";
 
 async function fixture({ provider = {}, kyc = { status: "APPROVED" }, job = {}, missing = false, blockedBy = null, enforcementRecords = {} } = {}) {
   const now = Date.now();
   const attemptId = attemptDocumentId("job", 1);
+  const history = Object.entries(enforcementRecords).map(([enforcementRef, data]) => ({ ...data, enforcementRef }));
   const store = new FakeFirestore({
     jobs: { job: { status: "REQUESTED", category: "Plumbing", dispatchEnabled: true,
       postedByUid: "owner", latitude: 0.3476, longitude: 32.5825, createdAt: now - 1000, ...job } },
+    "users/worker/enforcement": { current: buildEnforcementState(history, "worker", 1) },
     providers: missing ? {} : { worker: { isActivated: true, isAvailable: true, category: "Plumbing", skillsCsv: "plumbing", latitude: 0.3477, longitude: 32.5826, lastLocationAt: now - 1000, ...provider } },
     worker_kyc: kyc == null ? {} : { worker: kyc },
     blocked_users: blockedBy ? { [blockIdFor(blockedBy, blockedBy === "owner" ? "worker" : "owner")]: { blockerUid: blockedBy } } : {},
@@ -20,7 +23,7 @@ async function fixture({ provider = {}, kyc = { status: "APPROVED" }, job = {}, 
   const { lib } = await loadBackendWithFakeFirestore(store);
   const accept = (context = { auth: { uid: "worker", token: {} } }, payload = { jobId: "job", attemptNumber: 1, workerUid: "attacker" }) =>
     lib.acceptDispatch.run(payload, context);
-  return { store, accept, attemptId };
+  return { store, lib, accept, attemptId };
 }
 
 
@@ -95,7 +98,7 @@ async function fixture({ provider = {}, kyc = { status: "APPROVED" }, job = {}, 
           issuedAt: now - 1_000,
           expiresAt: now + 60_000,
           appealable: true,
-          revoked: ["accept_job"],
+          revoked: ["post_job", "accept_job", "send_message", "receive_payout", "submit_review"],
         },
       },
     });
@@ -118,7 +121,7 @@ async function fixture({ provider = {}, kyc = { status: "APPROVED" }, job = {}, 
           issuedAt: now - 120_000,
           expiresAt: now - 60_000,
           appealable: true,
-          revoked: ["accept_job"],
+          revoked: ["post_job", "accept_job", "send_message", "receive_payout", "submit_review"],
         },
       },
     });
@@ -182,7 +185,7 @@ test("FULL-025 real callable: unauthenticated caller cannot accept", async () =>
   await assert.rejects(f.accept({}), e => e.code === "unauthenticated");
 });
 
-test("A1: KYC revoked between transaction read and assignment is rechecked before acceptance", async () => {
+test("FULL-025: KYC and enforcement changes between transaction read and assignment are rechecked", async () => {
   const f = await fixture();
   const run = f.store.runTransaction.bind(f.store);
   let injected = false;
@@ -198,6 +201,73 @@ test("A1: KYC revoked between transaction read and assignment is rechecked befor
   assert.equal(injected, true);
   assert.equal((await f.store.collection("jobs").doc("job").get()).get("assignedProviderUid"), undefined);
   assert.equal((await f.store.collection("dispatch_attempts").doc(f.attemptId).get()).get("status"), "ACTIVE");
+
+  // A separate transaction: an existing harmless record changes into a suspension after its query read.
+  // The fake tracks query results as transaction reads, so the conflicting commit retries and sees the
+  // now-active record rather than committing stale eligibility.
+  const restriction = await fixture({ enforcementRecords: {
+    "SAFETY-changing": {
+      targetUid: "worker", action: "WARNING", policyRef: "SAFETY_INCIDENT",
+      actorUid: "system:safety-intake", issuedAt: Date.now() - 1_000, appealable: true, revoked: [],
+    },
+  } });
+  const runWithRestrictionRace = restriction.store.runTransaction.bind(restriction.store);
+  let restrictionInjected = false;
+  restriction.store.runTransaction = fn => runWithRestrictionRace(async tx => {
+    const result = await fn(tx);
+    if (!restrictionInjected) {
+      restrictionInjected = true;
+      await restriction.store.collection("enforcement_records").doc("SAFETY-changing").update({
+        action: "SUSPENSION", expiresAt: Date.now() + 60_000,
+        revoked: ["post_job", "accept_job", "send_message", "receive_payout", "submit_review"],
+      });
+      const priorState = restriction.store.rows("users/worker/enforcement").get("current");
+      const updatedHistory = [...restriction.store.rows("enforcement_records")]
+        .map(([enforcementRef, data]) => ({ ...data, enforcementRef }));
+      await restriction.store.collection("users/worker/enforcement").doc("current").set(
+        buildEnforcementState(updatedHistory, "worker", priorState.revision + 1),
+      );
+    }
+    return result;
+  });
+  await assert.rejects(restriction.accept(), error => error.code === "failed-precondition");
+  assert.equal(restrictionInjected, true);
+  assert.equal((await restriction.store.collection("jobs").doc("job").get()).get("assignedProviderUid"), undefined);
+  assert.equal((await restriction.store.collection("dispatch_attempts").doc(restriction.attemptId).get()).get("status"), "ACTIVE");
+});
+
+test("SAFETY-003 / INT-013: incident-created restriction fences a dispatch acceptance", async () => {
+  const f = await fixture();
+  await f.store.collection("jobs").doc("safety-job").set({
+    postedByUid: "owner", assignedProviderUid: "worker", status: "IN_PROGRESS",
+  });
+  const run = f.store.runTransaction.bind(f.store);
+  let injected = false;
+  f.store.runTransaction = callback => run(async transaction => {
+    const result = await callback(transaction);
+    if (!injected) {
+      injected = true;
+      await f.lib.reportIncident.run({
+        type: "assault_or_threat", severity: "HIGH",
+        narrative: "The worker threatened me during the visit and would not leave when asked.",
+        subjectUid: "worker", jobId: "safety-job",
+      }, { auth: { uid: "owner", token: {} } });
+    }
+    return result;
+  });
+
+  await assert.rejects(
+    f.accept(),
+    error => error.code === "failed-precondition" && /no longer available/i.test(error.message),
+  );
+  assert.equal(injected, true);
+  assert.equal((await f.store.collection("enforcement_fences").doc("worker").get()).get("revision"), 1);
+  assert.equal((await f.store.collection("jobs").doc("job").get()).get("assignedProviderUid"), undefined);
+  assert.equal((await f.store.collection("dispatch_attempts").doc(f.attemptId).get()).get("status"), "ACTIVE");
+  assert.ok(f.store.reads.some(read => read.doc === "enforcement_fences/worker"),
+    "acceptance retains coordination with operational activation changes");
+  assert.ok(f.store.reads.some(read => read.doc === "users/worker/enforcement/current"),
+    "acceptance reads the canonical restriction aggregate");
 });
 
 test("FULL-025: current skill and radius, not historical contact, gate acceptance", async () => {
@@ -258,14 +328,24 @@ test("FULL-025: acceptance attempts are safe integers, not coerced booleans or s
   }
 });
 
-test("FULL-025: failed block lookup is not treated as nobody blocked", async () => {
-  const f = await fixture();
-  const collection = f.store.collection.bind(f.store);
-  f.store.collection = path => {
-    if (path === "blocked_users") throw new Error("block lookup unavailable");
-    return collection(path);
+test("FULL-025: failed block or enforcement lookup is not treated as a clear account", async () => {
+  const blocked = await fixture();
+  const blockedCollection = blocked.store.collection.bind(blocked.store);
+  blocked.store.collection = path => {
+    if (path === "blocked_users") throw new Error("blocked_users lookup unavailable");
+    return blockedCollection(path);
   };
-  await assert.rejects(f.accept(), /block lookup unavailable/);
-  assert.equal((await collection("jobs").doc("job").get()).get("assignedProviderUid"), undefined);
-  assert.equal((await collection("dispatch_attempts").doc(f.attemptId).get()).get("status"), "ACTIVE");
+  await assert.rejects(blocked.accept(), /blocked_users lookup unavailable/);
+  assert.equal((await blockedCollection("jobs").doc("job").get()).get("assignedProviderUid"), undefined);
+  assert.equal((await blockedCollection("dispatch_attempts").doc(blocked.attemptId).get()).get("status"), "ACTIVE");
+
+  const unavailable = await fixture();
+  const originalDoc = unavailable.store.doc.bind(unavailable.store);
+  unavailable.store.doc = path => {
+    if (path === "users/worker/enforcement/current") throw new Error("enforcement aggregate lookup unavailable");
+    return originalDoc(path);
+  };
+  await assert.rejects(unavailable.accept(), /enforcement aggregate lookup unavailable/);
+  assert.equal((await unavailable.store.collection("jobs").doc("job").get()).get("assignedProviderUid"), undefined);
+  assert.equal((await unavailable.store.collection("dispatch_attempts").doc(unavailable.attemptId).get()).get("status"), "ACTIVE");
 });

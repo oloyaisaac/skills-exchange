@@ -356,14 +356,20 @@ import {
 } from "./incidentReporting.js";
 import {
   buildEnforcement,
+  buildEnforcementState,
+  enforcementStateDocumentPath,
   isRestrictedAt,
+  RESTRICTABLE_CAPABILITIES,
+  isWellFormedEnforcementState,
   restrictedCapabilities,
   submitAppeal,
   decideAppeal,
   APPEAL_OUTCOMES,
   toAppealQueueRow,
   sortAppealQueue,
+  type Capability,
   type EnforcementRecord,
+  type EnforcementState,
 } from "./enforcement.js";
 import {
   ADMIN_ROLES,
@@ -673,6 +679,149 @@ import {
 
 admin.initializeApp();
 const db = admin.firestore();
+
+/**
+ * SAFETY-003 / INT-013: a per-account transaction fence shared by activation, restriction creation and
+ * appeal lifts. Firestore transactions conflict on documents they read, but a query that returned no
+ * enforcement records is not a safe lock against a concurrent new matching document. Safety record
+ * creation/lifts and activation grants therefore read and advance this server-only document in the same
+ * transaction as their business write; deactivation already uses a provider-document compare-and-swap.
+ * The revision is a fence, not enforcement policy or a second source of restriction truth.
+ */
+const ENFORCEMENT_FENCE_COLLECTION = "enforcement_fences";
+
+function enforcementStateDocument(uid: string): FirebaseFirestore.DocumentReference {
+  return db.doc(enforcementStateDocumentPath(uid));
+}
+
+/** Missing, malformed, or unavailable state is not permission to exercise a protected capability. */
+async function enforcementCapabilityAllowed(uid: string, capability: Capability): Promise<boolean> {
+  if (!uid) return false;
+  try {
+    const snapshot = await enforcementStateDocument(uid).get();
+    return !isRestrictedAt(snapshot.exists ? snapshot.data() : undefined, uid, capability, Date.now());
+  } catch {
+    return false;
+  }
+}
+
+async function requireEnforcementCapability(uid: string, capability: Capability): Promise<void> {
+  if (await enforcementCapabilityAllowed(uid, capability)) return;
+  if (capability === "receive_payout") {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "Payout eligibility could not be confirmed for this account, or the account is restricted. No payout was submitted."
+    );
+  }
+  throw new functions.https.HttpsError(
+    "failed-precondition",
+    `This account cannot currently exercise ${capability}. Its restriction state is missing, unavailable, malformed, or active.`
+  );
+}
+
+function enforcementRecordsFromQuery(snapshot: FirebaseFirestore.QuerySnapshot): EnforcementRecord[] {
+  return snapshot.docs.map((document) => ({
+    ...(document.data() ?? {}),
+    enforcementRef: document.id,
+  } as EnforcementRecord));
+}
+
+function nextEnforcementStateRevision(
+  snapshot: FirebaseFirestore.DocumentSnapshot,
+  uid: string,
+): number {
+  if (!snapshot.exists) return 1;
+  const prior = snapshot.data();
+  if (!isWellFormedEnforcementState(prior, uid) || prior.revision >= Number.MAX_SAFE_INTEGER) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "This account's restriction state needs reconciliation. No protected change was committed."
+    );
+  }
+  return prior.revision + 1;
+}
+
+/** Rules need Firestore Timestamps to compare deadlines with `request.time`. */
+function firestoreEnforcementState(state: EnforcementState): Record<string, unknown> {
+  const restrictionUntil: Partial<Record<(typeof RESTRICTABLE_CAPABILITIES)[number], FirebaseFirestore.Timestamp>> = {};
+  for (const [capability, expiry] of Object.entries(state.restrictionUntil)) {
+    if (typeof expiry !== "number" || !Number.isFinite(expiry)) {
+      throw new functions.https.HttpsError("failed-precondition", "The enforcement projection contains an invalid expiry.");
+    }
+    restrictionUntil[capability as (typeof RESTRICTABLE_CAPABILITIES)[number]] =
+      admin.firestore.Timestamp.fromMillis(expiry);
+  }
+  return { ...state, restrictionUntil };
+}
+
+/** Stage the aggregate in the same transaction as the historical decision it projects. */
+function stageEnforcementState(
+  transaction: FirebaseFirestore.Transaction,
+  uid: string,
+  stateSnapshot: FirebaseFirestore.DocumentSnapshot,
+  records: readonly EnforcementRecord[],
+): EnforcementState {
+  const state = buildEnforcementState(records, uid, nextEnforcementStateRevision(stateSnapshot, uid));
+  // `isRestrictedAt` accepts Timestamp-like values or epoch milliseconds in pure-core tests.
+  transaction.set(enforcementStateDocument(uid), {
+    ...firestoreEnforcementState(state),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  });
+  return state;
+}
+
+/** New profiles receive an empty (or history-reconstructed) server-owned state asynchronously. */
+export const initializeUserEnforcementState = functions.firestore
+  .document("users/{uid}")
+  .onCreate(async (_snapshot, context) => {
+    const uid = String(context.params.uid ?? "");
+    if (!uid || uid.includes("/")) return;
+    const stateRef = enforcementStateDocument(uid);
+    const historyQuery = db.collection("enforcement_records").where("targetUid", "==", uid);
+    const deletionLockRef = db.collection("account_deletion_locks").doc(uid);
+    await db.runTransaction(async (transaction) => {
+      const [stateSnapshot, historySnapshot, deletionLock] = await Promise.all([
+        transaction.get(stateRef),
+        transaction.get(historyQuery),
+        transaction.get(deletionLockRef),
+      ]);
+      if (deletionLock.exists) return;
+      if (stateSnapshot.exists) {
+        if (!isWellFormedEnforcementState(stateSnapshot.data(), uid)) {
+          throw new functions.https.HttpsError(
+            "failed-precondition",
+            "A malformed enforcement state requires operator reconciliation."
+          );
+        }
+        return;
+      }
+      const state = buildEnforcementState(enforcementRecordsFromQuery(historySnapshot), uid, 1);
+      transaction.create(stateRef, {
+        ...firestoreEnforcementState(state),
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    });
+  });
+
+function nextEnforcementFenceFields(snapshot: FirebaseFirestore.DocumentSnapshot): Record<string, unknown> {
+  const prior = snapshot.get("revision");
+  const revision = typeof prior === "number" && Number.isSafeInteger(prior) && prior >= 0
+    ? prior
+    : 0;
+  return {
+    revision: revision < Number.MAX_SAFE_INTEGER ? revision + 1 : 1,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  };
+}
+
+function stageEnforcementFence(
+  transaction: FirebaseFirestore.Transaction,
+  reference: FirebaseFirestore.DocumentReference,
+  snapshot: FirebaseFirestore.DocumentSnapshot,
+): void {
+  transaction.set(reference, nextEnforcementFenceFields(snapshot));
+}
 
 /**
  * T46/T47: read the operational config, distinguishing "unconfigured" from "unreadable".
@@ -1046,6 +1195,7 @@ export const decideAccountRecovery = functions.runWith(callable()).https.onCall(
         action: "RECOVERY_DECIDE",
         targetUid: recoveryAuditTarget(outcome.applicant, requestId),
         actor: actorUid,
+        capability: "recovery.decide",
         reason,
         after: { requestId, status: "GRANTED", requiresDualApproval: outcome.requiresDualApproval },
       });
@@ -2877,6 +3027,7 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
     job_not_escrowed: "failed-precondition",
     amount_mismatch: "failed-precondition",
     worker_mismatch: "failed-precondition",
+    recipient_restricted: "failed-precondition",
     config_error: "failed-precondition",
     duplicate_request: "already-exists",
     already_queued: "already-exists",
@@ -3089,6 +3240,8 @@ function payoutFailureToHttpsError(error: { code: string; message: string }): fu
   // change the outcome. CI caught exactly that: a funded job with a missing provider configuration
   // reported "Release needs a before and an after photo" instead of "payouts are unavailable".
   requireOutboundPayoutsEnabled();
+  // The assigned worker is the recipient: reject before any durable reservation/provider interaction.
+  await requireEnforcementCapability(workerId, "receive_payout");
 
   // Requirement 39: completion evidence -- WHERE THIS SITS, and why it moved.
   //
@@ -3618,6 +3771,9 @@ export const requestWalletCashout = functions.runWith(providerCallable()).https.
 
   // Stop before reserving funds or contacting a provider while outbound payouts are unsafe.
   requireOutboundPayoutsEnabled();
+  // Cashouts pay the wallet owner directly. Check before the balance-debit transaction, then again
+  // inside that transaction so a concurrent restriction cannot race the reservation.
+  await requireEnforcementCapability(uid, "receive_payout");
 
   // The destination is never taken from the request: it comes from the verified profile and must
   // pass the cool-off and allow-list rules.
@@ -3642,13 +3798,29 @@ export const requestWalletCashout = functions.runWith(providerCallable()).https.
   const withdrawalId = cashoutKey(uid, requestId.trim());
   const withdrawalRef = db.collection(WITHDRAWALS).doc(withdrawalId);
   const walletRef = db.collection(WALLETS).doc(uid);
+  const enforcementStateRef = enforcementStateDocument(uid);
   const now = Date.now();
   const dayKey = walletDayKey(now);
 
   let reservedBalance = 0;
   try {
     reservedBalance = await db.runTransaction(async (tx) => {
-      const [walletSnap, withdrawalSnap] = await Promise.all([tx.get(walletRef), tx.get(withdrawalRef)]);
+      const [walletSnap, withdrawalSnap, enforcementStateSnap] = await Promise.all([
+        tx.get(walletRef),
+        tx.get(withdrawalRef),
+        tx.get(enforcementStateRef),
+      ]);
+      if (isRestrictedAt(
+        enforcementStateSnap.exists ? enforcementStateSnap.data() : undefined,
+        uid,
+        "receive_payout",
+        Date.now(),
+      )) {
+        throw new functions.https.HttpsError(
+          "failed-precondition",
+          "Payout eligibility could not be confirmed for this account, or the account is restricted. No wallet funds were reserved."
+        );
+      }
       const wallet = (walletSnap.data() || {}) as WalletDoc;
       const sameDay = wallet.dayKey === dayKey;
       const decision = decideCashout(
@@ -7698,19 +7870,37 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
     };
 
     if (activate) {
-      // FULL-055: prerequisites, provider version, grant audit and in-app notification share one commit.
-      // Do not move the audit into a second transaction or try to discover our version by rereading.
+      // FULL-055: prerequisites, provider version, enforcement state, grant audit and in-app notification
+      // share one commit. SAFETY-003 / INT-013: a live accept_job restriction blocks this explicit admin
+      // activation; expiry or appeal lift never changes providers.isActivated by itself. Do not move the
+      // audit into a second transaction or try to discover our version by rereading.
       try {
         // Allocate once per invocation, outside the retryable callback. This is only an in-app
         // record: committing it does not assert push delivery or handset receipt. Failed persistence
         // must abort the entire grant, not strand a postcommit notification that retry cannot repair.
         const activationNotificationRef = db.collection("notifications").doc();
+        const enforcementFenceRef = db.collection(ENFORCEMENT_FENCE_COLLECTION).doc(userId);
         await db.runTransaction(async transaction => {
-          const [currentProvider, kyc, training] = await Promise.all([
+          const [currentProvider, kyc, training, enforcementState, enforcementFence, deletionLock] = await Promise.all([
             transaction.get(providerRef),
             transaction.get(db.collection("worker_kyc").doc(userId)),
             transaction.get(db.collection("worker_training").doc(userId)),
+            transaction.get(enforcementStateDocument(userId)),
+            transaction.get(enforcementFenceRef),
+            transaction.get(db.collection("account_deletion_locks").doc(userId)),
           ]);
+          if (deletionLock.exists) {
+            throw new functions.https.HttpsError(
+              "failed-precondition",
+              "The account is being deleted or has been purged and cannot be activated."
+            );
+          }
+          if (isRestrictedAt(enforcementState.exists ? enforcementState.data() : undefined, userId, "accept_job", Date.now())) {
+            throw new functions.https.HttpsError(
+              "failed-precondition",
+              "The worker has an active account restriction and cannot be activated."
+            );
+          }
           if (kyc.get("status") !== "APPROVED") {
             throw new functions.https.HttpsError("failed-precondition", "Worker KYC verification must be approved before activation.");
           }
@@ -7720,6 +7910,10 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
           // Preserve a competing suspension/catalogue update, including same-valued state changes.
           if (!sameVersion(currentProvider.updateTime, priorProvider.updateTime)) throw concurrentChangeError();
           if (currentProvider.get("isActivated") === true) return;
+          // The per-user aggregate is the restriction authority and the fence keeps this activation
+          // ordered with legacy operational suspension writers. A new restriction updates both in one
+          // transaction, so a concurrent restriction forces this read to retry and refuse the grant.
+          stageEnforcementFence(transaction, enforcementFenceRef, enforcementFence);
           const fields = { isActivated: true, updatedAt: admin.firestore.FieldValue.serverTimestamp() };
           if (currentProvider.exists) transaction.update(providerRef, fields);
           else transaction.create(providerRef, fields);
@@ -7753,11 +7947,14 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
     }
 
     // Suspension keeps GAP-005's commit-response version and conditional compensation. Activation
-    // returned above after its atomic prerequisite/grant/audit commit; it never enters this path.
-    const write = await writeIfUnchanged(providerRef, priorProvider.updateTime, {
-      isActivated: activate,
+    // returned above after its atomic prerequisite/grant/audit commit; it never enters this path. The
+    // provider CAS and fence advance share one batch, so an in-flight activation retries against the
+    // changed provider/fence instead of committing from a stale eligibility read.
+    const enforcementFenceRef = db.collection(ENFORCEMENT_FENCE_COLLECTION).doc(userId);
+    const write = await writeIfUnchangedWithEnforcementFence(providerRef, priorProvider.updateTime, {
+      isActivated: false,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    });
+    }, enforcementFenceRef);
     if (write.outcome === "conflict") throw concurrentChangeError();
     // Taken from this write's commit response, not from a later read.
     const writtenVersion = write.version;
@@ -8897,11 +9094,16 @@ export const resolveDispute = functions.runWith(callable()).https.onCall(
           present: providerDoc.get("updatedAt") !== undefined,
           value: providerDoc.get("updatedAt"),
         };
-        // GAP-005: conditional on the state this suspension was based on.
-        const suspend = await writeIfUnchanged(suspendedProviderRef, providerDoc.updateTime, {
-          isActivated: false,
-          updatedAt: now,
-        });
+        // GAP-005 / SAFETY-003: condition the provider write on the state it was based on and advance
+        // the same fence activation reads in one atomic batch. This also covers a dispute suspension
+        // when no provider projection existed before the decision.
+        const suspensionFenceRef = db.collection(ENFORCEMENT_FENCE_COLLECTION).doc(suspendedUid);
+        const suspend = await writeIfUnchangedWithEnforcementFence(
+          suspendedProviderRef,
+          providerDoc.updateTime,
+          { isActivated: false, updatedAt: now },
+          suspensionFenceRef,
+        );
         if (suspend.outcome === "conflict") throw concurrentChangeError();
         // Taken from this write's commit response, not from a later read.
         const writtenVersion = suspend.version;
@@ -9988,6 +10190,8 @@ export const submitRating = functions.runWith(callable()).https.onCall(async (da
 
   const now = Date.now();
   const statsRef = db.collection("worker_stats").doc(subjectUid);
+  const enforcementStateRef = enforcementStateDocument(raterUid);
+  const enforcementFenceRef = db.collection(ENFORCEMENT_FENCE_COLLECTION).doc(raterUid);
   // Public review ids are unrelated to the job and rater ids stored on the private rating document.
   // They are only written if the author explicitly shares non-empty review text on the public profile.
   const publicReviewId = crypto.randomUUID();
@@ -10005,10 +10209,22 @@ export const submitRating = functions.runWith(callable()).https.onCall(async (da
   // `create()` makes the duplicate impossible at the storage layer; the in-transaction read keeps the
   // friendly `ALREADY_RATED` code for the ordinary sequential retry.
   const outcome = await db.runTransaction(async (transaction) => {
-    const [stats, existing] = await Promise.all([
+    const [stats, existing, enforcementState, enforcementFence] = await Promise.all([
       transaction.get(statsRef),
       transaction.get(ratingRef),
+      transaction.get(enforcementStateRef),
+      transaction.get(enforcementFenceRef),
     ]);
+    // The state document is both the authority and the conflict target for restriction updates. The
+    // fence also retains serialization with flag-only operational suspension/activation writers.
+    void enforcementFence;
+    if (isRestrictedAt(enforcementState.exists ? enforcementState.data() : undefined, raterUid, "submit_review", now)) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "An active account restriction prevents submitting a review.",
+        { code: "ACCOUNT_RESTRICTED" },
+      );
+    }
 
     const decision = reviewRating(
       { raterUid, subjectUid, stars: data?.stars, review: data?.review },
@@ -10170,10 +10386,12 @@ function withoutUndefined<T extends object>(value: T): Partial<T> {
  * creates its own incident id. HIGH/CRITICAL policy actions run only after the relationship check; CRITICAL
  * still pages the safety queue without an account freeze when no subject is named.
  *
- * The enforcement record, provider activation update, suspension audit, incident row and critical-page row
- * are currently separate writes rather than one transaction. The audit-failure path preserves the report
- * and page but leaves the account freeze standing and returns an error; other individual write failures
- * can still leave partial state. No Emulator result is implied by the callable FakeFirestore tests.
+ * The enforcement record, provider activation projection and a server-only per-account transaction fence
+ * commit together, so activation cannot race an empty enforcement query and win on a stale snapshot. The
+ * suspension audit, incident row and critical-page row remain separate writes: the audit-failure path
+ * preserves the report and page but leaves the account freeze standing and returns an error; other
+ * individual write failures can still leave partial intake state. No Emulator result is implied by the
+ * callable FakeFirestore tests.
  */
 export const reportIncident = functions.runWith(callable()).https.onCall(
   rateLimited("reportIncident", async (data, context) => {
@@ -10297,35 +10515,49 @@ export const reportIncident = functions.runWith(callable()).https.onCall(
         appealable: true,
       });
       enforcementRef = record.enforcementRef;
-      await db.collection("enforcement_records").doc(record.enforcementRef).set({
-        ...record,
-        sourceIncidentId: incidentId,
+      // The record, account fence and provider projection are one transaction. The fence is important
+      // even when this account has no provider row (or is already inactive): a concurrent activation
+      // reads and advances the same fence, so it must retry and see this record instead of committing
+      // against an empty `where(targetUid == ...)` result.
+      const enforcementDocumentRef = db.collection("enforcement_records").doc(record.enforcementRef);
+      const enforcementHistoryQuery = db.collection("enforcement_records").where("targetUid", "==", report.subjectUid);
+      const enforcementStateRef = enforcementStateDocument(report.subjectUid);
+      const providerRef = db.collection("providers").doc(report.subjectUid);
+      const enforcementFenceRef = db.collection(ENFORCEMENT_FENCE_COLLECTION).doc(report.subjectUid);
+      const providerWasActivated = await db.runTransaction(async transaction => {
+        const [providerDoc, enforcementFence, enforcementState, enforcementHistory] = await Promise.all([
+          transaction.get(providerRef),
+          transaction.get(enforcementFenceRef),
+          transaction.get(enforcementStateRef),
+          transaction.get(enforcementHistoryQuery),
+        ]);
+        const projectionRecords = [
+          ...enforcementRecordsFromQuery(enforcementHistory),
+          record,
+        ];
+        stageEnforcementState(transaction, report.subjectUid!, enforcementState, projectionRecords);
+        transaction.create(enforcementDocumentRef, {
+          ...record,
+          sourceIncidentId: incidentId,
+        });
+        stageEnforcementFence(transaction, enforcementFenceRef, enforcementFence);
+        const wasActivated = providerDoc.exists && providerDoc.get("isActivated") === true;
+        if (wasActivated) {
+          transaction.update(providerRef, {
+            isActivated: false,
+            // Recorded so an appeal answers "why can this person not work?" from the document itself,
+            // rather than requiring a join across two collections during an appeal.
+            suspendedByIncident: incidentId,
+            suspendedAt: now,
+          });
+        }
+        return wasActivated;
       });
 
-      // The record alone freezes NOTHING. `enforcement.isRestrictedAt` reads a list of records, and the
-      // only caller that ever asked it was a helper in `incidentReporting` -- which itself had no
-      // caller. Meanwhile the dispatcher builds candidates from `providers/{uid}` and honours
-      // `isActivated`, and the `suspended` flag `eligibility.exclusionReason` checks is a field NOTHING
-      // in this codebase writes. So a safety freeze would have been a document in a collection no code
-      // reads, and the paged safety officer would have been the only thing that happened.
-      //
-      // The freeze is therefore written where the dispatcher actually looks. It is deliberately the
-      // SAME field `setWorkerActivationStatus` writes, so there is one notion of "cannot accept work"
-      // rather than two that can disagree -- the failure mode `incidentReporting.isFrozenForSafety`
-      // warns about in its own comment.
-      //
-      // Only for accounts that HAVE a provider profile: a resident has no bidding access to revoke, and
-      // creating a provider document for them would invent a worker record out of a safety report.
-      const providerRef = db.collection("providers").doc(report.subjectUid);
-      const providerDoc = await providerRef.get();
-      if (providerDoc.exists && providerDoc.get("isActivated") === true) {
-        await providerRef.update({
-          isActivated: false,
-          // Recorded so an appeal answers "why can this person not work?" from the document itself,
-          // rather than requiring a join across two collections during an appeal.
-          suspendedByIncident: incidentId,
-          suspendedAt: now,
-        });
+      // The enforcement record is the authoritative `accept_job` gate; `providers.isActivated` remains a
+      // useful projection for discovery/availability surfaces that filter provider rows directly. Do not
+      // create a provider document for a resident who has no bidding access to revoke.
+      if (providerWasActivated) {
         // R31: any caller that writes the activation flag leaves a WORKER_SUSPEND record naming the
         // worker, the reason and the decision it rests on. This one has no human actor -- it fires at
         // intake, on the policy -- and that is recorded as such rather than crediting the person who
@@ -11007,7 +11239,7 @@ export const appealSafetyDecision = functions.runWith(callable()).https.onCall(a
   if (!snap.exists) {
     throw new functions.https.HttpsError("not-found", "That decision does not exist.");
   }
-  const record = { enforcementRef: snap.id, ...(snap.data() as any) };
+  const record = { ...(snap.data() as any), enforcementRef: snap.id };
 
   // Only the subject may appeal, and `submitAppeal` is what enforces that -- the pure module, not a
   // hand-rolled comparison here, so there is one rule and the tests already cover it.
@@ -11095,10 +11327,19 @@ export const getMySafetyRestrictions = functions.runWith(callable()).https.onCal
     }
     const uid = context.auth.uid;
     const now = Date.now();
-    const [recordSnapshot, appealSnapshot] = await Promise.all([
+    const [stateSnapshot, recordSnapshot, appealSnapshot] = await Promise.all([
+      enforcementStateDocument(uid).get(),
       db.collection("enforcement_records").where("targetUid", "==", uid).limit(100).get(),
       db.collection("enforcement_appeals").where("submittedBy", "==", uid).limit(100).get(),
     ]);
+    if (!stateSnapshot.exists || !isWellFormedEnforcementState(stateSnapshot.data(), uid)) {
+      throw new functions.https.HttpsError(
+        "unavailable",
+        "Your current restriction state is being reconciled. Try again shortly; protected actions remain blocked in the meantime."
+      );
+    }
+    const enforcementState = stateSnapshot.data() as EnforcementState;
+    const accountRestrictedCapabilities = restrictedCapabilities(enforcementState, uid, now);
 
     const appealByEnforcement = new Map<string, { appealRef: string; data: Record<string, unknown> }>();
     for (const appealDoc of appealSnapshot.docs) {
@@ -11109,7 +11350,7 @@ export const getMySafetyRestrictions = functions.runWith(callable()).https.onCal
 
     const rows = recordSnapshot.docs.map((recordDoc) => {
       const data = (recordDoc.data() || {}) as Record<string, unknown>;
-      const record = { enforcementRef: recordDoc.id, ...data } as EnforcementRecord;
+      const record = { ...data, enforcementRef: recordDoc.id } as EnforcementRecord;
       // Re-check the result of the Admin SDK query before projecting anything to the caller. The UID in
       // the auth token, not a request field, is the sole key to this read.
       if (record.targetUid !== uid) return null;
@@ -11120,7 +11361,14 @@ export const getMySafetyRestrictions = functions.runWith(callable()).https.onCal
       const revokedCapabilities = Array.isArray(record.revoked)
         ? record.revoked.filter((capability): capability is string => typeof capability === "string")
         : [];
-      const activeCapabilities = restrictedCapabilities([record], uid, now);
+      const recordExpiryIsActive = record.action === "TERMINATION" ||
+        ((record.action === "RESTRICTION" || record.action === "SUSPENSION") &&
+          typeof record.expiresAt === "number" && Number.isFinite(record.expiresAt) && record.expiresAt > now);
+      const activeCapabilities = recordExpiryIsActive
+        ? revokedCapabilities.filter((capability): capability is (typeof RESTRICTABLE_CAPABILITIES)[number] =>
+            (RESTRICTABLE_CAPABILITIES as readonly string[]).includes(capability) &&
+            isRestrictedAt(enforcementState, uid, capability as (typeof RESTRICTABLE_CAPABILITIES)[number], now))
+        : [];
 
       return {
         enforcementRef: recordDoc.id,
@@ -11146,7 +11394,7 @@ export const getMySafetyRestrictions = functions.runWith(callable()).https.onCal
     }).filter((row): row is NonNullable<typeof row> => row !== null)
       .sort((left, right) => right.issuedAt - left.issuedAt);
 
-    return { rows, count: rows.length, asOf: now };
+    return { rows, count: rows.length, restrictedCapabilities: accountRestrictedCapabilities, asOf: now };
   })
 );
 
@@ -11203,10 +11451,10 @@ export const getSafetyAppealQueue = functions.runWith(callable()).https.onCall(a
   // for this query, and whether any backfill/legacy scan is needed, still requires Emulator validation.
   const records = await Promise.all(
     snap.docs.map(async (doc) => {
-      const appeal = { appealRef: doc.id, ...(doc.data() as any) };
+      const appeal = { ...(doc.data() as any), appealRef: doc.id };
       const recordSnap = await db.collection("enforcement_records").doc(appeal.enforcementRef).get();
       const record = recordSnap.exists
-        ? ({ enforcementRef: recordSnap.id, ...(recordSnap.data() as any) })
+        ? ({ ...(recordSnap.data() as any), enforcementRef: recordSnap.id })
         : undefined;
       return toAppealQueueRow({ appeal, record, operatorUid, now });
     })
@@ -11308,13 +11556,13 @@ export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(asy
         firstAppealVersion = appealSnap.updateTime;
         hasReadAppealVersion = true;
       }
-      const appeal = { appealRef: appealSnap.id, ...(appealSnap.data() as any) };
+      const appeal = { ...(appealSnap.data() as any), appealRef: appealSnap.id };
       const recordDocumentRef = db.collection("enforcement_records").doc(appeal.enforcementRef);
       const recordSnap = await transaction.get(recordDocumentRef);
       if (!recordSnap.exists) {
         throw new functions.https.HttpsError("not-found", "The decision this appeal is about no longer exists.");
       }
-      const record = { enforcementRef: recordSnap.id, ...(recordSnap.data() as any) };
+      const record = { ...(recordSnap.data() as any), enforcementRef: recordSnap.id };
 
       let decided;
       try {
@@ -11328,19 +11576,42 @@ export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(asy
         throw new functions.https.HttpsError("failed-precondition", String(e?.message || e));
       }
 
+      const liftsRestriction = outcome === "OVERTURNED" || outcome === "REDUCED";
+      const enforcementFenceRef = liftsRestriction
+        ? db.collection(ENFORCEMENT_FENCE_COLLECTION).doc(record.targetUid)
+        : undefined;
+      const enforcementStateRef = liftsRestriction ? enforcementStateDocument(record.targetUid) : undefined;
+      const enforcementHistoryQuery = liftsRestriction
+        ? db.collection("enforcement_records").where("targetUid", "==", record.targetUid)
+        : undefined;
+      // Read the aggregate, all same-subject history used to rebuild its overlap projection, and the
+      // operational fence before staging any writes. A concurrent restriction or lift changes the
+      // aggregate/fence, so this transaction retries from a coherent history snapshot.
+      const [enforcementFence, enforcementState, enforcementHistory] = liftsRestriction &&
+          enforcementFenceRef && enforcementStateRef && enforcementHistoryQuery
+        ? await Promise.all([
+            transaction.get(enforcementFenceRef),
+            transaction.get(enforcementStateRef),
+            transaction.get(enforcementHistoryQuery),
+          ])
+        : [undefined, undefined, undefined];
+
       transaction.update(appealDocumentRef, { ...decided, rationale });
 
-      // OVERTURNED or REDUCED ends the restriction. Keep the existing outcome semantics, but stage the
-      // enforcement update with the appeal decision so neither can be observed without its audit record.
-      if (outcome === "OVERTURNED" || outcome === "REDUCED") {
-        transaction.set(
-          recordDocumentRef,
-          {
-            expiresAt: decidedAt,
-            liftedByAppeal: appealRef,
-          },
-          { merge: true }
+      // OVERTURNED clears this decision's revocations; REDUCED shortens a timed decision to the
+      // review time. The same transaction writes that retained history and its authoritative aggregate.
+      if (liftsRestriction && enforcementFenceRef && enforcementFence && enforcementState && enforcementHistory) {
+        const recordPatch: { revoked?: readonly string[]; expiresAt?: number; liftedByAppeal: string } = outcome === "OVERTURNED"
+          ? { revoked: [], liftedByAppeal: appealRef }
+          : { expiresAt: decidedAt, liftedByAppeal: appealRef };
+        transaction.update(recordDocumentRef, recordPatch);
+        const projectedRecords = enforcementRecordsFromQuery(enforcementHistory).map((historyRecord) =>
+          historyRecord.enforcementRef === record.enforcementRef
+            ? ({ ...historyRecord, ...recordPatch } as EnforcementRecord)
+            : historyRecord
         );
+        stageEnforcementState(transaction, record.targetUid, enforcementState, projectedRecords);
+        stageEnforcementFence(transaction, enforcementFenceRef, enforcementFence);
       }
 
       // `recordAdminDecision` stages this operator audit in the same transaction. A failure at commit leaves
@@ -11349,6 +11620,7 @@ export const decideSafetyAppeal = functions.runWith(callable()).https.onCall(asy
         action: "SAFETY_APPEAL_DECIDE",
         targetUid: record.targetUid,
         actor: actorUid,
+        capability: "appeal.decide",
         reason: rationale,
         before: { appealRef, outcome: "PENDING" },
         after: { outcome, restrictionLifted: outcome !== "UPHELD" },
@@ -12258,6 +12530,7 @@ function buildPayoutDeps(): PayoutDeps {
     outboundEnabled: OUTBOUND_PAYOUTS_ENABLED,
     randomUuid: () => crypto.randomUUID(),
     now: () => Date.now(),
+    canReceivePayout: (recipientUid: string) => enforcementCapabilityAllowed(recipientUid, "receive_payout"),
     async getJob(id: string): Promise<JobRecordPayout | null> {
       const snap = await db.collection("jobs").doc(id).get();
       if (!snap.exists) return null;
@@ -12494,6 +12767,7 @@ export const createMoMoMaterialAdvance = functions.runWith(providerCallable()).h
     }
     const advanceAmount = decision.amountUgx;
     requireOutboundPayoutsEnabled();
+    await requireEnforcementCapability(decision.workerUid, "receive_payout");
 
     // The payee is the worker on the job record, never a number supplied by the caller.
     const workerDoc = await db.collection("users").doc(decision.workerUid).get();
@@ -12511,6 +12785,12 @@ export const createMoMoMaterialAdvance = functions.runWith(providerCallable()).h
       jobId, callerUid: context.auth.uid, expected: decision,
       maskedWorkerNumber: maskMsisdn(workerMomoNumber), provider: provider || "MTN_MOMO",
     }, () => admin.firestore.FieldValue.serverTimestamp());
+    if (slot === "recipient_restricted") {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "The assigned worker is not currently eligible to receive payouts. No advance was reserved or sent."
+      );
+    }
     if (slot !== "reserved") {
       throw new functions.https.HttpsError(
         "failed-precondition",
@@ -13923,6 +14203,20 @@ async function appendPublicProviderContactMessage(
       throw new functions.https.HttpsError("permission-denied", "You cannot send a message in this contact thread.");
     }
     await assertPublicProviderAccountsAvailableInTransaction(transaction, [requesterUid, providerUid]);
+    const [enforcementState, enforcementFence] = await Promise.all([
+      transaction.get(enforcementStateDocument(actorUid)),
+      transaction.get(db.collection(ENFORCEMENT_FENCE_COLLECTION).doc(actorUid)),
+    ]);
+    // Restriction creation updates this aggregate in its transaction. If an incident wins after this
+    // read, the message transaction retries and is refused before any message or preview can commit.
+    void enforcementFence;
+    if (isRestrictedAt(enforcementState.exists ? enforcementState.data() : undefined, actorUid, "send_message", now)) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "An active account restriction prevents sending this message.",
+        { code: "ACCOUNT_RESTRICTED" },
+      );
+    }
     const [forward, reverse] = await Promise.all([
       transaction.get(db.collection("blocked_users").doc(blockIdFor(actorUid, actorUid === requesterUid ? providerUid : requesterUid))),
       transaction.get(db.collection("blocked_users").doc(blockIdFor(actorUid === requesterUid ? providerUid : requesterUid, actorUid))),
@@ -17465,6 +17759,7 @@ export const getAdminAccess = functions.runWith(callable()).https.onCall(async (
     reason?: unknown;
     before?: unknown;
     after?: unknown;
+    capability?: AdminCapability;
   }): ReturnType<typeof buildAdminAuditRecord> {
     // An admin callable always has context.auth (isAdmin() checked it), so `actor` is the operator's
     // uid; the fallback exists only so a mis-wired call throws inside buildAdminAuditRecord instead of
@@ -17477,6 +17772,7 @@ export const getAdminAccess = functions.runWith(callable()).https.onCall(async (
         reason: input.reason,
         before: input.before,
         after: input.after,
+        capability: input.capability,
       },
       Date.now()
     );
@@ -17508,6 +17804,7 @@ export const getAdminAccess = functions.runWith(callable()).https.onCall(async (
     reason?: unknown;
     before?: unknown;
     after?: unknown;
+    capability?: AdminCapability;
     /**
      * GAP-005: write the audit row inside a transaction the CALLER owns.
      *
@@ -17847,6 +18144,60 @@ async function recordAuditReconciliation(input: ReconciliationInput): Promise<Re
       if (isPreconditionFailure(error)) return { outcome: "conflict" };
       throw error;
     }
+  }
+
+  /**
+   * Write a provider suspension and advance the shared activation fence atomically while retaining the
+   * provider write's commit-response version for audit-failure compensation. A normal transaction does not
+   * expose per-write WriteResults, and a separate fence write would leave a race between the two.
+   */
+  async function writeIfUnchangedWithEnforcementFence(
+    ref: FirebaseFirestore.DocumentReference,
+    expectedUpdateTime: FirebaseFirestore.Timestamp | undefined,
+    nextFields: Record<string, unknown>,
+    fenceRef: FirebaseFirestore.DocumentReference,
+  ): Promise<ConditionalWrite> {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const fenceSnapshot = await fenceRef.get();
+      if (fenceSnapshot.exists && !fenceSnapshot.updateTime) {
+        throw new Error("An existing enforcement fence has no update-time token.");
+      }
+      const batch = db.batch();
+      if (expectedUpdateTime === undefined) {
+        batch.create(ref, nextFields as FirebaseFirestore.WithFieldValue<FirebaseFirestore.DocumentData>);
+      } else {
+        batch.update(
+          ref,
+          nextFields as FirebaseFirestore.UpdateData<FirebaseFirestore.DocumentData>,
+          { lastUpdateTime: expectedUpdateTime },
+        );
+      }
+      const fenceFields = nextEnforcementFenceFields(fenceSnapshot);
+      if (fenceSnapshot.exists) {
+        batch.update(
+          fenceRef,
+          fenceFields as FirebaseFirestore.UpdateData<FirebaseFirestore.DocumentData>,
+          { lastUpdateTime: fenceSnapshot.updateTime },
+        );
+      } else {
+        batch.create(fenceRef, fenceFields as FirebaseFirestore.WithFieldValue<FirebaseFirestore.DocumentData>);
+      }
+
+      try {
+        const writes = await batch.commit();
+        const providerWrite = writes[0];
+        if (!providerWrite?.writeTime) throw new Error("A provider suspension batch returned no commit version.");
+        return { outcome: "applied", version: providerWrite.writeTime, created: expectedUpdateTime === undefined };
+      } catch (error) {
+        const code = (error as { code?: unknown } | null)?.code;
+        if (!isPreconditionFailure(error) && code !== 6) throw error;
+        // A fence-only race is safe to retry with its newer token. A changed provider is not: never
+        // reinterpret a competing activation/deactivation as permission to apply this stale decision.
+        const currentProvider = await ref.get();
+        if (!sameVersion(currentProvider.updateTime, expectedUpdateTime)) return { outcome: "conflict" };
+      }
+    }
+    return { outcome: "conflict" };
   }
 
   /**
@@ -18361,6 +18712,9 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
     "consents",
     "guarantor_consents",
     "announcement_reads",
+    // The per-user enforcement aggregate is derived state and is erased with the profile; the
+    // top-level enforcement_records collection remains retained audit history under its own policy.
+    "enforcement",
   ] as const;
   for (const subcollection of USER_SUBCOLLECTIONS) {
     try {
@@ -20035,15 +20389,24 @@ export const acceptDispatch = functions.runWith(callable()).https.onCall(async (
     // an operator may repair/re-activate a profile without silently lifting an active safety restriction.
     const providerRef = db.collection("providers").doc(workerUid);
     const kycRef = db.collection("worker_kyc").doc(workerUid);
-    const enforcementQuery = db.collection("enforcement_records").where("targetUid", "==", workerUid);
-    const [providerSnap, kycSnap, enforcementSnap] = await Promise.all([
+    const enforcementStateRef = enforcementStateDocument(workerUid);
+    const enforcementFenceRef = db.collection(ENFORCEMENT_FENCE_COLLECTION).doc(workerUid);
+    const [providerSnap, kycSnap, enforcementStateSnap, enforcementFenceSnap] = await Promise.all([
       tx.get(providerRef),
       tx.get(kycRef),
-      tx.get(enforcementQuery),
+      tx.get(enforcementStateRef),
+      tx.get(enforcementFenceRef),
     ]);
+    // The canonical state is the restriction authority and the read conflicts with every state update;
+    // the separate fence retains ordering with flag-only operational activation/deactivation changes.
+    void enforcementFenceSnap;
     const checkNow = Date.now();
-    const enforcementRecords = enforcementSnap.docs.map((doc) => doc.data() as EnforcementRecord);
-    if (isRestrictedAt(enforcementRecords, workerUid, "accept_job", checkNow)) {
+    if (isRestrictedAt(
+      enforcementStateSnap.exists ? enforcementStateSnap.data() : undefined,
+      workerUid,
+      "accept_job",
+      checkNow,
+    )) {
       return { kind: "REFUSED" as const, reason: "WORKER_RESTRICTED",
         detail: "This opportunity is no longer available. Refresh your availability and location before trying another job." };
     }
@@ -20324,9 +20687,10 @@ export const onJobContentModeration = functions.firestore
 /**
  * GAP-007: refuse a quote between two people either of whom has blocked the other.
  *
- * Quotes are written by the client straight to `job_quotes`, and the create rule cannot answer this
- * question: the block document id is a hash of the pair, which a rule cannot compute, and a rule
- * cannot query a collection by field. So the check runs here, where both directions can be read.
+ * The current Android submission path calls `submitQuote`, which checks both block directions in
+ * its transaction. Firestore Rules still allow a constrained direct PENDING proposal for legacy
+ * clients, but cannot compute the pair-hash document id or query `blocked_users` by field. This
+ * post-create check is defense-in-depth for that direct route; it is not a decision or upgrade path.
  *
  * It DELETES rather than flags -- the opposite of the moderation trigger, and deliberately. Deciding
  * what a person may not say needs a human; deciding that a quote from a blocked pair is unwanted

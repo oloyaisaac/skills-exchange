@@ -75,7 +75,7 @@ test("an incomplete purge explains itself and keeps the account", () => {
   assert.equal(deletionRefusalReason({ storagePending: 0, firestorePending: 0 }), "");
 });
 
-test("every personal collection the client wrote is covered by the purge", () => {
+test("every account-owned and per-user internal collection is covered by the purge", () => {
   const collections = new Set([
     ...SINGLE_DOC_COLLECTIONS,
     ...QUERY_DELETIONS.map((rule) => rule.collection),
@@ -85,6 +85,7 @@ test("every personal collection the client wrote is covered by the purge", () =>
     "worker_kyc",
     "worker_training",
     "providers",
+    "enforcement_fences",
     "provider_directory",
     "guarantor_submissions",
     "guarantors",
@@ -207,6 +208,7 @@ test("every users/{uid} subcollection that holds personal data is purged on dele
   assert.ok(purged.includes("consents"), "consent receipts are personal data");
   assert.ok(purged.includes("guarantor_consents"), "third-party consent receipts are worse to leave behind");
   assert.ok(purged.includes("push_tokens"), "a deleted account's phone must stop receiving notifications");
+  assert.ok(purged.includes("enforcement"), "the derived per-user restriction projection is removed on account deletion");
 });
 
 test("sign-out clears the device push token before the session ends", () => {

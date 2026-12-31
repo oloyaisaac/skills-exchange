@@ -117,6 +117,7 @@ const {
 const { reserveCollectionTransaction } = await import("../lib/collectionReservation.js");
 const { reservePayoutTransaction } = await import("../lib/payoutReservation.js");
 const { reserveMaterialAdvanceSlot } = await import("../lib/advanceReservation.js");
+const { isRestrictedAt } = await import("../lib/enforcement.js");
 const { hashTerms } = await import("../lib/jobAgreement.js");
 const { buildPricingSnapshot, pricingSnapshotJobFields } = await import("../lib/pricingSnapshot.js");
 const { commitQuotePricingSnapshot } = await import("../lib/quoteSnapshotReservation.js");
@@ -261,6 +262,7 @@ async function seedAvailableWorker(uid, overrides = {}) {
     lastLocationAt: Date.now() - 5000,
     ...overrides,
   });
+  await seedEnforcementState(uid);
 }
 
 /**
@@ -304,6 +306,17 @@ const APPEAL_REVIEWER_2 = { auth: { uid: "appeal_reviewer_2", token: adminToken(
 
 const db = admin.firestore();
 
+async function seedEnforcementState(uid, overrides = {}) {
+  await db.doc(`users/${uid}/enforcement/current`).set({
+    schemaVersion: 1,
+    targetUid: uid,
+    revision: 1,
+    permanentCapabilities: [],
+    restrictionUntil: {},
+    ...overrides,
+  });
+}
+
 async function seedJob(overrides = {}) {
   await db.collection("jobs").doc("job_1").set({
     postedByUid: "owner_1",
@@ -320,6 +333,7 @@ async function seedJob(overrides = {}) {
   await db.collection("users").doc("worker_1").set({
     phoneNumber: "+256700000000",
   });
+  await seedEnforcementState("worker_1");
 }
 
 /** Exact versioned MTN collection and escrow evidence shared by cancellation/refund fixtures. */
@@ -430,6 +444,7 @@ const RESET_COLLECTIONS = [
  */
 const RESET_SUBCOLLECTIONS = [
   "push_tokens",
+  "enforcement",
 ];
 
 async function deleteDocuments(refs) {
@@ -457,6 +472,10 @@ async function reset() {
     const snap = await db.collection(name).get();
     await deleteDocuments(snap.docs.map((doc) => doc.ref));
   }
+  // Common actors start from a valid, unrestricted canonical aggregate. Tests for missing or malformed
+  // state delete or corrupt this projection explicitly; it is never inferred from a profile row.
+  await seedEnforcementState("worker_1");
+  await seedEnforcementState("resident_1");
 }
 
 async function seedConfirmablePayment(id = "atomic-success", jobOverrides = {}, paymentOverrides = {}) {
@@ -973,6 +992,43 @@ test("a payout claim is refused when the job changed after validation", async ()
   }
 });
 
+test("payout reservation fails closed on an active, missing, or malformed receive_payout aggregate", async () => {
+  await reset();
+  await seedPayoutJob();
+  const job = (await db.collection("jobs").doc("job_1").get()).data();
+  const payoutId = "PAYOUT-recipient-restriction";
+  const record = {
+    payoutId, jobId: "job_1", payoutKind: "RELEASE", workerId: "worker_1",
+    workerMomoNumber: "+256700000000", amount: 45000, currency: "UGX",
+    provider: "MTN_MOMO", status: "PAYOUT_RESERVED", clientUid: "owner_1",
+    releasedBy: "owner_1", transactionId: payoutId, providerReferenceId: "ref-1",
+  };
+  const stateRef = db.doc("users/worker_1/enforcement/current");
+
+  await stateRef.set({
+    schemaVersion: 1, targetUid: "worker_1", revision: 2, permanentCapabilities: [],
+    restrictionUntil: { receive_payout: admin.firestore.Timestamp.fromMillis(Date.now() + 60_000) },
+  });
+  assert.equal(await reservePayoutTransaction(db, record, job, () => 1234), "recipient_restricted");
+  assert.equal((await db.collection("payouts").doc(payoutId).get()).exists, false);
+
+  await stateRef.set({
+    schemaVersion: 1, targetUid: "worker_1", revision: 3, permanentCapabilities: [],
+    restrictionUntil: { receive_payout: admin.firestore.Timestamp.fromMillis(Date.now() - 60_000) },
+  });
+  assert.equal(await reservePayoutTransaction(db, record, job, () => 1234), "reserved",
+    "an expired deadline remains recorded but no longer blocks the capability");
+  await db.collection("payouts").doc(payoutId).delete();
+
+  await stateRef.set({
+    schemaVersion: 1, targetUid: "worker_1", revision: 4, permanentCapabilities: [],
+    restrictionUntil: { receive_payout: "not-a-timestamp" },
+  });
+  assert.equal(await reservePayoutTransaction(db, record, job, () => 1234), "recipient_restricted");
+  await stateRef.delete();
+  assert.equal(await reservePayoutTransaction(db, record, job, () => 1234), "recipient_restricted");
+});
+
 /**
  * END-TO-END, against the real transaction engine.
  *
@@ -993,6 +1049,10 @@ function payoutDeps(overrides = {}) {
     async getJob(jobId) {
       const snap = await db.collection("jobs").doc(jobId).get();
       return snap.exists ? { jobId: snap.id, ...snap.data() } : null;
+    },
+    async canReceivePayout(recipientUid) {
+      const snapshot = await db.doc(`users/${recipientUid}/enforcement/current`).get();
+      return !isRestrictedAt(snapshot.exists ? snapshot.data() : undefined, recipientUid, "receive_payout", Date.now());
     },
     async acquireToken() { return { ok: true, token: "token" }; },
     async requestPayout() {
@@ -1063,6 +1123,7 @@ async function seedPayoutJob() {
     currency: "UGX",
     escrowLockedAt: 1234,
   });
+  await seedEnforcementState("worker_1");
 }
 
 test("release reservation fails closed on advance evidence without overwriting it", async () => {
@@ -5508,9 +5569,9 @@ test("a governed data export needs a verified request, and still redacts third-p
 test("a CRITICAL safety incident freezes the worker AND pages a safety officer", async () => {
   await reset();
   await db.collection("jobs").doc("safety_job_1").set({ postedByUid: "resident_1", assignedProviderUid: "worker_1", status: "IN_PROGRESS" });
-  // A provider document is what the dispatcher reads to decide who may accept work. The freeze has to be
-  // written here, not only into `enforcement_records`: this callable's own comment records that the
-  // enforcement record alone froze nothing, because `isRestrictedAt` had no caller in the dispatch path.
+  // The provider document is the projection used by discovery/availability surfaces, so intake still
+  // deactivates it as well as writing an enforcement record. Dispatch acceptance independently checks
+  // the authoritative record inside its transaction; the projection is not the only safety gate.
   await db.collection("providers").doc("worker_1").set({
     isActivated: true,
     kycStatus: "APPROVED",
@@ -6074,6 +6135,7 @@ test("FULL-038: training readback observes the protected server record and never
 test("FULL-055: activation audit/grant/notification commit together and an already-active retry is read-only", async () => {
   await reset();
   const uid = "worker_activation_atomic";
+  await seedEnforcementState(uid);
   const provider = db.collection("providers").doc(uid);
   await db.collection("worker_kyc").doc(uid).set({ status: "APPROVED" });
   await db.collection("worker_training").doc(uid).set({ status: "COMPLETED" });
@@ -6104,6 +6166,7 @@ test("FULL-055: activation audit/grant/notification commit together and an alrea
 test("FULL-055: real activation/revocation races respect commit order", async () => {
   await reset();
   const uid = "worker_activation_race";
+  await seedEnforcementState(uid);
   const provider = db.collection("providers").doc(uid);
   for (const collection of ["worker_training", "worker_kyc"]) {
     await db.collection("worker_kyc").doc(uid).set({ status: "APPROVED" });
@@ -6134,6 +6197,7 @@ test("FULL-055: real activation/revocation races respect commit order", async ()
 test("FULL-055: real committed activation response loss retains a notification and retry is read-only", async () => {
   await reset();
   const uid = "worker_activation_lost_response";
+  await seedEnforcementState(uid);
   const provider = db.collection("providers").doc(uid);
   await db.collection("worker_kyc").doc(uid).set({ status: "APPROVED" });
   await db.collection("worker_training").doc(uid).set({ status: "COMPLETED" });

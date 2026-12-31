@@ -11,8 +11,7 @@ import {
   slaBreaches,
   triage,
 } from "../lib/incidentReporting.js";
-import { buildEnforcement } from "../lib/enforcement.js";
-
+import { buildEnforcement, buildEnforcementState } from "../lib/enforcement.js";
 const NOW = Date.parse("2026-06-01T09:00:00Z");
 const HOUR = 3_600_000;
 
@@ -188,7 +187,7 @@ test("breached SLAs are surfaced and closed incidents are not", () => {
   assert.deepEqual(breaches.map((b) => b.incidentId), ["A"]);
 });
 
-test("a safety freeze is read through the enforcement model, not a second flag", () => {
+test("safety freeze reads the canonical aggregate and expires by clock comparison", () => {
   const record = buildEnforcement({
     enforcementRef: "ENF-1",
     targetUid: "provider-9",
@@ -200,9 +199,14 @@ test("a safety freeze is read through the enforcement model, not a second flag",
     expiresAt: NOW + 72 * HOUR,
     appealable: true,
   });
-  assert.equal(isFrozenForSafety({ uid: "provider-9", records: [record], now: NOW + HOUR }), true);
-  // the freeze auto-lifts at expiry, like every other timed restriction
-  assert.equal(isFrozenForSafety({ uid: "provider-9", records: [record], now: NOW + 100 * HOUR }), false);
-  // and does not touch an unrelated account
-  assert.equal(isFrozenForSafety({ uid: "provider-8", records: [record], now: NOW + HOUR }), false);
+  const state = buildEnforcementState([record], "provider-9", 1);
+  assert.equal(isFrozenForSafety({ uid: "provider-9", enforcementState: state, now: NOW + HOUR }), true);
+  assert.equal(isFrozenForSafety({ uid: "provider-9", enforcementState: state, now: NOW + 100 * HOUR }), false);
+  assert.equal(isFrozenForSafety({
+    uid: "provider-8", enforcementState: buildEnforcementState([], "provider-8", 1), now: NOW + HOUR,
+  }), false, "another account's canonical projection remains independent");
+  assert.equal(isFrozenForSafety({ uid: "provider-8", enforcementState: undefined, now: NOW + HOUR }), true,
+    "a missing subject projection fails closed rather than treating the unknown UID as safe");
+  assert.equal(isFrozenForSafety({ uid: "provider-9", enforcementState: { ...state, revision: -1 }, now: NOW + HOUR }), true,
+    "a malformed aggregate remains fail-closed");
 });

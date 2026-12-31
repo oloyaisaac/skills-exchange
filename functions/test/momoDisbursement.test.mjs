@@ -75,10 +75,14 @@ function makeDeps({
   tokenFails = false,
   alreadyReserved = false,
   jobChanged = false,
+  recipientAllowed = true,
+  recipientRestrictedAtClaim = false,
+  recipientRestrictedAfterReservation = false,
 } = {}) {
   const calls = {
     findPending: 0,
     getJob: 0,
+    eligibility: 0,
     token: 0,
     request: 0,
     query: 0,
@@ -99,6 +103,12 @@ function makeDeps({
     async getJob() {
       calls.getJob += 1;
       return job ? { ...job } : null;
+    },
+    async canReceivePayout(recipientUid) {
+      calls.eligibility += 1;
+      assert.equal(recipientUid, WORKER_ID);
+      if (recipientRestrictedAfterReservation && calls.eligibility > 1) return false;
+      return recipientAllowed;
     },
     async acquireToken() {
       calls.token += 1;
@@ -127,6 +137,7 @@ function makeDeps({
       calls.reserves.push(record);
       calls.reserveJobs.push(expectedJob);
       if (jobChanged) return "job_changed";
+      if (recipientRestrictedAtClaim) return "recipient_restricted";
       return alreadyReserved ? "already_reserved" : "reserved";
     },
     async releasePayout(payoutId) {
@@ -285,6 +296,38 @@ test("disabled outbound gate makes no provider call or payout record", async () 
   assert.equal(calls.token, 0);
   assert.equal(calls.request, 0);
   assert.equal(calls.persists.length, 0);
+});
+
+test("receive_payout preflight fails closed before provider token or reservation", async () => {
+  const { deps, calls } = makeDeps({ recipientAllowed: false });
+  const result = await initiatePayout(BASE_INPUT, deps);
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "recipient_restricted");
+  assert.equal(calls.token, 0);
+  assert.equal(calls.reserves.length, 0);
+  assert.equal(calls.request, 0);
+  assert.equal(calls.persists.length, 0);
+});
+
+test("receive_payout claim recheck refuses a concurrent restriction before reservation", async () => {
+  const { deps, calls } = makeDeps({ recipientRestrictedAtClaim: true });
+  const result = await initiatePayout(BASE_INPUT, deps);
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "recipient_restricted");
+  assert.equal(calls.reserves.length, 1);
+  assert.equal(calls.request, 0);
+  assert.equal(calls.persists.length, 0);
+});
+
+test("receive_payout recheck after reservation retains a reconciliation record and skips provider", async () => {
+  const { deps, calls } = makeDeps({ recipientRestrictedAfterReservation: true });
+  const result = await initiatePayout(BASE_INPUT, deps);
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "recipient_restricted");
+  assert.equal(calls.request, 0);
+  assert.equal(calls.updates.length, 1);
+  assert.equal(calls.updates[0].patch.status, "NEEDS_RECONCILIATION");
+  assert.match(calls.updates[0].patch.reason, /no provider request was sent/);
 });
 
 test("initiate: provider non-202 -> unknown, not a proven failure", async () => {

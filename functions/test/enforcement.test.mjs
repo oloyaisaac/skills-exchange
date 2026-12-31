@@ -5,6 +5,7 @@ import {
   RESTRICTABLE_CAPABILITIES,
   applyAppealOutcome,
   buildEnforcement,
+  buildEnforcementState,
   checkAppealDecidable,
   decideAppeal,
   isRestrictedAt,
@@ -28,35 +29,91 @@ const base = {
 
 const suspension = () =>
   buildEnforcement({ ...base, action: "SUSPENSION", expiresAt: T0 + 7 * DAY });
+const stateOf = (records, uid = "worker-1", revision = 1) => buildEnforcementState(records, uid, revision);
+const restricted = (records, uid, capability, now) =>
+  isRestrictedAt(stateOf(records, uid), uid, capability, now);
 
 test("a warning records but restricts nothing", () => {
   const w = buildEnforcement({ ...base, action: "WARNING" });
   assert.deepEqual(w.revoked, []);
-  assert.equal(isRestrictedAt([w], "worker-1", "accept_job", T0 + DAY), false);
+  assert.equal(restricted([w], "worker-1", "accept_job", T0 + DAY), false);
 });
 
 test("a suspension removes work capabilities but keeps sign_in so the user can appeal", () => {
   const s = suspension();
-  assert.equal(isRestrictedAt([s], "worker-1", "accept_job", T0 + DAY), true);
-  assert.equal(isRestrictedAt([s], "worker-1", "receive_payout", T0 + DAY), true);
-  assert.equal(isRestrictedAt([s], "worker-1", "sign_in", T0 + DAY), false);
+  assert.equal(restricted([s], "worker-1", "accept_job", T0 + DAY), true);
+  assert.equal(restricted([s], "worker-1", "receive_payout", T0 + DAY), true);
+  assert.equal(restricted([s], "worker-1", "sign_in", T0 + DAY), false);
   assert.ok(!s.revoked.includes("sign_in"));
 });
 
 test("a suspension expires on its own clock", () => {
   const s = suspension();
-  assert.equal(isRestrictedAt([s], "worker-1", "accept_job", T0 + 6 * DAY), true);
-  assert.equal(isRestrictedAt([s], "worker-1", "accept_job", T0 + 8 * DAY), false);
+  assert.equal(restricted([s], "worker-1", "accept_job", T0 + 6 * DAY), true);
+  assert.equal(restricted([s], "worker-1", "accept_job", T0 + 8 * DAY), false);
+});
+
+test("rebuilding an enforcement state rejects malformed matching history rather than losing a restriction", () => {
+  const malformed = [
+    { ...suspension(), revoked: undefined },
+    { ...suspension(), expiresAt: "later" },
+    { ...suspension(), action: "SUSPENSION", revoked: ["unknown_capability"] },
+    { ...suspension(), action: "UNRECOGNIZED", revoked: [] },
+  ];
+  for (const record of malformed) {
+    assert.throws(() => stateOf([record]), /malformed record/);
+  }
+});
+
+test("expired or identity-malformed history is still rejected during projection rebuild", () => {
+  const expired = { ...suspension(), issuedAt: T0 - 2 * DAY, expiresAt: T0 - DAY };
+  const malformed = [
+    { ...expired, issuedAt: undefined },
+    { ...expired, issuedAt: "issued earlier" },
+    { ...expired, expiresAt: T0 - 1, issuedAt: T0 },
+    { ...expired, enforcementRef: " " },
+    { ...expired, actorUid: " " },
+    { ...expired, policyRef: " " },
+    { ...expired, appealable: undefined },
+    { ...expired, revoked: [] },
+    { ...expired, revoked: ["post_job", "send_message", "receive_payout", "submit_review"] },
+  ];
+  for (const record of malformed) {
+    assert.throws(() => stateOf([record]), /malformed record/);
+  }
+});
+
+test("missing or malformed canonical state fails closed", () => {
+  const valid = stateOf([suspension()]);
+  const malformed = [
+    undefined,
+    null,
+    { ...valid, schemaVersion: 2 },
+    { ...valid, targetUid: "another-user" },
+    { ...valid, revision: -1 },
+    { ...valid, permanentCapabilities: ["unknown"] },
+    { ...valid, restrictionUntil: { accept_job: "tomorrow" } },
+    { ...valid, restrictionUntil: { unknown_capability: T0 + DAY } },
+  ];
+  for (const state of malformed) {
+    assert.equal(isRestrictedAt(state, "worker-1", "accept_job", T0 + DAY), true);
+  }
+});
+
+test("enforcement creation refuses incomplete identity and appealability metadata", () => {
+  assert.throws(() => buildEnforcement({ ...base, enforcementRef: " " , action: "WARNING" }), /stable reference/);
+  assert.throws(() => buildEnforcement({ ...base, targetUid: " ", action: "WARNING" }), /target account/);
+  assert.throws(() => buildEnforcement({ ...base, appealable: undefined, action: "WARNING" }), /appealable/);
 });
 
 test("a restriction is targeted: another user is unaffected", () => {
   const s = suspension();
-  assert.equal(isRestrictedAt([s], "worker-2", "accept_job", T0 + DAY), false);
+  assert.equal(restricted([s], "worker-2", "accept_job", T0 + DAY), false);
 });
 
 test("termination removes sign_in and never expires", () => {
   const t = buildEnforcement({ ...base, action: "TERMINATION", evidenceRef: "EVID-9" });
-  assert.equal(isRestrictedAt([t], "worker-1", "sign_in", T0 + 10_000 * DAY), true);
+  assert.equal(restricted([t], "worker-1", "sign_in", T0 + 10_000 * DAY), true);
   assert.deepEqual([...t.revoked].sort(), [...RESTRICTABLE_CAPABILITIES].sort());
 });
 
@@ -107,9 +164,9 @@ test("an act must name its administrator", () => {
   assert.throws(() => buildEnforcement({ ...base, action: "WARNING", actorUid: "" }), /administrator/);
 });
 
-test("restrictedCapabilities lists exactly what is blocked", () => {
+test("restrictedCapabilities lists exactly what is blocked by the canonical state", () => {
   const s = suspension();
-  assert.deepEqual(restrictedCapabilities([s], "worker-1", T0 + DAY).sort(), [
+  assert.deepEqual(restrictedCapabilities(stateOf([s]), "worker-1", T0 + DAY).sort(), [
     "accept_job",
     "post_job",
     "receive_payout",
@@ -118,11 +175,27 @@ test("restrictedCapabilities lists exactly what is blocked", () => {
   ]);
 });
 
-test("the newest expiry governs when several records overlap", () => {
+test("the canonical aggregate keeps the maximum expiry when timed records overlap", () => {
   const short = buildEnforcement({ ...base, action: "RESTRICTION", expiresAt: T0 + DAY });
   const longer = buildEnforcement({ ...base, enforcementRef: "ENF-2", action: "RESTRICTION", expiresAt: T0 + 30 * DAY });
-  assert.equal(isRestrictedAt([short, longer], "worker-1", "post_job", T0 + 5 * DAY), true);
-  assert.equal(isRestrictedAt([short, longer], "worker-1", "post_job", T0 + 40 * DAY), false);
+  const state = stateOf([short, longer]);
+  assert.equal(state.restrictionUntil.post_job, T0 + 30 * DAY);
+  assert.equal(isRestrictedAt(state, "worker-1", "post_job", T0 + 5 * DAY), true);
+  assert.equal(isRestrictedAt(state, "worker-1", "post_job", T0 + 40 * DAY), false);
+});
+
+test("expired timestamps remain deterministic in the aggregate and need no scheduled cleanup", () => {
+  const expired = buildEnforcement({
+    ...base,
+    issuedAt: T0 - 2 * DAY,
+    action: "RESTRICTION",
+    expiresAt: T0 - DAY,
+  });
+  const state = buildEnforcementState([expired], "worker-1", 7);
+  assert.equal(state.restrictionUntil.post_job, T0 - DAY);
+  assert.equal(isRestrictedAt(state, "worker-1", "post_job", T0), false);
+  assert.deepEqual(buildEnforcementState([expired], "worker-1", 7), state,
+    "reconciling identical history does not depend on wall-clock time");
 });
 
 // Appeals
@@ -139,6 +212,18 @@ test("a third party cannot appeal someone else's decision", () => {
   );
 });
 
+test("appeal submission refuses missing identity and non-finite clocks", () => {
+  const record = suspension();
+  assert.throws(
+    () => submitAppeal(record, { appealRef: " ", submittedBy: "worker-1", submittedAt: T0, windowMs: DAY }),
+    /stable reference/,
+  );
+  assert.throws(
+    () => submitAppeal(record, { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: Number.NaN, windowMs: DAY }),
+    /submission time/,
+  );
+});
+
 test("a final decision cannot be appealed", () => {
   const final = buildEnforcement({ ...base, action: "SUSPENSION", expiresAt: T0 + DAY, appealable: false });
   assert.throws(() => submitAppeal(final, { appealRef: "A", submittedBy: "worker-1", submittedAt: T0, windowMs: DAY }), /not appealable/);
@@ -150,6 +235,34 @@ test("the issuing administrator cannot decide the appeal", () => {
   assert.deepEqual(checkAppealDecidable(a, s, { outcome: "UPHELD", decidedBy: "admin-1", decidedAt: T0 + DAY }), {
     ok: false,
     reason: "SELF_REVIEW",
+  });
+});
+
+test("appeal decisions require a valid subject, decision link and finite in-window clocks", () => {
+  const record = suspension();
+  const appeal = submitAppeal(record, {
+    appealRef: "AP-1",
+    submittedBy: "worker-1",
+    submittedAt: T0 + 1,
+    windowMs: 14 * DAY,
+  });
+  const decision = { outcome: "UPHELD", decidedBy: "admin-2", decidedAt: T0 + DAY };
+
+  assert.deepEqual(checkAppealDecidable({ ...appeal, enforcementRef: "ENF-OTHER" }, record, decision), {
+    ok: false,
+    reason: "NOT_APPEALABLE",
+  });
+  assert.deepEqual(checkAppealDecidable({ ...appeal, submittedBy: "worker-2" }, record, decision), {
+    ok: false,
+    reason: "WRONG_PARTY",
+  });
+  assert.deepEqual(checkAppealDecidable({ ...appeal, deadline: Number.NaN }, record, decision), {
+    ok: false,
+    reason: "NOT_APPEALABLE",
+  });
+  assert.deepEqual(checkAppealDecidable(appeal, record, { ...decision, decidedAt: Number.NaN }), {
+    ok: false,
+    reason: "NOT_APPEALABLE",
   });
 });
 
@@ -186,7 +299,8 @@ test("OVERTURNED lifts the restriction but keeps the decision on record", () => 
   const decided = decideAppeal(a, s, { outcome: "OVERTURNED", decidedBy: "admin-2", decidedAt: T0 + DAY });
   const lifted = applyAppealOutcome(s, decided);
   assert.deepEqual(lifted.revoked, []);
-  assert.equal(isRestrictedAt([lifted], "worker-1", "accept_job", T0 + 2 * DAY), false);
+  assert.equal(lifted.liftedByAppeal, "AP-1", "an empty revoked set is accepted only with the appeal that cleared it");
+  assert.equal(restricted([lifted], "worker-1", "accept_job", T0 + 2 * DAY), false);
   // The record still exists and still names the actor: the mistake is auditable.
   assert.equal(lifted.enforcementRef, s.enforcementRef);
   assert.equal(lifted.actorUid, "admin-1");
@@ -197,16 +311,43 @@ test("UPHELD leaves the restriction running", () => {
   const a = submitAppeal(s, { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0, windowMs: 14 * DAY });
   const decided = decideAppeal(a, s, { outcome: "UPHELD", decidedBy: "admin-2", decidedAt: T0 + DAY });
   const kept = applyAppealOutcome(s, decided);
-  assert.equal(isRestrictedAt([kept], "worker-1", "accept_job", T0 + 2 * DAY), true);
+  assert.equal(restricted([kept], "worker-1", "accept_job", T0 + 2 * DAY), true);
 });
 
-test("REDUCED brings the end date forward", () => {
+test("REDUCED brings the end date forward in the projection", () => {
   const s = suspension();
   const a = submitAppeal(s, { appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0, windowMs: 14 * DAY });
   const decided = decideAppeal(a, s, { outcome: "REDUCED", decidedBy: "admin-2", decidedAt: T0 + 2 * DAY });
   const reduced = applyAppealOutcome(s, decided);
-  assert.equal(isRestrictedAt([reduced], "worker-1", "accept_job", T0 + 3 * DAY), false);
-  assert.equal(isRestrictedAt([reduced], "worker-1", "accept_job", T0 + DAY), true);
+  const state = stateOf([reduced], "worker-1", 2);
+  assert.equal(state.restrictionUntil.accept_job, T0 + 2 * DAY);
+  assert.equal(isRestrictedAt(state, "worker-1", "accept_job", T0 + 3 * DAY), false);
+  assert.equal(isRestrictedAt(state, "worker-1", "accept_job", T0 + DAY), true);
+});
+
+test("lifting one overlapping record preserves the other record's restriction", () => {
+  const shorter = buildEnforcement({ ...base, action: "SUSPENSION", expiresAt: T0 + 2 * DAY });
+  const longer = buildEnforcement({ ...base, enforcementRef: "ENF-2", action: "SUSPENSION", expiresAt: T0 + 8 * DAY });
+  const appeal = submitAppeal(shorter, {
+    appealRef: "AP-1", submittedBy: "worker-1", submittedAt: T0 + DAY, windowMs: 14 * DAY,
+  });
+  const decided = decideAppeal(appeal, shorter, {
+    outcome: "OVERTURNED", decidedBy: "admin-2", decidedAt: T0 + DAY + 1,
+  });
+  const lifted = applyAppealOutcome(shorter, decided);
+  const state = stateOf([lifted, longer], "worker-1", 3);
+  assert.equal(state.restrictionUntil.accept_job, T0 + 8 * DAY);
+  assert.equal(isRestrictedAt(state, "worker-1", "accept_job", T0 + 2 * DAY), true);
+});
+
+test("a permanent termination cannot be reduced into an undefined expiry policy", () => {
+  const termination = buildEnforcement({ ...base, action: "TERMINATION", evidenceRef: "EVID-9" });
+  const appeal = submitAppeal(termination, {
+    appealRef: "AP-TERM", submittedBy: "worker-1", submittedAt: T0 + DAY, windowMs: 14 * DAY,
+  });
+  assert.deepEqual(checkAppealDecidable(appeal, termination, {
+    outcome: "REDUCED", decidedBy: "admin-2", decidedAt: T0 + 2 * DAY,
+  }), { ok: false, reason: "NOT_APPEALABLE" });
 });
 
 test("an appeal cannot be applied to a different decision", () => {
@@ -430,6 +571,27 @@ test("REQ-48 queue: a missing enforcement record blocks the row rather than thro
   });
   assert.equal(row.actionable, false);
   assert.match(row.blockedReason, /no longer exists/);
+});
+
+test("REQ-48 queue: mismatched appeal identity and invalid deadlines are blocked", () => {
+  const mismatched = toAppealQueueRow({
+    appeal: appealFor({ enforcementRef: "SAFETY-OTHER" }),
+    record: freezeRecord(),
+    operatorUid: "officer-2",
+    now: 10_000,
+  });
+  assert.equal(mismatched.actionable, false);
+  assert.match(mismatched.blockedReason, /does not match/);
+
+  const invalidDeadline = toAppealQueueRow({
+    appeal: appealFor({ deadline: Number.NaN }),
+    record: freezeRecord(),
+    operatorUid: "officer-2",
+    now: 10_000,
+  });
+  assert.equal(invalidDeadline.actionable, false);
+  assert.match(invalidDeadline.blockedReason, /incomplete or does not match/);
+  assert.equal(invalidDeadline.expired, true);
 });
 
 test("REQ-48 queue: urgency is time REMAINING, not time filed", () => {

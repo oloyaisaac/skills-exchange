@@ -16,7 +16,7 @@
 //     identity, so an accused provider cannot learn who reported them through the UI.
 //   * **A closing decision requires a rationale and an action**, so "closed" cannot mean "ignored".
 
-import { isRestrictedAt, type EnforcementRecord } from "./enforcement.js";
+import { isRestrictedAt } from "./enforcement.js";
 
 export const INCIDENT_TYPES = [
   "assault_or_threat",
@@ -237,25 +237,19 @@ export function publicIncidentView(report: IncidentReport): {
 export const SAFETY_POLICY_REF = "SAFETY_INCIDENT";
 
 /**
- * Whether an account is currently frozen by a safety incident.
+ * Whether the canonical per-user projection currently prevents accepting work.
  *
- * Composes with `enforcement.isRestrictedAt` rather than keeping a second source of truth: an
- * incident's immediate freeze is expressed as an enforcement record, and this asks whether one of
- * the safety-driven records still bites. Two independent freeze flags would eventually disagree, and
- * the disagreement would be discovered by a person who is supposed to be protected.
- *
- * Note the capability: a safety freeze removes `accept_job`, not `sign_in`, so the accused person can
- * still log in, read why, and answer the report.
+ * Authorization reads the bounded aggregate, not the historical enforcement array. The projection
+ * intentionally answers a capability question rather than attributing the block to a particular
+ * policy; source-specific attribution remains in `enforcement_records` for audit and appeal screens.
+ * A missing, malformed or unavailable projection is treated as frozen by `isRestrictedAt`.
  */
 export function isFrozenForSafety(input: {
   uid: string;
-  records: readonly EnforcementRecord[];
+  enforcementState: unknown;
   now: number;
 }): boolean {
-  const safetyRecords = input.records.filter(
-    (r) => r.targetUid === input.uid && r.policyRef === SAFETY_POLICY_REF,
-  );
-  return isRestrictedAt(safetyRecords, input.uid, "accept_job", input.now);
+  return isRestrictedAt(input.enforcementState, input.uid, "accept_job", input.now);
 }
 
 /** Reports that have breached their SLA, for the safety dashboard. */

@@ -64,6 +64,7 @@ export type InitiateErrorCode =
   | "job_not_escrowed"
   | "amount_mismatch"
   | "worker_mismatch"
+  | "recipient_restricted"
   | "config_error"
   | "duplicate_request"
   | "already_queued"
@@ -80,6 +81,7 @@ export type InitiateError =
   | { code: "job_not_escrowed"; message: string }
   | { code: "amount_mismatch"; message: string }
   | { code: "worker_mismatch"; message: string }
+  | { code: "recipient_restricted"; message: string }
   | { code: "config_error"; message: string }
   | { code: "duplicate_request"; message: string; payoutId: string }
   | { code: "already_queued"; message: string; transactionId: string }
@@ -201,6 +203,13 @@ export interface PayoutDeps {
     providerReferenceId: string
   ) => Promise<ProviderPayoutStatusResult>;
   /**
+   * Fail-closed preflight for the recipient's `receive_payout` capability. The real adapter reads the
+   * canonical per-user aggregate; missing, malformed or unavailable state returns false. The claim
+   * transaction rechecks the same capability atomically, and the core checks again immediately before
+   * the external provider request because a Firestore reservation cannot atomically include MTN.
+   */
+  canReceivePayout: (recipientUid: string) => Promise<boolean>;
+  /**
    * AUDIT-R39: claim the payout BEFORE the provider is asked to move money.
    *
    * `create`-semantics, not `set`: the first caller to reach this wins and every later caller is
@@ -224,7 +233,7 @@ export interface PayoutDeps {
      * `reserveCollectionTransaction`, which already did this correctly on the collection side.
      */
     expectedJob: JobRecordPayout
-  ) => Promise<"reserved" | "already_reserved" | "job_changed">;
+  ) => Promise<"reserved" | "already_reserved" | "job_changed" | "recipient_restricted">;
   /** Persist a payout to the global `payouts` map. */
   persistPayout: (record: PayoutRecord) => Promise<void>;
   /** Update a stored payout with new fields (used to apply provider-verified
@@ -364,6 +373,23 @@ export interface DisbursementOrder {
   expectedJob?: JobRecordPayout | null;
 }
 
+const recipientRestrictedResult = (): InitiateResult => ({
+  ok: false,
+  error: {
+    code: "recipient_restricted",
+    message: "The payout recipient is not currently eligible. No provider request was submitted; reconcile any existing reservation before retrying.",
+  },
+});
+
+async function canRecipientReceivePayout(deps: PayoutDeps, recipientUid: string): Promise<boolean> {
+  try {
+    return await deps.canReceivePayout(recipientUid) === true;
+  } catch {
+    // A failed read is not evidence that an account is eligible.
+    return false;
+  }
+}
+
 export async function submitDisbursement(
   order: DisbursementOrder,
   deps: PayoutDeps
@@ -386,6 +412,13 @@ export async function submitDisbursement(
   if (!/^\+?[0-9]{9,15}$/.test(msisdn)) {
     return { ok: false, error: { code: "worker_mismatch", message: "The payee's Mobile Money number is missing or malformed." } };
   }
+  if (!order.workerId) {
+    return { ok: false, error: { code: "worker_mismatch", message: "The payout recipient could not be resolved." } };
+  }
+
+  // `receive_payout` is checked before acquiring provider credentials or creating a reservation.
+  // A missing, malformed, or unavailable aggregate must not be treated as permission.
+  if (!await canRecipientReceivePayout(deps, order.workerId)) return recipientRestrictedResult();
 
   // 1. Fail-closed configuration. Never proceed to a provider call without
   //    verified sandbox creds.
@@ -457,6 +490,23 @@ export async function submitDisbursement(
         message: "A payout or advance already exists or requires reconciliation. Nothing was sent by this attempt.",
       },
     };
+  }
+  if (claim === "recipient_restricted") return recipientRestrictedResult();
+
+  // The transaction re-read state atomically with the durable reservation. Recheck immediately before
+  // the external transfer too: if a restriction arrived after that commit, retain the reservation for
+  // reconciliation and do not ask the provider to move money.
+  if (!await canRecipientReceivePayout(deps, order.workerId)) {
+    try {
+      await deps.updatePayout(order.payoutId, {
+        status: "NEEDS_RECONCILIATION",
+        reason: "recipient restriction detected after reservation but before provider request; no provider request was sent",
+        lastCheckedAt: deps.now(),
+      });
+    } catch {
+      // The original reservation still blocks duplicates; a failed status update must not send money.
+    }
+    return recipientRestrictedResult();
   }
 
   // 5. Issue the payout request to the MTN Disbursement API. Nothing has been paid before this

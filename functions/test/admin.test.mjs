@@ -48,6 +48,24 @@ test("audit records bind action, target, actor and resulting claim", () => {
   );
 });
 
+test("a role-gated audit records only a declared server capability", () => {
+  const record = buildAdminAuditRecord({
+    action: "SAFETY_APPEAL_DECIDE",
+    targetUid: "uid_123456",
+    actor: "investigator_uid",
+    reason: "reviewed evidence and upheld the decision",
+    capability: "appeal.decide",
+  }, 42);
+  assert.equal(record.capability, "appeal.decide");
+  assert.throws(() => buildAdminAuditRecord({
+    action: "SAFETY_APPEAL_DECIDE",
+    targetUid: "uid_123456",
+    actor: "investigator_uid",
+    reason: "reviewed evidence and upheld the decision",
+    capability: "appeal.override",
+  }, 42), /declared admin capability/);
+});
+
 test("malformed provisioning requests are rejected before any write", () => {
   assert.throws(() => buildAdminAuditRecord({ action: "MAKE_ADMIN", targetUid: "uid_123456", actor: "ops" }, 1));
   assert.throws(() => buildAdminAuditRecord({ action: "GRANT", targetUid: "x", actor: "ops" }, 1));

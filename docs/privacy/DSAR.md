@@ -75,7 +75,8 @@ this order:
 
    Before the destructive steps below, the server creates `account_deletion_locks/{uid}`. This
    Admin-SDK-only fence stops provider-profile/request/contact actions and thread reads, and Storage
-   rules refuse new public-photo uploads. If cleanup is incomplete, the fence and Auth account remain
+   rules refuse new public-photo uploads. The worker-activation transaction also reads the lock and refuses
+   activation while it exists. If cleanup is incomplete, the fence and Auth account remain
    for retry. On successful cleanup the row becomes `PURGED` with `completedAt`; that UID-only fence is
    eligible for purge after three years. An incomplete fence has no completion timestamp and remains
    until a retry succeeds.
@@ -85,8 +86,9 @@ this order:
    Public-photo download tokens are revoked before deletion; if cleanup fails the Auth account is kept
    for a retry.
 4. **Firestore personal documents:** `users/{uid}` and its sub-collections (`consents`,
-   `guarantor_consents`, `push_tokens`, …), `worker_kyc`, `worker_training`, `providers`,
-   `provider_directory`, `guarantor_submissions`.
+   `guarantor_consents`, `push_tokens`, …), `worker_kyc`, `worker_training`, `providers`, the
+   server-only `enforcement_fences` concurrency marker (not the retained enforcement record),
+   `provider_directory`, and `guarantor_submissions`.
 5. **Chat:** every message in the account's own jobs, **and** every message the account authored in
    the jobs it was assigned to (`assignedProviderUid`), matched on `senderId`. Public-provider contact
    threads are marked `PURGING` to block new sends, then their messages and parent records are deleted

@@ -26,6 +26,56 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // Canonical server-owned restriction state. Top-level enforcement_records are retained as audit
+    // history; Rules never scans that unbounded collection to decide an action. Missing, stale-schema,
+    // identity-mismatched, or malformed state denies the protected action until reconciliation.
+    function enforcementStatePath(uid) {
+      return /databases/$(database)/documents/users/$(uid)/enforcement/current;
+    }
+
+    function enforcementStateIsValid(uid) {
+      return exists(enforcementStatePath(uid)) &&
+        get(enforcementStatePath(uid)).data.keys().hasAll([
+          'schemaVersion', 'targetUid', 'revision', 'permanentCapabilities', 'restrictionUntil'
+        ]) &&
+        get(enforcementStatePath(uid)).data.schemaVersion == 1 &&
+        get(enforcementStatePath(uid)).data.targetUid == uid &&
+        get(enforcementStatePath(uid)).data.revision is int &&
+        get(enforcementStatePath(uid)).data.revision >= 0 &&
+        get(enforcementStatePath(uid)).data.permanentCapabilities is list &&
+        get(enforcementStatePath(uid)).data.permanentCapabilities.hasOnly([
+          'sign_in', 'post_job', 'accept_job', 'send_message', 'receive_payout', 'submit_review'
+        ]) &&
+        get(enforcementStatePath(uid)).data.restrictionUntil is map;
+    }
+
+    function enforcementDeadlinesAreValid(uid) {
+      return get(enforcementStatePath(uid)).data.restrictionUntil.keys().hasOnly([
+          'sign_in', 'post_job', 'accept_job', 'send_message', 'receive_payout', 'submit_review'
+        ]) &&
+        (get(enforcementStatePath(uid)).data.restrictionUntil.get('sign_in', null) == null ||
+          get(enforcementStatePath(uid)).data.restrictionUntil.get('sign_in', null) is timestamp) &&
+        (get(enforcementStatePath(uid)).data.restrictionUntil.get('post_job', null) == null ||
+          get(enforcementStatePath(uid)).data.restrictionUntil.get('post_job', null) is timestamp) &&
+        (get(enforcementStatePath(uid)).data.restrictionUntil.get('accept_job', null) == null ||
+          get(enforcementStatePath(uid)).data.restrictionUntil.get('accept_job', null) is timestamp) &&
+        (get(enforcementStatePath(uid)).data.restrictionUntil.get('send_message', null) == null ||
+          get(enforcementStatePath(uid)).data.restrictionUntil.get('send_message', null) is timestamp) &&
+        (get(enforcementStatePath(uid)).data.restrictionUntil.get('receive_payout', null) == null ||
+          get(enforcementStatePath(uid)).data.restrictionUntil.get('receive_payout', null) is timestamp) &&
+        (get(enforcementStatePath(uid)).data.restrictionUntil.get('submit_review', null) == null ||
+          get(enforcementStatePath(uid)).data.restrictionUntil.get('submit_review', null) is timestamp);
+    }
+
+    function enforcementAllows(uid, capability) {
+      return ['sign_in', 'post_job', 'accept_job', 'send_message', 'receive_payout', 'submit_review']
+          .hasAny([capability]) &&
+        enforcementStateIsValid(uid) &&
+        enforcementDeadlinesAreValid(uid) &&
+        !get(enforcementStatePath(uid)).data.permanentCapabilities.hasAny([capability]) &&
+        get(enforcementStatePath(uid)).data.restrictionUntil.get(capability, request.time) <= request.time;
+    }
+
     // -------------------------------------------------------------------------------------
     // GAP-009: prohibited services.
     //
@@ -842,6 +892,7 @@ service cloud.firestore {
       }
       allow create: if isAuthenticated()
         && isPendingQuoteSubmission()
+        && enforcementAllows(request.auth.uid, 'accept_job')
         && isWorkerKycApproved()
         && request.resource.data.workerId == request.auth.uid
         && request.resource.data.jobId is string
@@ -973,14 +1024,20 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // INCIDENT-01: the enforcement records the safety intake writes. Server-only, admins may read.
-    // These are what `enforcement.isRestrictedAt` reads to decide whether an account is frozen, so a
-    // client that could write here could lift its own suspension by deleting the record.
+    // Historical enforcement decisions. Server-only writes; admins and the subject may read. These
+    // remain durable audit evidence, but no Rules or callable capability decision scans this collection;
+    // the bounded users/{uid}/enforcement/current projection is the restriction authority.
     match /enforcement_records/{enforcementRef} {
       allow read: if isAuthenticated() && (
         canReadSafety() || resource.data.targetUid == request.auth.uid
       );
       allow write: if false;
+    }
+
+    // Internal transaction fence only. Callables read/advance it to serialize activation against a new
+    // restriction even when a targetUid query was empty; clients neither need nor may inspect this marker.
+    match /enforcement_fences/{uid} {
+      allow read, write: if false;
     }
 
     // R10-P2-06: one rating per job per direction, written by `submitRating`. A client can read the
@@ -1395,6 +1452,14 @@ service cloud.firestore {
         allow read: if isDocOwner(userId) || canReadKyc();
         allow write: if false;
       }
+
+      // One Rules-readable canonical capability projection; all client writes are refused. The
+      // history collection remains separately readable through the safety-history rule and is not
+      // consulted by capability checks.
+      match /enforcement/{stateId} {
+        allow read: if isDocOwner(userId) && stateId == 'current';
+        allow write: if false;
+      }
     }
 
     // R07-P2-01: the doorstep PIN is verified server-side. Only the salted hash and the attempt
@@ -1661,6 +1726,7 @@ service cloud.firestore {
       allow create: if !describesProhibitedService() &&
         !capabilityPaused('NEW_WORK') &&
         isAuthenticated() &&
+        enforcementAllows(request.auth.uid, 'post_job') &&
         hasConfirmedAgeEligibility(request.auth.uid) &&
         request.resource.data.status == 'REQUESTED' &&
         request.resource.data.escrowStatus == 'QUOTE_PENDING' &&
@@ -1838,6 +1904,7 @@ service cloud.firestore {
         // readable, because hiding a conversation someone needs for a dispute is its own harm.
         allow create: if !capabilityPaused('MESSAGING') &&
           isAuthenticated() &&
+          enforcementAllows(request.auth.uid, 'send_message') &&
           request.resource.data.senderId == request.auth.uid &&
           request.resource.data.text is string &&
           request.resource.data.jobId == jobId &&

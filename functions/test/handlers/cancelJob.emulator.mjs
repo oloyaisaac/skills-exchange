@@ -80,6 +80,13 @@ async function reset(db, jobs) {
     }
     await db.collection("jobs").doc(id).set(data);
   }
+  await db.doc(`users/${WORKER}/enforcement/current`).set({
+    schemaVersion: 1,
+    targetUid: WORKER,
+    revision: 1,
+    permanentCapabilities: [],
+    restrictionUntil: {},
+  });
 }
 
 /** A funded fixture with exact, versioned collection and escrow-application evidence. */
