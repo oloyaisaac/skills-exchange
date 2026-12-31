@@ -8893,9 +8893,19 @@ export const fileDispute = functions.runWith(callable()).https.onCall(async (dat
       tx.set(filingLock, { jobId, reportedBy: callerUid, lastDisputeId: disputeRef.id });
     });
   } catch (error) {
+    const errorCode = (error as { code?: unknown } | null)?.code;
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    const transactionContention =
+      errorCode === 10 ||
+      errorCode === "10" ||
+      errorCode === "aborted" ||
+      errorCode === "ABORTED" ||
+      /\bABORTED\b|too much contention/i.test(errorMessage);
+    if (!transactionContention) throw error;
+
     // Concurrent handlers can exhaust Firestore's finite transaction retry budget after another
     // handler commits the live dispute. Re-read the invariant and surface the conflict the caller
-    // can act on, rather than leaking a transient transaction error from a filing that already lost.
+    // can act on, rather than leaking a transient contention error from a filing that already lost.
     let anotherLiveDisputeExists = false;
     try {
       const raced = await db

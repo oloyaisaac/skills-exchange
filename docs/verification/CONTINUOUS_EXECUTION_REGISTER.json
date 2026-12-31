@@ -7759,7 +7759,7 @@
         "npm --prefix functions run build — PASS (TypeScript compile after the concurrent dispute-conflict fix)",
         "node --check functions/test/handlers.emulator.mjs — PASS (handler suite source syntax)",
         "node --test functions/test/enforcementReconciliation.test.mjs — PASS (26/26; FakeFirestore only)",
-        "npm --prefix functions test — PASS (3202/3202, 0 failed, 0 skipped; prior local run before the handler-conflict fix)",
+        "npm --prefix functions test — PASS (3202/3202, 0 failed, 0 skipped; rerun after the contention-only conflict normalization)",
         "npm --prefix functions run lint — PASS (current source after the handler-conflict fix)",
         "node scripts/check_suite_counts.mjs — PASS (232 Rules, 312 handlers, 7 SOS triggers, 3202 backend tests, 729 callables)",
         "node scripts/check_capability_enforcement.mjs — PASS (47 callable gates, 23 capabilities, 0 flat-claim gates, 5 party-scoped callables)",
