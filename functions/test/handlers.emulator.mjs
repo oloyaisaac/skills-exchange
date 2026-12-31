@@ -3232,7 +3232,14 @@ test("concurrent callable filings for the same party produce one live dispute", 
   const body = { jobId: "job_d1", category: "non_completion", description: "The worker did not finish the agreed work." };
   const results = await Promise.allSettled(Array.from({ length: 5 }, () => callable.fileDispute(body, RESIDENT)));
   assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
-  assert.equal(results.filter(result => result.status === "rejected" && result.reason.code === "already-exists").length, 4);
+  const alreadyExists = results.filter(result => result.status === "rejected" && result.reason.code === "already-exists").length;
+  assert.equal(
+    alreadyExists,
+    4,
+    `every losing concurrent filing should be an already-exists conflict; outcomes: ${results
+      .map(result => result.status === "fulfilled" ? "fulfilled" : result.reason.code)
+      .join(", ")}`
+  );
   const disputes = await db.collection("disputes").where("jobId", "==", "job_d1").get();
   assert.equal(disputes.size, 1);
   const notices = await db.collection("notifications").where("type", "==", "DISPUTE_FILED").get();
