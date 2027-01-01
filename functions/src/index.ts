@@ -270,7 +270,7 @@ import { decideMaterialAdvance } from "./materialAdvance";
 // mistake one autocomplete away.
 import { calculateWorkerDeductedQuote } from "./workerDeductedQuote";
 import { resolveFeeCollectionTransactionId } from "./collectionEvidence";
-import { buildWorkerDeductedFeeLedger, validateFeeLedger, feeLedgerId, platformRevenueByStream } from "./feeLedger";
+import { buildWorkerDeductedFeeLedger, validateFeeLedger, feeLedgerId, platformRevenueByStream, workerDeductedFeeSnapshotFromJob } from "./feeLedger";
 import type { FeeLedgerEntry as FeeLedgerEntryRecord } from "./feeLedger";
 import {
   RETENTION_POLICY,
@@ -358,6 +358,7 @@ import {
   buildEnforcement,
   buildEnforcementState,
   enforcementStateDocumentPath,
+  hasLegacyEnforcementHold,
   isRestrictedAt,
   RESTRICTABLE_CAPABILITIES,
   isWellFormedEnforcementState,
@@ -2882,50 +2883,11 @@ async function recordPlatformFee(
   // before this fix, a 100,000-labour job with 7,500 of agreed extras paid 97,500 while the ledger
   // recorded a payout of 90,000 and passed `validateFeeLedger`.
   //
-  // The snapshot is read defensively -- every field is type-checked -- because a malformed record must
-  // fall back to the recomputation rather than writing a partial snapshot's worth of nulls.
-  const snapshotCandidate = (() => {
-    const n = (v: unknown): number | null =>
-      typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
-    const laborTotal = n(jobData.laborTotal);
-    const materialsSubtotal = n(jobData.materialsSubtotal ?? 0);
-    const additionalChargesUgx = n(jobData.additionalChargesUgx ?? 0);
-    const customerTotalUgx = n(jobData.customerTotalUgx);
-    const commissionUgx = n(jobData.commissionUgx);
-    const maintenanceUgx = n(jobData.maintenanceUgx);
-    const platformFeeUgx = n(jobData.platformFeeUgx);
-    const workerNetEarningsUgx = n(jobData.workerNetEarningsUgx);
-    const pricingCommissionBps = n(jobData.pricingCommissionBps);
-    const pricingMaintenanceBps = n(jobData.pricingMaintenanceBps);
-    if (
-      laborTotal === null ||
-      materialsSubtotal === null ||
-      additionalChargesUgx === null ||
-      customerTotalUgx === null ||
-      commissionUgx === null ||
-      maintenanceUgx === null ||
-      platformFeeUgx === null ||
-      workerNetEarningsUgx === null ||
-      pricingCommissionBps === null ||
-      pricingMaintenanceBps === null
-    ) {
-      return null;
-    }
-    return {
-      laborTotal,
-      materialsSubtotal,
-      additionalChargesUgx,
-      customerTotalUgx,
-      commissionUgx,
-      maintenanceUgx,
-      platformFeeUgx,
-      workerNetEarningsUgx,
-      pricingCommissionBps,
-      pricingMaintenanceBps,
-      pricingPolicyVersion:
-        typeof jobData.pricingPolicyVersion === "string" ? jobData.pricingPolicyVersion : undefined,
-    };
-  })();
+  // Snapshot fields are read defensively. Missing/null extras keep the legacy zero default. A partial or
+  // malformed committed snapshot, or an extra charge without a complete snapshot, becomes an invalid
+  // candidate that validateFeeLedger rejects and sends to the reconciliation marker below. Only a job
+  // with no snapshot evidence and no extra-charge evidence uses the documented quote fallback.
+  const snapshotCandidate = workerDeductedFeeSnapshotFromJob(jobData);
   const entry = buildWorkerDeductedFeeLedger({
     jobId,
     quote: calculateWorkerDeductedQuote(feeLabor, feeMaterials),
@@ -7881,8 +7843,9 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
         const activationNotificationRef = db.collection("notifications").doc();
         const enforcementFenceRef = db.collection(ENFORCEMENT_FENCE_COLLECTION).doc(userId);
         await db.runTransaction(async transaction => {
-          const [currentProvider, kyc, training, enforcementState, enforcementFence, deletionLock] = await Promise.all([
+          const [currentProvider, user, kyc, training, enforcementState, enforcementFence, deletionLock] = await Promise.all([
             transaction.get(providerRef),
+            transaction.get(db.collection("users").doc(userId)),
             transaction.get(db.collection("worker_kyc").doc(userId)),
             transaction.get(db.collection("worker_training").doc(userId)),
             transaction.get(enforcementStateDocument(userId)),
@@ -7893,6 +7856,12 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
             throw new functions.https.HttpsError(
               "failed-precondition",
               "The account is being deleted or has been purged and cannot be activated."
+            );
+          }
+          if (hasLegacyEnforcementHold(currentProvider.data() ?? {}) || hasLegacyEnforcementHold(user.data() ?? {})) {
+            throw new functions.https.HttpsError(
+              "failed-precondition",
+              "A retained account hold prevents activation until it is reviewed."
             );
           }
           if (isRestrictedAt(enforcementState.exists ? enforcementState.data() : undefined, userId, "accept_job", Date.now())) {
@@ -19730,15 +19699,36 @@ function dispatchPorts(): DispatchPorts {
       if (snapshot.docs.length === 0) return [];
 
       // `providers` is a public catalogue and its client-owned merge deliberately never contains
-      // `kycStatus`. Fetch the canonical, reviewer-owned `worker_kyc/{uid}` decisions in one bounded
-      // batch (the provider query is capped at 250) rather than trusting a stale or absent mirror.
-      // Lookup failure propagates so the runner cannot treat an unreadable KYC set as eligible.
-      const kycSnapshots = await db.getAll(
-        ...snapshot.docs.map((doc) => db.collection("worker_kyc").doc(doc.id))
-      );
+      // `kycStatus`. Fetch canonical reviewer-owned KYC, protected user-side legacy hold markers, and
+      // each user's canonical accept_job projection in bounded batches (the provider query is capped at
+      // 250). A missing/malformed projection fails closed, matching other canonical capability gates;
+      // legacy markers remain a separate guard and are never converted into canonical decisions. Any
+      // lookup failure propagates so an unreadable eligibility input cannot authorize contact.
+      const [kycSnapshots, userSnapshots, enforcementSnapshots] = await Promise.all([
+        db.getAll(...snapshot.docs.map((doc) => db.collection("worker_kyc").doc(doc.id))),
+        db.getAll(...snapshot.docs.map((doc) => db.collection("users").doc(doc.id))),
+        db.getAll(...snapshot.docs.map((doc) => enforcementStateDocument(doc.id))),
+      ]);
       const kycStatusByUid = new Map<string, string>();
       for (const kyc of kycSnapshots) {
         kycStatusByUid.set(kyc.id, kyc.exists ? workerKycStatus(kyc.data() ?? {}) : "");
+      }
+      const legacyHoldByUid = new Map<string, boolean>();
+      for (const user of userSnapshots) {
+        legacyHoldByUid.set(user.id, hasLegacyEnforcementHold(user.exists ? user.data() ?? {} : {}));
+      }
+      const acceptJobRestrictedByUid = new Map<string, boolean>();
+      const eligibilityNow = Date.now();
+      for (let index = 0; index < enforcementSnapshots.length; index += 1) {
+        const uid = snapshot.docs[index]?.id;
+        if (!uid) throw new Error("Dispatch enforcement snapshots did not match candidate rows.");
+        const state = enforcementSnapshots[index];
+        acceptJobRestrictedByUid.set(uid, isRestrictedAt(
+          state.exists ? state.data() : undefined,
+          uid,
+          "accept_job",
+          eligibilityNow,
+        ));
       }
 
       return snapshot.docs.map((doc) => {
@@ -19751,7 +19741,9 @@ function dispatchPorts(): DispatchPorts {
           kycStatus: kycStatusByUid.get(doc.id) ?? "",
           isAvailable: data.isAvailable === true,
           unavailableUntil: data.unavailableUntil,
-          suspended: data.suspended === true || data.isSuspended === true,
+          suspended: hasLegacyEnforcementHold(data) || legacyHoldByUid.get(doc.id) === true,
+          // The canonical state lookup also fails closed if this map unexpectedly lacks a result.
+          acceptJobRestricted: acceptJobRestrictedByUid.get(doc.id) !== false,
           latitude: typeof data.latitude === "number" ? data.latitude : null,
           longitude: typeof data.longitude === "number" ? data.longitude : null,
           lastLocationAt: toEpochMs(data.lastLocationAt),
@@ -20427,19 +20419,27 @@ export const acceptDispatch = functions.runWith(callable()).https.onCall(async (
     // `providers.isActivated` is the dispatch projection, but the enforcement record is authoritative:
     // an operator may repair/re-activate a profile without silently lifting an active safety restriction.
     const providerRef = db.collection("providers").doc(workerUid);
+    const userRef = db.collection("users").doc(workerUid);
     const kycRef = db.collection("worker_kyc").doc(workerUid);
     const enforcementStateRef = enforcementStateDocument(workerUid);
     const enforcementFenceRef = db.collection(ENFORCEMENT_FENCE_COLLECTION).doc(workerUid);
-    const [providerSnap, kycSnap, enforcementStateSnap, enforcementFenceSnap] = await Promise.all([
+    const [providerSnap, userSnap, kycSnap, enforcementStateSnap, enforcementFenceSnap] = await Promise.all([
       tx.get(providerRef),
+      tx.get(userRef),
       tx.get(kycRef),
       tx.get(enforcementStateRef),
       tx.get(enforcementFenceRef),
     ]);
-    // The canonical state is the restriction authority and the read conflicts with every state update;
-    // the separate fence retains ordering with flag-only operational activation/deactivation changes.
+    // Canonical state is authoritative; the fence retains ordering with flag-only operational writers.
+    // Before legacy records are reconciled, preserve the existing user/provider hold markers as a
+    // separate conservative guard without creating or attributing a canonical decision.
     void enforcementFenceSnap;
     const checkNow = Date.now();
+    if (hasLegacyEnforcementHold(providerSnap.exists ? providerSnap.data() ?? {} : {}) ||
+        hasLegacyEnforcementHold(userSnap.exists ? userSnap.data() ?? {} : {})) {
+      return { kind: "REFUSED" as const, reason: "WORKER_INELIGIBLE",
+        detail: "This opportunity is no longer available. Refresh your availability and location before trying another job." };
+    }
     if (isRestrictedAt(
       enforcementStateSnap.exists ? enforcementStateSnap.data() : undefined,
       workerUid,

@@ -8,6 +8,7 @@ import {
   buildEnforcementState,
   checkAppealDecidable,
   decideAppeal,
+  hasLegacyEnforcementHold,
   isRestrictedAt,
   restrictedCapabilities,
   submitAppeal,
@@ -32,6 +33,17 @@ const suspension = () =>
 const stateOf = (records, uid = "worker-1", revision = 1) => buildEnforcementState(records, uid, revision);
 const restricted = (records, uid, capability, now) =>
   isRestrictedAt(stateOf(records, uid), uid, capability, now);
+
+test("legacy account holds remain fail-closed without being converted into canonical decisions", () => {
+  for (const field of ["suspended", "isSuspended", "isRestricted"]) {
+    assert.equal(hasLegacyEnforcementHold({}), false, `${field}: absent is not an invented hold`);
+    assert.equal(hasLegacyEnforcementHold({ [field]: false }), false, `${field}: literal false is clear`);
+    assert.equal(hasLegacyEnforcementHold({ [field]: true }), true, `${field}: true remains held`);
+    for (const malformed of [null, "false", 0, {}]) {
+      assert.equal(hasLegacyEnforcementHold({ [field]: malformed }), true, `${field}: malformed ${String(malformed)} fails closed`);
+    }
+  }
+});
 
 test("a warning records but restricts nothing", () => {
   const w = buildEnforcement({ ...base, action: "WARNING" });

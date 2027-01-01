@@ -143,6 +143,59 @@ test("GAP-011 context snapshots exact server price and party bindings without re
     .pricingStatus, "REQUIRES_RECONCILIATION");
 });
 
+test("GAP-011 receipt pricing requires a known server-writer source", () => {
+  const context = buildCollectionReceiptContext(
+    pricingJob({ pricingSnapshotSource: "legacy-import-v2" }), PAYER_UID, JOB_ID, AMOUNT,
+  );
+  assert.equal(context.pricingStatus, "REQUIRES_RECONCILIATION");
+});
+
+test("GAP-011 receipt pricing reconciles exactly against stamped rates, not today's policy", () => {
+  const historical = buildCollectionReceiptContext(pricingJob({
+    commissionUgx: 2_000,
+    maintenanceUgx: 2_000,
+    platformFeeUgx: 4_000,
+    workerNetEarningsUgx: 56_000,
+    pricingCommissionBps: 400,
+    pricingMaintenanceBps: 400,
+  }), PAYER_UID, JOB_ID, AMOUNT);
+  assert.equal(historical.pricingStatus, "VERIFIED",
+    "a consistent recorded rate must not be repriced against the current 500/500 constants");
+
+  const inconsistent = buildCollectionReceiptContext(pricingJob({
+    pricingCommissionBps: 400,
+    pricingMaintenanceBps: 400,
+  }), PAYER_UID, JOB_ID, AMOUNT);
+  assert.equal(inconsistent.pricingStatus, "REQUIRES_RECONCILIATION",
+    "a stored fee that does not match the record's own stamped rates cannot be called verified");
+});
+
+test("GAP-011 receipt pricing fails closed when stamped rates exceed the supported total", () => {
+  const excessive = buildCollectionReceiptContext(pricingJob({
+    pricingCommissionBps: 9_000,
+    pricingMaintenanceBps: 2_000,
+  }), PAYER_UID, JOB_ID, AMOUNT);
+  assert.equal(excessive.pricingStatus, "REQUIRES_RECONCILIATION");
+});
+
+test("GAP-011 receipt creation downgrades forged verified pricing context to reconciliation", () => {
+  const payment = verifiedPayment();
+  const context = payment.receiptContext;
+  const receipt = buildCollectionPaymentReceipt({
+    ...payment,
+    receiptContext: {
+      ...context,
+      pricingSnapshot: {
+        ...context.pricingSnapshot,
+        commissionBps: 400,
+        maintenanceBps: 400,
+      },
+    },
+  }, { confirmedAtMillis: NOW, escrowLocked: true, escrowLockReason: "locked" });
+  assert.equal(receipt.pricingStatus, "REQUIRES_RECONCILIATION");
+  assert.equal(receipt.platformFeeUgx, null);
+});
+
 test("GAP-011 receipt creation requires exact verified success, payer, job, provider, amount and UGX", () => {
   const good = verifiedPayment();
   const receipt = buildCollectionPaymentReceipt(good, {
@@ -310,6 +363,21 @@ test("GAP-011 refund receipt requires exact refund/collection bindings and confi
   assert.equal(receipt.parties.payerUid, PAYER_UID);
   assert.equal(receipt.parties.workerUid, WORKER_UID);
   assert.equal(receipt.historyAtMillis, NOW);
+  const forgedCollection = {
+    ...collection,
+    receiptContext: {
+      ...collection.receiptContext,
+      pricingSnapshot: {
+        ...collection.receiptContext.pricingSnapshot,
+        commissionBps: 400,
+        maintenanceBps: 400,
+      },
+    },
+  };
+  const downgradedRefundReceipt = buildRefundPaymentReceipt(refund, evidence, forgedCollection);
+  assert.equal(downgradedRefundReceipt.pricingStatus, "REQUIRES_RECONCILIATION");
+  assert.equal(downgradedRefundReceipt.platformFeeUgx, null,
+    "refund receipts must not restate a fee from a forged collection pricing context");
   assert.equal(refundReceiptDocumentId(refund.refundRef), refundReceiptDocumentId(refund.refundRef));
   for (const bad of [
     { amount: 10_001 },

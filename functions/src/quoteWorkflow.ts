@@ -9,7 +9,7 @@ import { requiresLicence } from "./tradeLicensing";
 import { OPEN_TO_WORKERS } from "./matching/jobStatusVocabulary";
 import { workerKycIsApproved } from "./matching/kycStatus";
 import { toEpochMs } from "./matching/persistence";
-import { enforcementStateDocumentPath, isRestrictedAt } from "./enforcement.js";
+import { enforcementStateDocumentPath, hasLegacyEnforcementHold, isRestrictedAt } from "./enforcement.js";
 
 export const QUOTE_WORKFLOW_VERSION = "server-quote-v1";
 type Row = Record<string, any>;
@@ -104,7 +104,7 @@ async function writeGate(db: Firestore, tx: Transaction, uid: string, now: numbe
   if (paused !== undefined && (!Array.isArray(paused) || paused.includes("NEW_WORK"))) fail("New work is temporarily paused.");
   const row = user.data() ?? {};
   if (decideRegistrationAge({ adultConfirmed: row.adultConfirmed, confirmedAt: row.ageConfirmedAt,
-      policyVersion: row.agePolicyVersion, now }).kind !== "ALLOW" || row.suspended === true || row.isSuspended === true) {
+      policyVersion: row.agePolicyVersion, now }).kind !== "ALLOW" || hasLegacyEnforcementHold(row)) {
     fail("Current account eligibility must be confirmed before quoting or selecting a worker.");
   }
 }
@@ -131,7 +131,7 @@ async function eligible(db: Firestore, tx: Transaction, uid: string, job: Row, n
   }
   if (decideRegistrationAge({ adultConfirmed: u.adultConfirmed, confirmedAt: u.ageConfirmedAt, policyVersion: u.agePolicyVersion, now }).kind !== "ALLOW") fail("The worker must confirm current age eligibility.");
   if (!user.exists || !provider.exists || !kyc.exists || p.isActivated !== true || !workerKycIsApproved(k) ||
-      [p, u].some(row => row.suspended === true || row.isSuspended === true || row.isRestricted === true) ||
+      [p, u].some(hasLegacyEnforcementHold) ||
       outgoing.exists || incoming.exists || uid === job.postedByUid) fail("The worker is not currently eligible to quote or be hired for this job.");
   if (requiresLicence(job.category)) {
     const licence = await tx.get(db.collection("trade_licences").doc(`${uid}_${String(job.category).trim()}`));
@@ -206,6 +206,13 @@ export async function decideJobQuote(db: Firestore, uid: string, raw: unknown) {
     if (data.accept) {
       await eligible(db, tx, quote.workerId, job, now);
       if (job.materialsSubtotal !== undefined && job.materialsSubtotal !== 0) fail("This job includes materials; use an explicit agreement rather than replacing it with a labour-only quote.");
+      // This proposal contract has no field for agreed extras, but the snapshot below writes zero.
+      // Never erase or coerce a present amount (including null/string/negative values) into a labour-only price.
+      if (job.additionalChargesUgx !== undefined &&
+          (typeof job.additionalChargesUgx !== "number" || !Number.isSafeInteger(job.additionalChargesUgx) ||
+            job.additionalChargesUgx !== 0)) {
+        fail("This job includes existing or malformed additional charges; use an explicit agreement rather than replacing them with a labour-only quote.");
+      }
       const parsed = validateQuoteProposal({ jobId, proposedRate: quote.proposedRate, proposedHours: quote.proposedHours, notes: quote.notes });
       if (quote.totalQuoteMinor !== parsed.totalQuoteMinor || quote.laborTotal !== parsed.laborTotal || quote.materialsSubtotal !== 0 ||
           hasExistingSnapshotEvidence(job)) fail("Stored pricing needs reconciliation before acceptance.");

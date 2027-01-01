@@ -1,3 +1,4 @@
+import { hasLegacyEnforcementHold } from "../enforcement.js";
 import { exclusionReason, type ExclusionReason } from "./eligibility";
 import { workerKycStatus, type WorkerKycRecord } from "./kycStatus";
 import { toEpochMs } from "./persistence";
@@ -28,7 +29,7 @@ export function currentAcceptanceExclusion(input: {
     kycStatus: workerKycStatus(input.kyc),
     isAvailable: provider.isAvailable === true,
     unavailableUntil: provider.unavailableUntil,
-    suspended: provider.suspended === true || provider.isSuspended === true,
+    suspended: hasLegacyEnforcementHold(provider),
     busy: provider.busy === true,
     latitude: typeof provider.latitude === "number" && Math.abs(provider.latitude) <= 90 ? provider.latitude : null,
     longitude: typeof provider.longitude === "number" && Math.abs(provider.longitude) <= 180 ? provider.longitude : null,

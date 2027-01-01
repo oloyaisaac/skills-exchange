@@ -1,5 +1,6 @@
 import type { Firestore } from "firebase-admin/firestore";
 import { blockIdFor } from "../blocking";
+import { enforcementStateDocumentPath, hasLegacyEnforcementHold, isRestrictedAt } from "../enforcement.js";
 import { currentAcceptanceExclusion } from "./acceptanceEligibility";
 import { OPEN_TO_WORKERS } from "./jobStatusVocabulary";
 import { attemptDocumentId, toEpochMs } from "./persistence";
@@ -43,14 +44,26 @@ export async function dispatchContactAllowed(db: Firestore, input: DispatchConta
       !Number.isSafeInteger(input.attemptNumber) || input.attemptNumber < 1) return false;
   return db.runTransaction(async tx => {
     const now = input.now ?? Date.now();
-    const [jobSnap, workerSnap, kycSnap, attemptSnap, userSnap] = await Promise.all([
+    const [jobSnap, workerSnap, kycSnap, attemptSnap, userSnap, enforcementStateSnap] = await Promise.all([
       tx.get(db.collection("jobs").doc(input.jobId)),
       tx.get(db.collection("providers").doc(input.workerUid)),
       tx.get(db.collection("worker_kyc").doc(input.workerUid)),
       tx.get(db.collection("dispatch_attempts").doc(attemptDocumentId(input.jobId, input.attemptNumber))),
       tx.get(db.collection("users").doc(input.workerUid)),
+      tx.get(db.doc(enforcementStateDocumentPath(input.workerUid))),
     ]);
     if (!jobSnap.exists || !workerSnap.exists || !attemptSnap.exists) return false;
+    const provider = workerSnap.data() ?? {};
+    const user = userSnap.data() ?? {};
+    if (hasLegacyEnforcementHold(provider) || hasLegacyEnforcementHold(user)) return false;
+    // This is the final point-in-time gate before external contact. The projection is a transaction
+    // dependency, so a concurrent canonical writer forces a retry and the restriction is rechecked.
+    if (isRestrictedAt(
+      enforcementStateSnap.exists ? enforcementStateSnap.data() : undefined,
+      input.workerUid,
+      "accept_job",
+      now,
+    )) return false;
     const job = jobSnap.data() ?? {};
     const attempt = attemptSnap.data() ?? {};
     const posterUid: unknown = job.postedByUid ?? job.customerId ?? job.customerUid;

@@ -21,26 +21,30 @@ import assert from "node:assert/strict";
 
 import { FakeFirestore } from "./support/fakeFirestore.mjs";
 import { reserveCollectionTransaction } from "../lib/collectionReservation.js";
+import { validateCollectionInput } from "../lib/momoCollection.js";
+import { buildPricingSnapshot, pricingSnapshotJobFields } from "../lib/pricingSnapshot.js";
 
 const OWNER = "uid_owner";
 const PHONE = "+256772000111";
 
-/** A job that is eligible for collection and carries a committed snapshot. */
+/** A job that is eligible for collection and carries the full server-written committed snapshot. */
 function job(overrides = {}) {
+  const snapshot = buildPricingSnapshot({
+    servicePrice: 50_000,
+    materialsCost: 10_000,
+    additionalCharges: 0,
+  });
   return {
+    ...pricingSnapshotJobFields(snapshot),
     postedByUid: OWNER,
     status: "QUOTE_ACCEPTED",
     escrowStatus: "QUOTE_PENDING",
-    grandTotal: 60000,
-    budget: 60000,
+    grandTotal: snapshot.customerTotalUgx,
+    budget: snapshot.customerTotalUgx,
     momoPhoneNumber: PHONE,
     currency: "UGX",
-    laborTotal: 50000,
-    materialsSubtotal: 10000,
     platformFee: 0,
-    pricingSnapshotVersion: "worker-deducted-v1",
-    customerTotalUgx: 60000,
-    workerNetEarningsUgx: 54000,
+    pricingSnapshotSource: "job-quote-accepted",
     ...overrides,
   };
 }
@@ -69,59 +73,84 @@ test("a consistent snapshot reserves exactly once and writes the agreed amount",
   assert.equal(result.amountUgx, 60000);
   assert.equal(txns.length, 1);
   assert.equal(txns[0].amount, 60000, "the transaction must record the price the server committed");
+  assert.deepEqual(txns[0].receiptContext, {
+    version: 1,
+    payerUid: OWNER,
+    jobId: "job_1",
+    amountUgx: 60_000,
+    workerUid: null,
+    pricingSnapshot: {
+      version: "worker-deducted-v1",
+      source: "job-quote-accepted",
+      policyVersion: "worker-deducted-v1",
+      laborUgx: 50_000,
+      materialsUgx: 10_000,
+      additionalChargesUgx: 0,
+      customerTotalUgx: 60_000,
+      commissionUgx: 2_500,
+      maintenanceUgx: 2_500,
+      platformFeeUgx: 5_000,
+      workerNetEarningsUgx: 55_000,
+      commissionBps: 500,
+      maintenanceBps: 500,
+    },
+    pricingStatus: "VERIFIED",
+  }, "reservation must carry the exact server-written pricing context into confirmation");
   assert.equal(after.activeCollectionId, "TXN-1", "the job must be marked as reserved");
 });
 
 /**
- * Cases where the snapshot changes but `validateCollectionInput` would still say yes.
- *
- * This distinction matters and my first attempt at these tests got it wrong: with a labour line
- * present, changing `customerTotalUgx` also breaks the labour+materials guard, so validation alone
- * refuses and the pinned list is never exercised -- the test would have passed with the pinning
- * removed. A job with NO labour line is the case where the two snapshot fields are the ONLY check, so
- * these are the tests that actually prove the pinning works.
+ * A full internally consistent snapshot used to isolate changes to its non-amount provenance.
+ * Changing between the two recognized server sources leaves the price valid, so only the reservation
+ * pin can catch that the source changed after the caller's initial validation.
  */
-function snapshotOnlyJob(overrides = {}) {
-  return {
-    postedByUid: OWNER,
-    status: "QUOTE_ACCEPTED",
-    escrowStatus: "QUOTE_PENDING",
-    grandTotal: 60000,
-    budget: 60000,
-    momoPhoneNumber: PHONE,
-    currency: "UGX",
-    pricingSnapshotVersion: "worker-deducted-v1",
-    customerTotalUgx: 60000,
-    workerNetEarningsUgx: 54000,
-    ...overrides,
-  };
+function committedSnapshotJob(overrides = {}) {
+  return job(overrides);
 }
 
-test("a snapshot RE-STAMPED between validation and commit is refused", async () => {
-  // The isolating case, and the one that proves the pin is load-bearing rather than decorative.
-  //
-  // Every amount is identical -- grandTotal 60000, customerTotalUgx 60000, net 54000 -- so
-  // `validateCollectionInput` accepts it and the amount checks all pass. Only the policy STAMP changed:
-  // the job was re-priced under a different snapshot version while the collection waited. An amount
-  // guard cannot see that; the pinned `pricingSnapshotVersion` is the only thing that can.
-  //
-  // Without this test, removing the pin from `pinnedFields` left the whole suite green -- I checked,
-  // and that is why this case exists rather than a second amount-based one.
-  const { result, txns } = await reserve({
-    stored: snapshotOnlyJob({ pricingSnapshotVersion: "worker-deducted-v2" }),
-    expected: snapshotOnlyJob(),
-  });
+test("a snapshot provenance source changed between validation and commit is refused", async () => {
+  const expected = committedSnapshotJob();
+  const stored = committedSnapshotJob({ pricingSnapshotSource: "job-agreement-bound" });
+  assert.equal(expected.pricingSnapshotSource, "job-quote-accepted");
+  assert.equal(stored.pricingSnapshotSource, "job-agreement-bound");
+
+  // Both sources are recognized and every monetary figure remains consistent, so revalidation alone
+  // accepts the stored job. The snapshot source must still be pinned to the initial decision.
+  const { result, txns } = await reserve({ stored, expected });
   assert.equal(result.ok, false);
   assert.equal(result.error.code, "amount_mismatch");
-  assert.equal(txns.length, 0, "a reservation made against a stale price must not create a money record");
+  assert.equal(txns.length, 0, "a reservation against a changed snapshot source must not create a money record");
 });
 
-test("a worker net lowered between validation and commit is refused", async () => {
-  // The customer pays the same figure, so an amount-only check passes -- but the payout would differ
-  // from the one the collection was validated against.
+test("agreement version and content hash cannot change after initial collection validation", async () => {
+  const hashA = "a".repeat(64);
+  const hashB = "b".repeat(64);
+  const expected = committedSnapshotJob({ agreementBindingVersion: 1, agreementContentHash: hashA });
+  const changed = [
+    ["binding version", committedSnapshotJob({ agreementBindingVersion: 2, agreementContentHash: hashA })],
+    ["content hash", committedSnapshotJob({ agreementBindingVersion: 1, agreementContentHash: hashB })],
+  ];
+
+  // Both jobs independently pass collection validation with the same amount and pricing snapshot.
+  // Only the bound agreement identity differs; reservation must not proceed against the newer or
+  // replaced agreement after the caller validated the original job state.
+  assert.equal(validateCollectionInput({ job: expected, callerUid: OWNER, clientPhone: PHONE }).ok, true);
+  for (const [label, stored] of changed) {
+    assert.equal(validateCollectionInput({ job: stored, callerUid: OWNER, clientPhone: PHONE }).ok, true,
+      `${label}: the transactional job remains otherwise collectible`);
+    const { result, txns } = await reserve({ stored, expected });
+    assert.equal(result.ok, false, `${label} must be pinned to the initial read`);
+    assert.equal(result.error.code, "amount_mismatch", label);
+    assert.equal(txns.length, 0, `${label} change cannot create a collection reservation`);
+  }
+});
+
+test("a stored net inconsistent with committed deductions is refused before reservation", async () => {
+  // The collected customer total remains the same but the recorded payout is changed without matching
+  // fee components. Shared snapshot reconciliation refuses this corrupt record before a reservation.
   const { result, txns } = await reserve({
-    stored: snapshotOnlyJob({ workerNetEarningsUgx: 60000 }),
-    expected: snapshotOnlyJob(),
+    stored: committedSnapshotJob({ workerNetEarningsUgx: 60000 }),
+    expected: committedSnapshotJob(),
   });
   assert.equal(result.ok, false);
   assert.equal(result.error.code, "amount_mismatch");

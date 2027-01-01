@@ -34,6 +34,20 @@ export const RESTRICTABLE_CAPABILITIES = [
 export type Capability = (typeof RESTRICTABLE_CAPABILITIES)[number];
 
 /**
+ * Retained pre-canonical account/provider hold markers. They remain a conservative access guard while
+ * legacy records are reviewed; this helper does NOT synthesize or attribute a canonical decision.
+ * Only an absent key or literal `false` is clear. True, null, and every malformed present value fail
+ * closed, matching the direct quote Rules predicate.
+ */
+export const LEGACY_ENFORCEMENT_HOLD_FIELDS = ["suspended", "isSuspended", "isRestricted"] as const;
+
+export function hasLegacyEnforcementHold(value: unknown): boolean {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  return LEGACY_ENFORCEMENT_HOLD_FIELDS.some((field) => row[field] !== undefined && row[field] !== false);
+}
+
+/**
  * What each action removes.
  *
  * A WARNING removes nothing: it is a record, and recording it is the whole point. A SUSPENSION keeps

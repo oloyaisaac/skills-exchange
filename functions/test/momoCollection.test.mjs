@@ -33,6 +33,7 @@ import {
   RETIRED_PLACEHOLDER_MOMO_NUMBER
 } from "../lib/momoCollection.js";
 import { createCollectionPayment } from "../lib/paymentContract.js";
+import { buildPricingSnapshot, pricingSnapshotJobFields } from "../lib/pricingSnapshot.js";
 
 /** The placeholder in its normalised MSISDN form, for asserting it is never the payer. */
 const placeholderMsisdnForTest = normalizeMsisdn(RETIRED_PLACEHOLDER_MOMO_NUMBER);
@@ -66,6 +67,21 @@ function eligibleJob(overrides = {}) {
     currency: "UGX",
     ...overrides
   };
+}
+
+function jobWithCommittedSnapshot(overrides = {}) {
+  const snapshot = buildPricingSnapshot({
+    servicePrice: 50_000,
+    materialsCost: 10_000,
+    additionalCharges: 0,
+  });
+  return eligibleJob({
+    ...pricingSnapshotJobFields(snapshot),
+    grandTotal: snapshot.customerTotalUgx,
+    budget: snapshot.customerTotalUgx,
+    pricingSnapshotSource: "job-quote-accepted",
+    ...overrides,
+  });
 }
 
 /**
@@ -121,11 +137,10 @@ function makeDeps(overrides = {}) {
         requestedAmountUgx: input.requestedAmountUgx, clientPhone: input.clientPhone });
       if (!validation.ok) return validation;
       // MIRRORS `pinnedFields` in src/collectionReservation.ts. A double that pins FEWER fields than
-      // production passes tests that production would fail, which is worse than no test: GAP-026 added
-      // `customerTotalUgx`/`workerNetEarningsUgx`/`pricingSnapshotVersion` to the real list precisely
-      // because a snapshot rewritten mid-collection was invisible. `check_pinned_fields_parity.mjs`
-      // lives under scripts/ to stop the two lists drifting again.
-      const fields = ["postedByUid", "assignedProviderId", "assignedProviderUid", "assignedProvider", "assignedWorkerId", "escrowAmount", "status", "escrowStatus", "moneyMovementFrozen", "grandTotal", "budget", "laborTotal", "materialsSubtotal", "additionalChargesUgx", "platformFee", "momoPhoneNumber", "currency", "customerTotalUgx", "workerNetEarningsUgx", "pricingSnapshotVersion"];
+      // production passes tests that production would fail. The full snapshot amount, fee split, rate,
+      // schema and provenance contract must stay unchanged between initial validation and reservation.
+      // `check_pinned_fields_parity.mjs` stops the two lists drifting apart.
+      const fields = ["postedByUid", "assignedProviderId", "assignedProviderUid", "assignedProvider", "assignedWorkerId", "escrowAmount", "status", "escrowStatus", "moneyMovementFrozen", "grandTotal", "budget", "laborTotal", "materialsSubtotal", "additionalChargesUgx", "platformFee", "momoPhoneNumber", "currency", "customerTotalUgx", "workerNetEarningsUgx", "commissionUgx", "maintenanceUgx", "platformFeeUgx", "pricingPolicyVersion", "pricingCommissionBps", "pricingMaintenanceBps", "pricingSnapshotVersion", "pricingSnapshotSource", "agreementBindingVersion", "agreementContentHash"];
       if (fields.some(key => !Object.is(job[key], expectedJob[key]))) return { ok: false, error: { code: "amount_mismatch", message: "Changed" } };
       if (reservation) return { ok: false, error: { code: "duplicate_request", message: "Already reserved", transactionId: reservation } };
       reservation = transactionId;
@@ -193,14 +208,7 @@ test("GAP-026: the collection amount must equal the committed pricing snapshot",
   // `customerTotalUgx`; this path used to collect `grandTotal` and never look at the snapshot. A job
   // whose two figures disagreed would collect one number and then refuse to pay out against the
   // other -- the customer's money held, no payout path, and nothing reporting a problem.
-  const consistent = eligibleJob({
-    laborTotal: 50000,
-    materialsSubtotal: 10000,
-    grandTotal: 60000,
-    pricingSnapshotVersion: "worker-deducted-v1",
-    customerTotalUgx: 60000,
-    workerNetEarningsUgx: 54000,
-  });
+  const consistent = jobWithCommittedSnapshot();
   const ok = validateCollectionInput({ job: consistent, callerUid: OWNER_UID, requestedAmountUgx: 60000 });
   assert.equal(ok.ok, true);
   assert.equal(ok.amountUgx, 60000);
@@ -272,6 +280,40 @@ test("GAP-026: a snapshot marked present but missing its total is refused, not g
   for (const total of [0, -5, 60000.5]) {
     const bad = { ...halfWritten, customerTotalUgx: total };
     assert.equal(validateCollectionInput({ job: bad, callerUid: OWNER_UID }).ok, false, `total=${total}`);
+  }
+});
+
+test("GAP-026: collection refuses uncommitted extras and partial or unknown snapshots before provider work", async () => {
+  const uncommittedExtras = eligibleJob({
+    laborTotal: 100_000,
+    materialsSubtotal: 0,
+    additionalChargesUgx: 7_500,
+    grandTotal: 107_500,
+    budget: 107_500,
+  });
+  const partialWithoutVersion = jobWithCommittedSnapshot();
+  delete partialWithoutVersion.pricingSnapshotVersion;
+  delete partialWithoutVersion.workerNetEarningsUgx;
+
+  const cases = [
+    ["positive additional charges without a committed snapshot", uncommittedExtras],
+    ["unknown snapshot schema", jobWithCommittedSnapshot({ pricingSnapshotVersion: "worker-deducted-v2" })],
+    ["unknown snapshot source", jobWithCommittedSnapshot({ pricingSnapshotSource: "client-written" })],
+    ["unknown policy version", jobWithCommittedSnapshot({ pricingPolicyVersion: "future-policy" })],
+    ["partial snapshot without a version marker", partialWithoutVersion],
+  ];
+
+  for (const [label, job] of cases) {
+    const validation = validateCollectionInput({ job, callerUid: OWNER_UID });
+    assert.equal(validation.ok, false, label);
+    assert.equal(validation.error.code, "amount_mismatch", label);
+
+    const { deps, calls } = makeDeps({ job });
+    const result = await initiateCollection({ jobId: JOB_ID, callerUid: OWNER_UID, env: SANDBOX_ENV }, deps);
+    assert.equal(result.ok, false, label);
+    assert.equal(calls.token, 0, `${label}: no token request`);
+    assert.equal(calls.requestToPay, 0, `${label}: no provider request`);
+    assert.equal(calls.persist.length, 0, `${label}: no payment record`);
   }
 });
 
@@ -347,6 +389,36 @@ test("legacy payout fallback cannot exceed the collected amount", () => {
   assert.equal(validateCollectionInput({ job: eligibleJob({ budget: null }), callerUid: OWNER_UID }).ok, false);
   // The release path uses escrowAmount before budget; its selected fallback must be bounded.
   assert.equal(validateCollectionInput({ job: eligibleJob({ budget: 100000, escrowAmount: 50000 }), callerUid: OWNER_UID }).ok, true);
+});
+
+test("stored numeric strings are not coerced into a collection-ready price", async () => {
+  const malformedFields = [
+    { laborTotal: "50000" },
+    { materialsSubtotal: "10000" },
+    { additionalChargesUgx: "0" },
+    { platformFee: "0" },
+    { grandTotal: "60000" },
+  ];
+  for (const patch of malformedFields) {
+    const job = eligibleJob({
+      laborTotal: 50000,
+      materialsSubtotal: 10000,
+      additionalChargesUgx: 0,
+      platformFee: 0,
+      grandTotal: 60000,
+      ...patch,
+    });
+    const { deps, calls } = makeDeps({ job });
+    const result = await initiateCollection({ jobId: JOB_ID, callerUid: OWNER_UID, env: SANDBOX_ENV }, deps);
+    assert.equal(result.ok, false, JSON.stringify(patch));
+    assert.equal(calls.requestToPay, 0, `malformed price must not call provider: ${JSON.stringify(patch)}`);
+    assert.equal(calls.persist.length, 0, `malformed price must not reserve/persist: ${JSON.stringify(patch)}`);
+  }
+
+  const valid = eligibleJob({ laborTotal: 50000, materialsSubtotal: 10000, additionalChargesUgx: 0,
+    platformFee: 0, grandTotal: 60000 });
+  assert.equal(validateCollectionInput({ job: valid, callerUid: OWNER_UID }).ok, true,
+    "numeric Firestore values and absent/null legacy defaults retain their existing shape");
 });
 
 test("legacy fractional, negative, and unsafe quote amounts cannot initiate collection", async () => {

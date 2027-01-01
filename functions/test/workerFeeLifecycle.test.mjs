@@ -31,7 +31,7 @@ import assert from "node:assert/strict";
 
 import { calculateWorkerDeductedQuote } from "../lib/workerDeductedQuote.js";
 import { buildPricingSnapshot, pricingSnapshotJobFields } from "../lib/pricingSnapshot.js";
-import { buildWorkerDeductedFeeLedger, validateFeeLedger } from "../lib/feeLedger.js";
+import { buildWorkerDeductedFeeLedger, validateFeeLedger, workerDeductedFeeSnapshotFromJob } from "../lib/feeLedger.js";
 import { decideEscrowRelease } from "../lib/escrowRelease.js";
 import { buildMonthlyStatement, statementJobFields } from "../lib/jobInvoicing.js";
 import { validateCollectionInput } from "../lib/momoCollection.js";
@@ -577,6 +577,7 @@ test("a snapshot whose fee split is not the policy split is refused", () => {
     workerNetEarningsUgx: 90_000,
     pricingCommissionBps: 500,
     pricingMaintenanceBps: 500,
+    pricingPolicyVersion: "worker-deducted-v1",
   };
   const decision = decideEscrowRelease(wrongSplit, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
   assert.equal(decision.kind, "REJECT");
@@ -594,6 +595,7 @@ test("a snapshot whose net does not equal customer total less the fee is refused
     workerNetEarningsUgx: 95_000, // should be 90,000
     pricingCommissionBps: 500,
     pricingMaintenanceBps: 500,
+    pricingPolicyVersion: "worker-deducted-v1",
   };
   const decision = decideEscrowRelease(netOff, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
   assert.equal(decision.kind, "REJECT");
@@ -651,12 +653,73 @@ test("malformed numeric snapshot components are rejected without coercion", () =
   // This checks type safety only; it does not establish that any zero-rate policy was approved.
   const snapshot = { ...FUNDED, laborTotal: 100_000, customerTotalUgx: 100_000,
     commissionUgx: 0, maintenanceUgx: 0, platformFeeUgx: 0, workerNetEarningsUgx: 100_000,
-    pricingCommissionBps: 0, pricingMaintenanceBps: 0 };
+    pricingCommissionBps: 0, pricingMaintenanceBps: 0, pricingPolicyVersion: "worker-deducted-v1" };
   for (const patch of [{ commissionUgx: null }, { maintenanceUgx: false }, { platformFeeUgx: "" },
     { laborTotal: "100000" }, { customerTotalUgx: "100000" }, { workerNetEarningsUgx: "100000" }]) {
     const decision = decideEscrowRelease({ ...snapshot, ...patch }, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
     assert.equal(decision.kind, "REJECT", JSON.stringify(patch));
   }
+});
+
+test("partial or unknown snapshot evidence is refused instead of recomputing a current-policy payout", () => {
+  const committed = {
+    ...pricingSnapshotJobFields(buildPricingSnapshot({ servicePrice: 100_000, materialsCost: 0 })),
+    ...FUNDED,
+  };
+  const partial = { ...committed };
+  delete partial.workerNetEarningsUgx;
+  const noPolicy = { ...committed };
+  delete noPolicy.pricingPolicyVersion;
+  const cases = [
+    ["missing net", partial],
+    ["null net", { ...committed, workerNetEarningsUgx: null }],
+    ["unknown schema", { ...committed, pricingSnapshotVersion: "future-unknown" }],
+    ["null schema", { ...committed, pricingSnapshotVersion: null }],
+    ["unknown source", { ...committed, pricingSnapshotSource: "client-written" }],
+    ["unknown policy", { ...committed, pricingPolicyVersion: "future-policy" }],
+    ["missing policy", noPolicy],
+  ];
+  for (const [label, candidate] of cases) {
+    const decision = decideEscrowRelease(candidate, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
+    assert.equal(decision.kind, "REJECT", `${label} snapshot must not be treated as absent`);
+    assert.match(decision.message, /snapshot|pricing/i, label);
+  }
+});
+
+test("snapshot breakdown fields must match the committed customer total", () => {
+  const committed = {
+    ...pricingSnapshotJobFields(buildPricingSnapshot({ servicePrice: 100_000, materialsCost: 0 })),
+    ...FUNDED,
+  };
+  for (const [label, patch] of [
+    ["materials disagree with total", { materialsSubtotal: 50_000 }],
+    ["extra charge disagrees with total", { additionalChargesUgx: 7_500 }],
+    ["numeric-string extras", { additionalChargesUgx: "0" }],
+    ["fractional materials", { materialsSubtotal: 0.5 }],
+  ]) {
+    const decision = decideEscrowRelease({ ...committed, ...patch }, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
+    assert.equal(decision.kind, "REJECT", `${label} must require snapshot review`);
+  }
+});
+
+test("legacy payout fields are not coerced and extras require a complete committed snapshot", () => {
+  const cases = [
+    ["string labour", { laborTotal: "100000", materialsSubtotal: 0 }],
+    ["string materials", { laborTotal: 100_000, materialsSubtotal: "0" }],
+    ["string escrow amount", { escrowAmount: "50000" }],
+    ["string budget", { budget: "50000" }],
+    ["uncommitted extra", { laborTotal: 100_000, materialsSubtotal: 0, additionalChargesUgx: 7_500 }],
+    ["malformed extra", { laborTotal: 100_000, materialsSubtotal: 0, additionalChargesUgx: "0" }],
+  ];
+  for (const [label, patch] of cases) {
+    const decision = decideEscrowRelease({ ...FUNDED, ...patch }, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
+    assert.equal(decision.kind, "REJECT", `${label} must not become an authorized payout amount`);
+  }
+
+  const legacy = decideEscrowRelease({ ...FUNDED, laborTotal: 100_000, materialsSubtotal: null,
+    additionalChargesUgx: null }, FUNDED.assignedProviderUid, FUNDED.workerMomoNumber);
+  assert.equal(legacy.kind, "RELEASE", "missing/null legacy components retain their zero defaults");
+  assert.equal(legacy.amount, 90_000);
 });
 
 test("a snapshot whose rates are not whole basis points is refused", () => {
@@ -677,6 +740,7 @@ test("a snapshot whose rates are not whole basis points is refused", () => {
         workerNetEarningsUgx: 90_000,
         pricingCommissionBps: 500,
         pricingMaintenanceBps: 500,
+        pricingPolicyVersion: "worker-deducted-v1",
         ...patch,
       },
       FUNDED.assignedProviderUid,
@@ -785,6 +849,135 @@ test("the ledger records a snapshot's own stamped rate rather than re-pricing it
   assert.equal(ledger.workerPayoutUgx, 92_000);
   assert.equal(ledger.platformFeeBps, 800, "the recorded rate travels with the entry");
   assert.equal(validateFeeLedger(ledger).ok, true);
+});
+
+test("malformed stored additional charges are not normalized into an apparently valid snapshot", () => {
+  const withExtra = {
+    ...pricingSnapshotJobFields(buildPricingSnapshot({
+      servicePrice: 100_000,
+      materialsCost: 0,
+      additionalCharges: 7_500,
+    })),
+    additionalChargesUgx: "7500",
+  };
+  const negative = {
+    ...pricingSnapshotJobFields(buildPricingSnapshot({
+      servicePrice: 100_000,
+      materialsCost: 0,
+      additionalCharges: 0,
+    })),
+    additionalChargesUgx: -1,
+  };
+  const invalidSentinel = {
+    ...pricingSnapshotJobFields(buildPricingSnapshot({
+      servicePrice: 100_000,
+      materialsCost: 0,
+      additionalCharges: 0,
+    })),
+    additionalChargesUgx: Number.NaN,
+  };
+
+  for (const [label, snapshot] of [
+    ["numeric string", withExtra],
+    ["negative amount", negative],
+    ["invalid sentinel", invalidSentinel],
+  ]) {
+    const ledger = buildWorkerDeductedFeeLedger({
+      jobId: `job_malformed_extra_${label.replaceAll(" ", "_")}`,
+      quote: calculateWorkerDeductedQuote(100_000, 0),
+      authorisedBy: "owner_uid",
+      now: Date.UTC(2026, 10, 5),
+      snapshot,
+    });
+    assert.equal(validateFeeLedger(ledger).ok, false, `${label} must not become a valid ledger: ${JSON.stringify(ledger)}`);
+  }
+});
+
+test("incomplete or malformed committed snapshot evidence never falls through to a recomputed quote", () => {
+  const completeJob = pricingSnapshotJobFields(buildPricingSnapshot({
+    servicePrice: 100_000,
+    materialsCost: 0,
+    additionalCharges: 7_500,
+  }));
+  const complete = workerDeductedFeeSnapshotFromJob(completeJob);
+  assert.equal(complete?.customerTotalUgx, 107_500);
+  assert.equal(complete?.workerNetEarningsUgx, 97_500);
+  assert.equal(complete?.additionalChargesUgx, 7_500);
+
+  const legacySnapshotWithoutExtra = { ...completeJob };
+  delete legacySnapshotWithoutExtra.additionalChargesUgx;
+  assert.equal(workerDeductedFeeSnapshotFromJob(legacySnapshotWithoutExtra)?.additionalChargesUgx, 0,
+    "an absent extra remains the legacy zero default when the rest of the committed snapshot is complete");
+
+  const legacyWithoutSnapshot = { laborTotal: 100_000, materialsSubtotal: 0 };
+  assert.equal(workerDeductedFeeSnapshotFromJob(legacyWithoutSnapshot), null,
+    "an un-stamped legacy job without extra charges retains the existing quote fallback");
+
+  const uncommittedExtra = { laborTotal: 100_000, materialsSubtotal: 0, additionalChargesUgx: 7_500 };
+  const cases = [
+    ["missing committed worker net", job => { delete job.workerNetEarningsUgx; }],
+    ["numeric-string policy rate", job => { job.pricingCommissionBps = "500"; }],
+    ["missing policy version", job => { delete job.pricingPolicyVersion; }],
+    ["malformed policy version", job => { job.pricingPolicyVersion = 9; }],
+    ["unknown policy version", job => { job.pricingPolicyVersion = "future-policy"; }],
+    ["padded policy version", job => { job.pricingPolicyVersion = " worker-deducted-v1 "; }],
+    ["unknown snapshot schema", job => { job.pricingSnapshotVersion = "future-unknown"; }],
+    ["unknown snapshot source", job => { job.pricingSnapshotSource = "client-written"; }],
+    ["null snapshot source", job => { job.pricingSnapshotSource = null; }],
+    ["malformed additional charges", job => { job.additionalChargesUgx = "7500"; }],
+  ];
+
+  for (const [label, mutate] of cases) {
+    const row = { ...completeJob };
+    mutate(row);
+    const candidate = workerDeductedFeeSnapshotFromJob(row);
+    assert.ok(candidate, `${label}: snapshot evidence must not be treated as absent`);
+    const ledger = buildWorkerDeductedFeeLedger({
+      jobId: `job_incomplete_snapshot_${label.replaceAll(" ", "_")}`,
+      quote: calculateWorkerDeductedQuote(100_000, 0),
+      authorisedBy: "owner_uid",
+      now: Date.UTC(2026, 10, 5),
+      snapshot: candidate,
+    });
+    assert.equal(validateFeeLedger(ledger).ok, false,
+      `${label}: the malformed committed price must require reconciliation, not be recalculated`);
+  }
+
+  const uncommittedCandidate = workerDeductedFeeSnapshotFromJob(uncommittedExtra);
+  assert.ok(uncommittedCandidate, "nonzero un-stamped extra charges are not silently omitted");
+  const uncommittedLedger = buildWorkerDeductedFeeLedger({
+    jobId: "job_uncommitted_extra_without_snapshot",
+    quote: calculateWorkerDeductedQuote(100_000, 0),
+    authorisedBy: "owner_uid",
+    now: Date.UTC(2026, 10, 5),
+    snapshot: uncommittedCandidate,
+  });
+  assert.equal(validateFeeLedger(uncommittedLedger).ok, false,
+    "an uncommitted additional charge cannot be dropped into a current-policy fallback");
+});
+
+test("recognized snapshot provenance is accepted and a legacy missing provenance field remains readable", () => {
+  const fields = pricingSnapshotJobFields(buildPricingSnapshot({
+    servicePrice: 100_000,
+    materialsCost: 0,
+    additionalCharges: 7_500,
+  }));
+
+  for (const source of ["job-quote-accepted", "job-agreement-bound", undefined]) {
+    const row = { ...fields };
+    if (source === undefined) delete row.pricingSnapshotSource;
+    else row.pricingSnapshotSource = source;
+    const snapshot = workerDeductedFeeSnapshotFromJob(row);
+    assert.ok(snapshot, `${String(source)} provenance must retain the committed snapshot`);
+    const ledger = buildWorkerDeductedFeeLedger({
+      jobId: `job_source_${source ?? "legacy"}`,
+      quote: calculateWorkerDeductedQuote(100_000, 0),
+      authorisedBy: "owner_uid",
+      now: Date.UTC(2026, 10, 5),
+      snapshot,
+    });
+    assert.equal(validateFeeLedger(ledger).ok, true, `${String(source)} provenance is supported`);
+  }
 });
 
 test("without a snapshot the ledger still derives from the policy, unchanged", () => {

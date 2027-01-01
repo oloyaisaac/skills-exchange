@@ -1,4 +1,6 @@
 import { COLLECTION_PURPOSE, COLLECTION_PROVIDER, PAYMENT_CURRENCY, type PaymentLifecycleState } from "./paymentContract";
+import { reconcileSnapshotPayout, type ReleaseJobView } from "./escrowRelease";
+import { hasExistingSnapshotEvidence } from "./pricingSnapshot";
 
 /**
  * PAY-001 Phase 1: trusted backend MoMo Collection foundation (sandbox only).
@@ -198,9 +200,18 @@ export interface JobRecord {
    * amount this path collects must be the same figure `escrowRelease` will reconcile the payout
    * against; see `validateCollectionInput`.
    */
-  customerTotalUgx?: number | null;
-  workerNetEarningsUgx?: number | null;
-  pricingSnapshotVersion?: string | null;
+  customerTotalUgx?: unknown;
+  workerNetEarningsUgx?: unknown;
+  commissionUgx?: unknown;
+  maintenanceUgx?: unknown;
+  platformFeeUgx?: unknown;
+  pricingPolicyVersion?: unknown;
+  pricingCommissionBps?: unknown;
+  pricingMaintenanceBps?: unknown;
+  pricingSnapshotVersion?: unknown;
+  pricingSnapshotSource?: unknown;
+  agreementBindingVersion?: unknown;
+  agreementContentHash?: unknown;
 }
 
 export interface ValidateCollectionInput {
@@ -267,28 +278,31 @@ export function validateCollectionInput(input: ValidateCollectionInput): Validat
     };
   }
 
+  // Additional charges are part of the bill only when a complete committed snapshot can also carry
+  // them through payout and the fee ledger. Validate the durable value even on legacy jobs without a
+  // labour line; do not silently ignore malformed/nonzero charges on that fallback path.
+  const additionalRaw = job.additionalChargesUgx;
+  const additional = additionalRaw == null ? 0 : additionalRaw;
+  if (typeof additional !== "number" || !Number.isSafeInteger(additional) || additional < 0) {
+    return {
+      ok: false,
+      error: { code: "amount_mismatch", message: "This job records additional charges that are not a safe whole UGX amount." },
+    };
+  }
+
   // REM-029: the fee/total on the job must be the server's calculation (see `pricing.ts`).
   // The arithmetic is repeated here rather than imported so this module stays dependency-free
   // for `node --test`; `pricing.test.mjs` is the reference implementation.
   if (job.laborTotal != null) {
-    const labor = Number(job.laborTotal);
-    const materials = Number(job.materialsSubtotal ?? 0);
-    // Separately identified non-labour charges (transport, call-outs) that the parties agreed. The
-    // customer pays these IN FULL and they are never in the fee base. Absent means zero, so every job
-    // written before the snapshot carried them behaves exactly as before.
-    const additional = Number(job.additionalChargesUgx ?? 0);
-    // Legacy REAL values can arrive from clients. Do not authorize fractional, negative or
-    // imprecise components merely because their sum happens to be a whole shilling.
-    if (!Number.isSafeInteger(labor) || labor <= 0 || !Number.isSafeInteger(materials) || materials < 0) {
+    const labor = job.laborTotal;
+    const materials = job.materialsSubtotal ?? 0;
+    // Legacy Firestore REAL/double values still arrive as JavaScript numbers. Numeric strings are not
+    // legacy money evidence: never coerce a malformed stored value into an authorized price.
+    if (typeof labor !== "number" || typeof materials !== "number" ||
+        !Number.isSafeInteger(labor) || labor <= 0 || !Number.isSafeInteger(materials) || materials < 0) {
       return {
         ok: false,
-        error: { code: "amount_mismatch", message: "Quote components must be safe whole UGX amounts." },
-      };
-    }
-    if (!Number.isSafeInteger(additional) || additional < 0) {
-      return {
-        ok: false,
-        error: { code: "amount_mismatch", message: "This job records additional charges that are not a safe whole UGX amount." },
+        error: { code: "amount_mismatch", message: "Quote components must be numeric safe whole UGX amounts." },
       };
     }
     // D-2026-11-24-48: THE CUSTOMER PAYS NO PLATFORM FEE.
@@ -315,16 +329,17 @@ export function validateCollectionInput(input: ValidateCollectionInput): Validat
     // and the server derives it -- so a client may not state a different one. Zero and absent are both
     // accepted for legacy documents written before the policy changed, because those jobs genuinely
     // recorded nothing; what is refused is a non-zero figure that the policy did not produce.
-    if (job.platformFee != null && Number(job.platformFee) !== 0) {
+    if (job.platformFee != null &&
+        (typeof job.platformFee !== "number" || !Number.isSafeInteger(job.platformFee) || job.platformFee !== 0)) {
       return {
         ok: false,
         error: {
           code: "amount_mismatch",
-          message: "This job records a customer platform fee. Under the approved policy the customer pays labour and materials only; re-quote the job before collecting.",
+          message: "This job records a malformed or non-zero customer platform fee. Under the approved policy the customer pays labour and materials only; re-quote the job before collecting.",
         },
       };
     }
-    if (Number(job.grandTotal) !== expectedTotal) {
+    if (typeof job.grandTotal !== "number" || !Number.isSafeInteger(job.grandTotal) || job.grandTotal !== expectedTotal) {
       return {
         ok: false,
         error: { code: "amount_mismatch", message: `Grand total mismatch: expected ${expectedTotal}.` },
@@ -363,9 +378,20 @@ export function validateCollectionInput(input: ValidateCollectionInput): Validat
   // figure that disagrees with it. The snapshot is written by the server after acceptance, and
   // `firestore.rules` stops a client writing it, so this cannot be steered from a device.
   //
-  // A job with NO snapshot is not refused: those are the rows priced before the snapshot existed, and
-  // `escrowRelease` has a documented fallback for exactly them.
-  if (job.pricingSnapshotVersion != null) {
+  const hasSnapshot = hasExistingSnapshotEvidence(job as unknown as Record<string, unknown>);
+  // Legacy rows with no snapshot retain their documented payout fallback. A positive extra charge is
+  // different: the fallback cannot carry it into the payout, so collecting it without a complete
+  // committed snapshot could hold a customer payment that cannot be reconciled later.
+  if (!hasSnapshot && additional > 0) {
+    return {
+      ok: false,
+      error: {
+        code: "amount_mismatch",
+        message: "Additional charges require a complete committed pricing snapshot before collection. Nothing has been charged.",
+      },
+    };
+  }
+  if (hasSnapshot) {
     const snapshotTotal = job.customerTotalUgx;
     if (snapshotTotal == null) {
       return {
@@ -373,11 +399,11 @@ export function validateCollectionInput(input: ValidateCollectionInput): Validat
         error: {
           code: "amount_mismatch",
           message:
-            "This job carries a pricing snapshot with no customer total; the amount to collect cannot be verified. Nothing has been charged.",
+            "This job carries pricing snapshot evidence with no customer total; the amount to collect cannot be verified. Nothing has been charged.",
         },
       };
     }
-    if (!Number.isSafeInteger(snapshotTotal) || snapshotTotal <= 0) {
+    if (typeof snapshotTotal !== "number" || !Number.isSafeInteger(snapshotTotal) || snapshotTotal <= 0) {
       return {
         ok: false,
         error: {
@@ -395,25 +421,25 @@ export function validateCollectionInput(input: ValidateCollectionInput): Validat
         },
       };
     }
-    // A snapshot that pays the worker MORE than the customer is asked for is a corrupt record, not a
-    // collection. `escrowRelease` would refuse it later; refusing it here means no money is held.
+
+    // Use the same complete arithmetic and schema/source validation as the payout decision. Refuse
+    // malformed or partial snapshot evidence before collection, not after customer funds may be held.
     const snapshotNet = job.workerNetEarningsUgx;
-    if (snapshotNet != null) {
-      if (!Number.isSafeInteger(snapshotNet) || snapshotNet < 0) {
-        return {
-          ok: false,
-          error: { code: "amount_mismatch", message: "This job's pricing snapshot records an invalid worker net amount; refusing to collect." },
-        };
-      }
-      if (snapshotNet > snapshotTotal) {
-        return {
-          ok: false,
-          error: {
-            code: "amount_mismatch",
-            message: "This job's pricing snapshot would pay the worker more than the customer is asked for; refusing to collect.",
-          },
-        };
-      }
+    if (typeof snapshotNet !== "number" || !Number.isSafeInteger(snapshotNet) || snapshotNet < 0) {
+      return {
+        ok: false,
+        error: { code: "amount_mismatch", message: "This job's pricing snapshot is missing a valid worker net; refusing to collect." },
+      };
+    }
+    const snapshotMismatch = reconcileSnapshotPayout(job as ReleaseJobView, snapshotNet);
+    if (snapshotMismatch) {
+      return {
+        ok: false,
+        error: {
+          code: "amount_mismatch",
+          message: `This job's committed pricing snapshot requires review: ${snapshotMismatch} Nothing has been charged.`,
+        },
+      };
     }
   }
 
@@ -638,7 +664,7 @@ export async function initiateCollection(input: InitiateInput, deps: CollectionD
       ok: false,
       error: {
         code: "duplicate_request",
-        message: "A collection for this job is already pending. Await its confirmation before retrying.",
+        message: "A prior collection attempt exists for this job. Resolve its current status before trying again.",
         transactionId: existing.transactionId,
       },
     };

@@ -1,4 +1,5 @@
 import { calculateWorkerDeductedQuote, workerDeductionAtBps } from "./workerDeductedQuote";
+import { hasExistingSnapshotEvidence } from "./pricingSnapshot";
 
 // REM-026: release policy for escrow payouts. Pure, so it can be tested without Firestore.
 //
@@ -39,6 +40,8 @@ export interface ReleaseJobView {
    * amount rather than being paid out of a separate bucket.
    */
   materialsSubtotal?: unknown;
+  /** Separately agreed non-labour charges; they are paid in full and never enter the fee base. */
+  additionalChargesUgx?: unknown;
   /**
    * The committed pricing snapshot's decision, if one was recorded.
    *
@@ -70,6 +73,10 @@ export interface ReleaseJobView {
   pricingCommissionBps?: unknown;
   pricingMaintenanceBps?: unknown;
   pricingPolicyVersion?: unknown;
+  pricingSnapshotVersion?: unknown;
+  pricingSnapshotSource?: unknown;
+  agreementBindingVersion?: unknown;
+  agreementContentHash?: unknown;
   releasePayoutRef?: unknown;
 }
 
@@ -95,6 +102,19 @@ export interface ReleaseJobView {
  * Returns null when the snapshot is internally consistent, or the sentence explaining why not.
  */
 export function reconcileSnapshotPayout(job: ReleaseJobView, net: number): string | null {
+  const hasSnapshotVersion = Object.prototype.hasOwnProperty.call(job, "pricingSnapshotVersion");
+  if (hasSnapshotVersion && job.pricingSnapshotVersion !== "worker-deducted-v1") {
+    return "This job's pricing snapshot has an unknown or malformed schema version; refusing to pay against it.";
+  }
+  const hasSnapshotSource = Object.prototype.hasOwnProperty.call(job, "pricingSnapshotSource");
+  if (
+    hasSnapshotSource &&
+    job.pricingSnapshotSource !== "job-quote-accepted" &&
+    job.pricingSnapshotSource !== "job-agreement-bound"
+  ) {
+    return "This job's pricing snapshot has an unknown or malformed source; refusing to pay against it.";
+  }
+
   // The two stamped rates are the record's own statement of what it was priced at. `0` is a real
   // rate (a zero-fee policy) so this is a presence check, not a truthiness one.
   const commissionBps = job.pricingCommissionBps;
@@ -115,6 +135,9 @@ export function reconcileSnapshotPayout(job: ReleaseJobView, net: number): strin
     (maintenanceBps as number) < 0
   ) {
     return "This job's pricing snapshot records fee rates that are not whole non-negative basis points; refusing to pay against it.";
+  }
+  if (job.pricingPolicyVersion !== "worker-deducted-v1") {
+    return "This job's pricing snapshot does not reconcile to a recognized worker-deducted policy version; refusing to pay against it.";
   }
   const labor = job.laborTotal;
   if (typeof labor !== "number" || !Number.isSafeInteger(labor) || labor <= 0) {
@@ -156,7 +179,33 @@ export function reconcileSnapshotPayout(job: ReleaseJobView, net: number): strin
   if (typeof customerTotal !== "number" || !Number.isSafeInteger(customerTotal) || customerTotal < 0) {
     return "This job's pricing snapshot records no usable customer total; refusing to pay against it.";
   }
-  if (expectedFee + net !== customerTotal) {
+  if (net > customerTotal) {
+    return "This job's pricing snapshot would pay the worker more than was collected; refusing.";
+  }
+
+  // Reconcile the whole priced breakdown, not only `net + fee`. A worker payout could otherwise pass
+  // while the stored labour/material/additional-charge lines described a different customer bill.
+  // Missing/null materials and extras remain the documented zero defaults for older rows, but every
+  // present amount must be numeric whole UGX; coercing a stored string is not pricing evidence.
+  const materials = job.materialsSubtotal == null ? 0 : job.materialsSubtotal;
+  const additional = job.additionalChargesUgx == null ? 0 : job.additionalChargesUgx;
+  if (typeof materials !== "number" || !Number.isSafeInteger(materials) || materials < 0) {
+    return "This job's pricing snapshot records materials that are not a nonnegative whole UGX amount; refusing to pay against it.";
+  }
+  if (typeof additional !== "number" || !Number.isSafeInteger(additional) || additional < 0) {
+    return "This job's pricing snapshot records additional charges that are not a nonnegative whole UGX amount; refusing to pay against it.";
+  }
+  if (materials > Number.MAX_SAFE_INTEGER - labor || additional > Number.MAX_SAFE_INTEGER - labor - materials) {
+    return "This job's pricing snapshot line items exceed the safe whole UGX range; refusing to pay against it.";
+  }
+  const expectedCustomerTotal = labor + materials + additional;
+  if (expectedCustomerTotal !== customerTotal) {
+    return (
+      `This job's pricing snapshot line items (labour ${labor}, materials ${materials}, additional charges ${additional}) ` +
+      `do not reconcile to customer total ${customerTotal}; refusing to pay against it.`
+    );
+  }
+  if (expectedFee > Number.MAX_SAFE_INTEGER - net || expectedFee + net !== customerTotal) {
     return (
       `This job's pricing snapshot records a net of ${net} against a customer total of ${customerTotal} ` +
       `and fees of ${expectedFee}; the three do not reconcile (net + fee must equal the customer total). ` +
@@ -250,70 +299,74 @@ export function decideEscrowRelease(
   // The snapshot wins when it exists. Recomputing a historical job at today's rate is exactly the
   // "do not recalculate historical fees using a newly changed policy" failure, and the snapshot is the
   // only record that can prevent it.
+  const hasSnapshot = hasExistingSnapshotEvidence(job as unknown as Record<string, unknown>);
   const snapshotNet = job.workerNetEarningsUgx;
   let amount: number;
-  if (snapshotNet != null) {
-    const net = snapshotNet;
-    if (typeof net !== "number" || !Number.isSafeInteger(net) || net < 0) {
+  if (hasSnapshot) {
+    // Any server-owned snapshot field is evidence, even if the net itself is missing/null. Do not
+    // interpret a partial or unknown committed price as a legacy job and silently re-price it today.
+    if (typeof snapshotNet !== "number" || !Number.isSafeInteger(snapshotNet) || snapshotNet < 0) {
       return {
         kind: "REJECT",
         code: "failed-precondition",
-        message: "This job's pricing snapshot records an invalid worker net amount.",
+        message: "This job has incomplete or malformed pricing snapshot evidence; settlement review is required.",
       };
     }
-    // A snapshot that pays more than the escrow holds is a corrupt record, not a payout.
-    //
-    // THE SNAPSHOT'S OWN TOTAL COMES FIRST. `escrowAmount` is a client-written field and, on a job
-    // priced under this policy, it holds the LABOUR figure -- while the worker is owed labour less the
-    // deductions PLUS materials. Bounding the payout by labour alone refused every snapshot-bearing job
-    // that had materials: the first end-to-end run of a committed snapshot rejected 117,000 against a
-    // 80,000 "escrow", and the release path would have been dead on the live path even after the
-    // snapshot was finally written. `customerTotalUgx` is the amount the collection was actually asked
-    // for, derived by the policy, so it is the right ceiling.
-    //
-    // The other fields stay as fallbacks for rows written by the older paths, which have no snapshot.
-    const escrowHeld = Number(
-      job.customerTotalUgx ?? job.escrowAmount ?? job.laborTotal ?? 0,
-    );
-    if (Number.isSafeInteger(escrowHeld) && net > escrowHeld) {
-      return {
-        kind: "REJECT",
-        code: "failed-precondition",
-        message: "This job's pricing snapshot would pay the worker more than was collected; refusing.",
-      };
-    }
-    // THE SNAPSHOT MUST ADD UP AGAINST ITSELF. The bound above is a ceiling; it says nothing about
-    // whether the record's fee components support the net it claims to pay. A snapshot whose
-    // deductions were never applied paid the worker the platform's fee as well (see
-    // `reconcileSnapshotPayout`, where the reproduction lives). Checked at the record's OWN stamped
-    // rates, never at today's constants, so a job priced under a previous rate still pays what it
-    // agreed.
-    const mismatch = reconcileSnapshotPayout(job, net);
+    // The snapshot is checked against its own stamped rates and complete line-item total before its
+    // net is used. No amount is coerced from a durable string or inferred from `escrowAmount`.
+    const mismatch = reconcileSnapshotPayout(job, snapshotNet);
     if (mismatch) {
       return { kind: "REJECT", code: "failed-precondition", message: mismatch };
     }
-    amount = net;
-  } else if (job.laborTotal != null) {
-    const labor = Number(job.laborTotal);
-    const materials = Number(job.materialsSubtotal ?? 0);
-    if (!Number.isSafeInteger(labor) || labor <= 0 || !Number.isSafeInteger(materials) || materials < 0) {
-      return { kind: "REJECT", code: "failed-precondition", message: "Job has no valid whole-UGX payable amount." };
-    }
-    // One implementation of the approved policy, shared with `priceJobQuote` and the ledger. Writing the
-    // percentages a second time here is the defect `check_platform_fee_single_source` exists to refuse.
-    amount = calculateWorkerDeductedQuote(labor, materials).workerEntitlementUgx;
+    amount = snapshotNet;
   } else {
-    // No labour component: a legacy job priced before quotes were itemised. The fee cannot be computed
-    // without a labour base, and inventing one would take a percentage of an unknown. The legacy
-    // `escrowAmount`/`budget` fallback is paid in full, which is what those jobs agreed.
-    const legacyAmount = Number(job.escrowAmount ?? job.budget ?? 0);
-    if (!Number.isSafeInteger(legacyAmount) || legacyAmount <= 0) {
-      return { kind: "REJECT", code: "failed-precondition", message: "Job has no valid whole-UGX payable amount." };
+    // A separately recorded charge cannot be silently discarded by the legacy quote fallback. A
+    // positive or malformed extra needs a complete committed snapshot so collection, payout and ledger
+    // all use the same total. Missing/null remains the documented zero default.
+    const rawAdditional = job.additionalChargesUgx;
+    if (rawAdditional != null &&
+        (typeof rawAdditional !== "number" || !Number.isSafeInteger(rawAdditional) || rawAdditional < 0)) {
+      return {
+        kind: "REJECT",
+        code: "failed-precondition",
+        message: "Job has malformed additional-charge evidence; settlement review is required.",
+      };
     }
-    // Deliberately NOT an early return: the wallet check below must run for every release. An early
-    // `return { kind: "RELEASE" }` here released money to a worker with no valid mobile-money number,
-    // which the `badWallet` assertion caught when this branch was first written.
-    amount = legacyAmount;
+    if (rawAdditional != null && rawAdditional > 0) {
+      return {
+        kind: "REJECT",
+        code: "failed-precondition",
+        message: "Additional charges require a complete committed pricing snapshot before payout.",
+      };
+    }
+
+    if (job.laborTotal != null) {
+      const labor = job.laborTotal;
+      const materials = job.materialsSubtotal == null ? 0 : job.materialsSubtotal;
+      if (typeof labor !== "number" || !Number.isSafeInteger(labor) || labor <= 0 ||
+          typeof materials !== "number" || !Number.isSafeInteger(materials) || materials < 0) {
+        return { kind: "REJECT", code: "failed-precondition", message: "Job has no valid whole-UGX payable amount." };
+      }
+      // One implementation of the approved policy, shared with `priceJobQuote` and the ledger. Writing the
+      // percentages a second time here is the defect `check_platform_fee_single_source` exists to refuse.
+      try {
+        amount = calculateWorkerDeductedQuote(labor, materials).workerEntitlementUgx;
+      } catch {
+        return { kind: "REJECT", code: "failed-precondition", message: "Job pricing exceeds the safe whole-UGX range." };
+      }
+    } else {
+      // No labour component: a legacy job priced before quotes were itemised. The fee cannot be computed
+      // without a labour base, and inventing one would take a percentage of an unknown. The legacy
+      // `escrowAmount`/`budget` fallback is paid in full, which is what those jobs agreed.
+      const legacyAmount = job.escrowAmount ?? job.budget ?? 0;
+      if (typeof legacyAmount !== "number" || !Number.isSafeInteger(legacyAmount) || legacyAmount <= 0) {
+        return { kind: "REJECT", code: "failed-precondition", message: "Job has no valid whole-UGX payable amount." };
+      }
+      // Deliberately NOT an early return: the wallet check below must run for every release. An early
+      // `return { kind: "RELEASE" }` here released money to a worker with no valid mobile-money number,
+      // which the `badWallet` assertion caught when this branch was first written.
+      amount = legacyAmount;
+    }
   }
   if (!Number.isSafeInteger(amount) || amount < 0) {
     return { kind: "REJECT", code: "failed-precondition", message: "Job has no valid whole-UGX payable amount." };

@@ -108,6 +108,69 @@ test("A1 production discovery: canonical KYC lookup failure fails closed", async
   assert.equal(store.rows("dispatch_attempts").size, 0);
 });
 
+test("FULL-025 production discovery: current user/provider legacy holds exclude candidates before an attempt", async () => {
+  for (const scenario of [
+    { user: { suspended: true } },
+    { user: { isRestricted: "false" } },
+    { provider: { isRestricted: true } },
+    { provider: { isSuspended: null } },
+  ]) {
+    const { lib, store } = await fixture({ user: scenario.user ?? {} });
+    if (scenario.provider) await store.collection("providers").doc("worker").update(scenario.provider);
+    await lib.sweepDispatchWindows.run({});
+    assert.equal(store.rows("dispatch_attempts").size, 0, "held candidates do not occupy a dispatch attempt");
+  }
+});
+
+test("FULL-025 production discovery: active/missing/malformed canonical accept_job state excludes candidates", async t => {
+  const now = Date.now();
+  const active = { schemaVersion: 1, targetUid: "worker", revision: 2, permanentCapabilities: [],
+    restrictionUntil: { accept_job: now + 60_000 } };
+  const malformed = { schemaVersion: 1, targetUid: "someone-else", revision: 2,
+    permanentCapabilities: [], restrictionUntil: {} };
+  for (const state of [active, malformed, null]) {
+    const { lib, store } = await fixture();
+    const stateRef = store.doc("users/worker/enforcement/current");
+    if (state === null) await stateRef.delete();
+    else await stateRef.set(state);
+    await lib.sweepDispatchWindows.run({});
+    assert.equal(store.rows("dispatch_attempts").size, 0, `state ${JSON.stringify(state)} must fail closed`);
+  }
+
+  const expired = { ...active, restrictionUntil: { accept_job: now - 1000 } };
+  const { lib, admin, store } = await fixture();
+  await store.doc("users/worker/enforcement/current").set(expired);
+  const { pushes, sends } = await transports(t, admin);
+  await lib.sweepDispatchWindows.run({});
+  assert.equal(pushes.length, 1, "an expired canonical restriction does not suppress a valid invitation");
+  assert.equal(sends.length, 0);
+  assert.equal(store.rows("dispatch_attempts").size, 1);
+});
+
+test("FULL-025 production discovery: user hold lookup failure fails closed", async () => {
+  const { lib, store } = await fixture();
+  const getAll = store.getAll.bind(store);
+  store.getAll = async (...refs) => {
+    if (refs.some(ref => ref.collectionPath === "users")) throw Error("user hold lookup unavailable");
+    return getAll(...refs);
+  };
+  await lib.sweepDispatchWindows.run({});
+  assert.equal(store.rows("dispatch_attempts").size, 0);
+});
+
+test("FULL-025 production discovery: canonical enforcement lookup failure fails closed", async () => {
+  const { lib, store } = await fixture();
+  const getAll = store.getAll.bind(store);
+  store.getAll = async (...refs) => {
+    if (refs.some(ref => ref.collectionPath === "users/worker/enforcement" && ref.id === "current")) {
+      throw Error("canonical enforcement lookup unavailable");
+    }
+    return getAll(...refs);
+  };
+  await lib.sweepDispatchWindows.run({});
+  assert.equal(store.rows("dispatch_attempts").size, 0);
+});
+
 test("FULL-025 production discovery: incoming block prevents attempts and opportunity delivery", async t => {
   const { lib, admin, store } = await fixture({ blocks: {
     [blockIdFor("worker", "owner")]: { blockerUid: "worker", blockedUid: "owner" },

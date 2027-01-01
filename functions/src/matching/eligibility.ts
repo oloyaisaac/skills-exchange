@@ -72,7 +72,10 @@ export interface Candidate {
   isAvailable?: boolean;
   /** Server-owned finite pause marker. Malformed present values fail closed. */
   unavailableUntil?: unknown;
+  /** Legacy provider/user hold markers, combined by the Firestore discovery port. */
   suspended?: boolean;
+  /** Canonical `accept_job` state, hydrated by the server; missing/malformed state maps to true. */
+  acceptJobRestricted?: boolean;
   latitude?: number | null;
   longitude?: number | null;
   /** Epoch ms of the fix, from the server, not the device. */
@@ -102,6 +105,7 @@ export interface JobRequirement {
 export type ExclusionReason =
   | "NOT_ACTIVATED"
   | "KYC_NOT_APPROVED"
+  | "ENFORCEMENT_RESTRICTED"
   | "SUSPENDED"
   | "NOT_AVAILABLE"
   | "TEMPORARILY_UNAVAILABLE"
@@ -167,6 +171,7 @@ export function exclusionReason(
   // KYC is an exact reviewer-controlled vocabulary, not user text to case-fold. The production port
   // obtains this value from `worker_kyc`, and malformed variants must fail closed.
   if (candidate.kycStatus !== "APPROVED") return "KYC_NOT_APPROVED";
+  if (candidate.acceptJobRestricted === true) return "ENFORCEMENT_RESTRICTED";
   if (candidate.suspended === true) return "SUSPENDED";
   const pauseBlocker = unavailabilityBlocker(candidate.unavailableUntil, context.now);
   if (pauseBlocker === "UNKNOWN" || pauseBlocker === "TEMPORARILY_UNAVAILABLE") return pauseBlocker;
