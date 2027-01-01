@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { hasRecordedEscrowApplication, hasVerifiedCollectionSuccess } from "./collectionEvidence";
 import { isSafeIdentifier } from "./paymentContract";
+import { workerDeductionAtBps } from "./workerDeductedQuote";
 
 export interface CollectionReceiptPricingSnapshot {
   version: string | null;
@@ -45,7 +46,7 @@ export interface CollectionPaymentReceipt {
   /** The provider-confirmed amount, independently named for the customer receipt. */
   providerAmountUgx: number;
   currency: "UGX";
-  /** Present only when the immutable pricing snapshot passes the current exact-sum checks. */
+  /** Present only when snapshot provenance, stamped-rate arithmetic, and exact totals verify. */
   platformFeeUgx: number | null;
   pricingSnapshot: CollectionReceiptPricingSnapshot;
   pricingStatus: "VERIFIED" | "REQUIRES_RECONCILIATION";
@@ -114,11 +115,29 @@ function isVerifiedPricingSnapshot(snapshot: CollectionReceiptPricingSnapshot, a
     snapshot.platformFeeUgx,
     snapshot.workerNetEarningsUgx,
   ];
-  return snapshot.version === "worker-deducted-v1" &&
-    snapshot.source !== null && snapshot.policyVersion === "worker-deducted-v1" &&
-    snapshot.commissionBps !== null && snapshot.maintenanceBps !== null &&
-    requiredAmounts.every(value => value !== null) &&
-    snapshot.laborUgx! > 0 &&
+  if (snapshot.version !== "worker-deducted-v1" ||
+      (snapshot.source !== "job-quote-accepted" && snapshot.source !== "job-agreement-bound") ||
+      snapshot.policyVersion !== "worker-deducted-v1" ||
+      snapshot.commissionBps === null || snapshot.maintenanceBps === null ||
+      !requiredAmounts.every(value => value !== null) || snapshot.laborUgx! <= 0) {
+    return false;
+  }
+
+  // Validate against the rates pinned on THIS snapshot, not today's policy constants. A receipt must
+  // not certify arbitrary sums or an unrecognized writer, but a legitimate older rate remains a
+  // record of what was agreed rather than being silently repriced.
+  let expectedFees: { commissionUgx: number; maintenanceUgx: number; platformFeeUgx: number };
+  try {
+    expectedFees = workerDeductionAtBps(snapshot.laborUgx, snapshot.commissionBps, snapshot.maintenanceBps);
+  } catch {
+    // Malformed or over-100% stamped rates make this historical evidence unavailable; receipt
+    // creation must continue with REQUIRES_RECONCILIATION rather than throwing/reconstructing.
+    return false;
+  }
+
+  return snapshot.commissionUgx === expectedFees.commissionUgx &&
+    snapshot.maintenanceUgx === expectedFees.maintenanceUgx &&
+    snapshot.platformFeeUgx === expectedFees.platformFeeUgx &&
     snapshot.commissionUgx! <= Number.MAX_SAFE_INTEGER - snapshot.maintenanceUgx! &&
     snapshot.commissionUgx! + snapshot.maintenanceUgx! === snapshot.platformFeeUgx &&
     snapshot.workerNetEarningsUgx! <= Number.MAX_SAFE_INTEGER - snapshot.platformFeeUgx! &&
@@ -131,8 +150,9 @@ function isVerifiedPricingSnapshot(snapshot: CollectionReceiptPricingSnapshot, a
 
 /**
  * Pin the payer, worker reference and exact server-written pricing fields at collection reservation.
- * No fee, payout or amount is computed here. Incomplete or inconsistent legacy snapshots are kept
- * as unavailable evidence, not reconstructed from today's policy.
+ * No fee, payout or collection amount is set here; stamped fee arithmetic is checked only to decide
+ * whether the snapshot can be verified. Incomplete or inconsistent legacy snapshots stay unavailable
+ * rather than being reconstructed from today's policy.
  */
 export function buildCollectionReceiptContext(
   jobValue: unknown,

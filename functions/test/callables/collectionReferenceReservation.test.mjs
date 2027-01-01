@@ -114,7 +114,7 @@ test("FULL-001: reservation writes the canonical contract and the first immutabl
   });
 });
 
-test("FULL-001: actual initiation outcome writer distinguishes provider acceptance from collection and ambiguity", async () => {
+test("FULL-003/FULL-001: actual initiation outcome writer preserves ambiguity and blocks an actual retry", async () => {
   const acceptedDb = storeFor();
   assert.equal((await reserve(acceptedDb)).ok, true);
   assert.equal(await recordCollectionInitiationOutcome(acceptedDb, "new-payment", "new-reference", {
@@ -144,6 +144,73 @@ test("FULL-001: actual initiation outcome writer distinguishes provider acceptan
   assert.equal(await recordCollectionInitiationOutcome(unknownDb, "new-payment", "wrong-reference", {
     kind: "ACCEPTED", statusCode: 202, recordedAt: 1700000000300,
   }), false, "provider reference mismatch cannot update the reservation");
+
+  // Exercise the full local initiation/reservation/outcome path with a stubbed provider. The first
+  // request is deliberately ambiguous; an exact replay must find the durable idempotency record,
+  // preserve its UNKNOWN state and stop before a second token or RequestToPay call.
+  const flowDb = storeFor();
+  let requests = 0;
+  let tokens = 0;
+  let jobReads = 0;
+  let now = 1700000000400;
+  const flowDeps = {
+    randomUuid: () => "ambiguous-provider-reference",
+    now: () => now++,
+    async getJob(jobId) {
+      jobReads += 1;
+      const snapshot = await flowDb.collection("jobs").doc(jobId).get();
+      return snapshot.exists ? snapshot.data() : null;
+    },
+    async findPendingCollection(jobId, clientUid) {
+      const matches = await flowDb.collection("momo_transactions")
+        .where("idempotencyKey", "==", collectionIdempotencyKey(jobId, clientUid))
+        .limit(1)
+        .get();
+      return matches.empty ? null : { transactionId: matches.docs[0].id };
+    },
+    async acquireToken() {
+      tokens += 1;
+      return { ok: true, token: "local-test-token" };
+    },
+    async reserveCollection(request, transactionId, providerReferenceId, recordedAt, expectedJob) {
+      return reserveCollectionTransaction(flowDb, request, transactionId, providerReferenceId, recordedAt, expectedJob);
+    },
+    async recordInitiationOutcome(transactionId, providerReferenceId, outcome) {
+      return recordCollectionInitiationOutcome(flowDb, transactionId, providerReferenceId, outcome);
+    },
+    async requestToPay() {
+      requests += 1;
+      return { networkError: true, timeout: true, error: "injected local transport uncertainty" };
+    },
+  };
+  const flowInput = { ...input, env };
+  const first = await initiateCollection(flowInput, flowDeps);
+  assert.equal(first.ok, false);
+  assert.equal(first.error.code, "provider_timeout");
+  assert.equal(first.error.transactionId, "MOMO-ambiguous-provider-reference");
+  assert.match(first.error.message, /status is unknown/i);
+
+  const paymentId = "MOMO-ambiguous-provider-reference";
+  const uncertain = flowDb.rows("momo_transactions").get(paymentId);
+  assert.equal(uncertain.status, "UNKNOWN");
+  assert.equal(uncertain.reconciliationState, "OPEN");
+  assert.equal(uncertain.auditSequence, 2);
+  assert.equal(flowDb.rows("jobs").get("job").activeCollectionId, paymentId);
+  assert.equal(flowDb.rows(COLLECTION_REFERENCE_REGISTRY).size, 2);
+  const writesAfterUnknown = flowDb.writes.length;
+
+  const retry = await initiateCollection(flowInput, flowDeps);
+  assert.equal(retry.ok, false);
+  assert.equal(retry.error.code, "duplicate_request");
+  assert.equal(retry.error.transactionId, paymentId);
+  assert.match(retry.error.message, /prior collection attempt/i);
+  assert.doesNotMatch(retry.error.message, /already pending|await its confirmation/i,
+    "an UNKNOWN attempt must not be misrepresented as a provider-pending state");
+  assert.equal(requests, 1, "the ambiguous provider request must never be sent a second time");
+  assert.equal(tokens, 1, "the durable duplicate is rejected before acquiring another provider token");
+  assert.equal(jobReads, 1, "the duplicate is rejected before rereading or repricing the job");
+  assert.equal(flowDb.writes.length, writesAfterUnknown, "retry does not mutate the original uncertain attempt");
+  assert.equal(flowDb.rows("momo_transactions").get(paymentId).status, "UNKNOWN");
 });
 
 test("FULL-003: a collision discovered by the real reservation stops initiation before RequestToPay", async () => {

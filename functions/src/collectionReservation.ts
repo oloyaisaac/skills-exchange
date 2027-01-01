@@ -79,11 +79,17 @@ export async function reserveCollectionTransaction(
       // the PAYOUT will reconcile against could change underneath it. A snapshot rewritten between the
       // first validation and this commit would have produced a collection priced against one snapshot
       // and a release priced against another, with neither side noticing. `escrowRelease` reads
-      // `customerTotalUgx` and pays `workerNetEarningsUgx`, so both are pinned here; the version field is
-      // pinned because it is what marks a job as snapshot-bearing at all.
-      const pinnedFields: (keyof JobRecord)[] = ["postedByUid", "assignedProviderId", "assignedProviderUid", "assignedProvider", "assignedWorkerId", "escrowAmount", "status", "escrowStatus", "moneyMovementFrozen", "grandTotal",
-        "budget", "laborTotal", "materialsSubtotal", "additionalChargesUgx", "platformFee", "momoPhoneNumber", "currency",
-        "customerTotalUgx", "workerNetEarningsUgx", "pricingSnapshotVersion"];
+      // `reconcileSnapshotPayout` validates every snapshot component, stamped rate, schema and source.
+      // Pin all of those inputs as well as customerTotalUgx/workerNetEarningsUgx so a concurrent
+      // rewrite cannot make this collection reservation use a different committed price.
+      const pinnedFields: (keyof JobRecord)[] = [
+        "postedByUid", "assignedProviderId", "assignedProviderUid", "assignedProvider", "assignedWorkerId",
+        "escrowAmount", "status", "escrowStatus", "moneyMovementFrozen", "grandTotal", "budget",
+        "laborTotal", "materialsSubtotal", "additionalChargesUgx", "platformFee", "momoPhoneNumber", "currency",
+        "customerTotalUgx", "workerNetEarningsUgx", "commissionUgx", "maintenanceUgx", "platformFeeUgx",
+        "pricingPolicyVersion", "pricingCommissionBps", "pricingMaintenanceBps", "pricingSnapshotVersion",
+        "pricingSnapshotSource", "agreementBindingVersion", "agreementContentHash",
+      ];
       if (pinnedFields.some(key => !Object.is(job?.[key], expectedJob[key]))) {
         return { ok: false, error: { code: "amount_mismatch", message: "Job pricing or state changed; review before retrying." } };
       }

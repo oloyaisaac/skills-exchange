@@ -4722,3 +4722,21 @@ operational gates or authorizes operator provisioning. PRD `ADMIN-001` remains `
 `AUDIT-ADMIN-WEB` and related operator-console audits remain `BLOCKED`; `REM-132` remains `IN_PROGRESS`.
 Named operator authorization must identify the person/account, role, permitted actions, environment, and
 approving authority. No credentials belong in this decision log.
+
+## D-2026-11-24-88 — Canonical `accept_job` restrictions suppress dispatch invitations
+
+**Context.** Canonical `accept_job` state was checked for quote/assignment but not dispatch discovery or
+final outbound opportunity contact. Legacy account/provider hold aliases remain a separate fail-closed
+guard. The user selected the recommendation to enforce canonical restrictions at both stages.
+
+**Decision.** Dispatch discovery excludes a worker when the current
+`users/{uid}/enforcement/current` projection denies `accept_job`; the final authorization transaction
+re-reads that projection before push, immediate SMS, and delayed SMS. The shared `isRestrictedAt` policy
+applies: active restrictions, missing/malformed projections, and unreadable state fail closed; an expired
+timed restriction no longer blocks. Retained legacy hold aliases continue to be checked separately and
+are not converted into canonical decision records. This does not extend the gate to public-directory,
+saved-worker, referral, or district-SMS surfaces.
+
+**Limits.** Final authorization is point-in-time; external FCM/SMS delivery cannot be atomic with
+Firestore. Missing/malformed canonical projections make the worker ineligible for dispatch until a valid
+projection exists; this decision authorizes no backfill or reconciliation. No PRD/story status changes.

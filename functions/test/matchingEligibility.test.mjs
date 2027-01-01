@@ -109,6 +109,15 @@ test("a suspended worker is excluded", () => {
   assert.equal(exclusionReason(at("w", 1, { suspended: true }), JOB, ctx()), "SUSPENDED");
 });
 
+test("a canonical accept_job restriction is a hard pre-score exclusion", () => {
+  const restricted = at("restricted", 0.1, { acceptJobRestricted: true });
+  const available = at("available", 2);
+  const { eligible, excluded } = filterEligible([restricted, available], JOB, ctx());
+  assert.deepEqual(eligible.map(candidate => candidate.uid), ["available"]);
+  assert.deepEqual(excluded, [{ uid: "restricted", reason: "ENFORCEMENT_RESTRICTED" }]);
+  assert.equal(exclusionReason(at("clear", 1, { acceptJobRestricted: false }), JOB, ctx()), null);
+});
+
 test("skill matching accepts the category or any entry in skillsCsv, and rejects a stranger", () => {
   assert.ok(hasSkill(at("w", 1, { category: "Plumbing", skillsCsv: "" }), JOB));
   assert.ok(hasSkill(at("w", 1, { category: "General", skillsCsv: "tiling, plumbing" }), JOB));

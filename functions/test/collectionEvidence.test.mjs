@@ -6,6 +6,7 @@ import { FakeFirestore } from "./support/fakeFirestore.mjs";
 import { readFileSync } from "node:fs";
 
 const indexSource = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+const feeLedgerSource = readFileSync(new URL("../src/feeLedger.ts", import.meta.url), "utf8");
 const verified = { provider: "MTN_MOMO", jobId: "job_1", providerExternalId: "job_1",
   jobReferenceEvidenceVersion: 1, status: "SUCCESSFUL", successEvidenceVersion: 1, amount: 50000,
   currency: "UGX", providerReferenceId: "ref", escrowLockedAt: 1234 };
@@ -163,4 +164,23 @@ test("FULL-001: recordPlatformFee is wired to the canonical resolver and contain
   const body = indexSource.slice(start, end);
   assert.match(body, /resolveFeeCollectionTransactionId\(db, jobId, jobData\)/);
   assert.doesNotMatch(body, /\.where\(/, "the fee writer must not select an arbitrary transaction query result");
+});
+
+test("FULL-020: incomplete or malformed snapshot evidence reaches ledger refusal, not a quote fallback", () => {
+  const start = indexSource.indexOf("async function recordPlatformFee(");
+  const end = indexSource.indexOf("/** Map a payout failure", start);
+  assert.ok(start >= 0 && end > start, "recordPlatformFee source range must be found");
+  const body = indexSource.slice(start, end);
+  assert.match(body, /const snapshotCandidate = workerDeductedFeeSnapshotFromJob\(jobData\);/,
+    "the post-payout ledger must use the strict snapshot reader");
+  assert.match(body, /snapshot: snapshotCandidate/);
+  assert.match(body, /kind: "PLATFORM_FEE_REJECTED"/,
+    "an invalid committed price must leave a reconciliation marker rather than a recomputed fee row");
+  assert.match(feeLedgerSource, /export function workerDeductedFeeSnapshotFromJob\(/);
+  assert.match(feeLedgerSource, /hasExistingSnapshotEvidence\(jobData\)/,
+    "a partial snapshot must not be mistaken for an unstamped legacy row");
+  assert.match(feeLedgerSource, /additionalNeedsReview = additional === null \|\| additional > 0/,
+    "nonzero or malformed extras without a full snapshot must require review");
+  assert.match(feeLedgerSource, /pricingCommissionBps: invalidSnapshotContractStamp \? Number\.NaN/,
+    "an invalid policy/schema/source stamp must not be relabeled with the current quote policy");
 });

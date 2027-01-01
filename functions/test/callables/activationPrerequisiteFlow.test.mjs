@@ -75,6 +75,40 @@ test("FULL-055: account-deletion locks refuse worker activation", async () => {
   }
 });
 
+test("SAFETY-003 / INT-013: retained legacy hold markers block activation without creating canonical history", async () => {
+  const cases = [
+    { label: "user suspended", users: { worker: { suspended: true } } },
+    { label: "user malformed restriction", users: { worker: { isRestricted: "false" } } },
+    { label: "provider suspended", providers: { worker: { isActivated: false, isSuspended: true } } },
+    { label: "provider malformed restriction", providers: { worker: { isActivated: false, isRestricted: null } } },
+  ];
+  for (const scenario of cases) {
+    const { label, ...state } = scenario;
+    const { store, activate } = await fixture(state);
+    const writesBefore = store.writes.length;
+    await assert.rejects(activate(), error => error.code === "failed-precondition" && /retained account hold/i.test(error.message), label);
+    assert.notEqual(store.rows("providers").get("worker").isActivated, true, `${label}: no grant`);
+    assert.equal(store.rows("admin_audit").size, 0, `${label}: no activation audit`);
+    assert.equal(store.rows("notifications").size, 0, `${label}: no activation notice`);
+    assert.equal(store.rows("enforcement_records").size, 0, `${label}: no inferred canonical decision`);
+    assert.equal(store.writes.length, writesBefore, `${label}: no protected write`);
+  }
+});
+
+test("SAFETY-003 / INT-013: a user-side legacy hold arriving during activation forces a safe retry", async () => {
+  const { store, activate } = await fixture();
+  const injected = mutateBeforeCommit(store, () => store.collection("users").doc("worker").update({ isRestricted: true }));
+
+  await assert.rejects(activate(), error => error.code === "failed-precondition" && /retained account hold/i.test(error.message));
+  assert.equal(injected(), true);
+  assert.equal(store.rows("users").get("worker").isRestricted, true);
+  assert.notEqual(store.rows("providers").get("worker").isActivated, true);
+  assert.equal(store.rows("admin_audit").size, 0);
+  assert.equal(store.rows("notifications").size, 0);
+  assert.equal(store.rows("enforcement_fences").size, 0);
+  assert.equal(store.writes.length, 1, "only the independently injected hold is written");
+});
+
 test("FULL-055: an account-deletion lock created during activation forces a safe retry and refusal", async () => {
   const { store, activate } = await fixture();
   const injected = mutateBeforeCommit(store, () => store.collection("account_deletion_locks").doc("worker")
@@ -181,6 +215,42 @@ test("SAFETY-003 / INT-013: overlapping restrictions and a pending appeal cannot
     error => error.code === "failed-precondition" && /active account restriction/i.test(error.message),
   );
   assert.equal(intake.store.rows("providers").get("worker").isActivated, false);
+});
+
+test("SAFETY-003 / INT-013: missing or malformed canonical state refuses reactivation without writes", async () => {
+  const path = "users/worker/enforcement/current";
+  const cases = [
+    {
+      label: "missing projection",
+      prepare: store => store.doc(path).delete(),
+    },
+    {
+      label: "projection bound to another account",
+      prepare: store => store.doc(path).set({
+        schemaVersion: 1,
+        targetUid: "different-worker",
+        revision: 1,
+        permanentCapabilities: [],
+        restrictionUntil: {},
+      }),
+    },
+  ];
+
+  for (const scenario of cases) {
+    const { store, activate } = await fixture();
+    await scenario.prepare(store);
+    const writesBeforeActivation = store.writes.length;
+
+    await assert.rejects(
+      activate(),
+      error => error.code === "failed-precondition" && /active account restriction/i.test(error.message),
+      scenario.label,
+    );
+    assert.equal(store.rows("providers").get("worker").isActivated, false, `${scenario.label}: no activation`);
+    assert.equal(store.rows("admin_audit").size, 0, `${scenario.label}: no activation audit`);
+    assert.equal(store.rows("notifications").size, 0, `${scenario.label}: no activation notification`);
+    assert.equal(store.writes.length, writesBeforeActivation, `${scenario.label}: no protected write`);
+  }
 });
 
 test("SAFETY-003 / INT-013: expiry permits only an explicit eligible activation, not automatic restoration", async () => {

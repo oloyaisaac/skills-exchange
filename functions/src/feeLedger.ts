@@ -13,6 +13,7 @@
 
 import { WORKER_DEDUCTED_FEE_MODEL } from "./workerDeductedQuote";
 import type { WorkerDeductedQuote } from "./workerDeductedQuote";
+import { hasExistingSnapshotEvidence } from "./pricingSnapshot";
 import {
   LEGACY_PLATFORM_FEE_BPS,
   platformFeeFromBps,
@@ -146,7 +147,114 @@ export interface FeeLedgerEntry {
   recordedAt: number;
 }
 
+export interface WorkerDeductedFeeSnapshot {
+  laborTotal: number;
+  materialsSubtotal: number;
+  additionalChargesUgx?: number;
+  customerTotalUgx: number;
+  commissionUgx: number;
+  maintenanceUgx: number;
+  platformFeeUgx: number;
+  workerNetEarningsUgx: number;
+  pricingCommissionBps: number;
+  pricingMaintenanceBps: number;
+  pricingPolicyVersion?: string;
+}
+
 export type FeeLedgerAuthorisationBasis = "RESIDENT_RELEASE" | "EVIDENCE_OVERRIDE";
+
+function safeSnapshotUgx(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/**
+ * Read the committed worker-deduction snapshot for the fee ledger.
+ *
+ * A truly legacy job with no snapshot evidence and no recorded nonzero/malformed extra returns null,
+ * preserving the documented quote fallback. Once snapshot evidence or separate charges exist, an
+ * incomplete/malformed value returns an intentionally invalid candidate (NaN sentinel) so the ledger
+ * validator creates a reconciliation marker instead of silently re-pricing the released job.
+ */
+export function workerDeductedFeeSnapshotFromJob(
+  jobData: Record<string, unknown>
+): WorkerDeductedFeeSnapshot | null {
+  const rawAdditional = jobData.additionalChargesUgx;
+  const additional = rawAdditional === undefined || rawAdditional === null
+    ? 0
+    : safeSnapshotUgx(rawAdditional);
+  const additionalNeedsReview = additional === null || additional > 0;
+  if (!hasExistingSnapshotEvidence(jobData) && !additionalNeedsReview) return null;
+
+  const laborTotal = safeSnapshotUgx(jobData.laborTotal);
+  const materialsSubtotal = safeSnapshotUgx(jobData.materialsSubtotal ?? 0);
+  const customerTotalUgx = safeSnapshotUgx(jobData.customerTotalUgx);
+  const commissionUgx = safeSnapshotUgx(jobData.commissionUgx);
+  const maintenanceUgx = safeSnapshotUgx(jobData.maintenanceUgx);
+  const platformFeeUgx = safeSnapshotUgx(jobData.platformFeeUgx);
+  const workerNetEarningsUgx = safeSnapshotUgx(jobData.workerNetEarningsUgx);
+  const pricingCommissionBps = safeSnapshotUgx(jobData.pricingCommissionBps);
+  const pricingMaintenanceBps = safeSnapshotUgx(jobData.pricingMaintenanceBps);
+  const pricingPolicyVersion = typeof jobData.pricingPolicyVersion === "string"
+    ? jobData.pricingPolicyVersion
+    : undefined;
+  const malformedPolicyVersion = pricingPolicyVersion !== "worker-deducted-v1";
+  const hasSnapshotVersion = Object.prototype.hasOwnProperty.call(jobData, "pricingSnapshotVersion");
+  const malformedSnapshotVersion = hasSnapshotVersion && jobData.pricingSnapshotVersion !== "worker-deducted-v1";
+  // Older committed snapshots may predate the provenance field; if present, however, it must name one
+  // of the actual server writers. Do not let an unknown/null source pass the ledger when payout would
+  // refuse the same record.
+  const hasSnapshotSource = Object.prototype.hasOwnProperty.call(jobData, "pricingSnapshotSource");
+  const malformedSnapshotSource = hasSnapshotSource &&
+    jobData.pricingSnapshotSource !== "job-quote-accepted" &&
+    jobData.pricingSnapshotSource !== "job-agreement-bound";
+
+  const numericValues = [
+    laborTotal,
+    materialsSubtotal,
+    additional,
+    customerTotalUgx,
+    commissionUgx,
+    maintenanceUgx,
+    platformFeeUgx,
+    workerNetEarningsUgx,
+    pricingCommissionBps,
+    pricingMaintenanceBps,
+  ];
+  const complete = numericValues.every(value => value !== null) &&
+    !malformedPolicyVersion && !malformedSnapshotVersion && !malformedSnapshotSource;
+  if (complete) {
+    return {
+      laborTotal: laborTotal as number,
+      materialsSubtotal: materialsSubtotal as number,
+      additionalChargesUgx: additional as number,
+      customerTotalUgx: customerTotalUgx as number,
+      commissionUgx: commissionUgx as number,
+      maintenanceUgx: maintenanceUgx as number,
+      platformFeeUgx: platformFeeUgx as number,
+      workerNetEarningsUgx: workerNetEarningsUgx as number,
+      pricingCommissionBps: pricingCommissionBps as number,
+      pricingMaintenanceBps: pricingMaintenanceBps as number,
+      pricingPolicyVersion,
+    };
+  }
+
+  // The validator will reject at least one of these non-finite values before a ledger write. Keep
+  // valid fields intact for diagnostics; do not substitute current policy values for missing stamps.
+  const invalidSnapshotContractStamp = malformedPolicyVersion || malformedSnapshotVersion || malformedSnapshotSource;
+  return {
+    laborTotal: laborTotal ?? Number.NaN,
+    materialsSubtotal: materialsSubtotal ?? Number.NaN,
+    additionalChargesUgx: additional ?? Number.NaN,
+    customerTotalUgx: customerTotalUgx ?? Number.NaN,
+    commissionUgx: commissionUgx ?? Number.NaN,
+    maintenanceUgx: maintenanceUgx ?? Number.NaN,
+    platformFeeUgx: platformFeeUgx ?? Number.NaN,
+    workerNetEarningsUgx: workerNetEarningsUgx ?? Number.NaN,
+    pricingCommissionBps: invalidSnapshotContractStamp ? Number.NaN : pricingCommissionBps ?? Number.NaN,
+    pricingMaintenanceBps: invalidSnapshotContractStamp ? Number.NaN : pricingMaintenanceBps ?? Number.NaN,
+    pricingPolicyVersion,
+  };
+}
 
 export function feeLedgerId(jobId: string): string {
   return `FEE-${jobId}`;
@@ -411,19 +519,7 @@ export function buildWorkerDeductedFeeLedger(input: {
    * Passing it is optional so the existing callers and tests are unchanged; when it is passed, the
    * entry records what was COMMITTED rather than what today's constants would produce.
    */
-  snapshot?: {
-    laborTotal: number;
-    materialsSubtotal: number;
-    additionalChargesUgx?: number;
-    customerTotalUgx: number;
-    commissionUgx: number;
-    maintenanceUgx: number;
-    platformFeeUgx: number;
-    workerNetEarningsUgx: number;
-    pricingCommissionBps: number;
-    pricingMaintenanceBps: number;
-    pricingPolicyVersion?: string;
-  } | null;
+  snapshot?: WorkerDeductedFeeSnapshot | null;
 }): FeeLedgerEntry {
   const q = input.quote;
   const snap = input.snapshot ?? null;
@@ -436,7 +532,13 @@ export function buildWorkerDeductedFeeLedger(input: {
   const maintenanceUgx = snap ? snap.maintenanceUgx : q.maintenanceUgx;
   const grandTotalUgx = snap ? snap.customerTotalUgx : q.customerTotalUgx;
   const workerPayoutUgx = snap ? snap.workerNetEarningsUgx : q.workerEntitlementUgx;
-  const extra = snap ? Math.max(0, Number(snap.additionalChargesUgx ?? 0)) : 0;
+  const snapshotExtra = snap?.additionalChargesUgx;
+  const malformedSnapshotExtra = snap !== null && snapshotExtra !== undefined &&
+    (typeof snapshotExtra !== "number" || !Number.isSafeInteger(snapshotExtra) || snapshotExtra < 0);
+  // Do not normalize a malformed durable currency field into a valid ledger amount. Carry an invalid
+  // sentinel into the entry so validateFeeLedger refuses it and recordPlatformFee can mark the
+  // discrepancy for operator reconciliation. Missing remains the legacy zero default.
+  const extra = malformedSnapshotExtra ? Number.NaN : snap ? snapshotExtra ?? 0 : 0;
   return {
     id: feeLedgerId(input.jobId),
     jobId: input.jobId,
@@ -459,7 +561,7 @@ export function buildWorkerDeductedFeeLedger(input: {
     // The two revenue streams, kept apart so reporting does not have to re-derive them.
     commissionUgx,
     maintenanceUgx,
-    ...(extra > 0 ? { additionalChargesUgx: extra } : {}),
+    ...(malformedSnapshotExtra ? { additionalChargesUgx: extra } : extra > 0 ? { additionalChargesUgx: extra } : {}),
     authorisedBy: input.authorisedBy,
     authorisationBasis: input.authorisationBasis ?? "RESIDENT_RELEASE",
     authorisationReason: input.authorisationReason ?? "",

@@ -200,6 +200,31 @@ test("FULL-021 quotes: exact acceptance atomically commits approved fee snapshot
   assert.equal(store.writes.length, writesAfterFirstDelivery);
 });
 
+test("FULL-023 quote acceptance refuses unsupported or malformed additional charges instead of erasing them", async () => {
+  for (const additionalChargesUgx of [5_000, null, "0", -1, 0.5]) {
+    const { submit, decide, store } = await fixture();
+    const { quote } = await submit();
+    row(store, "jobs", "job").additionalChargesUgx = additionalChargesUgx;
+    const writes = store.writes.length;
+
+    await assert.rejects(
+      decide(quote),
+      error => error.code === "failed-precondition" && /additional charges/i.test(error.message),
+      `additionalChargesUgx=${String(additionalChargesUgx)} must not be silently replaced with zero`,
+    );
+    assert.equal(store.writes.length, writes, "a refused price must not change the job or quote decision");
+    assert.equal(row(store, "jobs", "job").additionalChargesUgx, additionalChargesUgx);
+    assert.equal(row(store, "job_quotes", quote.id).status, "PENDING");
+  }
+
+  const zero = await fixture();
+  const { quote } = await zero.submit();
+  row(zero.store, "jobs", "job").additionalChargesUgx = 0;
+  const accepted = await zero.decide(quote);
+  assert.equal(accepted.quote.status, "ACCEPTED");
+  assert.equal(row(zero.store, "jobs", "job").additionalChargesUgx, 0);
+});
+
 test("FULL-021 quotes: every displayed term, parent and owner are checked before acceptance", async () => {
   const { submit, decide, store, lib } = await fixture(); const { quote } = await submit();
   const writes = store.writes.length;
@@ -239,6 +264,9 @@ test("FULL-021 quotes: account, activation, KYC, enforcement, block and current 
       providers: { worker: { isActivated: true, kycStatus: "APPROVED" } } },
     { users: {} },
     { users: { worker: { ...adult, fullName: "Worker", suspended: true } } },
+    { users: { worker: { ...adult, fullName: "Worker", isRestricted: "false" } } },
+    { providers: { worker: { isActivated: true, isSuspended: null } } },
+    { providers: { worker: { isActivated: true, isRestricted: "false" } } },
     { blocked_users: { [blockIdFor("owner", "worker")]: { blockerUid: "owner", blockedUid: "worker" } } },
     { blocked_users: { [blockIdFor("worker", "owner")]: { blockerUid: "worker", blockedUid: "owner" } } },
     { enforcement_records: { "active-suspension": {
@@ -387,6 +415,41 @@ test("SAFETY-003 / INT-013: incident-created restrictions fence quote submission
     assert.equal(row(f.store, "jobs", "job").status, stage === "submission" ? "REQUESTED" : "QUOTED");
     assert.equal(f.store.rows("job_quotes").size, stage === "submission" ? 0 : 1);
     if (quote) assert.equal(row(f.store, "job_quotes", quote.id).status, "PENDING");
+  }
+});
+
+test("FULL-021 quotes: a retained legacy hold blocks acceptance after proposal submission", async () => {
+  for (const [collection, patch] of [
+    ["users", { isSuspended: true }],
+    ["providers", { isRestricted: null }],
+  ]) {
+    const f = await fixture();
+    const { quote } = await f.submit();
+    await f.store.collection(collection).doc("worker").update(patch);
+    const writesBefore = f.store.writes.length;
+    await assert.rejects(f.decide(quote), refused);
+    assert.equal(row(f.store, "jobs", "job").status, "QUOTED");
+    assert.equal(row(f.store, "job_quotes", quote.id).status, "PENDING");
+    assert.equal(f.store.writes.length, writesBefore, "the hold prevents assignment, price and quote writes");
+  }
+});
+
+test("FULL-021: quote decision write gate treats every retained user hold as fail-closed", async () => {
+  for (const hold of [
+    { suspended: true },
+    { isSuspended: true },
+    { isRestricted: true },
+    { suspended: "false" },
+    { isRestricted: null },
+  ]) {
+    const f = await fixture();
+    const { quote } = await f.submit();
+    await f.store.collection("users").doc("owner").update(hold);
+    const writesBefore = f.store.writes.length;
+    await assert.rejects(f.decide(quote), refused, JSON.stringify(hold));
+    assert.equal(row(f.store, "jobs", "job").status, "QUOTED", JSON.stringify(hold));
+    assert.equal(row(f.store, "job_quotes", quote.id).status, "PENDING", JSON.stringify(hold));
+    assert.equal(f.store.writes.length, writesBefore, `the customer hold prevents writes: ${JSON.stringify(hold)}`);
   }
 });
 
