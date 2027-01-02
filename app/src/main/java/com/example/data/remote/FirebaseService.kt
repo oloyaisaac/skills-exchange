@@ -2559,7 +2559,18 @@ class FirebaseService(private val context: Context? = null) {
                 val privacy = provenance["privacy"] as? String ?: return null
                 val source = provenance["source"] as? String ?: return null
                 if (visibility != "PUBLIC_REVIEW" || source != "ratings.publiclySharedReview" || privacy.isBlank()) return null
-                PublicProviderReview(publicId, reviewStars, text, createdAt, source, freshness, visibility, privacy)
+                // GAP-013: an invalid optional response is omitted rather than failing the whole
+                // profile -- the review itself was already validated above. The server is the
+                // only writer, so this only ever guards a malformed payload.
+                val providerResponse = (row["providerResponse"] as? String)
+                    ?.takeIf { it.isNotBlank() && it.length <= 1_000 }
+                val providerResponseAt = publicLong(row["providerResponseAt"])
+                    ?.takeIf { it >= createdAt }
+                PublicProviderReview(
+                    publicId, reviewStars, text, createdAt, source, freshness, visibility, privacy,
+                    providerResponse = if (providerResponse != null && providerResponseAt != null) providerResponse else null,
+                    providerResponseAtMillis = if (providerResponse != null && providerResponseAt != null) providerResponseAt else null
+                )
             }
             val limitedTo = publicLong(data["reviewsLimitedTo"])?.takeIf { it in 1L..100L }?.toInt() ?: return null
             val serverNow = publicLong(data["serverNow"]) ?: return null
@@ -3392,6 +3403,47 @@ class FirebaseService(private val context: Context? = null) {
         } catch (e: Exception) {
             Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
             ReviewReportOutcome.Rejected("We could not reach the server, so nothing was reported.")
+        }
+    }
+
+    /**
+     * GAP-013: respond to a review about the caller, who must be its subject.
+     *
+     * One response per review, enforced in the server transaction: a second attempt is refused
+     * by the server, so this wrapper neither retries nor local-caches a response -- a device copy
+     * would show words the profile is not showing.
+     */
+    suspend fun respondToReview(
+        reviewId: String,
+        response: String
+    ): ReviewResponseOutcome {
+        val callable = "respondToReview"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable)
+                .call(
+                    CallableContracts.payload(
+                        callable,
+                        "reviewId" to reviewId,
+                        "response" to response
+                    )
+                )
+                .await()
+            val data = result.data as? Map<*, *>
+            ReviewResponseOutcome.Responded(
+                message = data?.get("message") as? String
+                    ?: "Your response is recorded."
+            )
+        } catch (e: FirebaseFunctionsException) {
+            ReviewResponseOutcome.Rejected(
+                e.message?.takeIf { it.isNotBlank() }
+                    ?: "Your response could not be recorded."
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            ReviewResponseOutcome.Rejected("We could not reach the server, so nothing was recorded.")
         }
     }
 
@@ -5033,6 +5085,80 @@ class FirebaseService(private val context: Context? = null) {
             // The message can carry a project id or a URL; the class name cannot.
             Log.e("FirebaseService", "exportMyData failed: ${e.javaClass.simpleName}")
             null
+        }
+    }
+
+    /**
+     * INT-012: request a correction to one correctable profile field.
+     *
+     * A request, not a write: the server validates [field] against its allowlist, reads the current
+     * value from the record itself (a client-supplied "current" value could be invented), and an
+     * operator decides with an audit trail. Identity/role/suspension fields are refused server-side
+     * with an explanation -- this wrapper surfaces that sentence rather than mapping it.
+     */
+    suspend fun requestDataCorrection(
+        field: String,
+        requestedValue: String,
+        explanation: String
+    ): DataCorrectionOutcome {
+        val callable = "requestDataCorrection"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable)
+                .call(
+                    CallableContracts.payload(
+                        callable,
+                        "field" to field,
+                        "requestedValue" to requestedValue,
+                        "explanation" to explanation
+                    )
+                )
+                .await()
+            val data = result.data as? Map<*, *>
+            val requestId = data?.get("requestId") as? String
+            if (requestId.isNullOrBlank()) {
+                DataCorrectionOutcome.Rejected("The server did not return the request it recorded.")
+            } else {
+                DataCorrectionOutcome.Requested(
+                    requestId = requestId,
+                    dueAtMillis = (data?.get("dueAt") as? Number)?.toLong()
+                )
+            }
+        } catch (e: FirebaseFunctionsException) {
+            DataCorrectionOutcome.Rejected(
+                e.message?.takeIf { it.isNotBlank() }
+                    ?: "Your correction request could not be recorded."
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            DataCorrectionOutcome.Rejected("We could not reach the server, so nothing was requested.")
+        }
+    }
+
+    /** INT-012: withdraw your own still-open correction request. */
+    suspend fun withdrawDataCorrection(requestId: String): DataCorrectionOutcome {
+        val callable = "withdrawDataCorrection"
+        return try {
+            val functions = com.google.firebase.functions.FirebaseFunctions.getInstance()
+            val result = functions.getHttpsCallable(callable)
+                .call(CallableContracts.payload(callable, "requestId" to requestId))
+                .await()
+            val data = result.data as? Map<*, *>
+            DataCorrectionOutcome.Withdrawn(
+                requestId = data?.get("requestId") as? String ?: requestId
+            )
+        } catch (e: FirebaseFunctionsException) {
+            DataCorrectionOutcome.Rejected(
+                e.message?.takeIf { it.isNotBlank() }
+                    ?: "Your correction request could not be withdrawn."
+            )
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("FirebaseService", "$callable failed: ${e.javaClass.simpleName}")
+            DataCorrectionOutcome.Rejected("We could not reach the server, so nothing was withdrawn.")
         }
     }
 

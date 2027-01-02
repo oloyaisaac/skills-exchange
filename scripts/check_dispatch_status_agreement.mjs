@@ -90,6 +90,23 @@ export function check(dir) {
     errors.push(`${INDEX} no longer has the \`dispatchEnabled == true\` job query this guard checks.`);
   }
 
+  // 4. INT-003: the sweep must REPORT how many jobs it skipped, by reason class. A job without
+  //    pinned coordinates is refused as NO_LOCATION (D-2026-11-24-2) and the runner records that
+  //    reason on the job, but if the sweep log only says "0 dispatched, 0 failed" then a sweep in
+  //    which every job lacked coordinates is indistinguishable from a quiet minute.
+  if (!/result\.action === "SKIPPED" \|\| result\.action === "STOPPED"/.test(index)) {
+    errors.push(
+      `${INDEX} sweepDispatchWindows no longer counts SKIPPED/STOPPED tick results. A refused job ` +
+        `(for example NO_LOCATION) must be counted as skipped, not silently dropped from the log.`,
+    );
+  }
+  if (!/skipped \(\$\{noLocation\} NO_LOCATION\)/.test(index)) {
+    errors.push(
+      `${INDEX} sweepDispatchWindows no longer reports the skipped count, including NO_LOCATION, ` +
+        `in its log line. Operator visibility of "skipped, and why" is INT-003's acceptance test.`,
+    );
+  }
+
   return errors;
 }
 
@@ -131,6 +148,12 @@ function selftest() {
     write(runner.replace("export const DISPATCHABLE_STATUSES", "const DISPATCHABLE_STATUSES"), index);
     if (!check(tmp).some((m) => m.includes("no longer exports DISPATCHABLE_STATUSES"))) {
       failures.push("a private allowlist was not refused");
+    }
+
+    // (e) a sweep that stops reporting its skipped count (INT-003).
+    write(runner, index.replace(/skipped \(\$\{noLocation\} NO_LOCATION\)/, "skipped"));
+    if (!check(tmp).some((m) => m.includes("skipped count"))) {
+      failures.push("a sweep log without the skipped/NO_LOCATION count was not refused");
     }
   } finally {
     rmSync(tmp, { recursive: true, force: true });

@@ -414,10 +414,15 @@ fun PublicProviderProfileDialog(
     reviewReportMessage: String?,
     reviewReportIsError: Boolean,
     reviewReportIsSubmitting: Boolean,
+    reviewResponseMessage: String?,
+    reviewResponseIsError: Boolean,
+    reviewResponseIsSubmitting: Boolean,
     onDismiss: () -> Unit,
     onRetry: () -> Unit,
     onReportReview: (reviewId: String, reason: String) -> Unit,
     onDismissReviewReport: () -> Unit,
+    onRespondToReview: (reviewId: String, response: String) -> Unit,
+    onDismissReviewResponse: () -> Unit,
     onRequestService: (PublicProviderDirectoryEntry) -> Unit,
     onMessage: () -> Unit
 ) {
@@ -457,8 +462,13 @@ fun PublicProviderProfileDialog(
                         reviewReportMessage = reviewReportMessage,
                         reviewReportIsError = reviewReportIsError,
                         reviewReportIsSubmitting = reviewReportIsSubmitting,
+                        reviewResponseMessage = reviewResponseMessage,
+                        reviewResponseIsError = reviewResponseIsError,
+                        reviewResponseIsSubmitting = reviewResponseIsSubmitting,
                         onReportReview = onReportReview,
                         onDismissReviewReport = onDismissReviewReport,
+                        onRespondToReview = onRespondToReview,
+                        onDismissReviewResponse = onDismissReviewResponse,
                         onRequestService = onRequestService,
                         onMessage = onMessage
                     )
@@ -470,8 +480,13 @@ fun PublicProviderProfileDialog(
                         reviewReportMessage = reviewReportMessage,
                         reviewReportIsError = reviewReportIsError,
                         reviewReportIsSubmitting = reviewReportIsSubmitting,
+                        reviewResponseMessage = reviewResponseMessage,
+                        reviewResponseIsError = reviewResponseIsError,
+                        reviewResponseIsSubmitting = reviewResponseIsSubmitting,
                         onReportReview = onReportReview,
                         onDismissReviewReport = onDismissReviewReport,
+                        onRespondToReview = onRespondToReview,
+                        onDismissReviewResponse = onDismissReviewResponse,
                         onRequestService = onRequestService,
                         onMessage = onMessage
                     )
@@ -490,13 +505,19 @@ private fun PublicProviderProfileBody(
     reviewReportMessage: String?,
     reviewReportIsError: Boolean,
     reviewReportIsSubmitting: Boolean,
+    reviewResponseMessage: String?,
+    reviewResponseIsError: Boolean,
+    reviewResponseIsSubmitting: Boolean,
     onReportReview: (reviewId: String, reason: String) -> Unit,
     onDismissReviewReport: () -> Unit,
+    onRespondToReview: (reviewId: String, response: String) -> Unit,
+    onDismissReviewResponse: () -> Unit,
     onRequestService: (PublicProviderDirectoryEntry) -> Unit,
     onMessage: () -> Unit
 ) {
     val provider = details.provider
     var selectedReviewId by remember(provider.uid) { mutableStateOf<String?>(null) }
+    var respondingReviewId by remember(provider.uid) { mutableStateOf<String?>(null) }
     ReviewReportDialog(
         reviewId = selectedReviewId,
         isSubmitting = reviewReportIsSubmitting,
@@ -505,6 +526,17 @@ private fun PublicProviderProfileBody(
         onSubmit = { reason -> selectedReviewId?.let { onReportReview(it, reason) } },
         onDismiss = { if (!reviewReportIsSubmitting) selectedReviewId = null },
         onDismissResult = onDismissReviewReport
+    )
+    // GAP-013: only reachable on the caller's own profile, and only for a review with no response
+    // yet -- the server enforces the same one-response rule, so this is UX, not the guard.
+    ReviewResponseDialog(
+        reviewId = respondingReviewId,
+        isSubmitting = reviewResponseIsSubmitting,
+        resultMessage = reviewResponseMessage,
+        resultIsError = reviewResponseIsError,
+        onSubmit = { response -> respondingReviewId?.let { onRespondToReview(it, response) } },
+        onDismiss = { if (!reviewResponseIsSubmitting) respondingReviewId = null },
+        onDismissResult = onDismissReviewResponse
     )
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
@@ -562,6 +594,25 @@ private fun PublicProviderProfileBody(
                             Text(stringResource(R.string.public_provider_review_stars, review.stars), color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             Text(review.text, fontSize = 13.sp)
                             Text(stringResource(R.string.public_provider_anonymous_review), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp)
+                            // GAP-013: the provider's single response, when the server projected one.
+                            review.providerResponse?.takeIf { it.isNotBlank() }?.let { providerResponse ->
+                                Text(stringResource(R.string.review_response_yours), color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                                Text(providerResponse, fontSize = 12.sp)
+                            }
+                            if (isOwnProfile && review.providerResponse.isNullOrBlank()) {
+                                TextButton(
+                                    onClick = {
+                                        if (!reviewResponseIsSubmitting) {
+                                            onDismissReviewResponse()
+                                            respondingReviewId = review.publicReviewId
+                                        }
+                                    },
+                                    enabled = !reviewResponseIsSubmitting,
+                                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 0.dp)
+                                ) {
+                                    Text(stringResource(R.string.review_response_action), fontSize = 10.sp)
+                                }
+                            }
                             TextButton(
                                 onClick = {
                                     if (!reviewReportIsSubmitting) {

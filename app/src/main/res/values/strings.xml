@@ -1157,6 +1157,35 @@
     <string name="review_report_reason_personal_information">Personal information</string>
     <string name="review_report_reason_spam">Spam or advertising</string>
     <string name="review_report_reason_off_topic">Off topic</string>
+    <!-- GAP-013: the provider a review is about posts one response. The server enforces one-per-review and refuses over-length text rather than truncating it. -->
+    <string name="review_response_action">Respond to this review</string>
+    <string name="review_response_yours">Your response</string>
+    <string name="review_response_sheet_title">RESPOND TO REVIEW</string>
+    <string name="review_response_hint">You get one response per review, and it cannot be edited afterwards. It appears under the review on your profile.</string>
+    <string name="review_response_label">Your response</string>
+    <string name="review_response_length">%1$d / 1000</string>
+    <string name="review_response_send">Post response</string>
+    <string name="review_response_cancel">Cancel</string>
+    <string name="review_response_ok">Response posted</string>
+    <string name="review_response_failed">Response not posted</string>
+    <string name="review_response_dismiss">Dismiss</string>
+    <!-- INT-012: data-correction request copy (Account Center). A request, never a local edit: the server reads the current value and an operator decides. -->
+    <string name="account_correction_heading">CORRECT MY DETAILS</string>
+    <string name="account_correction_info">If a detail on your record is wrong, send a correction request here. Your record is not changed by this form: an operator checks the current value and applies the correction. Identity documents, verification status and account roles cannot be changed this way.</string>
+    <string name="account_correction_field_full_name">Full name</string>
+    <string name="account_correction_field_phone_number">Phone number</string>
+    <string name="account_correction_field_email">Email</string>
+    <string name="account_correction_field_district">District</string>
+    <string name="account_correction_field_neighborhood">Neighbourhood</string>
+    <string name="account_correction_value_label">Correct value</string>
+    <string name="account_correction_current_value">Currently on your record: %1$s</string>
+    <string name="account_correction_current_unknown">The server reads the current value from your record.</string>
+    <string name="account_correction_reason_label">Why is the current value wrong?</string>
+    <string name="account_correction_sending">Sending request...</string>
+    <string name="account_correction_send">Send correction request</string>
+    <string name="account_correction_recorded">Correction request recorded. An operator will check it against your record.</string>
+    <string name="account_correction_withdraw">Withdraw this request</string>
+    <string name="account_correction_withdrawn">Correction request withdrawn.</string>
     <string name="public_provider_cached_reviews_withheld">Written reviews are hidden on this older cached profile because it cannot confirm the author’s public-sharing consent. Use a current public provider profile for reviews shared with consent.</string>
 
     <!--

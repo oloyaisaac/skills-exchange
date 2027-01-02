@@ -34,6 +34,9 @@ const ALLOWED_STATUSES = new Set([
   "WAITING_FOR_USER",
   "WITHDRAWN",
   "EVIDENCE",
+  // REM-082: live SOS incident states from the summary feed.
+  "ACTIVE",
+  "ACKNOWLEDGED",
   "UNKNOWN",
 ]);
 
@@ -64,7 +67,7 @@ export function toTimestamp(value: unknown): number | null {
   return null;
 }
 
-type DashboardQueueKind = "kyc" | "training" | "disputes" | "support";
+type DashboardQueueKind = "kyc" | "training" | "disputes" | "support" | "sos";
 
 function isNullableTimestamp(value: unknown): boolean {
   return value === null || (typeof value === "number" && Number.isFinite(value) && value > 0);
@@ -98,6 +101,9 @@ function rowsFromPayload(payload: unknown, expectedKind: DashboardQueueKind): Re
     }
     if (expectedKind === "disputes" && row.appealState !== "NONE" && row.appealState !== "FILED" &&
         row.appealState !== "UPHELD" && row.appealState !== "OVERTURNED") {
+      throw invalidQueueResponse();
+    }
+    if (expectedKind === "sos" && row.status !== "ACTIVE" && row.status !== "ACKNOWLEDGED") {
       throw invalidQueueResponse();
     }
   }
@@ -171,6 +177,22 @@ export function projectSupportRows(payload: unknown): QueueRecord[] {
       row,
     }),
     detail: "Queue summary only",
+  }));
+}
+
+/**
+ * REM-082: live SOS incidents. Labels are positional on purpose -- the summary feed carries no
+ * incident reference, location, or party identifier, and inventing one client-side from row
+ * order would fabricate an identity the server did not provide.
+ */
+export function projectSosRows(payload: unknown): QueueRecord[] {
+  return rowsFromPayload(payload, "sos").map((row, index) => ({
+    ...safeQueueRecord({
+      id: `sos-${index + 1}`,
+      label: `SOS incident ${index + 1}`,
+      row,
+    }),
+    detail: row.status === "ACKNOWLEDGED" ? "Acknowledged — awaiting response" : "Live — not yet acknowledged",
   }));
 }
 

@@ -8,7 +8,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildPricingSnapshot, pricingSnapshotJobFields, decideAgreementSnapshotWrite } from "../lib/pricingSnapshot.js";
+import { buildPricingSnapshot, pricingSnapshotJobFields, decideAgreementSnapshotWrite, hasExistingSnapshotEvidence } from "../lib/pricingSnapshot.js";
 
 test("pricingSnapshot: 100,000 labour is 5,000 + 5,000 and nets the worker 90,000", () => {
   const snapshot = buildPricingSnapshot({ servicePrice: 100_000, materialsCost: 0 });
@@ -187,4 +187,33 @@ test("pricingSnapshot: a snapshot still cannot pay more than the customer was ch
 
   assert.equal(decision.kind, "REJECT");
   assert.match(decision.message, /more than was collected/);
+});
+
+// INT-005: every newly priced job records the pricing policy version it was priced under, and a
+// historical job that predates the stamp (no pricing fields at all) still validates -- it keeps its
+// legacy path and is stamped only if it is priced now, never retro-priced by the decider.
+test("INT-005: job fields stamp pricingPolicyVersion from the snapshot that priced them", () => {
+  const snapshot = buildPricingSnapshot({ servicePrice: 100_000, materialsCost: 10_000 });
+  const fields = pricingSnapshotJobFields(snapshot);
+  assert.equal(fields.pricingPolicyVersion, snapshot.policyVersion);
+  assert.equal(typeof fields.pricingPolicyVersion, "string");
+  assert.ok(fields.pricingPolicyVersion.trim().length > 0, "the stamp names a policy, it is not blank");
+  // A second writer proposing a different policy version over a committed snapshot is a conflict,
+  // exactly like a changed rate: the version is part of the committed price, not decoration.
+  const desired = pricingSnapshotJobFields(buildPricingSnapshot({ servicePrice: 80_000, materialsCost: 0 }));
+  assert.equal(
+    decideAgreementSnapshotWrite({ ...desired, pricingPolicyVersion: "some-other-policy" }, desired),
+    "CONFLICT",
+  );
+});
+
+test("INT-005: an unpriced legacy job has no snapshot evidence and still validates", () => {
+  // Historical jobs keep `pricingPolicyVersion` absent (null-equivalent) and no fee changes: the
+  // decider must not treat their absence as a corrupt partial snapshot.
+  for (const legacy of [{}, { escrowAmount: 50_000, budget: 50_000 }, { laborTotal: 50_000, materialsSubtotal: 0 }]) {
+    assert.equal(hasExistingSnapshotEvidence(legacy), false, JSON.stringify(legacy));
+  }
+  const desired = pricingSnapshotJobFields(buildPricingSnapshot({ servicePrice: 50_000, materialsCost: 0 }));
+  assert.equal(decideAgreementSnapshotWrite({}, desired), "WRITE", "legacy job prices normally when priced");
+  assert.equal(decideAgreementSnapshotWrite({ escrowAmount: 50_000 }, desired), "WRITE");
 });

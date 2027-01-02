@@ -32,6 +32,8 @@ import com.example.data.remote.GuarantorSubmissionOutcome
 import com.example.data.remote.IncidentSubmissionOutcome
 import com.example.data.remote.ReviewModerationOutcome
 import com.example.data.remote.ReviewReportOutcome
+import com.example.data.remote.ReviewResponseOutcome
+import com.example.data.remote.DataCorrectionOutcome
 import com.example.data.remote.AgreementAcceptanceResult
 import com.example.data.remote.AgreementProposalResult
 import com.example.data.remote.DisputeFiledResult
@@ -3512,6 +3514,33 @@ class SkillsExchangeRepository(
      */
     suspend fun reportReviewForModeration(reviewId: String, reason: String): ReviewReportOutcome =
         firebaseService.reportReview(reviewId = reviewId, reason = reason)
+
+    /**
+     * GAP-013: the provider a review is about posts one response to it.
+     *
+     * Server-only, like reporting: the one-response rule is enforced in the server transaction,
+     * so there is deliberately no local row mirroring a response this device has not confirmed.
+     */
+    suspend fun respondToReview(reviewId: String, response: String): ReviewResponseOutcome =
+        firebaseService.respondToReview(reviewId = reviewId, response = response)
+
+    /**
+     * INT-012: request a correction to one of the caller's own correctable fields.
+     *
+     * Server-only, like export: the current value is read server-side and an operator decides, so
+     * there is deliberately no local "corrected" copy -- a device value the server has not accepted
+     * is not the record.
+     */
+    suspend fun requestDataCorrection(
+        field: String,
+        requestedValue: String,
+        explanation: String
+    ): DataCorrectionOutcome =
+        firebaseService.requestDataCorrection(field = field, requestedValue = requestedValue, explanation = explanation)
+
+    /** INT-012: withdraw your own still-open correction request. */
+    suspend fun withdrawDataCorrection(requestId: String): DataCorrectionOutcome =
+        firebaseService.withdrawDataCorrection(requestId = requestId)
 
     /**
      * GAP-007: block a person, server-side.

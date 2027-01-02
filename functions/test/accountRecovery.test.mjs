@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   EVIDENCE_WEIGHT,
@@ -8,6 +11,8 @@ import {
   applicantMessage,
   decideRecovery,
   evidenceScore,
+  extractRecoveryApplicant,
+  extractRecoveryReviewers,
   isOverdue,
 } from "../lib/accountRecovery.js";
 
@@ -157,4 +162,56 @@ test("T7: every recovery kind has a reachable threshold with real evidence", () 
       `${kind} requires ${RECOVERY_THRESHOLD[kind]} but the two strongest checks only reach ${best}`
     );
   }
+});
+
+// SAFETY-014: separation of duties is decided from the reviewer set extracted from the persisted
+// record. The extraction must read BOTH persisted shapes (a lone `reviewedBy` and a `reviewLog`
+// history), and any malformed shape must refuse rather than silently shorten the reviewer set --
+// a shortened set is exactly how a reviewer ends up deciding their own review.
+test("SAFETY-014: reviewers are extracted from both persisted shapes", () => {
+  assert.deepEqual([...extractRecoveryReviewers({ reviewedBy: "op_a" }).reviewers], ["op_a"]);
+  assert.deepEqual(
+    [...extractRecoveryReviewers({ reviewedBy: "op_a", reviewLog: [{ reviewedBy: "op_b" }, { reviewedBy: "op_a" }] }).reviewers].sort(),
+    ["op_a", "op_b"],
+  );
+  const none = extractRecoveryReviewers({});
+  assert.equal(none.ok, true);
+  assert.equal(none.reviewers.size, 0);
+});
+
+test("SAFETY-014: malformed review history refuses instead of deciding on a partial set", () => {
+  for (const request of [
+    { reviewedBy: 42 },
+    { reviewedBy: "   " },
+    { reviewedBy: " op_a" },
+    { reviewLog: "op_a" },
+    { reviewLog: [null] },
+    { reviewLog: [["op_a"]] },
+    { reviewLog: [{ by: "op_a" }] },
+    { reviewLog: [{ reviewedBy: "" }] },
+  ]) {
+    assert.deepEqual(
+      extractRecoveryReviewers(request),
+      { ok: false, reason: "MALFORMED_REVIEW_HISTORY" },
+      JSON.stringify(request),
+    );
+  }
+});
+
+test("SAFETY-014: the applicant is read under any of the writers' field names, in precedence order", () => {
+  assert.equal(extractRecoveryApplicant({ applicantUid: "a", requestedBy: "b", uid: "c" }), "a");
+  assert.equal(extractRecoveryApplicant({ requestedBy: "b", uid: "c" }), "b");
+  assert.equal(extractRecoveryApplicant({ uid: "c" }), "c");
+  assert.equal(extractRecoveryApplicant({ applicantUid: 42 }), "");
+  assert.equal(extractRecoveryApplicant({}), "");
+});
+
+test("SAFETY-014: decideAccountRecovery gates on recovery.decide and refuses the reviewer, on the record", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  const index = fs.readFileSync(path.join(root, "functions/src/index.ts"), "utf8");
+  const segment = index.slice(index.indexOf("export const decideAccountRecovery"));
+  assert.match(segment, /requireCapability\(context, "recovery\.decide"\)/);
+  assert.match(segment, /reviewers\.has\(actorUid\)/, "the reviewing operator cannot also decide");
+  assert.match(segment, /SELF_REVIEW: the reviewing operator cannot also decide/, "the refusal is ledger-recorded");
+  assert.match(segment, /You cannot decide your own recovery request/, "the applicant cannot decide either");
 });

@@ -3,7 +3,7 @@ import { INITIAL_DASHBOARD_ROLES } from "./adminRoles";
 import { normalizeCaseReference } from "./caseReference";
 import { normaliseSupportTicketReference } from "./supportTickets";
 
-export const ADMIN_DASHBOARD_QUEUE_KINDS = ["kyc", "training", "disputes", "support"] as const;
+export const ADMIN_DASHBOARD_QUEUE_KINDS = ["kyc", "training", "disputes", "support", "sos"] as const;
 export type AdminDashboardQueueKind = (typeof ADMIN_DASHBOARD_QUEUE_KINDS)[number];
 
 const INITIAL_DASHBOARD_ROLE_SET = new Set<string>(INITIAL_DASHBOARD_ROLES);
@@ -32,6 +32,9 @@ const DASHBOARD_STATUSES = new Set([
   "WAITING_FOR_USER",
   "WITHDRAWN",
   "EVIDENCE",
+  // REM-082: live SOS incident states, for the dashboard SOS summary feed.
+  "ACTIVE",
+  "ACKNOWLEDGED",
 ]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -142,6 +145,25 @@ export function projectDashboardDisputeRow(input: unknown): DashboardDisputeQueu
     }),
     appealState,
   };
+}
+
+/**
+ * REM-082: emits only live-incident state and timing for the dashboard summary feed.
+ *
+ * Deliberately NOT the location: `getSosQueue` is the desk surface that returns precise
+ * coordinates under `incident.read` with its own audited purpose. This summary feed exists so a
+ * web operator can SEE that live incidents exist (and how many, and since when) without the
+ * dashboard becoming a second precise-location surface. Coordinates, address, notes and party
+ * uids on the source document are never projected.
+ */
+export function projectDashboardSosRow(input: unknown): DashboardQueueSummary {
+  const row = isRecord(input) ? input : {};
+  return baseSummary({
+    status: row.status,
+    createdAt: row.raisedAt,
+    updatedAt: row.acknowledgedAt,
+    deadline: null,
+  });
 }
 
 /** Emits only a validated opaque ticket reference, state, and timestamps. */

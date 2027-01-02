@@ -13,6 +13,7 @@ import {
   ratingDocumentId,
   reviewRating,
   applyRating,
+  decideProviderReviewResponse,
   displayRating,
 } from "../lib/ratingsCore.js";
 
@@ -110,6 +111,72 @@ test("ratings: the aggregate is derived, never supplied", () => {
 
   assert.throws(() => applyRating(first, 9, 1), /integer from 1 to 5/);
   assert.throws(() => applyRating(first, 0, 1), /integer from 1 to 5/);
+});
+
+// GAP-013: one provider response per review, subject-only.
+
+test("ratings: the provider a review is about may respond once", () => {
+  const decision = decideProviderReviewResponse({
+    responderUid: "worker_1",
+    subjectUid: "worker_1",
+    response: "  Thank you -- the gate motor clip was replaced the same visit.  ",
+  });
+  assert.equal(decision.ok, true);
+  assert.equal(decision.response, "Thank you -- the gate motor clip was replaced the same visit.");
+});
+
+test("ratings GAP-013: the review's author and a stranger are both refused", () => {
+  for (const responderUid of ["resident_1", "someone_else"]) {
+    const decision = decideProviderReviewResponse({
+      responderUid,
+      subjectUid: "worker_1",
+      response: "A response.",
+    });
+    assert.equal(decision.ok, false);
+    assert.equal(decision.code, "NOT_THE_PROVIDER");
+  }
+  const signedOut = decideProviderReviewResponse({
+    responderUid: "",
+    subjectUid: "worker_1",
+    response: "A response.",
+  });
+  assert.equal(signedOut.code, "NOT_AUTHENTICATED");
+});
+
+test("ratings GAP-013: a second response is refused, never an overwrite", () => {
+  const decision = decideProviderReviewResponse({
+    responderUid: "worker_1",
+    subjectUid: "worker_1",
+    response: "A different response.",
+    existingResponse: "The first response.",
+  });
+  assert.equal(decision.ok, false);
+  assert.equal(decision.code, "ALREADY_RESPONDED");
+  assert.equal(decision.response, "");
+});
+
+test("ratings GAP-013: hidden reviews and out-of-bounds text are refused", () => {
+  const hidden = decideProviderReviewResponse({
+    responderUid: "worker_1",
+    subjectUid: "worker_1",
+    response: "Please restore this review.",
+    visibility: "HIDDEN",
+  });
+  assert.equal(hidden.code, "REVIEW_HIDDEN");
+
+  const blank = decideProviderReviewResponse({
+    responderUid: "worker_1",
+    subjectUid: "worker_1",
+    response: "   ",
+  });
+  assert.equal(blank.code, "INVALID_RESPONSE");
+
+  const tooLong = decideProviderReviewResponse({
+    responderUid: "worker_1",
+    subjectUid: "worker_1",
+    response: "x".repeat(MAX_REVIEW_LENGTH + 1),
+  });
+  assert.equal(tooLong.code, "INVALID_RESPONSE", "over-long text is refused, not truncated");
 });
 
 test("ratings: what the UI may display", () => {

@@ -9,14 +9,38 @@ import {
   isDashboardRoleSetAllowlisted,
   projectDashboardDisputeRow,
   projectDashboardKycRow,
+  projectDashboardSosRow,
   projectDashboardSupportRow,
   projectDashboardTrainingRow,
 } from "../lib/adminDashboard.js";
 
 const keys = (value) => Object.keys(value).sort();
 
-test("the dashboard queue contract exposes only the four supported read-only feeds", () => {
-  assert.deepEqual(ADMIN_DASHBOARD_QUEUE_KINDS, ["kyc", "training", "disputes", "support"]);
+test("the dashboard queue contract exposes only the supported read-only feeds", () => {
+  assert.deepEqual(ADMIN_DASHBOARD_QUEUE_KINDS, ["kyc", "training", "disputes", "support", "sos"]);
+});
+
+test("REM-082: the SOS summary projection carries state and timing only, never location or parties", () => {
+  const row = projectDashboardSosRow({
+    status: "ACTIVE",
+    raisedAt: 1_700_000_100_000,
+    acknowledgedAt: null,
+    // Everything below must be dropped: the precise-location desk surface is getSosQueue.
+    latitude: 0.3476,
+    longitude: 32.5825,
+    address: "Somewhere identifying",
+    notes: "free text",
+    uid: "person-1",
+    jobId: "job-1",
+  });
+  assert.deepEqual(keys(row), ["createdAt", "deadline", "status", "updatedAt"]);
+  assert.equal(row.status, "ACTIVE");
+  assert.equal(row.createdAt, 1_700_000_100_000);
+  assert.equal(row.updatedAt, null);
+  assert.equal(row.deadline, null);
+  assert.equal(projectDashboardSosRow({ status: "ACKNOWLEDGED", raisedAt: 1_700_000_000_000 }).status, "ACKNOWLEDGED");
+  assert.equal(projectDashboardSosRow({ status: "RESOLVED-ish-secret", raisedAt: 1 }).status, "UNKNOWN");
+  assert.equal(projectDashboardSosRow(null).status, "UNKNOWN");
 });
 
 test("the dashboard client callable names match the Functions source exports", () => {
