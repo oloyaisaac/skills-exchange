@@ -42,6 +42,19 @@ test("FULL-060: canonical terminal strings still retain their existing evidence 
     const original = row({ status, successEvidenceVersion: 1, escrowLockedAt: 1234, ...currentJobReferenceEvidence });
     const { store, poll } = await fixture(t, original);const out = await poll();
     assert.equal(out.status, expected);assert.equal(out.escrowLocked, locked);
-    assert.deepEqual(store.rows("momo_transactions").get("payment"), original);assert.deepEqual(store.writes, []);
+    assert.deepEqual(store.rows("momo_transactions").get("payment"), original);
+    // FULL-028: the only thing a settled push may write is its own bounded retry record. No payment,
+    // job or notification document is created by polling, and the retry record says truthfully that
+    // no device accepted the push instead of pretending it was delivered.
+    const pushes = store.writes.filter(write => write.collection === "push_outbox");
+    if (expected === "SUCCESSFUL") {
+      assert.equal(pushes.length, 1);
+      assert.equal(pushes[0].value.lastOutcome, "no_token");
+      assert.equal(pushes[0].value.attempts, 1);
+    } else {
+      // Nothing settled, so nothing was announced and nothing is queued.
+      assert.equal(pushes.length, 0);
+    }
+    assert.deepEqual(store.writes.filter(write => write.collection !== "push_outbox"), []);
   }
 });

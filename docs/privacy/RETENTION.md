@@ -19,6 +19,7 @@ than trusting this table.
 | Category | Collection (scope) | Timestamp field | Window | Action |
 |---|---|---|---|---|
 | `notifications` | `notifications` | `createdAt` | 90 days | PURGE |
+| `push_outbox` | `push_outbox` | `createdAt` | 1 day | PURGE |
 | `crash_reports` | Firebase Crashlytics (managed service, **not in Firestore**) | n/a — retention is set in the Crashlytics console | 90 days | PURGE — console setting; verify it, because nothing in this repo can enforce it |
 | `chat_messages` | `messages` (collection group) | `timestamp` | 365 days | ANONYMISE (`body`, `text`, `senderName`, `attachmentUrl`) |
 | `sos_incidents` | `sosIncidents` | `raisedAt` | 365 days | ANONYMISE (`latitude`, `longitude`, `address`, `landmark`, `notes`) |
@@ -35,6 +36,12 @@ field is written only after successful erasure, so an incomplete purge has no ti
 selected by the sweep; its fence remains until a retry completes. After success, the UID-only fence is
 eligible for purge three years later. This is an anti-resurrection and in-flight-interaction safeguard,
 not a user profile or contact record.
+
+`push_outbox` is the durable retry queue for a push no device accepted (FULL-028). The 5 minute
+`sweepPushOutbox` function deletes a record when it is delivered or when the notification expires (at
+most 60 minutes, and at most three attempts); this row is the backstop for the case where that sweep
+is not running. The collection is server-only — no client rule matches it — and it is deliberately not
+an audit record: it holds notification text, so it is removed rather than anonymised.
 
 **Why chat and SOS are anonymised rather than deleted:** both may be evidence in a dispute or a
 safety investigation inside the window, so the record's shape stays and the personal content goes.

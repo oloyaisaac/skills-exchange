@@ -28,7 +28,7 @@ this assignment and were not edited.
 | FULL-025 | Dispatch eligibility and pauses | TESTING | P0 | Q2 marketplace (existing impl) | — | pre-existing impl; local suite pass |
 | FULL-026 | Real provider directory | NOT_STARTED | P1 | Q3 lifecycle external/device | FULL-025 | not started / blocked |
 | FULL-027 | Accurate location | NOT_STARTED | P1 | Q3 lifecycle external/device | FULL-026 | not started / blocked |
-| FULL-028 | Durable notifications | NOT_STARTED | P1 | Q3 lifecycle external/device | FULL-024 | partial source; acceptance incomplete |
+| FULL-028 | Durable notifications | NOT_STARTED | P1 | Q3 lifecycle external/device | FULL-024 | implemented this session: durable push outbox (3 attempts/60 min, 5-min sweep, retention backstop); FCM/handset + deployment evidence missing; NOT DONE |
 | FULL-029 | Reliable chat and pagination | IMPLEMENTING | P1 | Q3 lifecycle external/device | — | not started / blocked |
 | FULL-030 | Executed secure recovery | NOT_STARTED | P1 | Q4 operator/recovery decision | — | not started / blocked |
 | FULL-031 | Incapacity operator lifecycle | NOT_STARTED | P1 | Q4 operator/recovery decision | FULL-019 | not started / blocked |
