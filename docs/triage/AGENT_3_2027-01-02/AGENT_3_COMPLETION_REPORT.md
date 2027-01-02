@@ -126,12 +126,25 @@ counts 312 -> 315 (Callable handlers row, `functions-handlers` step text, emulat
 | `node --test test/callables/accountDeletionScope.test.mjs` | 10/10 pass |
 | `npm run test:callables` | `# tests 777`, `# pass 777`, `# fail 0` |
 | `npm run lint` (`functions/`) | exit 0 |
-| `node --check functions/test/handlers/accountDeletionScope.emulator.mjs` | exit 0 (parse only — the suite itself needs the emulator) |
+| `node test/handlers/accountDeletionScope.emulator.mjs` (no emulator) | fails at the deliberate `FIRESTORE_EMULATOR_HOST` assertion — proves the import graph resolves and that it cannot run without the emulator |
+| CI `Backend handler tests (Firestore emulator)`, run 53296412252 | **pass** — 315 handler tests, 0 fail, including the 3 new FULL-045 cases |
 | `node scripts/check_suite_counts.mjs` (root) | OK — 315 Backend handlers, 3276 unit, 777 callables |
 | all 147 `scripts/check_*.mjs` (root) | 146 pass; `check_lint_report.mjs` fails only because `app/build/reports/lint-results-debug.xml` needs Gradle/Java (pre-existing, infrastructure) |
 
-**Not run:** the emulator suite itself (`firebase emulators:exec` unavailable). CI is the only evidence for it;
-it is not claimed as locally executed.
+**Emulator execution (CI, not local).** The suite cannot run in this sandbox (no Java/Firebase emulator), so
+`firebase emulators:exec` ran it in the `functions-handlers` job:
+
+- First run (`53295711404`, job `165049931818`) **failed at import time**: `admin.firestore()` was called
+  without an initialized app (`FirebaseAppError: The default Firebase app does not exist`), unlike the
+  `functionsTest(...)`-based files. The log was published to the repository's `ci-logs-handlers` branch and
+  read back; 313 tests, 312 pass, 1 file-level failure.
+- Fix: the file now follows the existing standalone-emulator convention — named `admin.initializeApp({projectId}, …)`,
+  `FIRESTORE_EMULATOR_HOST` and `demo-` project assertions, `app.delete()` in `after`.
+- Second run (`53296412252`, job `165052164204`) **passed**: the `Backend handler tests (Firestore emulator)`
+  check is green, which requires `# pass 315` and `# fail 0` on that suite. The three new FULL-045 cases
+  therefore executed against a real Firestore emulator, not only against `FakeFirestore`.
+
+This is CI-emulator evidence, not device/staging acceptance, and it does not make the story DONE.
 
 ## 4. D-86 payment boundary
 
@@ -294,7 +307,8 @@ retention.
   scope + this report) into `main`; merge commit `fbcae9d2ebab0d5df250d60ea0cd50005ca0c97d`, merged
   2027-01-02T12:04:23Z. Before merging, `gh pr checks 297 --watch` exited 0: the CI suite, Android build and
   CodeRabbit all passed on the PR head.
-- **Second increment** (real-Firestore emulator evidence for FULL-045, §3.1): committed on
-  `arena/0031b87b-skills-exchange` and pushed; its PR is opened and watched separately.
+- **Second increment — PR #300** (real-Firestore emulator evidence for FULL-045, §3.1): opened, first CI run
+  failed at import time and was fixed (`90523a0`), second run green across CI + Android + CodeRabbit, then
+  merged to `main`.
 - Nothing was deployed. Merging a PR is not product acceptance: `prd.json` is unchanged and no story is
   marked DONE.
