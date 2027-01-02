@@ -5,9 +5,13 @@
 // nobody had decided how long they were needed. "We keep everything" is not a neutral default under
 // the DPPA — it is a failure of storage limitation.
 //
-// The scheduled sweep reads `RETENTION_POLICY` only. `LEGAL_HOLDS` is a declarative catalog; it is
-// not consulted by the sweep. Tests can detect collection-name overlaps between the two catalogs,
-// but that check neither changes the sweep nor implements a held-record lifecycle.
+// The scheduled sweep reads `RETENTION_POLICY` for expiry. INT-011: live-dispute holds derived by
+// `heldDocumentPaths` ARE consulted by the planner (`planRetentionSweep` checks the hold before the
+// clock), so an open dispute blocks expiry for its job's records. `LEGAL_HOLDS` remains a declarative
+// catalog of statutory floors: it is not applied as an expiry extension, and the known
+// `reconciliation_reports` conflict (400-day sweep row vs 2,555-day declared hold) is still open for
+// a legal decision rather than silently resolved here. Tests can detect collection-name overlaps
+// between the two catalogs, but that check neither changes the sweep nor implements a held lifecycle.
 
 export type RetentionAction = "PURGE" | "ANONYMISE";
 
@@ -263,6 +267,9 @@ export function toMillis(value: unknown): number | null {
 
 export interface SweepDoc {
   id: string;
+  /** Full document path when the caller has it; needed to scope a hold to one document among
+   *  same-id documents swept as a collection group (AUDIT-R28). */
+  path?: string;
   data: Record<string, unknown>;
 }
 
@@ -280,12 +287,21 @@ export interface SweepPlan {
  *
  * `maxActions` bounds a single run so a backlog cannot turn into an unbounded write burst; whatever
  * is left over is planned again on the next run.
+ *
+ * INT-011: a document under a legal hold (`heldPaths`, from `heldDocumentPaths` over live disputes,
+ * or `heldIds` for callers without paths) is RETAINED before the clock is consulted -- the same
+ * ordering `dataRights.retentionDecision` states. The hold is checked per document PATH when paths
+ * are supplied, because a bare id is not unique in a collection-group sweep: holding `jobs/a/.../m1`
+ * must not retain `jobs/b/.../m1`, and vice versa. The execution loop in `index.ts` keeps its own
+ * per-path check as defence in depth for exactly that shared-id case.
  */
 export function planRetentionSweep(input: {
   categoryId: string;
   now: number;
   docs: SweepDoc[];
   maxActions?: number;
+  heldPaths?: ReadonlySet<string>;
+  heldIds?: ReadonlySet<string>;
 }): SweepPlan {
   const category = categoryById(input.categoryId);
   if (!category) throw new Error(`unknown retention category '${input.categoryId}'`);
@@ -301,6 +317,12 @@ export function planRetentionSweep(input: {
   };
 
   for (const doc of input.docs) {
+    // Hold before clock (INT-011): an expired record under an active hold survives this sweep.
+    const held = (doc.path !== undefined && input.heldPaths?.has(doc.path)) || input.heldIds?.has(doc.id);
+    if (held) {
+      plan.retained += 1;
+      continue;
+    }
     const decision = decideRetention(category.id, doc.data[category.timestampField], input.now);
     if (decision.dueAt === null) {
       plan.undatedIds.push(doc.id);

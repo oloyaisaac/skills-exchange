@@ -133,20 +133,32 @@ device acceptance, deployment, provider calls, legal review. These are not claim
 | `npm run build` (`functions/`) | exit 0 |
 | `npm run lint` (`functions/`) | exit 0 |
 | `node --test test/pushOutbox.test.mjs test/callables/pushOutboxFlow.test.mjs` | 12/12 pass |
-| `npm test` (`functions/`) | `# tests 3288`, `# pass 3288`, `# fail 0` (2510 pure-core + 778 callables) |
+| `npm test` (`functions/`) | `# tests 3306`, `# pass 3306`, `# fail 0` (2528 pure-core + 778 callables; after merging `origin/main` PR #298) |
 | `npm run test:callables` | `# tests 778`, `# pass 778`, `# fail 0` |
-| `npm run test:coverage` | exit 0; all files 95.42 % lines / 90.01 % branches / 95.01 % functions; `pushOutbox.js` 100 % lines |
-| `node scripts/check_suite_counts.mjs` (root) | OK — 3288 unit, 778 callables (CI pins and `docs/qa/TEST_STRATEGY.md` updated to match) |
+| `npm run test:coverage` | exit 0; all files 95.43 % lines / 90.05 % branches / 95.03 % functions; `pushOutbox.js` 98.38 % lines (162-164 are the catch-path lines the pure suite cannot drive) |
+| `node scripts/check_suite_counts.mjs` (root) | OK — 3306 unit, 778 callables, 317 handler emulator tests (CI pins and `docs/qa/TEST_STRATEGY.md` updated to match) |
 | `node scripts/check_pure_suite_isolation.mjs` | pass (158 pure-core files, none loading the entry point) |
 | `node scripts/check_query_limits.mjs` | pass after adding the `.where("nextAttemptAt","<= now)` filter — the guard correctly rejected a filtered-less `limit()` sweep |
 | `node scripts/check_retention_targets.mjs` | pass (11 policy rows, including the new `push_outbox`) |
-| `node scripts/report_coverage_transparency.mjs --check-docs` | OK (5 docs, 18327/47092 compiled lines, 38.9 %) |
+| `node scripts/report_coverage_transparency.mjs --check-docs` | OK (5 docs, 18433/47340 compiled lines, 38.9 %) |
 | all 147 `scripts/check_*.mjs` | 146 pass; `check_lint_report.mjs` fails only for the missing Gradle lint report (infrastructure) |
 
 `functions/test/handlers/pushOutbox.emulator.mjs` adds two real-Firestore cases for the outbox (one
 notification is one row after a repeat send; due/expired transitions delete rather than accumulate).
 They run in the `functions-handlers` CI job, whose handler pin moved 315 → 317 (and the same numbers in
 `docs/qa/TEST_STRATEGY.md`).
+
+Two CI-only failures on this increment were diagnosed from the repository's own `ci-logs-handlers` branch
+and fixed, and both are recorded here because each was a real assertion about real behaviour:
+(1) the first run's emulator case wrote 1970 timestamps, which the new `push_outbox` retention row purges
+older than a day while the handler suites share one emulator — the timestamps are now the real clock;
+(2) a repeated send of the same notification re-arms the backoff from its own write time, so a sweep at
+the first attempt's backoff is correctly not due — the case now measures from the second write.
+
+`origin/main` moved while this branch was open (PR #298 from another work package). The merge conflict
+was in the shared count pins and `docs/qa/TEST_STRATEGY.md`; both were re-derived from a full local run
+of the merged tree (3306 unit / 778 callables / 317 handler) rather than picked from either side, and
+all guards were re-run green afterwards.
 
 **Not run locally:** the outbox against a real Firestore emulator or FCM — CI executes the emulator
 suite; only the module import and the deliberate emulator-host assertion were checked here. The scheduled

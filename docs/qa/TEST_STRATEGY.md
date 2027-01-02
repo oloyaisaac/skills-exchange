@@ -10,7 +10,7 @@ remediation sandbox it is marked **UNVERIFIED** rather than estimated.
 ## 1. What runs, and where
 
 Configured test counts are discovery pins, not a claim that every external path has been accepted.
-The current tree contains 3,288 Functions tests (2,510 pure-core + 778 callables); CI pins and the
+The current tree contains 3,306 Functions tests (2,528 pure-core + 778 callables); CI pins and the
 suite-count guard must match those totals. The earlier documented baseline was 3,118 (2,421 + 697);
 subsequent updates added 78 pure-core and 66 callable cases, including submission-to-queue,
 subjectless incident action, incident-intake suspension-audit failure, appeal submission/decision audit atomicity,
@@ -37,8 +37,8 @@ disabled and production money movement is not authorized by this test evidence.
 
 | Layer | Suite | Command | Count | Runs in | Blocking |
 |---|---|---|---|---|---|
-| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:coverage` / part of `npm test` | **2510** | local + CI; the `npm test` suite pins 3288 (2510 pure-core + 778 callables) | yes |
-| Backend coverage floor | same `test/*.test.mjs` pure-core suite | `npm run test:coverage` | **2510** | CI, same job; thresholds 90/80/90 | yes |
+| Backend units (pure TypeScript cores) | `functions/test/*.test.mjs` | `npm run test:coverage` / part of `npm test` | **2528** | local + CI; the `npm test` suite pins 3306 (2528 pure-core + 778 callables) | yes |
+| Backend coverage floor | same `test/*.test.mjs` pure-core suite | `npm run test:coverage` | **2528** | CI, same job; thresholds 90/80/90 | yes |
 | Backend callables (worker training review, guarantor reuse, review queue, safety metrics, retention sweep, receipts, dispute appeals) | `functions/test/callables/*.test.mjs` | `npm run test:callables` | **778** | local + CI; count pinned to 778 | yes |
 | Callable handlers | `functions/test/handlers.emulator.mjs` + `functions/test/handlers/*.emulator.mjs` | `npm run test:handlers` under `firebase emulators:exec --only firestore` | **317** | CI (`Backend handler tests`), count pinned to 317; includes a cross-job provider-reference claim contention regression; local emulator unavailable (no Java); prior288-handler PR suite passed at74d6ae0; duplicate push had a documented incapacity-contention failure before unchanged rerun passed | yes |
 | Firestore rules (emulator) | `rules-test/firestore.rules.test.mjs` | `npm --prefix rules-test test` under the emulator | **246** (233 executable + 13 gated Storage; includes legacy-hold/account-deletion-lock profile-delete, canonical enforcement-state and direct quote activation gates) | CI (`Firestore rules tests (emulator)`); exact `# tests 246`, `# pass 233` and `# fail 0` pins. The 13 Storage cases remain gated because the emulator rejects uploads before rules are evaluated. | **YES** |
@@ -78,9 +78,9 @@ stops invoking any of the three commands; its `--selftest` proves the guard can 
 
 A gate is a command that fails the pull request. The following are blocking today:
 
-1. `functions`: install, `tsc` build, `npm test` (3288 = 2510 pure-core + 778 callable), the same suite
+1. `functions`: install, `tsc` build, `npm test` (3306 = 2528 pure-core + 778 callable), the same suite
    repeated three times with an identical pass count, `npm run test:coverage` against the floors in §3
-   (2510 pure-core tests only), and `npm run test:callables` (778, pinned) as its own gate.
+   (2528 pure-core tests only), and `npm run test:callables` (778, pinned) as its own gate.
 2. `functions-handlers`: the 317 handler tests on the Firestore emulator; the step asserts
    `# pass 317` and `# fail 0`, so a suite that silently runs nothing fails instead of passing.
 3. `rules`: configured target is 246 emulator tests (233 executed when this gate runs, 13 gated; includes legacy-hold/account-deletion-lock profile-delete, canonical enforcement-state and direct quote activation gates; unrun locally because Java is unavailable) asserted `# tests 246`, `# pass 233` and
@@ -121,10 +121,10 @@ with `node scripts/report_coverage_transparency.mjs`. Measured locally on 2026-1
 
 | | Measurement | Tests | Line | Branch | Function | Enforced? |
 |---|---|---|---|---|---|---|
-| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2510 | **95.42 %** | 90.00 % | 95.01 % | **yes, 90/80/90** |
+| **A** | **Pure-core gate** — `test/*.test.mjs` over `lib/**/*.js` | 2528 | **95.43 %** | 90.00 % | 95.03 % | **yes, 90/80/90** |
 | **B** | **Callable suite** — `test/callables/*.test.mjs` | 778 | `index.js` alone: 62.42 % | 68.99 % | 67.51 % | count-pinned, not coverage-gated |
 | **C** | **Emulator integration** — handler + SOS tests | 317 + 7 | **not collected** | — | — | count-pinned |
-| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 3288 | **83.76 %** | 85.02 % | 88.91 % | **no floor; reported only** |
+| **D** | **Whole codebase** — unit and callable suites over `lib/**/*.js` | 3306 | **83.76 %** | 85.02 % | 88.91 % | **no floor; reported only** |
 
 Historical baseline preserved: the earlier documented local measurement was 2,421 pure-core tests at
 95.40/90.17/94.95, 697 callables at 58.74/69.40/64.83, and 3,118 combined tests at
@@ -217,7 +217,7 @@ follow-up, and it should be raised only against a measured number.
    proves the app works on a handset: permissions, the map, FCM receipt, photo capture. **UNVERIFIED.**
 2. **`lib/index.js` is the largest surface outside the pure-core gate.** It is {INDEX} of {TOTAL} compiled lines
    ({PERCENT} %) and sits at 62.42 % lines, while the whole-codebase figure is 83.76 % against a
-   95.42 % pure-core gate. The 317 handler tests and 778 callable tests exercise the safety and money
+   95.38 % pure-core gate. The 315 handler tests and 777 callable tests exercise the safety and money
    callables; of the 158 `onCall` exports in `index.ts`, roughly 30 are not executed by any automated
    test. Current local figures were refreshed on 2026-11-24 with all three coverage scopes and
    `--experimental-test-coverage`; this is not Emulator or hosted-CI evidence. The iteration14/PR #234

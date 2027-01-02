@@ -309,7 +309,7 @@ import {
   triageMessage,
 } from "./reports";
 import type { ReportRecord, ReportStatus } from "./reports";
-import { applyRating, displayRating, ratingDocumentId, reviewRating } from "./ratingsCore";
+import { applyRating, decideProviderReviewResponse, displayRating, ratingDocumentId, reviewRating } from "./ratingsCore";
 import { describeSosDispatch, dispatchChatMessage } from "./sosStatus";
 import { executeRefundProviderStage } from "./refundProviderOutcome";
 import { decideRefundStatus, customerPaidUgx, refundPendingEscrowStatus, cancellationCollectedUgx, resolveRefundFunding } from "./refundStatus";
@@ -393,6 +393,7 @@ import {
   isDashboardRoleSetAllowlisted,
   projectDashboardDisputeRow,
   projectDashboardKycRow,
+  projectDashboardSosRow,
   projectDashboardSupportRow,
   projectDashboardTrainingRow,
   type AdminDashboardQueueKind,
@@ -655,7 +656,7 @@ import {
   validateRevision,
   type Revision,
 } from "./jobInvoicing";
-import { decideRecovery, isOverdue } from "./accountRecovery";
+import { decideRecovery, extractRecoveryApplicant, extractRecoveryReviewers, isOverdue } from "./accountRecovery";
 import {
   type RefusalReason,
   findRepeatedDenials,
@@ -1061,45 +1062,23 @@ export const reviewAccountRecovery = functions.runWith(callable()).https.onCall(
 /** Statuses a decision may act on. A request already GRANTED/REFUSED/WITHDRAWN is not decidable. */
 const RECOVERY_DECIDABLE: readonly string[] = ["SUBMITTED", "AWAITING_EVIDENCE", "UNDER_REVIEW"];
 
-/** The recorded reviewers on a request, under either supported persisted shape. */
+/** The recorded reviewers on a request, under either supported persisted shape. SAFETY-014: the
+ *  extraction is pure in accountRecovery.ts (unit-tested there); this wrapper only translates a
+ *  malformed history into the callable's failed-precondition refusal. */
 function recoveryReviewers(request: Record<string, unknown>): Set<string> {
-  const out = new Set<string>();
-  const addReviewer = (value: unknown): void => {
-    if (typeof value !== "string" || !value.trim() || value !== value.trim()) {
-      throw new functions.https.HttpsError(
-        "failed-precondition",
-        "The recovery review history is malformed and must be reconciled before it can be decided."
-      );
-    }
-    out.add(value);
-  };
-
-  if (request.reviewedBy !== undefined) addReviewer(request.reviewedBy);
-  const log = request.reviewLog;
-  if (log !== undefined) {
-    if (!Array.isArray(log)) {
-      throw new functions.https.HttpsError(
-        "failed-precondition",
-        "The recovery review history is malformed and must be reconciled before it can be decided."
-      );
-    }
-    for (const entry of log) {
-      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
-        throw new functions.https.HttpsError(
-          "failed-precondition",
-          "The recovery review history is malformed and must be reconciled before it can be decided."
-        );
-      }
-      addReviewer((entry as Record<string, unknown>).reviewedBy);
-    }
+  const extracted = extractRecoveryReviewers(request);
+  if (!extracted.ok) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "The recovery review history is malformed and must be reconciled before it can be decided."
+    );
   }
-  return out;
+  return new Set(extracted.reviewers);
 }
 
 /** The applicant of a recovery, under either field name the writers have used. */
 function recoveryApplicant(request: Record<string, unknown>): string {
-  const applicant = request.applicantUid ?? request.requestedBy ?? request.uid;
-  return typeof applicant === "string" ? applicant : "";
+  return extractRecoveryApplicant(request);
 }
 
 export const decideAccountRecovery = functions.runWith(callable()).https.onCall(async (data, context) => {
@@ -5096,10 +5075,16 @@ export const applyRetentionPolicy = functions.pubsub.schedule("every 24 hours").
       // running. A retention job more eager than the dispute system is a data-loss bug wearing a
       // compliance hat.
       const heldIds = await idsUnderActiveDispute(candidates);
+      // INT-011: the planner itself now honours the hold (checked before the clock, scoped by full
+      // path), so a held record is never planned for purge/anonymise. The per-path checks in the
+      // execution loops below stay as defence in depth for same-id collection-group siblings: the
+      // plan carries bare ids, execution resolves them to every ref, and the held sibling must
+      // still be skipped there.
       const plan = planRetentionSweep({
         categoryId: category.id,
         now,
-        docs: candidates.map((candidate) => ({ id: candidate.id, data: candidate.data })),
+        docs: candidates.map((candidate) => ({ id: candidate.id, path: candidate.ref.path, data: candidate.data })),
+        heldPaths: heldIds,
         maxActions: RETENTION_BATCH_SIZE,
       });
       // AUDIT-R28: a plan carries bare Firestore document ids, which are only unique WITHIN a
@@ -11815,6 +11800,80 @@ export const reportReview = functions.runWith(callable()).https.onCall(rateLimit
 }));
 
 /**
+ * GAP-013: the provider a review is about posts ONE response to it.
+ *
+ * The decision is `decideProviderReviewResponse` in ratingsCore.ts (subject-only, one response,
+ * bounded text, nothing against a hidden review). This callable's only jobs are the ones a pure
+ * function cannot do: resolving the review (the public profile carries only the opaque
+ * `publicReviewId`, never the private rating id -- the same resolution `reportReview` uses), and
+ * running the check INSIDE the transaction that writes, so two concurrent responses cannot both
+ * observe "no response yet" and both land. The loser is refused ALREADY_RESPONDED; the first
+ * response is never overwritten.
+ *
+ * The response is stored on the rating document (`providerResponse` / `providerResponseAt` /
+ * `providerResponseByUid`). Only a publicly shared, visible review surfaces it, through
+ * `projectPublicReviews` -- a private rating's response stays on the private document, readable
+ * only by its two parties under the ratings rules (client writes are already `if false`).
+ */
+export const respondToReview = functions.runWith(callable()).https.onCall(rateLimited("respondToReview", async (data, context) => {
+  if (!context.auth) {
+    throw new functions.https.HttpsError("unauthenticated", "Sign in to respond to a review.");
+  }
+  const requestedReviewId = typeof data?.reviewId === "string" ? data.reviewId.trim() : "";
+  if (!requestedReviewId) {
+    throw new functions.https.HttpsError("invalid-argument", "Missing required parameter: reviewId.");
+  }
+  const responderUid = context.auth.uid;
+
+  let reviewRef = db.collection("ratings").doc(requestedReviewId);
+  const direct = await reviewRef.get();
+  if (!direct.exists) {
+    const byPublicId = await db.collection("ratings").where("publicReviewId", "==", requestedReviewId).limit(1).get();
+    if (byPublicId.empty) {
+      throw new functions.https.HttpsError("not-found", "That review does not exist.");
+    }
+    reviewRef = byPublicId.docs[0].ref;
+  }
+
+  const now = Date.now();
+  const outcome = await db.runTransaction(async (transaction) => {
+    const snap = await transaction.get(reviewRef);
+    if (!snap.exists) {
+      throw new functions.https.HttpsError("not-found", "That review does not exist.");
+    }
+    const rating = snap.data() as Record<string, unknown>;
+    const decision = decideProviderReviewResponse({
+      responderUid,
+      subjectUid: String(rating.toUid || ""),
+      response: data?.response,
+      existingResponse: rating.providerResponse,
+      visibility: rating.visibility,
+    });
+    if (!decision.ok) return decision;
+    transaction.update(reviewRef, {
+      providerResponse: decision.response,
+      providerResponseAt: now,
+      providerResponseByUid: responderUid,
+    });
+    return decision;
+  });
+
+  if (!outcome.ok) {
+    throw new functions.https.HttpsError(
+      outcome.code === "NOT_THE_PROVIDER" ? "permission-denied" : "failed-precondition",
+      outcome.message || "That response cannot be recorded.",
+      { code: outcome.code },
+    );
+  }
+  return {
+    success: true,
+    reviewId: reviewRef.id,
+    respondedAt: now,
+    message: "Your response is recorded. It appears under the review on your profile.",
+  };
+}));
+
+/**
  * GAP-010: submit a licence reference for a regulated trade.
  *
  * The worker cannot write `trade_licences` -- the rules refuse every client write, which is the whole
@@ -14186,6 +14245,10 @@ export const getPublicProviderProfile = functions.runWith(callable()).https.onCa
       stars: doc.get("stars"),
       text: doc.get("review"),
       createdAt: timestampMillis(doc.get("createdAt")),
+      // GAP-013: the provider's single response rides the same consent/moderation gate as the
+      // review text above -- projectPublicReviews only emits it for a publicly shared review.
+      providerResponse: doc.get("providerResponse"),
+      providerResponseAt: timestampMillis(doc.get("providerResponseAt")),
     })), 20);
 
     return {
@@ -17666,12 +17729,16 @@ const ADMIN_DASHBOARD_QUEUE_CAPABILITY: Readonly<Record<AdminDashboardQueueKind,
   training: "verification.review",
   disputes: "dispute.read",
   support: "support.ticket.manage",
+  // REM-082: the same capability as getSosQueue. The summary feed projects no location; the
+  // precise-coordinate desk surface remains getSosQueue under its own fixed purpose.
+  sos: "incident.read",
 };
 
 const DASHBOARD_QUEUE_PURPOSE: Readonly<Record<Exclude<AdminDashboardQueueKind, "disputes">, string>> = {
   kyc: "operator_dashboard:kyc_queue",
   training: "operator_dashboard:training_queue",
   support: "operator_dashboard:support_queue",
+  sos: "operator_dashboard:sos_queue",
 };
 
 const DASHBOARD_DISPUTE_PURPOSE_CODES = [
@@ -17833,6 +17900,38 @@ export const getOperatorDashboardQueue = functions.runWith(callable()).https.onC
     }));
     await recordSensitiveRead({ actorUid, recordType: "admin_dashboard_dispute_queue", outcome: "GRANTED", purposeRef, resultCount: rows.length, failClosed: true });
     return { kind, count: rows.length, hasMore: disputeCaseReference ? false : snapshot.size === limit, rows };
+  }
+
+  if (kind === "sos") {
+    // REM-082: live incidents only. Two equality queries merged in memory rather than
+    // `where(status, in) + orderBy(raisedAt)`, which would need a composite index that does not
+    // exist for sosIncidents -- and a newest-first window over ALL incidents could hide an ACTIVE
+    // emergency behind a page of resolved ones. Equality-only reads merged newest-first cannot
+    // miss a live incident below the newest `limit` resolved records.
+    const [activeSnapshot, acknowledgedSnapshot] = await Promise.all([
+      db.collection("sosIncidents")
+        .where("status", "==", "ACTIVE")
+        .select("status", "raisedAt", "acknowledgedAt")
+        .limit(limit)
+        .get(),
+      db.collection("sosIncidents")
+        .where("status", "==", "ACKNOWLEDGED")
+        .select("status", "raisedAt", "acknowledgedAt")
+        .limit(limit)
+        .get(),
+    ]);
+    const live = [...activeSnapshot.docs, ...acknowledgedSnapshot.docs]
+      .map((doc) => ({
+        status: doc.get("status"),
+        raisedAt: doc.get("raisedAt"),
+        acknowledgedAt: doc.get("acknowledgedAt"),
+      }))
+      .sort((left, right) =>
+        (dashboardTimestamp(right.raisedAt) ?? 0) - (dashboardTimestamp(left.raisedAt) ?? 0))
+      .slice(0, limit);
+    const rows = live.map((row) => projectDashboardSosRow(row));
+    await recordSensitiveRead({ actorUid, recordType: "admin_dashboard_sos_queue", outcome: "GRANTED", purposeRef, resultCount: rows.length, failClosed: true });
+    return { kind, count: rows.length, hasMore: activeSnapshot.size === limit || acknowledgedSnapshot.size === limit, rows };
   }
 
   const snapshot = await db.collection("support_tickets")
@@ -20492,17 +20591,27 @@ export const sweepDispatchWindows = functions
     const ports = dispatchPorts();
     let dispatched = 0;
     let failed = 0;
+    // INT-003: a job the runner refuses is a SKIP, not a dispatch and not a failure -- most often
+    // NO_LOCATION (D-2026-11-24-2: no pinned coordinates, no guessed district centroid). The runner
+    // records the visible reason on the job via recordOutcome; the sweep must also SAY how many it
+    // skipped, or "0 dispatched, 0 failed" reads as a quiet minute when every job lacked coordinates.
+    let skipped = 0;
+    let noLocation = 0;
     for (const jobId of jobIds) {
       try {
         const result = await runDispatchTick(jobId, ports, { now, config });
         if (result.action === "DISPATCHED") dispatched += 1;
+        else if (result.action === "SKIPPED" || result.action === "STOPPED") {
+          skipped += 1;
+          if (result.outcome === "NO_LOCATION") noLocation += 1;
+        }
       } catch (error) {
         failed += 1;
         console.error("Dispatch sweep step failed", { jobId, error: scrubForLog(error) });
       }
     }
     console.log(
-      `Dispatch sweep: ${jobIds.size} job(s) (${newJobs.size} new, ${activeAttempts.size} in flight), ${dispatched} dispatched, ${failed} failed.`
+      `Dispatch sweep: ${jobIds.size} job(s) (${newJobs.size} new, ${activeAttempts.size} in flight), ${dispatched} dispatched, ${skipped} skipped (${noLocation} NO_LOCATION), ${failed} failed.`
     );
     return null;
   });

@@ -235,6 +235,30 @@ test("public review projection requires explicit consent, visible moderation and
   }))).length, 20);
 });
 
+test("GAP-013: a valid provider response rides the public review; malformed ones are omitted", () => {
+  const base = {
+    publicReviewId: "opaqueReviewId_1234567890", sharePublicly: true, visibility: "VISIBLE",
+    stars: 2, text: "Late once.", createdAt: NOW,
+  };
+  const withResponse = projectPublicReviews([{
+    ...base, providerResponse: "  Apologies -- the matatu broke down that morning.  ", providerResponseAt: NOW + 60_000,
+  }]);
+  assert.equal(withResponse[0].providerResponse, "Apologies -- the matatu broke down that morning.");
+  assert.equal(withResponse[0].providerResponseAt, NOW + 60_000);
+
+  // Absent on the ordinary path: no keys at all, so older clients/deep-equal readers are unaffected.
+  const plain = projectPublicReviews([base]);
+  assert.equal(Object.hasOwn(plain[0], "providerResponse"), false);
+
+  // A response predating its review, an over-long one, and one on a non-consented review never surface.
+  const stale = projectPublicReviews([{ ...base, providerResponse: "Too early.", providerResponseAt: NOW - 1 }]);
+  assert.equal(Object.hasOwn(stale[0], "providerResponse"), false);
+  const long = projectPublicReviews([{ ...base, providerResponse: "x".repeat(1_001), providerResponseAt: NOW + 1 }]);
+  assert.equal(Object.hasOwn(long[0], "providerResponse"), false);
+  const unconsented = projectPublicReviews([{ ...base, sharePublicly: false, providerResponse: "Hidden.", providerResponseAt: NOW + 1 }]);
+  assert.equal(unconsented.length, 0);
+});
+
 test("targeted service-request and standalone contact validators reject malformed or unauthorized data", () => {
   assert.equal(normalizeProviderContactMessage("  Hello\r\nthere  "), "Hello\nthere");
   assert.equal(normalizeProviderContactMessage("  \n  "), null);
@@ -288,6 +312,8 @@ test("callable wiring protects owner drafts, bounded public reads, review report
     "messages must be fenced atomically with account erasure");
   assert.match(index, /visible: doc\.get\("visibility"\) === undefined \|\| doc\.get\("visibility"\) === null \|\| doc\.get\("visibility"\) === "VISIBLE"/);
   assert.match(index, /export const reportReview = functions\.runWith\(callable\(\)\)\.https\.onCall\(rateLimited\("reportReview"/);
+  assert.match(index, /export const respondToReview = functions\.runWith\(callable\(\)\)\.https\.onCall\(rateLimited\("respondToReview"/, "GAP-013: one provider response per review, rate-limited like reporting");
+  assert.match(index, /respondToReview[\s\S]*?decideProviderReviewResponse\(/, "GAP-013: the response decision is the pure core, not inline ad-hoc checks");
   assert.match(index, /where\("publicReviewId", "==", requestedReviewId\)/);
   assert.match(index, /export const createPublicProviderServiceRequest = functions\.runWith\(callable\(\)\)\.https\.onCall\(rateLimited\(/);
   assert.match(index, /export const getMyPublicProviderServiceRequests = functions\.runWith\(callable\(\)\)\.https\.onCall\(rateLimited\(/);
@@ -364,6 +390,7 @@ test("callable wiring protects owner drafts, bounded public reads, review report
   // the live index guard checks actual query coverage and rejects unused declarations.
   assert.equal(fields("ratings", ["toUid", "createdAt"]), true);
   assert.equal(RATE_POLICIES.reportReview.limit <= 10, true);
+  assert.equal(RATE_POLICIES.respondToReview.limit <= 10, true);
   assert.equal(RATE_POLICIES.getPublicProviderDirectory.limit, 12);
   assert.equal(RATE_POLICIES.getPublicProviderProfile.limit, 24);
   assert.equal(RATE_POLICIES.publishMyPublicProviderProfile.limit, 10);

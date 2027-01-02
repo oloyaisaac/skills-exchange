@@ -134,6 +134,57 @@ export type RecoveryDecision =
   | { kind: "AWAIT"; score: number; reason: string }
   | { kind: "REFUSE"; score: number; reason: string };
 
+/**
+ * SAFETY-014: who has reviewed a recovery request, and who filed it -- read from the persisted
+ * record. Separation of duties is decided from these values: an operator present in the reviewer
+ * set may not also decide the same request.
+ *
+ * This extraction lived in `index.ts`, throwing `HttpsError` inline, which made the rule
+ * untestable without a callable context. It is pure here and malformed history is a typed refusal;
+ * the callable turns that refusal into its existing failed-precondition error, unchanged.
+ */
+export type RecoveryReviewerExtraction =
+  | { ok: true; reviewers: ReadonlySet<string> }
+  | { ok: false; reason: "MALFORMED_REVIEW_HISTORY" };
+
+export function extractRecoveryReviewers(request: {
+  reviewedBy?: unknown;
+  reviewLog?: unknown;
+}): RecoveryReviewerExtraction {
+  const reviewers = new Set<string>();
+  const addReviewer = (value: unknown): boolean => {
+    if (typeof value !== "string" || !value.trim() || value !== value.trim()) return false;
+    reviewers.add(value);
+    return true;
+  };
+  if (request.reviewedBy !== undefined && !addReviewer(request.reviewedBy)) {
+    return { ok: false, reason: "MALFORMED_REVIEW_HISTORY" };
+  }
+  const log = request.reviewLog;
+  if (log !== undefined) {
+    if (!Array.isArray(log)) return { ok: false, reason: "MALFORMED_REVIEW_HISTORY" };
+    for (const entry of log) {
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+        return { ok: false, reason: "MALFORMED_REVIEW_HISTORY" };
+      }
+      if (!addReviewer((entry as Record<string, unknown>).reviewedBy)) {
+        return { ok: false, reason: "MALFORMED_REVIEW_HISTORY" };
+      }
+    }
+  }
+  return { ok: true, reviewers };
+}
+
+/** The applicant of a recovery, under either field name the writers have used. */
+export function extractRecoveryApplicant(request: {
+  applicantUid?: unknown;
+  requestedBy?: unknown;
+  uid?: unknown;
+}): string {
+  const applicant = request.applicantUid ?? request.requestedBy ?? request.uid;
+  return typeof applicant === "string" ? applicant : "";
+}
+
 /** Sum of distinct evidence kinds. Duplicates count once: two notes of the same check are still one check. */
 export function evidenceScore(evidence: RecoveryEvidence[]): number {
   const seen = new Set<EvidenceKind>();

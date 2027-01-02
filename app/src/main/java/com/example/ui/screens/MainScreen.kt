@@ -962,6 +962,7 @@ fun MainScreen(
     // Room entity or its account avatar/coordinates when the callable is unavailable.
     if (selectedPublicProviderUid != null) {
         val reviewReportState by viewModel.reviewReportState.collectAsStateWithLifecycle()
+        val reviewResponseState by viewModel.reviewResponseState.collectAsStateWithLifecycle()
         val publicProfileProvider = when (val profileState = publicProviderProfile) {
             is com.example.data.remote.PublicProviderProfileState.Loaded -> profileState.profile.provider
             is com.example.data.remote.PublicProviderProfileState.Refreshing -> profileState.profile.provider
@@ -978,13 +979,28 @@ fun MainScreen(
             },
             reviewReportIsError = reviewReportState is com.example.ui.viewmodel.ReviewReportUiState.Failed,
             reviewReportIsSubmitting = reviewReportState is com.example.ui.viewmodel.ReviewReportUiState.Filing,
+            reviewResponseMessage = when (val response = reviewResponseState) {
+                is com.example.ui.viewmodel.ReviewResponseUiState.Responded -> response.message
+                is com.example.ui.viewmodel.ReviewResponseUiState.Failed -> response.message
+                else -> null
+            },
+            reviewResponseIsError = reviewResponseState is com.example.ui.viewmodel.ReviewResponseUiState.Failed,
+            reviewResponseIsSubmitting = reviewResponseState is com.example.ui.viewmodel.ReviewResponseUiState.Responding,
             onDismiss = {
                 selectedPublicProviderUid = null
                 viewModel.closePublicProviderProfile()
                 viewModel.resetReviewReportState()
+                viewModel.resetReviewResponseState()
             },
             onReportReview = viewModel::reportReviewForModeration,
             onDismissReviewReport = viewModel::resetReviewReportState,
+            onRespondToReview = viewModel::respondToReview,
+            onDismissReviewResponse = {
+                viewModel.resetReviewResponseState()
+                // GAP-013: reload so a just-posted response appears under its review; a failed
+                // attempt also reloads harmlessly (the server state is unchanged).
+                selectedPublicProviderUid?.let(viewModel::loadPublicProviderProfile)
+            },
             onRetry = {
                 selectedPublicProviderUid?.let(viewModel::loadPublicProviderProfile)
             },

@@ -78,7 +78,10 @@ data class PublicProviderReview(
     val source: String,
     val freshness: PublicField.Freshness,
     val visibility: String,
-    val privacy: String
+    val privacy: String,
+    /** GAP-013: the provider's single response, when the server projected a valid one. */
+    val providerResponse: String? = null,
+    val providerResponseAtMillis: Long? = null
 )
 
 data class PublicRatingBreakdown(

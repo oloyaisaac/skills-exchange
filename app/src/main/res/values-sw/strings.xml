@@ -1615,4 +1615,33 @@
     <string name="provider_card_verification_confirmed">Imethibitishwa</string>
     <string name="provider_card_verification_not_confirmed">Haijathibitishwa</string>
     <string name="provider_card_verification_unconfirmed">Uthibitishaji haujathibitishwa</string>
+    <!-- GAP-013: provider review responses. -->
+    <string name="review_response_action">Jibu ukaguzi huu</string>
+    <string name="review_response_yours">Jibu lako</string>
+    <string name="review_response_sheet_title">JIBU UKAGUZI</string>
+    <string name="review_response_hint">Unapata jibu moja kwa kila ukaguzi, na haliwezi kubadilishwa baada ya kutumwa. Huonekana chini ya ukaguzi kwenye wasifu wako.</string>
+    <string name="review_response_label">Jibu lako</string>
+    <string name="review_response_length">%1$d / 1000</string>
+    <string name="review_response_send">Tuma jibu</string>
+    <string name="review_response_cancel">Ghairi</string>
+    <string name="review_response_ok">Jibu limetumwa</string>
+    <string name="review_response_failed">Jibu halikutumwa</string>
+    <string name="review_response_dismiss">Funga</string>
+    <!-- INT-012: data-correction request copy (Account Center). -->
+    <string name="account_correction_heading">SAHISHA TAARIFA ZANGU</string>
+    <string name="account_correction_info">Kama taarifa kwenye rekodi yako ni mbaya, tuma ombi la kusahihisha hapa. Rekodi yako haibadiliki kwa fomu hii: mwendeshaji huangalia thamani ya sasa na kutekeleza usahihisho. Hati za utambulisho, hali ya uhakiki na majukumu ya akaunti hayawezi kubadilishwa kwa njia hii.</string>
+    <string name="account_correction_field_full_name">Jina kamili</string>
+    <string name="account_correction_field_phone_number">Namba ya simu</string>
+    <string name="account_correction_field_email">Barua pepe</string>
+    <string name="account_correction_field_district">Wilaya</string>
+    <string name="account_correction_field_neighborhood">Mtaa</string>
+    <string name="account_correction_value_label">Thamani sahihi</string>
+    <string name="account_correction_current_value">Kwa sasa kwenye rekodi yako: %1$s</string>
+    <string name="account_correction_current_unknown">Seva husoma thamani ya sasa kutoka kwenye rekodi yako.</string>
+    <string name="account_correction_reason_label">Kwa nini thamani ya sasa si sahihi?</string>
+    <string name="account_correction_sending">Inatumwa...</string>
+    <string name="account_correction_send">Tuma ombi la kusahihisha</string>
+    <string name="account_correction_recorded">Ombi la kusahihisha limerekodiwa. Mwendeshaji ataangalia dhidi ya rekodi yako.</string>
+    <string name="account_correction_withdraw">Ondoa ombi hili</string>
+    <string name="account_correction_withdrawn">Ombi la kusahihisha limeondolewa.</string>
 </resources>

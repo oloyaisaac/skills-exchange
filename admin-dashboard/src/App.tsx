@@ -18,6 +18,7 @@ import {
   Search,
   ShieldCheck,
   ShieldEllipsis,
+  Siren,
   UsersRound,
   X,
 } from "lucide-react";
@@ -37,6 +38,7 @@ import {
 import {
   projectDisputeRows,
   projectKycRows,
+  projectSosRows,
   projectSupportRows,
   projectTrainingRows,
   type QueueRecord,
@@ -54,6 +56,7 @@ const ICONS = {
   disputes: FileSearch,
   support: MessageSquareText,
   audit: ShieldEllipsis,
+  sos: Siren,
 } as const;
 
 type LoadState<T> =
@@ -67,7 +70,7 @@ type PortalState =
   | { status: "signed-in"; user: User; access: ServerAdminAccess }
   | { status: "blocked"; reason: AccessBlockReason; userEmail?: string };
 
-type ModuleId = "overview" | "workers" | "kyc" | "training" | "jobs" | "disputes" | "support" | "audit";
+type ModuleId = "overview" | "workers" | "kyc" | "training" | "jobs" | "disputes" | "support" | "audit" | "sos";
 
 const emptyState = <T,>(): LoadState<T> => ({ status: "idle", data: null });
 const demoAccess: ServerAdminAccess = {
@@ -75,7 +78,7 @@ const demoAccess: ServerAdminAccess = {
   provisioned: true,
   malformed: false,
   roles: ["DEMO_ONLY"],
-  capabilities: ["user.read", "verification.review", "job.monitor", "dispute.read", "support.ticket.manage", "audit.read"],
+  capabilities: ["user.read", "verification.review", "job.monitor", "dispute.read", "support.ticket.manage", "audit.read", "incident.read"],
 };
 
 // Synthetic queue identifiers are confined to the Vite development build. Keeping the
@@ -92,6 +95,10 @@ const demoTraining: QueueRecord[] = import.meta.env.DEV ? [
 const demoDisputes: QueueRecord[] = import.meta.env.DEV ? [
   { id: "DSP-261124-22A", label: "DSP-261124-22A", status: "UNDER_INVESTIGATION", createdAt: Date.now() - 30 * 60 * 60 * 1000, updatedAt: null, deadline: Date.now() + 6 * 60 * 60 * 1000, detail: "Case status only" },
   { id: "DSP-261123-71K", label: "DSP-261123-71K", status: "ESCALATED", createdAt: Date.now() - 60 * 60 * 60 * 1000, updatedAt: null, deadline: null, detail: "Appeal filed" },
+] : [];
+const demoSos: QueueRecord[] = import.meta.env.DEV ? [
+  { id: "sos-1", label: "SOS incident 1", status: "ACTIVE", createdAt: Date.now() - 4 * 60 * 1000, updatedAt: null, deadline: null, detail: "Live — not yet acknowledged" },
+  { id: "sos-2", label: "SOS incident 2", status: "ACKNOWLEDGED", createdAt: Date.now() - 22 * 60 * 1000, updatedAt: Date.now() - 9 * 60 * 1000, deadline: null, detail: "Acknowledged — awaiting response" },
 ] : [];
 const demoSupport: QueueRecord[] = import.meta.env.DEV ? [
   { id: "SUP-261124-2HF", label: "SUP-261124-2HF", status: "OPEN", createdAt: Date.now() - 5 * 60 * 60 * 1000, updatedAt: Date.now() - 2 * 60 * 60 * 1000, deadline: null, detail: "Queue summary only" },
@@ -166,11 +173,13 @@ function DemoDashboard({ page, setPage }: { page: ModuleId; setPage: (page: Modu
     training={{ status: "ready", data: demoTraining }}
     disputes={demoDisputeState}
     support={{ status: "ready", data: demoSupport }}
+    sos={{ status: "ready", data: demoSos }}
     overviewBusy={false}
     onRefreshOverview={() => setDemoPurposeShown(false)}
     onLoadKyc={() => undefined}
     onLoadTraining={() => undefined}
     onLoadSupport={() => undefined}
+    onLoadSos={() => undefined}
     onLoadDisputes={() => { if (purpose.trim()) setDemoPurposeShown(true); }}
     purpose={purpose}
     setPurpose={setPurpose}
@@ -189,11 +198,13 @@ function DashboardView({
   training,
   disputes,
   support,
+  sos,
   overviewBusy,
   onRefreshOverview,
   onLoadKyc,
   onLoadTraining,
   onLoadSupport,
+  onLoadSos,
   onLoadDisputes,
   purpose,
   setPurpose,
@@ -210,11 +221,13 @@ function DashboardView({
   training: LoadState<QueueRecord[]>;
   disputes: LoadState<QueueRecord[]>;
   support: LoadState<QueueRecord[]>;
+  sos: LoadState<QueueRecord[]>;
   overviewBusy: boolean;
   onRefreshOverview: () => void;
   onLoadKyc: () => void;
   onLoadTraining: () => void;
   onLoadSupport: () => void;
+  onLoadSos: () => void;
   onLoadDisputes: () => void;
   purpose: string;
   setPurpose: (value: string) => void;
@@ -227,14 +240,15 @@ function DashboardView({
     const item = moduleById.get(id);
     return item ? canOpenModule(access, item) : false;
   };
-  const currentDataRows = [kyc, training, disputes, support]
+  const currentDataRows = [kyc, training, disputes, support, sos]
     .flatMap((queue) => queue.status === "ready" ? queue.data : [])
     .sort((left, right) => (right.createdAt ?? 0) - (left.createdAt ?? 0));
-  const freshFeeds = [kyc, training, disputes, support].filter((item) => item.status === "ready").length;
+  const freshFeeds = [kyc, training, disputes, support, sos].filter((item) => item.status === "ready").length;
   const visibleNavigation = DASHBOARD_MODULES.filter((item) => item.id === "overview" || (item.capability && access.capabilities.includes(item.capability)));
   const kycCount = kyc.status === "ready" ? kyc.data.length : "—";
   const trainingCount = training.status === "ready" ? training.data.length : "—";
   const supportCount = support.status === "ready" ? support.data.length : "—";
+  const sosCount = sos.status === "ready" ? sos.data.length : "—";
   const disputeCount = disputes.status === "ready" ? disputes.data.length : "Purpose needed";
 
   const refreshCurrent = () => {
@@ -242,6 +256,7 @@ function DashboardView({
     if (page === "training") onLoadTraining();
     if (page === "disputes") onLoadDisputes();
     if (page === "support") onLoadSupport();
+    if (page === "sos") onLoadSos();
     if (page === "overview") onRefreshOverview();
   };
 
@@ -273,7 +288,7 @@ function DashboardView({
         <div className="page-scroll">
           {demo && <div className="demo-ribbon"><span className="demo-ribbon-icon"><Activity size={16} /></span><div><strong>Local demo · synthetic data only</strong><span>Nothing here is connected to Firebase or a live operator account.</span></div><button onClick={onExitDemo}>Exit demo <ArrowRight size={14} /></button></div>}
           <div className="page-content">
-            <div className="page-title-row"><div><div className="eyebrow">{greeting.toUpperCase()}</div><h1>{title}</h1><p>{activeModule.description}</p></div><div className="page-title-actions"><span className="readonly-chip"><ShieldCheck size={14} />Read only</span>{!demo && <button className="button button-secondary" onClick={refreshCurrent} disabled={overviewBusy || (page === "kyc" && kyc.status === "loading") || (page === "training" && training.status === "loading") || (page === "support" && support.status === "loading") || (page === "disputes" && disputes.status === "loading")}><Activity size={15} />Refresh</button>}</div></div>
+            <div className="page-title-row"><div><div className="eyebrow">{greeting.toUpperCase()}</div><h1>{title}</h1><p>{activeModule.description}</p></div><div className="page-title-actions"><span className="readonly-chip"><ShieldCheck size={14} />Read only</span>{!demo && <button className="button button-secondary" onClick={refreshCurrent} disabled={overviewBusy || (page === "kyc" && kyc.status === "loading") || (page === "training" && training.status === "loading") || (page === "support" && support.status === "loading") || (page === "sos" && sos.status === "loading") || (page === "disputes" && disputes.status === "loading")}><Activity size={15} />Refresh</button>}</div></div>
             <ReadOnlyNotice />
 
             {page === "overview" && <>
@@ -283,9 +298,10 @@ function DashboardView({
                 {canSee("training") && <StatCard label="Training review" value={trainingCount} hint={training.status === "ready" ? "Review requests returned" : "Refresh to load queue count"} icon={CheckCircle2} tone="green" />}
                 {canSee("support") && <StatCard label="Support tickets" value={supportCount} hint={support.status === "ready" ? "Open queue summaries" : "Refresh to load queue count"} icon={MessageSquareText} tone="violet" />}
                 {canSee("disputes") && <StatCard label="Disputes & appeals" value={disputeCount} hint={disputes.status === "ready" ? "Purpose-scoped results" : "Purpose reference required"} icon={FileSearch} tone="amber" />}
+                {canSee("sos") && <StatCard label="SOS incidents" value={sosCount} hint={sos.status === "ready" ? "Live incidents in authorized summary feed" : "Refresh to load live incidents"} icon={Siren} tone="violet" />}
               </div>
               <div className="overview-grid">
-                <section className="panel recent-panel"><div className="panel-heading"><div><div className="eyebrow">WORK QUEUES</div><h3>Recent authorized records</h3></div><span className="panel-count">{freshFeeds}/4 feeds loaded</span></div>{currentDataRows.length ? <QueueTable rows={currentDataRows.slice(0, 4)} /> : <div className="overview-empty"><div className="empty-icon"><InboxIcon /></div><div><strong>No snapshot loaded yet</strong><p>Refresh queue counts to request only the lists allowed for this role.</p></div></div>}</section>
+                <section className="panel recent-panel"><div className="panel-heading"><div><div className="eyebrow">WORK QUEUES</div><h3>Recent authorized records</h3></div><span className="panel-count">{freshFeeds}/5 feeds loaded</span></div>{currentDataRows.length ? <QueueTable rows={currentDataRows.slice(0, 4)} /> : <div className="overview-empty"><div className="empty-icon"><InboxIcon /></div><div><strong>No snapshot loaded yet</strong><p>Refresh queue counts to request only the lists allowed for this role.</p></div></div>}</section>
                 <section className="panel security-panel"><div className="panel-heading"><div><div className="eyebrow">GUARDRAILS</div><h3>Access posture</h3></div><span className="secure-mark"><ShieldCheck size={16} /></span></div><div className="posture-list"><div><span className="posture-check"><CheckCircle2 size={15} /></span><div><strong>Server capability gate</strong><small>Client navigation follows getAdminAccess.</small></div></div><div><span className="posture-check"><CheckCircle2 size={15} /></span><div><strong>MFA on operator calls</strong><small>Second-factor claim is required by the backend.</small></div></div><div><span className="posture-check"><CheckCircle2 size={15} /></span><div><strong>No direct record access</strong><small>Firestore and Storage are not queried by this app.</small></div></div><div><span className="posture-pending"><Clock3 size={15} /></span><div><strong>Audit log viewer</strong><small>Waits for a scoped server read endpoint.</small></div></div></div><div className="security-foot">No payment, escrow, refund, or payout surface is included.</div></section>
               </div>
               <div className="overview-footnote"><ArrowDownRight size={14} />Queue totals are bounded results from read callables. Disputes require an explicit purpose reference; jobs, full-worker directory, and audit-log queries remain unavailable until backed by server contracts.</div>
@@ -330,6 +346,13 @@ function DashboardView({
               <div className="compliance-note"><MessageSquareText size={17} /><div><strong>Message contents stay closed</strong><p>The queue view omits subjects and message text. Ticket detail, replies, and status changes are not wired.</p></div></div>
             </>}
 
+            {page === "sos" && <>
+              <ModuleHeading eyebrow="SAFETY" title="SOS incidents" description="Live emergency incidents as a summary feed: state and timing only. Precise location is never projected here; the audited incident desk remains the only surface that returns it." action={<span className="api-chip"><Siren size={14} />Summary callable</span>} />
+              {sos.status === "error" && <div className="inline-error" role="alert">{sos.message}</div>}
+              <section className="panel queue-panel"><div className="panel-heading"><div><div className="eyebrow">LIVE INCIDENTS</div><h3>Incidents awaiting response</h3></div><span className="panel-count">{sos.status === "ready" ? `${sos.data.length} records` : "— records"}</span></div><QueueTable rows={sos.data ?? []} loading={sos.status === "loading"} emptyTitle="No live incidents" emptyText="No ACTIVE or ACKNOWLEDGED SOS incidents were returned." deadlineLabel="Acknowledged" /></section>
+              <div className="two-notes"><div className="compliance-note"><Siren size={17} /><div><strong>Location stays on the incident desk</strong><p>This feed carries no coordinates, address, or party identifier. Operators who must act on precise location use the audited getSosQueue desk callable, which records its own purpose.</p></div></div><div className="compliance-note"><LockKeyhole size={17} /><div><strong>Response actions are not wired here</strong><p>Acknowledge and dispatch decisions remain on the safety workflows; this dashboard surface is summary-only.</p></div></div></div>
+            </>}
+
             {page === "audit" && <>
               <ModuleHeading eyebrow="OVERSIGHT" title="Audit & reporting" description="Protected read-only audit history and reports, if provided by the server." />
               <BackendUnavailable title="No general audit-log read callable is present" description="Audit records remain server-owned and client-unwritable. This release will not query admin_audit or sensitive-access records directly; a purpose-scoped, bounded, masked callable is required first." />
@@ -362,6 +385,7 @@ function App() {
   const [training, setTraining] = useState<LoadState<QueueRecord[]>>(emptyState());
   const [disputes, setDisputes] = useState<LoadState<QueueRecord[]>>(emptyState());
   const [support, setSupport] = useState<LoadState<QueueRecord[]>>(emptyState());
+  const [sos, setSos] = useState<LoadState<QueueRecord[]>>(emptyState());
   const denialNotice = useRef<string | undefined>(undefined);
   const denyInProgress = useRef(false);
   const sessionEpoch = useRef(0);
@@ -370,6 +394,7 @@ function App() {
     setTraining(emptyState());
     setDisputes(emptyState());
     setSupport(emptyState());
+    setSos(emptyState());
     setPurpose("");
     setPage("overview");
     setOverviewBusy(false);
@@ -480,6 +505,22 @@ function App() {
     }
   };
 
+  const loadSos = async () => {
+    if (localDemoEnabled) return;
+    if (!client || !api || session.status !== "signed-in" || !session.access.capabilities.includes("incident.read")) return;
+    const epoch = sessionEpoch.current;
+    const uid = session.user.uid;
+    setSos({ status: "loading", data: sos.data });
+    try {
+      const payload = await api.sosQueue();
+      if (!isCurrentDashboardSession(epoch, uid)) return;
+      setSos({ status: "ready", data: projectSosRows(payload) });
+    } catch (error) {
+      if (!isCurrentDashboardSession(epoch, uid)) return;
+      setSos({ status: "error", data: null, message: safeCallableMessage(error) });
+    }
+  };
+
   const loadDisputes = async () => {
     if (localDemoEnabled) return;
     if (!client || !api || session.status !== "signed-in" || !session.access.capabilities.includes("dispute.read") || !purpose.trim()) return;
@@ -503,6 +544,7 @@ function App() {
     const reads: Promise<void>[] = [];
     if (session.access.capabilities.includes("verification.review")) reads.push(loadKyc(), loadTraining());
     if (session.access.capabilities.includes("support.ticket.manage")) reads.push(loadSupport());
+    if (session.access.capabilities.includes("incident.read")) reads.push(loadSos());
     try { await Promise.allSettled(reads); } finally { setOverviewBusy(false); }
   };
 
@@ -540,11 +582,13 @@ function App() {
     training={training}
     disputes={disputes}
     support={support}
+    sos={sos}
     overviewBusy={overviewBusy}
     onRefreshOverview={refreshOverview}
     onLoadKyc={loadKyc}
     onLoadTraining={loadTraining}
     onLoadSupport={loadSupport}
+    onLoadSos={loadSos}
     onLoadDisputes={loadDisputes}
     purpose={purpose}
     setPurpose={setPurpose}

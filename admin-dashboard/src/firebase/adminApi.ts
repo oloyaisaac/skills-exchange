@@ -1,7 +1,7 @@
 import { httpsCallable, type Functions } from "@firebase/functions";
 
 export type ReadCallableName = "getAdminAccess" | "getOperatorDashboardQueue";
-export type DashboardQueueKind = "kyc" | "training" | "disputes" | "support";
+export type DashboardQueueKind = "kyc" | "training" | "disputes" | "support" | "sos";
 
 export interface AdminAccessPayload {
   admin: boolean;
@@ -33,6 +33,11 @@ export class AdminApi {
 
   async supportQueue(limit = 50): Promise<unknown> {
     return this.queue("support", limit);
+  }
+
+  /** REM-082: live SOS incidents as a summary feed only -- no location is projected server-side. */
+  async sosQueue(limit = 50): Promise<unknown> {
+    return this.queue("sos", limit);
   }
 
   private async queue(kind: DashboardQueueKind, limit: number, purposeRef?: string): Promise<unknown> {

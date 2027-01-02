@@ -136,6 +136,92 @@ export interface RatingAggregate {
   updatedAt: number;
 }
 
+// ---------------------------------------------------------------------------------------------
+// GAP-013: one provider response per review
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Why a provider response was refused. Named codes (not free text alone) so the callable can map
+ * them to a stable error class without parsing its own message.
+ */
+export type ProviderResponseCode =
+  | "NOT_AUTHENTICATED"
+  | "INVALID_RESPONSE"
+  | "NOT_THE_PROVIDER"
+  | "ALREADY_RESPONDED"
+  | "REVIEW_HIDDEN";
+
+export interface ProviderResponseDecision {
+  ok: boolean;
+  code?: ProviderResponseCode;
+  message?: string;
+  /** The trimmed response to store. Empty unless `ok`. */
+  response: string;
+}
+
+/**
+ * Decide whether the provider a review is about may respond to it, and store exactly one response.
+ *
+ * The rules are the story's whole acceptance surface, stated once:
+ *   - only the review's subject (`toUid`) may respond -- not the author, not any other signed-in user;
+ *   - one response per review: a second attempt is refused, never an overwrite, so the response a
+ *     profile showed yesterday cannot be silently replaced today;
+ *   - a hidden review cannot be responded to: responding would publish text against a review
+ *     moderation has removed from view;
+ *   - the text is bounded by the same 1,000-character cap as review text, and an over-long response
+ *     is REFUSED rather than truncated -- a provider must see that their words were too long, not
+ *     discover a cut-off sentence on their own profile.
+ *
+ * Pure: the caller (the callable) supplies the stored review's subject, its current response and
+ * its visibility, read inside the transaction that writes, so two concurrent responses cannot both
+ * pass the "no response yet" check.
+ */
+export function decideProviderReviewResponse(input: {
+  responderUid: string;
+  subjectUid: string;
+  response: unknown;
+  existingResponse?: unknown;
+  visibility?: unknown;
+}): ProviderResponseDecision {
+  const response = typeof input.response === "string" ? input.response.trim() : "";
+  if (!input.responderUid) {
+    return { ok: false, code: "NOT_AUTHENTICATED", message: "Sign in to respond to a review.", response: "" };
+  }
+  if (!response || response.length > MAX_REVIEW_LENGTH) {
+    return {
+      ok: false,
+      code: "INVALID_RESPONSE",
+      message: `A response must be between 1 and ${MAX_REVIEW_LENGTH} characters.`,
+      response: "",
+    };
+  }
+  if (!input.subjectUid || input.responderUid !== input.subjectUid) {
+    return {
+      ok: false,
+      code: "NOT_THE_PROVIDER",
+      message: "Only the provider this review is about can respond to it.",
+      response: "",
+    };
+  }
+  if (typeof input.existingResponse === "string" && input.existingResponse.trim()) {
+    return {
+      ok: false,
+      code: "ALREADY_RESPONDED",
+      message: "You have already responded to this review. A provider gets one response per review.",
+      response: "",
+    };
+  }
+  if (input.visibility === "HIDDEN") {
+    return {
+      ok: false,
+      code: "REVIEW_HIDDEN",
+      message: "This review is hidden, so it cannot be responded to.",
+      response: "",
+    };
+  }
+  return { ok: true, response };
+}
+
 /** Fold one rating into a reputation aggregate. The average is derived, never sent by a client. */
 export function applyRating(
   previous: { count?: unknown; sum?: unknown } | undefined,
