@@ -406,7 +406,6 @@ import {
 } from "./reviewModeration.js";
 import {
   FRESH_AUTH_WINDOW_SECONDS,
-  ASSIGNED_JOB_FIELD,
   ERASURE_STEPS,
   messagesToPurge,
   retainedRecords,
@@ -420,7 +419,7 @@ import {
 import type { DeletionProgress } from "./accountDeletion";
 import { hasDeletionPaymentBlocker } from "./accountDeletionPayments";
 import { hasDeletionRefundBlocker } from "./accountDeletionRefunds";
-import { hasDeletionJobBlocker } from "./accountDeletionJobs";
+import { hasDeletionJobBlocker, discoverPostedJobIds, discoverAssignedJobIds } from "./accountDeletionJobs";
 import { hasDeletionInvestigationBlocker } from "./accountDeletionInvestigations";
 import { runIncapacityTransaction, restartClosedIncapacityQuery } from "./incapacityTransaction";
 import {
@@ -18705,13 +18704,42 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
     );
   }
 
+  // FULL-045: the SERVER discovers the jobs this account posted. A caller-supplied, capped `jobIds`
+  // list cannot define erasure scope: a posted job the caller omitted kept its Storage photos, chat
+  // messages and job document, and a caller that supplied more than the cap lost the tail. Discovery
+  // is bounded and fails closed — if it cannot read the complete inventory it refuses before any
+  // destructive cleanup, so a partial scope is never purged as if complete.
+  const discoveredJobs = await discoverPostedJobIds(db, uid);
+  if (!discoveredJobs.ok) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "We could not confirm every job this account posted, so no account data was removed. Please try again.",
+      { code: "DELETION_SCOPE_UNAVAILABLE", reason: discoveredJobs.reason }
+    );
+  }
+
+  // FULL-045: the same server-side discovery for the jobs this account was ASSIGNED to. The old purge
+  // read them with a hard `.limit(200)` and no overflow check, so a worker's own messages in older jobs
+  // could survive. Both inventories are resolved before any destructive write.
+  const discoveredAssigned = await discoverAssignedJobIds(db, uid);
+  if (!discoveredAssigned.ok) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "We could not confirm every job this account worked on, so no account data was removed. Please try again.",
+      { code: "DELETION_SCOPE_UNAVAILABLE", reason: discoveredAssigned.reason }
+    );
+  }
+  const assignedJobIds: string[] = [...discoveredAssigned.jobIds];
+
+  // Only jobs this account really posted are touched, so a caller cannot delete somebody else's job.
+  // The discovered list is authoritative; the optional client-supplied ids are still verified and
+  // merged, but can only ever add jobs the server already knows about and can never shrink the scope.
+  const jobIds: string[] = [...discoveredJobs.jobIds];
   const requestedJobIds: string[] = Array.isArray(data?.jobIds)
     ? data.jobIds.filter((id: unknown): id is string => typeof id === "string" && id.trim().length > 0)
     : [];
-
-  // Only jobs this account really posted are touched, so a caller cannot delete somebody else's job.
-  const jobIds: string[] = [];
   for (const jobId of requestedJobIds.slice(0, 200)) {
+    if (jobIds.includes(jobId)) continue;
     try {
       const jobDoc = await db.collection("jobs").doc(jobId).get();
       if (jobDoc.exists && jobDoc.data()?.["postedByUid"] === uid) jobIds.push(jobId);
@@ -18843,15 +18871,13 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
 
   // R09-P2-01: this account's own words in jobs it did NOT post. The old purge keyed chat by job id
   // only, so a worker's messages survived in the resident's job — still that worker's personal data.
-  try {
-    const workedJobs = await db
-      .collection("jobs")
-      .where(ASSIGNED_JOB_FIELD, "==", uid)
-      .limit(200)
-      .get();
-    for (const job of workedJobs.docs) {
-      if (jobIds.includes(job.id)) continue; // already purged above
-      const messages = await job.ref.collection("messages").get();
+  // FULL-045: the assigned-job inventory is the server-discovered list resolved before the deletion
+  // lock (bounded and fail-closed), not a hard `.limit(200)` that could silently miss older jobs.
+  for (const jobId of assignedJobIds) {
+    if (jobIds.includes(jobId)) continue; // already purged above (a posted job is purged wholesale)
+    try {
+      const jobRef = db.collection("jobs").doc(jobId);
+      const messages = await jobRef.collection("messages").get();
       const mine = messagesToPurge(
         messages.docs.map((doc) => ({ id: doc.id, data: doc.data() as Record<string, unknown> })),
         uid,
@@ -18859,11 +18885,11 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
         heldMessageIds
       );
       for (const messageId of mine) {
-        await deleteRef(job.ref.collection("messages").doc(messageId));
+        await deleteRef(jobRef.collection("messages").doc(messageId));
       }
+    } catch {
+      firestorePending += 1;
     }
-  } catch {
-    firestorePending += 1;
   }
   for (const collection of SINGLE_DOC_COLLECTIONS) {
     await deleteRef(db.collection(collection).doc(uid));
