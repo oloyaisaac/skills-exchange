@@ -520,7 +520,8 @@ w("")
 w("| Item | Verified value |")
 w("|---|---|")
 w("| Branch pushed | `" + ledger["branch"] + "` (the only branch touched) |")
-w("| Pull request | **none created** — no PR was opened, merged or closed by this session, and no PR was opened on behalf of another agent. |")
+w("| Pull request | **#299 opened** — https://github.com/oloyaisaac/skills-exchange/pull/299, base `main`, head `" + ledger["branch"] + "`, state `OPEN`, `mergeable: MERGEABLE`, 14 files, 10 commits, **12 of 12 checks passing** (§17). Verified through `gh pr view 299` and `gh pr checks 299`, not assumed from the push. **No PR was merged, closed or approved by this session**, and none was opened on behalf of another agent. |")
+w("| Review requirement | The `SCN-008` change in §7.2 is production code in a fraud-prevention module and needs an independent reviewer. CI green is not a review. |")
 w("| `git status` after the final commit | clean |")
 w("")
 w("Four substantive commits plus the guard repair in §16, in order, on top of "
@@ -585,11 +586,11 @@ w("")
 from collections import defaultdict
 _groups = [
   ("Emulator evidence", "Firebase Firestore/Storage Rules Emulator",
-   "Run the emulator suites and the rules tests, then attach the observed allow/deny output.",
-   "Infrastructure: a runner that can reach `storage.googleapis.com` for the emulator JARs, plus a JDK."),
+   "Write the assertion for the criterion, then open a pull request: hosted CI already runs the rules, handler, SOS and Auth emulator suites on every PR (§17). Attach the run.",
+   "Not infrastructure any more. **Open a PR** — CI has the emulator; what is missing is a test asserting the criterion."),
   ("Android/JVM evidence", "Android/Gradle toolchain",
-   "Compile, run `:app:testDebugUnitTest` and lint, and attach the results.",
-   "Infrastructure: JDK + Android SDK + Maven Central + Gradle distribution."),
+   "Write the Kotlin test for the criterion, then open a pull request: CI already runs `:app:testDebugUnitTest`, `:app:lintDebug` and JaCoCo on every PR and all three passed on #299 (§17).",
+   "Not infrastructure any more. **Open a PR** — CI has the JDK, the SDK, lint and Robolectric."),
   ("Device evidence", "A real device or instrumentation runner",
    "Run the UI/accessibility journey and attach the recording or test report.",
    "Infrastructure plus a named tester."),
@@ -679,10 +680,11 @@ w("| `check_lint_report` | Needs `app/build/reports/lint-results-debug.xml`, whi
   "`./gradlew :app:lintDebug` produces. No JDK, no Gradle wrapper distribution and no Android/Google "
   "Maven reachability in this sandbox (`services.gradle.org`, `dl.google.com` and `repo1.maven.org` all "
   "refused connection) | **No action taken, deliberately.** The only way to make this guard pass here "
-  "would be to hand-write a lint report | **still failing, correctly** |")
+  "would be to hand-write a lint report | **still failing locally**; **passes on hosted CI** — see §17 |")
 w("")
-w("**Final state: 146 of 147 guards pass; the single failure is the Android lint report, which is "
-  "infrastructure this environment does not have.** The counts now pinned are counts actually observed "
+w("**Final state: 146 of 147 guards pass locally; the single failure is the Android lint report, "
+  "which this sandbox cannot produce.** §17 records the correction: that guard runs on hosted CI on "
+  "every pull request and passed there. The counts now pinned are counts actually observed "
   "in this tree, not numbers copied from the old table: `npm test` reports `# tests 3327`, `# pass 3327`, "
   "`# fail 0`, `# skipped 0`.")
 w("")
@@ -713,6 +715,84 @@ w("**What was deliberately not touched.** `docs/verification/CONTINUOUS_EXECUTIO
 w("")
 w("No guard was disabled, weakened, skipped or given an exemption to reach this state. The one "
   "remaining failure was left failing and is reported as failing.")
+w("")
+
+# ---------- 17. hosted CI evidence ----------
+w("## 17. Hosted CI on pull request #299 \u2014 the first evidence that is not local")
+w("")
+w("Everything above was measured in this sandbox, and §16 said three kinds of evidence were out of "
+  "reach. Opening pull request #299 (https://github.com/oloyaisaac/skills-exchange/pull/299) produced "
+  "hosted CI runs, and **they correct part of that claim**. The correction is recorded here rather "
+  "than in a silent edit, because the earlier statement was wrong in a way that would have sent the "
+  "next agent to provision a toolchain it does not need.")
+w("")
+w("**Result: 12 of 12 checks pass.** Backend run `53294622842`, Android run `53294622879` "
+  "(`gh pr checks 299`, all `pass`; the job step names below come from "
+  "`gh api repos/oloyaisaac/skills-exchange/actions/jobs/<id>`). The run-log archive host was not "
+  "reachable from this sandbox, so these are step conclusions, not grep-ed log output \u2014 stated "
+  "plainly because the difference matters.")
+w("")
+w("| Job | What it actually ran | Conclusion |")
+w("|---|---|---|")
+w("| Backend build and tests | `npm ci`, dependency audit, `npm run lint`, `npm run build`, "
+  "`check_build_freshness`, **`npm test`**, the suite **three more times** (flake check), "
+  "**`npm run test:coverage`**, coverage-transparency, **\"coverage figures in the documents match "
+  "the tree\"**, three parity self-tests + runs, callable regression suite | pass, 3m41s |")
+w("| Documentation checks | `check_doc_links`, **`check_document_map.mjs --selftest`** then "
+  "**`check_document_map.mjs`**, `check_traceability`, `check_readme_claims`, "
+  "`check_architecture_guards`, and the query-limit / string-resource / consent / retention / "
+  "alert-kinds guards | pass, 1m3s |")
+w("| Compile and unit tests (Android) | `:app:compileDebugKotlin`, `:app:assembleDebug`, "
+  "**\"Run JVM unit tests\" (`:app:testDebugUnitTest`)**, **Android Lint**, "
+  "**\"Gate on lint errors\" (`check_lint_report.mjs`)**, JaCoCo verification, test-report upload | "
+  "pass, 2m13s |")
+w("| Release build (R8 + shrink) | release assembly with R8 | pass, 2m57s |")
+w("| Firestore rules tests (emulator) | the rules suite on a real emulator | pass, 1m16s |")
+w("| Backend handler tests (Firestore emulator) | the 312 handler tests on a real Firestore emulator | pass, 4m14s |")
+w("| SOS dispatch trigger (emulator) | the SOS trigger suite | pass, 38s |")
+w("| Auth emulator (OTP -> real UID) | the Auth emulator suite | pass, 37s |")
+w("| Secret scan, Supply chain (SBOM/licences/hygiene), Canonical catalogue validation, CodeRabbit | \u2014 | pass |")
+w("")
+w("### What this corrects, specifically")
+w("")
+w("1. **`check_lint_report` is not an unobtainable guard; this sandbox is.** The Android job runs "
+  "`./gradlew :app:lintDebug` and then `node scripts/check_lint_report.mjs`, and both steps are "
+  "`success` on #299. My §16 framing (\"still failing, correctly\") was right about this environment "
+  "and wrong as a statement about the project.")
+w("2. **The Android/JVM blocker is local, not structural.** `:app:testDebugUnitTest`, "
+  "`:app:lintDebug` and JaCoCo coverage all execute and pass on a clean hosted runner. Anyone who "
+  "needs Kotlin test evidence does not need to provision a JDK \u2014 they need a pull request.")
+w("3. **The emulator blocker is narrower than §15 implied.** The rules, handler, SOS and Auth "
+  "emulator suites all run on every PR and all passed. \"Blocked on infrastructure\" was the wrong "
+  "label for stories whose criteria are expressible as an emulator assertion: for those the missing "
+  "piece is a test, not a machine.")
+w("4. **`REM-144`'s specific gap is closed.** The PRD note says the added Android receipt tests are "
+  "\"WRITTEN, NOT RUN\" because `JAVA_HOME` was unset. Those tests are "
+  "`app/src/test/java/com/example/data/remote/DisputeFilingReceiptTest.kt` \u2014 five `@Test` "
+  "functions with no `@Ignore` and no `assumeTrue` guard \u2014 and `:app:testDebugUnitTest` ran the "
+  "whole class in #299's Android job with the \"Run JVM unit tests\" step `success` and the "
+  "\"Annotate failed unit tests\" step `skipped` (skipped means there was nothing to annotate). "
+  "The receipt-parsing half of that story is therefore executed, on a runner the reader can inspect. "
+  "**I still do not move the story to `DONE`**: its PRD record is what is stale, correcting a PRD "
+  "status is not mine to do, and a passing parse test is not the same as an end-to-end demonstration "
+  "that a resident can read the reference off a filed dispute.")
+w("5. **The numbers in §16 are independently confirmed.** The backend job's own `npm test`, "
+  "three-times flake check, `test:coverage`, and \"coverage figures in the documents match the tree\" "
+  "step all passed with the `3327` / `2560` pins and the re-measured table this allocation wrote. The "
+  "`check_document_map.mjs` step passing confirms the `DOCUMENT_MAP.md` row. That is external "
+  "validation of a locally-derived conclusion, which is the best kind of agreement and the first "
+  "this report has had.")
+w("")
+w("### What CI still does not cover")
+w("")
+w("Nothing above touches the criteria that actually keep the remaining stories open. CI does not "
+  "exercise a real device, an instrumentation/accessibility journey, a field test, a live payment or "
+  "SMS provider, a named operator performing a privileged action, a legal review, or a hosted "
+  "staging deployment. `BLOCKED_EXTERNAL`, `BLOCKED_OWNER` and `BLOCKED_D86`/`BLOCKED_D87` are "
+  "unchanged, and the `DEVICE`/`OPERATOR`/`PROVIDER`/`LEGAL` rows in §15 remain the real barrier. "
+  "**The count of stories that can reach `DONE` from this sandbox is still zero** \u2014 what changed "
+  "is that roughly the emulator and JVM slices of the evidence can now be obtained by a reviewer "
+  "using pull-request CI instead of a provisioned toolchain.")
 w("")
 w("---")
 w("")
