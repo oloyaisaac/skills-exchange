@@ -513,12 +513,17 @@ w("| Commit | Contents |")
 w("|---|---|")
 w("| `09a2380921d4dd1e7321fa710ef2d354cb41df7e` | The five documentation files in `docs/triage/AGENT_1_2027-01-02/`. Documentation only. |")
 w("| `9753778751e62cf7d3c84b69305dd1cec55f6943` | Records this verified provenance in the report. Documentation only. |")
-w("| `97a0c78` | The three additive test files (31 tests) and the report/ledger updates describing them. **Test files only — no production code.** |")
+w("| `97a0c78` | The first three additive test files (31 tests) and the report/ledger updates describing them. Test files only. |")
+w("| `bb9848c84790c88ce961901a0b3c833683281fd3` | The `SCN-008` defect fix in `functions/src/supportImpersonation.ts`, two more additive test files (30 tests), and the report/ledger updates. **This is the only commit containing a production change** — see §7.2. |")
 w("")
 w("What the commits do **not** contain, checked rather than assumed: no `prd.json` byte (SHA-256 identical "
-  "before and after, `440322a6…`), no application source, no existing test, no rule, no schema, no "
-  "configuration, and no story-status change. The only non-documentation change in the whole allocation "
-  "is three **new** test files, so nothing here can alter runtime behaviour or any acceptance result.")
+  "before and after, `440322a6…`), no existing test file edited, no rule, no schema, no configuration, and "
+  "no story-status change. Every test file is **new**, so no existing assertion was weakened or removed.")
+w("")
+w("**The one production change, stated plainly.** `functions/src/supportImpersonation.ts` is the only "
+  "application source file touched in the whole allocation. It fixes a confirmed defect (§7.2) in a "
+  "fraud-prevention module, so it requires independent review before merge. It adds no capability, "
+  "enables nothing that was disabled, moves no money, and calls no provider.")
 w("")
 
 # ---------- 14. recommended next ----------
