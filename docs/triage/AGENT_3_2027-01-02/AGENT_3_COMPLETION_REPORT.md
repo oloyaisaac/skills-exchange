@@ -254,6 +254,6 @@ retention.
 
 ## 11. Commit / PR
 
-The code and this report are committed together on branch `arena/0031b87b-skills-exchange` (a real local commit,
-not pushed to a PR by this agent). The exact commit hash is reported in the session's final response; no PR was
-opened. No commit or PR is claimed here as external acceptance.
+The code and this report are committed on branch `arena/0031b87b-skills-exchange` and pushed to `origin`. The
+exact commit hashes are reported in the session's final response. **No pull request was opened and nothing was
+merged or deployed.** No commit or push is claimed here as external acceptance.
