@@ -29,7 +29,9 @@ const app = admin.initializeApp({ projectId }, `push-outbox-${randomUUID()}`);
 const db = app.firestore();
 test.after(() => app.delete());
 
-const NOW = 1_000_000;
+// Real clock: the daily retention sweep purges any `push_outbox` row older than a day, and the handler
+// files share one emulator, so a 1970 timestamp would be deleted by a concurrently running sweep.
+const NOW = Date.now();
 const NOTIFICATION = {
   uid: "account_a",
   title: "New service request",
