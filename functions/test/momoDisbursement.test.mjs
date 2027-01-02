@@ -195,6 +195,21 @@ test("validate: matching amount, worker and funded escrow passes", () => {
   assert.ok(r.ok);
   assert.equal(r.amountUgx, AMOUNT);
   assert.equal(r.workerId, WORKER_ID);
+
+  // Runtime callers and legacy records can still present values outside the TypeScript contract.
+  // Unsafe integers pass Number.isInteger, so both the validator and central disbursement guard
+  // must require exact whole-UGX safe integers.
+  for (const amount of [0.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const invalid = validatePayoutInput({
+      job: fundedJob({ remainingEscrowUgx: undefined, laborTotal: amount }),
+      callerUid: OWNER_UID,
+      requestedAmountUgx: amount,
+      expectedAmountUgx: amount,
+      workerMomoNumber: WORKER_MSISDN,
+    });
+    assert.equal(invalid.ok, false, `unsafe payout amount ${String(amount)} must be refused`);
+    assert.equal(invalid.error.code, "amount_mismatch");
+  }
 });
 
 test("validate: manipulated amount is rejected (stored amount wins)", () => {

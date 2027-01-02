@@ -404,8 +404,8 @@ export async function submitDisbursement(
   if (!order.clientUid) {
     return { ok: false, error: { code: "unauthenticated", message: "Authentication required to move money." } };
   }
-  if (!Number.isInteger(order.amountUgx) || order.amountUgx <= 0) {
-    return { ok: false, error: { code: "invalid_argument", message: "The payout amount must be a positive whole number of shillings." } };
+  if (!Number.isSafeInteger(order.amountUgx) || order.amountUgx <= 0) {
+    return { ok: false, error: { code: "invalid_argument", message: "The payout amount must be a positive whole number of shillings within the safe integer range." } };
   }
   if (!order.payoutId) {
     return { ok: false, error: { code: "invalid_argument", message: "A payout record id is required." } };
@@ -767,8 +767,8 @@ export function validatePayoutInput(input: {
   }
 
   const amountUgx = input.requestedAmountUgx;
-  if (typeof amountUgx !== "number" || amountUgx <= 0) {
-    return { ok: false, error: { code: "amount_mismatch", message: "Amount must be a positive number." } };
+  if (typeof amountUgx !== "number" || !Number.isSafeInteger(amountUgx) || amountUgx <= 0) {
+    return { ok: false, error: { code: "amount_mismatch", message: "Amount must be a positive whole number of UGX within the safe integer range." } };
   }
   if (input.job.remainingEscrowUgx !== undefined) {
     const remaining = input.job.remainingEscrowUgx;
