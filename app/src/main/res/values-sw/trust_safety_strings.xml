@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drawer_safety_sub_guest">Ingia ili kuona kesi za migogoro na hali ya rufaa</string>
+    <string name="trust_safety_sign_in_body">Ingia ili kupakia kwa usalama kesi zinazohusiana na upande wowote wa kazi zako. Hatutaonyesha orodha tupu kabla ya kukagua akaunti yako.</string>
+    <string name="trust_safety_sign_in_action">Ingia ili kuona kesi</string>
+    <string name="trust_safety_loading_disputes">Inakagua migogoro yako kupitia seva…</string>
+    <string name="trust_safety_disputes_unavailable">Migogoro haikuweza kuthibitishwa sasa. Nakala ya kwenye kifaa haitatumika badala ya seva.</string>
+    <string name="trust_safety_disputes_retry">Jaribu ukaguzi wa seva tena</string>
+    <string name="trust_safety_no_disputes">Seva haikupata migogoro inayohusishwa na akaunti hii.</string>
+    <string name="trust_safety_malformed_disputes">Baadhi ya rekodi za seva hazikuweza kuonyeshwa kwa usalama. Onyesha upya au pakia ukurasa mwingine; hii haimaanishi kuwa hakuna kesi.</string>
+    <string name="trust_safety_empty_page">Hakuna kesi inayoweza kuonyeshwa kwenye ukurasa huu. Rekodi zaidi za seva zipo; endelea hadi ukurasa unaofuata.</string>
+    <string name="trust_safety_load_more">Pakia kesi zaidi</string>
+    <string name="trust_safety_refresh">Onyesha upya migogoro</string>
+    <string name="trust_safety_case_reference">Nambari ya rejea ya shauri: %1$s</string>
+</resources>
