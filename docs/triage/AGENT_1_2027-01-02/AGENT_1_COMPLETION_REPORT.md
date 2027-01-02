@@ -13,7 +13,7 @@ Companion artefacts: `AGENT_1_STORY_LEDGER.json` (machine-readable, all 56 rows)
 |---|---|
 | Repository | oloyaisaac/skills-exchange (`oloyaisaac/skills-exchange`) |
 | Branch | `arena/12ec8a90-skills-exchange` |
-| HEAD at work start | `9753778751e62cf7d3c84b69305dd1cec55f6943` |
+| HEAD at work start | `bf0f7c29877f0f01975e216ae2d5e88901a207a2` |
 | Base commit of the branch | `c2b893f413829c6d63adc8febaf717e8c2c9b535` (`main`) |
 | `prd.json` SHA-256 at start | `440322a639c0fb941cf83bcc4337fea28750083a1664b0b704d805148a39740e` |
 | `prd.json` SHA-256 at audit reference | `440322a639c0fb941cf83bcc4337fea28750083a1664b0b704d805148a39740e` |
@@ -28,7 +28,7 @@ Companion artefacts: `AGENT_1_STORY_LEDGER.json` (machine-readable, all 56 rows)
 
 **No assigned story was promoted. Nothing is claimed as `DONE`.** That is a finding, not an omission — see §8 for why. The dominant result of this allocation is that a large share of the assigned stories are **already implemented in current source**, and the PRD does not say so.
 
-One kind of work *was* completed and is fully verified here: additive unit tests for three stories whose pure modules had measured branch-coverage gaps (`SCN-003`, `REM-144`, `PAY-005`). They changed no production code, closed the identified branches, and took the full suite from 3,266 to **3,297 passing tests**. See §6 and §7.1. They do not promote those stories, because each still needs Emulator, device or owner evidence that this environment cannot produce.
+One kind of work *was* completed and is fully verified here: additive unit tests for five stories whose pure modules had measured branch-coverage gaps, plus **one real production defect found and fixed** (`SCN-008`). The suite went from 3,266 to **3,327 passing tests** with 0 failures. See §6 and §7.1. None of this promotes a story: each still needs Emulator, device or owner evidence that this environment cannot produce.
 
 | Outcome | Count |
 |---|---:|
@@ -175,7 +175,7 @@ Each block quotes the PRD acceptance text (its `description`), then states what 
 - **Implementation result / evidence:** `functions/src/supportImpersonation.ts` (342 lines), `functions/test/supportImpersonation.test.mjs` (199 lines), 10 references in `functions/src/index.ts`; Android `ui/components/SupportImpersonationSheet.kt`.
 - **Gap:** No device/UI rendering evidence and no Emulator check that the purpose-bound OTP refusal fires on the live callable.
 - **Blocker / owner:** Emulator + device.
-- **Smallest safe slice:** None; evidence only.
+- **Smallest safe slice:** Agent 1 added `functions/test/supportImpersonationBoundary.test.mjs` (17 tests) and **fixed one real defect found while measuring coverage**: `classifyInboundNumber` compared the configured SMS-sender list with exact string equality while comparing the support line with `sameNumber`, so a genuine platform sender (`+256750000999`) typed without the `+` was answered "Someone is pretending to be us" - the exact wrong answer the module's own comment names. The sender list now uses `sameNumber`; foreign lookalikes and one-digit variants are still refused. Measured `supportImpersonation.js`: branch 87.04% -> 98.46%, funcs 87.50% -> 100.00%, line 97.94% -> 100.00%. This is a production behaviour change and needs independent review; details and the regression proof are in the completion report. Remaining nuance NOT changed: the local leading-zero form is still not matched, because `normalisePhone` deliberately refuses to assume a country.
 - **PRD `verification_note` as recorded:** WIRED as of this round. BACKEND (verified: tsc clean, 2032/2032 unit tests, 124/125 guards — the one failure is the JDK-only lint report): four callables. `getSupportContact` serves the number AND the never-asks sentence together, from `platform_config/support_contact`, so a screen cannot show one without the other and a leaked number is corrected server-side instead of needing a release. `checkSupportNumber` answers OURS / NOT_OURS / CANNOT_TELL — three answers, because forcing an un-runnable check into 'not us' tells somebody their genuine line is an impostor, and forcing it into 'us' clears…
 
 ### 5. `REM-124` — The job machine has no PAUSED state, so a resident who needs to stop for a day must cancel
@@ -647,7 +647,7 @@ AC2 (the message is preserved for moderation even if a party later deletes the c
 - **Implementation result / evidence:** `functions/src/sosDispatch.ts` (103 lines) + `sosDispatchClaim.ts` (65) + `sosIntake.ts` (56) with tests (114/76/96 lines). The story's complaint was that `dispatchEmergencySosAlert` logged and returned SENT without sending.
 - **Gap:** Provider acceptance and handset delivery are not handset evidence; and no staffed response exists (the runbook records no rota, paging provider or second operator).
 - **Blocker / owner:** Named safety staff + authorized live messaging + device evidence.
-- **Smallest safe slice:** None. Sending a real SOS message would be an unauthorized external side effect.
+- **Smallest safe slice:** Agent 1 added `functions/test/sosIntakeBoundary.test.mjs` (13 tests) covering the server-side door an alarm comes through: the transactional-store requirement, identifier shape (traversal and length bounds), location/lifecycle/origin-mode validation, owner binding including the legacy `clientId` spelling, replay refusal when an incident identity is bound to another job or its origin record survives, corrupt-counter refusal, and an exhausted throttle that writes neither an incident nor an origin. Measured `sosIntake.js`: branch 78.72% -> 100.00%, line 100%, funcs 100%. No SMS sent, no provider called, no alarm raised.
 - **PRD `verification_note` as recorded:** evidence: R15 re-execution. The FILED DEFECT IS FIXED — the stub that 'logs and returns SENT without sending' no longer exists (`grep dispatchEmergencySosAlert` finds nothing). What replaced it sends for real and reports what happened. The AC's named verification ('real delivery to a test handset') is a PHYSICAL-DEVICE test that cannot run in this environment; the failure-path half can, and is executed. REAL DELIVERY PATH. A SOS raise writes a `sosIncidents` document; the Firestore trigger `onSosIncidentCreated` (`functions/src/index.ts:2110`) throttles and de-duplicates FIRST (`:2113-2140`, '…
 
 ### 44. `REM-035` — Add server push and escalation
@@ -822,10 +822,13 @@ Only four files were added. **No existing file was modified, and no application 
 | `functions/test/workerIncapacitySurfaces.test.mjs` | new (14 tests) | `SCN-003`. Covers the pure surfaces the callable and app actually bind to, which the existing suite never reached. |
 | `functions/test/caseReference.test.mjs` | new (8 tests) | `REM-144`. The case-reference module had **no dedicated test file**; two throw branches and most of the normaliser were unreached. |
 | `functions/test/workerDeductedQuoteFailClosed.test.mjs` | new (9 tests) | `PAY-005`. The one slice D-86 permits: tests that preserve disabled/fail-closed behaviour. |
+| `functions/test/sosIntakeBoundary.test.mjs` | new (13 tests) | `REM-034`. The authorization, replay and rate-limit boundary of the server-side SOS door. |
+| `functions/test/supportImpersonationBoundary.test.mjs` | new (17 tests) | `SCN-008`. The region matrix, country-code rules, purpose binding and report routing — plus the regression proof for the defect below. |
+| `functions/src/supportImpersonation.ts` | **modified — the one production change** | `SCN-008`. Fixes a confirmed defect in SMS-sender matching (see §7.2). |
 
-The three test files are **additive**: new files only, no existing test edited, and **no production code changed**. They assert behaviour that already exists; they do not alter a threshold, a rate, a message, a policy or a rule.
+The five test files are **additive**: new files only, no existing test edited. Four of them assert behaviour that already exists and change nothing. The single production edit is described in full in §7.2, with the reproduction, the fix and the guardrail that proves the match was not widened.
 
-**Why no production code changed.** Four independent reasons, each sufficient on its own:
+**Why no new *feature* was implemented.** Four independent reasons, each sufficient on its own. These govern the stories that are absent or blocked; they are not a claim that nothing was touched — the single production edit is the `SCN-008` defect fix in §7.2, which corrects existing behaviour rather than adding a capability:
 
 1. **Nothing in the unblocked remainder is isolatable safely.** `functions/src/index.ts` is 20,855 lines and `firestore.rules` is 139 KB. The 2027-01-02 audit's own refinement names both as high-conflict paths to protect from concurrent modification. Three agents share this branch.
 2. **A new pure module with no call site would reproduce the defect this repository already documents.** `prd.json`'s `MSG-001` note lists seven rounds of defects, all of one family: *"a feature whose implementation exists and whose call site was never connected, or whose effect was never written, or whose required input was never supplied."* Adding an unwired `clientVersionFloor`, `notificationOutbox` or `appointment` module would be the eighth.
@@ -849,11 +852,12 @@ Every command below was **executed in this session**. Exit codes are the real on
 | 9 | `node scripts/check_staging_configuration.mjs` | **PASS** | A non-production staging alias is selectable. | Explicitly does not prove the project exists or was deployed. |
 | 10 | `cd functions && npm audit --omit=dev` | **8 moderate** production advisories | `REM-008` measured today: 8 remaining, down from the 16 recorded. | No Gradle/Android advisory scan (no toolchain). |
 | 11 | `python3 docs/triage/AGENT_1_2027-01-02/build_ledger.py` | **56/56 rows**, no missing/duplicate IDs, PRD hash matches | Ledger fidelity. | — |
-| 12 | `cd functions && npm test` **after** adding the three test files | **3,297 tests · 3,297 pass · 0 fail · 0 skipped**, 41.3 s | The 31 new tests are registered by the existing `test/*.test.mjs` glob and nothing regressed (3,266 + 31 = 3,297). | Same limits as row 5. |
+| 12 | `cd functions && npm test` **after** adding the five test files and the `SCN-008` fix | **3,327 tests · 3,327 pass · 0 fail · 0 skipped**, 41.1 s | The 61 new tests are registered by the existing `test/*.test.mjs` glob and the production fix regressed nothing (3,266 + 61 = 3,327). | Same limits as row 5. |
+| 12b | `cd functions && npm run build` && `npm run lint` **after** the production fix | **exit 0 / exit 0** | The fixed module compiles and passes `eslint --max-warnings=0`. | — |
 | 13 | `node --test --experimental-test-coverage --test-coverage-include='lib/workerIncapacity.js' …` | see §7.1 | Measured branch coverage before/after for the three modules behind `SCN-003`, `REM-144`, `PAY-005`. | Unit coverage only; no behavioural or device claim. |
 | 14 | `cd functions && npm run build` && `npm run lint` (after changes) | **exit 0 / exit 0** | No production source changed, and the tree still compiles and lints clean. | — |
 
-Baseline note: the audit recorded 3,266 passing Node tests. This session independently reproduced **3,266 / 3,266** before any change, then **3,297 / 3,297** after adding 31 tests. The count is not a story-completion metric.
+Baseline note: the audit recorded 3,266 passing Node tests. This session independently reproduced **3,266 / 3,266** before any change, then **3,327 / 3,327** after the work below. The count is not a story-completion metric.
 
 ### 7.1 Coverage work completed (three assigned stories)
 
@@ -864,6 +868,8 @@ A targeted branch-coverage run across the pure modules behind this allocation fo
 | `caseReference.js` | `REM-144` | 95.24 → **100.00** | 65.22 → **100.00** | 100.00 → 100.00 |
 | `workerIncapacity.js` | `SCN-003` | 77.02 → **100.00** | 85.48 → **96.04** | 60.00 → **100.00** |
 | `workerDeductedQuote.js` | `PAY-005` | 93.94 → **96.36** | 77.27 → **89.29** | 100.00 → 100.00 |
+| `sosIntake.js` | `REM-034` | 100.00 → 100.00 | 78.72 → **100.00** | 100.00 → 100.00 |
+| `supportImpersonation.js` | `SCN-008` | 97.94 → **100.00** | 87.04 → **98.46** | 87.50 → **100.00** |
 
 What the new tests actually pin down, in the stories' own terms:
 
@@ -872,6 +878,55 @@ What the new tests actually pin down, in the stories' own terms:
 - **`PAY-005`** — the fail-closed record path: labour that is zero, negative, fractional, non-finite or non-numeric is refused with a message, never clamped; a malformed rate is refused **by parameter name**; a record claiming to deduct more than 100% of labour is refused rather than capped; and the stored-record rate path is required to reproduce the approved 5% + 5% split and to agree with `calculateWorkerDeductedQuote` to the shilling, with the odd shilling to maintenance, across 400 values.
 
 **Remaining uncovered branches, stated rather than hidden.** The three branches left in `workerDeductedQuote.js` (lines 146-147, 149-150, 160-161) are the throw branches inside `assertPolicyRatesReconcile`. They fire only if the shipped constants are wrong, so reaching them requires editing production constants, which is a policy change and out of scope. They are a load-time safety net, and `assertPolicyRatesReconcile` is separately asserted to run without throwing on the shipped rates. No percentage or rate was invented anywhere in this work.
+
+### 7.2 The one production change: a confirmed defect in `SCN-008`
+
+This is the only production edit in the allocation. It is reported in full because a behaviour change to a fraud-prevention module must be reviewable, not buried in a coverage table.
+
+**What was wrong.** `classifyInboundNumber` answers a user's question "is this number you?". It checked the configured **SMS-sender list** with exact string equality:
+
+```ts
+const senders = (input.knownSmsSenders ?? []).map(normalisePhone).filter((v) => v.length > 0);
+if (senders.includes(claimed)) { /* OURS: one of our senders */ }
+```
+…while the check two lines below it compared the **support line** with the tolerant `sameNumber`:
+
+```ts
+const configuredMatches = configured.length > 0 && sameNumber(claimed, configured);
+```
+
+**Reproduction (executed).** With `knownSmsSenders = ["+256750000999"]` and a support line of `+256700000001`:
+
+| User types | Verdict before the fix |
+|---|---|
+| `+256750000999` | `OURS` — recognised |
+| `256750000999` (same line, no `+`) | **`NOT_OURS`** — "Someone is pretending to be us" |
+
+The second row is the exact failure the module exists to prevent. Its own comment on `sameNumber` says: *"`not us` on our own number is what an attacker wants the tool to say."* A user who received a text from a genuine platform sender and typed the number as it appears on their handset was told the sender was an impostor.
+
+**Why this is a defect and not a design choice.** The two branches sit adjacent and disagree, and the module already contains the correct tolerance. The asymmetry has no stated rationale anywhere in the file, and it contradicts the module's documented priority. `sameNumber` is also the *narrower* option than a loose prefix match: it refuses two differing international claims, requires at least nine national digits, and tolerates at most one 1–3 digit country code on the side that has one.
+
+**The fix.** One condition in `functions/src/supportImpersonation.ts`:
+
+```ts
+if (senders.some((sender) => sameNumber(claimed, sender))) { /* OURS: one of our senders */ }
+```
+
+**Guardrail proving the match was not widened (executed after the fix):**
+
+| User types | Verdict after the fix | Reason |
+|---|---|---|
+| `+256750000999` | `OURS` | recognised, as before |
+| `256750000999` | `OURS` | the defect, fixed |
+| `+44256750000999` | `NOT_OURS` | two differing international claims are never the same line |
+| `+256750000998` | `NOT_OURS` | one digit apart |
+| `0750000999` | `NOT_OURS` | **unchanged by design** — see below |
+
+**What I deliberately did NOT change.** The local leading-zero form (`0750000999`) still does not match. `normalisePhone` refuses to assume a country, and its comment gives the reason: *"guessing the country would turn a wrong answer into a confident one."* Completing bare nine-digit strings to a country code would make every such string a potential "OURS", which is a worse failure than the one fixed here. That is a design decision with a recorded rationale, so it is asserted as current behaviour in the tests rather than changed. It is flagged in §11 as a residual nuance for the owner.
+
+**Verification.** Full suite after the fix: **3,327 / 3,327 pass, 0 fail**; `tsc` exit 0; `eslint --max-warnings=0` exit 0. The regression is locked by `functions/test/supportImpersonationBoundary.test.mjs` ("SCN-008 REGRESSION: …"), which asserts both the fixed direction and the four refusals above, so a future loosening fails the build.
+
+**Scope statement.** No provider was called, no SMS was sent, no number was dialled, no credential was used and no personal data was involved. This is a pure string-and-set comparison.
 
 **Not run, and therefore not claimed:** `npm run test:handlers`, `npm run test:sos`, `npm --prefix rules-test test` (all require the Firebase Emulator and Java); any Gradle task (`:app:testDebugUnitTest`, `assembleRelease`, lint, coverage); any `adb`/device interaction; any `firebase deploy`; any backup/restore or rollback drill; any SMS/OTP/FCM/MoMo provider request; any collection verification, escrow, refund, payout or reconciliation; any legal review.
 
@@ -939,6 +994,8 @@ No other agent's story was edited. The following are stated so the owners of tho
 4. **`REM-135` is an unresolved decision conflict**, not a missing feature: `bugReporting.ts:25` records a privacy reason for refusing screenshot blobs, and the story asks for them. Building it would silently override a recorded stance.
 5. **Retention conflict remains open** and touches `REM-137`: `reconciliation_reports` is both a 400-day purge target and a 2,555-day financial hold, and `LEGAL_HOLDS` is not consumed by the scheduled sweep. Not mine to resolve; recorded so it is not lost.
 6. **App Check/rate limiting is only source-verified.** `enforceAppCheck: true` is applied to every callable via `withAppCheck`, but no request was ever rejected in evidence. Treat as unproven.
+7. **One defect was found and fixed in `SCN-008`** — an SMS sender typed without a `+` was answered "someone is pretending to be us". Full reproduction, fix and guardrail in §7.2. **This is a production behaviour change to a fraud-prevention module and it needs independent review before merge.** The regression test locks both directions, including four inputs that must remain `NOT_OURS`.
+8. **Residual nuance, deliberately not changed (`SCN-008`).** The local leading-zero form (`0750000999`) still does not match a configured `+256…` sender or support line, so a user who types our own number that way is still told it is not ours. `normalisePhone` refuses to assume a country by design, and completing bare nine-digit strings would make every such string a candidate match — a worse failure. This needs an owner design decision (for example, a "include the country code" prompt on the `CANNOT_TELL` path) rather than a unilateral change.
 
 ## 12. Integrity and preservation statement
 

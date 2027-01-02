@@ -64,7 +64,7 @@ ASSESS = {
   evidence="`functions/src/supportImpersonation.ts` (342 lines), `functions/test/supportImpersonation.test.mjs` (199 lines), 10 references in `functions/src/index.ts`; Android `ui/components/SupportImpersonationSheet.kt`.",
   gap="No device/UI rendering evidence and no Emulator check that the purpose-bound OTP refusal fires on the live callable.",
   blocker="Emulator + device.",
-  slice="None; evidence only."),
+  slice="Agent 1 added `functions/test/supportImpersonationBoundary.test.mjs` (17 tests) and **fixed one real defect found while measuring coverage**: `classifyInboundNumber` compared the configured SMS-sender list with exact string equality while comparing the support line with `sameNumber`, so a genuine platform sender (`+256750000999`) typed without the `+` was answered \"Someone is pretending to be us\" - the exact wrong answer the module's own comment names. The sender list now uses `sameNumber`; foreign lookalikes and one-digit variants are still refused. Measured `supportImpersonation.js`: branch 87.04% -> 98.46%, funcs 87.50% -> 100.00%, line 97.94% -> 100.00%. This is a production behaviour change and needs independent review; details and the regression proof are in the completion report. Remaining nuance NOT changed: the local leading-zero form is still not matched, because `normalisePhone` deliberately refuses to assume a country."),
 "REM-124": dict(
   outcome="ABSENT_IMPLEMENTABLE",
   code="absent", verification="n/a",
@@ -337,7 +337,7 @@ ASSESS = {
   evidence="`functions/src/sosDispatch.ts` (103 lines) + `sosDispatchClaim.ts` (65) + `sosIntake.ts` (56) with tests (114/76/96 lines). The story's complaint was that `dispatchEmergencySosAlert` logged and returned SENT without sending.",
   gap="Provider acceptance and handset delivery are not handset evidence; and no staffed response exists (the runbook records no rota, paging provider or second operator).",
   blocker="Named safety staff + authorized live messaging + device evidence.",
-  slice="None. Sending a real SOS message would be an unauthorized external side effect."),
+  slice="Agent 1 added `functions/test/sosIntakeBoundary.test.mjs` (13 tests) covering the server-side door an alarm comes through: the transactional-store requirement, identifier shape (traversal and length bounds), location/lifecycle/origin-mode validation, owner binding including the legacy `clientId` spelling, replay refusal when an incident identity is bound to another job or its origin record survives, corrupt-counter refusal, and an exhausted throttle that writes neither an incident nor an origin. Measured `sosIntake.js`: branch 78.72% -> 100.00%, line 100%, funcs 100%. No SMS sent, no provider called, no alarm raised."),
 "REM-035": dict(
   outcome="IMPLEMENTED_UNVERIFIED",
   code="complete", verification="not achieved",

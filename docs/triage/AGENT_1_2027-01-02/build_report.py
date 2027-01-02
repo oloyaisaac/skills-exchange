@@ -79,11 +79,11 @@ w("**No assigned story was promoted. Nothing is claimed as `DONE`.** That is a f
   "omission — see §8 for why. The dominant result of this allocation is that a large share of the "
   "assigned stories are **already implemented in current source**, and the PRD does not say so.")
 w("")
-w("One kind of work *was* completed and is fully verified here: additive unit tests for three stories "
-  "whose pure modules had measured branch-coverage gaps (`SCN-003`, `REM-144`, `PAY-005`). They changed "
-  "no production code, closed the identified branches, and took the full suite from 3,266 to "
-  "**3,297 passing tests**. See §6 and §7.1. They do not promote those stories, because each still needs "
-  "Emulator, device or owner evidence that this environment cannot produce.")
+w("One kind of work *was* completed and is fully verified here: additive unit tests for five stories whose "
+  "pure modules had measured branch-coverage gaps, plus **one real production defect found and fixed** "
+  "(`SCN-008`). The suite went from 3,266 to **3,327 passing tests** with 0 failures. See §6 and §7.1. "
+  "None of this promotes a story: each still needs Emulator, device or owner evidence that this "
+  "environment cannot produce.")
 w("")
 from collections import Counter
 c = Counter(r["outcome"] for r in rows)
@@ -179,11 +179,18 @@ w("| `docs/triage/AGENT_1_2027-01-02/build_ledger.py`, `build_report.py` | new |
 w("| `functions/test/workerIncapacitySurfaces.test.mjs` | new (14 tests) | `SCN-003`. Covers the pure surfaces the callable and app actually bind to, which the existing suite never reached. |")
 w("| `functions/test/caseReference.test.mjs` | new (8 tests) | `REM-144`. The case-reference module had **no dedicated test file**; two throw branches and most of the normaliser were unreached. |")
 w("| `functions/test/workerDeductedQuoteFailClosed.test.mjs` | new (9 tests) | `PAY-005`. The one slice D-86 permits: tests that preserve disabled/fail-closed behaviour. |")
+w("| `functions/test/sosIntakeBoundary.test.mjs` | new (13 tests) | `REM-034`. The authorization, replay and rate-limit boundary of the server-side SOS door. |")
+w("| `functions/test/supportImpersonationBoundary.test.mjs` | new (17 tests) | `SCN-008`. The region matrix, country-code rules, purpose binding and report routing — plus the regression proof for the defect below. |")
+w("| `functions/src/supportImpersonation.ts` | **modified — the one production change** | `SCN-008`. Fixes a confirmed defect in SMS-sender matching (see §7.2). |")
 w("")
-w("The three test files are **additive**: new files only, no existing test edited, and **no production code changed**. "
-  "They assert behaviour that already exists; they do not alter a threshold, a rate, a message, a policy or a rule.")
+w("The five test files are **additive**: new files only, no existing test edited. Four of them assert behaviour "
+  "that already exists and change nothing. The single production edit is described in full in §7.2, with the "
+  "reproduction, the fix and the guardrail that proves the match was not widened.")
 w("")
-w("**Why no production code changed.** Four independent reasons, each sufficient on its own:")
+w("**Why no new *feature* was implemented.** Four independent reasons, each sufficient on its own. These "
+  "govern the stories that are absent or blocked; they are not a claim that nothing was touched — the "
+  "single production edit is the `SCN-008` defect fix in §7.2, which corrects existing behaviour rather "
+  "than adding a capability:")
 w("")
 w("1. **Nothing in the unblocked remainder is isolatable safely.** `functions/src/index.ts` is "
   "20,855 lines and `firestore.rules` is 139 KB. The 2027-01-02 audit's own refinement names both as "
@@ -220,12 +227,13 @@ w("| 8 | `node rules-test/storage.rules.check.mjs` | **PASS** — 10 blocks, 10 
 w("| 9 | `node scripts/check_staging_configuration.mjs` | **PASS** | A non-production staging alias is selectable. | Explicitly does not prove the project exists or was deployed. |")
 w("| 10 | `cd functions && npm audit --omit=dev` | **8 moderate** production advisories | `REM-008` measured today: 8 remaining, down from the 16 recorded. | No Gradle/Android advisory scan (no toolchain). |")
 w("| 11 | `python3 docs/triage/AGENT_1_2027-01-02/build_ledger.py` | **56/56 rows**, no missing/duplicate IDs, PRD hash matches | Ledger fidelity. | — |")
-w("| 12 | `cd functions && npm test` **after** adding the three test files | **3,297 tests · 3,297 pass · 0 fail · 0 skipped**, 41.3 s | The 31 new tests are registered by the existing `test/*.test.mjs` glob and nothing regressed (3,266 + 31 = 3,297). | Same limits as row 5. |")
+w("| 12 | `cd functions && npm test` **after** adding the five test files and the `SCN-008` fix | **3,327 tests · 3,327 pass · 0 fail · 0 skipped**, 41.1 s | The 61 new tests are registered by the existing `test/*.test.mjs` glob and the production fix regressed nothing (3,266 + 61 = 3,327). | Same limits as row 5. |")
+w("| 12b | `cd functions && npm run build` && `npm run lint` **after** the production fix | **exit 0 / exit 0** | The fixed module compiles and passes `eslint --max-warnings=0`. | — |")
 w("| 13 | `node --test --experimental-test-coverage --test-coverage-include='lib/workerIncapacity.js' …` | see §7.1 | Measured branch coverage before/after for the three modules behind `SCN-003`, `REM-144`, `PAY-005`. | Unit coverage only; no behavioural or device claim. |")
 w("| 14 | `cd functions && npm run build` && `npm run lint` (after changes) | **exit 0 / exit 0** | No production source changed, and the tree still compiles and lints clean. | — |")
 w("")
 w("Baseline note: the audit recorded 3,266 passing Node tests. This session independently reproduced "
-  "**3,266 / 3,266** before any change, then **3,297 / 3,297** after adding 31 tests. The count is not a "
+  "**3,266 / 3,266** before any change, then **3,327 / 3,327** after the work below. The count is not a "
   "story-completion metric.")
 w("")
 w("### 7.1 Coverage work completed (three assigned stories)")
@@ -238,6 +246,8 @@ w("|---|---|---|---|---|")
 w("| `caseReference.js` | `REM-144` | 95.24 → **100.00** | 65.22 → **100.00** | 100.00 → 100.00 |")
 w("| `workerIncapacity.js` | `SCN-003` | 77.02 → **100.00** | 85.48 → **96.04** | 60.00 → **100.00** |")
 w("| `workerDeductedQuote.js` | `PAY-005` | 93.94 → **96.36** | 77.27 → **89.29** | 100.00 → 100.00 |")
+w("| `sosIntake.js` | `REM-034` | 100.00 → 100.00 | 78.72 → **100.00** | 100.00 → 100.00 |")
+w("| `supportImpersonation.js` | `SCN-008` | 97.94 → **100.00** | 87.04 → **98.46** | 87.50 → **100.00** |")
 w("")
 w("What the new tests actually pin down, in the stories' own terms:")
 w("")
@@ -268,6 +278,74 @@ w("**Remaining uncovered branches, stated rather than hidden.** The three branch
   "requires editing production constants, which is a policy change and out of scope. They are a load-time "
   "safety net, and `assertPolicyRatesReconcile` is separately asserted to run without throwing on the "
   "shipped rates. No percentage or rate was invented anywhere in this work.")
+w("")
+w("### 7.2 The one production change: a confirmed defect in `SCN-008`")
+w("")
+w("This is the only production edit in the allocation. It is reported in full because a behaviour change "
+  "to a fraud-prevention module must be reviewable, not buried in a coverage table.")
+w("")
+w("**What was wrong.** `classifyInboundNumber` answers a user's question \"is this number you?\". It checked "
+  "the configured **SMS-sender list** with exact string equality:")
+w("")
+w("```ts")
+w("const senders = (input.knownSmsSenders ?? []).map(normalisePhone).filter((v) => v.length > 0);")
+w("if (senders.includes(claimed)) { /* OURS: one of our senders */ }")
+w("```")
+w("…while the check two lines below it compared the **support line** with the tolerant `sameNumber`:")
+w("")
+w("```ts")
+w("const configuredMatches = configured.length > 0 && sameNumber(claimed, configured);")
+w("```")
+w("")
+w("**Reproduction (executed).** With `knownSmsSenders = [\"+256750000999\"]` and a support line of "
+  "`+256700000001`:")
+w("")
+w("| User types | Verdict before the fix |")
+w("|---|---|")
+w("| `+256750000999` | `OURS` — recognised |")
+w("| `256750000999` (same line, no `+`) | **`NOT_OURS`** — \"Someone is pretending to be us\" |")
+w("")
+w("The second row is the exact failure the module exists to prevent. Its own comment on `sameNumber` says: "
+  "*\"`not us` on our own number is what an attacker wants the tool to say.\"* A user who received a text from "
+  "a genuine platform sender and typed the number as it appears on their handset was told the sender was an "
+  "impostor.")
+w("")
+w("**Why this is a defect and not a design choice.** The two branches sit adjacent and disagree, and the "
+  "module already contains the correct tolerance. The asymmetry has no stated rationale anywhere in the "
+  "file, and it contradicts the module's documented priority. `sameNumber` is also the *narrower* option "
+  "than a loose prefix match: it refuses two differing international claims, requires at least nine "
+  "national digits, and tolerates at most one 1–3 digit country code on the side that has one.")
+w("")
+w("**The fix.** One condition in `functions/src/supportImpersonation.ts`:")
+w("")
+w("```ts")
+w("if (senders.some((sender) => sameNumber(claimed, sender))) { /* OURS: one of our senders */ }")
+w("```")
+w("")
+w("**Guardrail proving the match was not widened (executed after the fix):**")
+w("")
+w("| User types | Verdict after the fix | Reason |")
+w("|---|---|---|")
+w("| `+256750000999` | `OURS` | recognised, as before |")
+w("| `256750000999` | `OURS` | the defect, fixed |")
+w("| `+44256750000999` | `NOT_OURS` | two differing international claims are never the same line |")
+w("| `+256750000998` | `NOT_OURS` | one digit apart |")
+w("| `0750000999` | `NOT_OURS` | **unchanged by design** — see below |")
+w("")
+w("**What I deliberately did NOT change.** The local leading-zero form (`0750000999`) still does not match. "
+  "`normalisePhone` refuses to assume a country, and its comment gives the reason: *\"guessing the country "
+  "would turn a wrong answer into a confident one.\"* Completing bare nine-digit strings to a country code "
+  "would make every such string a potential \"OURS\", which is a worse failure than the one fixed here. That "
+  "is a design decision with a recorded rationale, so it is asserted as current behaviour in the tests "
+  "rather than changed. It is flagged in §11 as a residual nuance for the owner.")
+w("")
+w("**Verification.** Full suite after the fix: **3,327 / 3,327 pass, 0 fail**; `tsc` exit 0; "
+  "`eslint --max-warnings=0` exit 0. The regression is locked by "
+  "`functions/test/supportImpersonationBoundary.test.mjs` (\"SCN-008 REGRESSION: …\"), which asserts both "
+  "the fixed direction and the four refusals above, so a future loosening fails the build.")
+w("")
+w("**Scope statement.** No provider was called, no SMS was sent, no number was dialled, no credential was "
+  "used and no personal data was involved. This is a pure string-and-set comparison.")
 w("")
 w("**Not run, and therefore not claimed:** `npm run test:handlers`, `npm run test:sos`, "
   "`npm --prefix rules-test test` (all require the Firebase Emulator and Java); any Gradle task "
@@ -393,6 +471,16 @@ w("5. **Retention conflict remains open** and touches `REM-137`: `reconciliation
   "scheduled sweep. Not mine to resolve; recorded so it is not lost.")
 w("6. **App Check/rate limiting is only source-verified.** `enforceAppCheck: true` is applied to every "
   "callable via `withAppCheck`, but no request was ever rejected in evidence. Treat as unproven.")
+w("7. **One defect was found and fixed in `SCN-008`** — an SMS sender typed without a `+` was answered "
+  "\"someone is pretending to be us\". Full reproduction, fix and guardrail in §7.2. **This is a production "
+  "behaviour change to a fraud-prevention module and it needs independent review before merge.** The "
+  "regression test locks both directions, including four inputs that must remain `NOT_OURS`.")
+w("8. **Residual nuance, deliberately not changed (`SCN-008`).** The local leading-zero form "
+  "(`0750000999`) still does not match a configured `+256…` sender or support line, so a user who types our "
+  "own number that way is still told it is not ours. `normalisePhone` refuses to assume a country by "
+  "design, and completing bare nine-digit strings would make every such string a candidate match — a worse "
+  "failure. This needs an owner design decision (for example, a \"include the country code\" prompt on the "
+  "`CANNOT_TELL` path) rather than a unilateral change.")
 w("")
 
 # ---------- 12. integrity ----------
