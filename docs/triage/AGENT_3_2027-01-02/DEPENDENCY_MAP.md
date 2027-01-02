@@ -30,7 +30,7 @@ Directed `depends_on` edges read from current `prd.json`. `FULL-001`–`FULL-005
 | FULL-025 | — |  |
 | FULL-026 | FULL-025 |  |
 | FULL-027 | FULL-026 |  |
-| FULL-028 | FULL-024 |  |
+| FULL-028 | FULL-024 | implemented (outbox+sweep+retention); FCM/deployment evidence pending |
 | FULL-029 | — |  |
 | FULL-030 | — |  |
 | FULL-031 | FULL-019 |  |

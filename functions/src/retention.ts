@@ -53,6 +53,18 @@ export const RETENTION_POLICY: readonly RetentionCategory[] = [
     basis: "Transactional notices are useful for a season, not for ever; the underlying job keeps the record.",
   },
   {
+    // FULL-028: the durable push queue. A push no device accepted is retried for at most the
+    // notification's own lifetime (60 minutes) and the 5 minute sweep deletes it then; this row is
+    // the backstop for the case where that sweep is not running. It is a server-only collection and
+    // it holds notification text, so it must not outlive the notification by more than a day.
+    id: "push_outbox",
+    collection: "push_outbox",
+    timestampField: "createdAt",
+    retentionDays: 1,
+    action: "PURGE",
+    basis: "A push that no device accepted has no value once its notification has expired.",
+  },
+  {
     id: "chat_messages",
     collection: "messages",
     collectionGroup: true,

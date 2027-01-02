@@ -62,6 +62,34 @@ After:
   survive, page/budget constants, and source-contract checks that both discoveries precede the deletion lock
   and any caller-supplied ids.
 
+### 2.1 Second slice — `FULL-028` (durable notifications): bounded push outbox
+
+Before: `sendUserPush` was fire-and-forget. A push no registered device accepted produced one
+`console.info` line and nothing else, so an offline user simply never received a live dispatch offer and
+the server could not tell a delivered notification from a dropped one. SMS already had this
+(`messaging/queue.ts`, `messaging/deliveryTracking.ts`); push had neither durable state nor a truthful
+outcome.
+
+After:
+- `functions/src/pushOutbox.ts` (new) owns the decision and the persistence shape, and never sends:
+  `pushDeadlineAt` (the notification's own expiry, capped by the same 60 minute envelope TTL),
+  `pushOutboxId` (content-derived id, so a retry updates one row instead of piling up duplicates),
+  `shouldRetryPush`, `pushAttemptPatch`, `recordPushAttempt`, `sweepPushOutbox`.
+- `functions/src/index.ts`: `sendUserPush` now calls the extracted `deliverPushToDevices` (the only FCM
+  transport call, recipient re-resolved from registered devices, no topic fallback) and records the
+  outcome when it is not `accepted`; the outbox write is best-effort and can never fail the business
+  action that triggered the notification. A new scheduled function `sweepPushOutbox` (`every 5 minutes`)
+  retries due records and deletes them when delivered or expired.
+- `functions/src/retention.ts`: a `push_outbox` policy row (1 day, PURGE) as the backstop if the sweep
+  is not running, plus `docs/privacy/RETENTION.md` and a new `docs/privacy/ROPA.md` row 19. The
+  collection has no client rule, so it is server-only by default deny.
+
+Bounded on every axis, and deliberately not an audit record: 3 attempts, 2 minute backoff, the
+notification's own deadline, 100 records per sweep, and the record is deleted (not anonymised) because
+it exists only to re-send text that has expired.
+
+This is a **durable-delivery slice**, not a financial change, and it does not claim device evidence.
+
 This is a **bounded privacy/erasure fix**, not a financial change. It does not touch payments, provider
 calls, escrow, refunds or payouts.
 
@@ -98,7 +126,45 @@ No guard, floor or assertion was weakened.
 **Not run (unavailable infrastructure):** Firestore/Storage/Auth Emulator, Android compile/unit/instrumentation,
 device acceptance, deployment, provider calls, legal review. These are not claimed.
 
-### 3.1 Second increment — real-Firestore emulator evidence for FULL-045 (this turn)
+### 3.1 FULL-028 verification (this turn)
+
+| Command (cwd) | Result |
+|---|---|
+| `npm run build` (`functions/`) | exit 0 |
+| `npm run lint` (`functions/`) | exit 0 |
+| `node --test test/pushOutbox.test.mjs test/callables/pushOutboxFlow.test.mjs` | 12/12 pass |
+| `npm test` (`functions/`) | `# tests 3306`, `# pass 3306`, `# fail 0` (2528 pure-core + 778 callables; after merging `origin/main` PR #298) |
+| `npm run test:callables` | `# tests 778`, `# pass 778`, `# fail 0` |
+| `npm run test:coverage` | exit 0; all files 95.43 % lines / 90.05 % branches / 95.03 % functions; `pushOutbox.js` 98.38 % lines (162-164 are the catch-path lines the pure suite cannot drive) |
+| `node scripts/check_suite_counts.mjs` (root) | OK — 3306 unit, 778 callables, 317 handler emulator tests (CI pins and `docs/qa/TEST_STRATEGY.md` updated to match) |
+| `node scripts/check_pure_suite_isolation.mjs` | pass (158 pure-core files, none loading the entry point) |
+| `node scripts/check_query_limits.mjs` | pass after adding the `.where("nextAttemptAt","<= now)` filter — the guard correctly rejected a filtered-less `limit()` sweep |
+| `node scripts/check_retention_targets.mjs` | pass (11 policy rows, including the new `push_outbox`) |
+| `node scripts/report_coverage_transparency.mjs --check-docs` | OK (5 docs, 18433/47340 compiled lines, 38.9 %) |
+| all 147 `scripts/check_*.mjs` | 146 pass; `check_lint_report.mjs` fails only for the missing Gradle lint report (infrastructure) |
+
+`functions/test/handlers/pushOutbox.emulator.mjs` adds two real-Firestore cases for the outbox (one
+notification is one row after a repeat send; due/expired transitions delete rather than accumulate).
+They run in the `functions-handlers` CI job, whose handler pin moved 315 → 317 (and the same numbers in
+`docs/qa/TEST_STRATEGY.md`).
+
+Two CI-only failures on this increment were diagnosed from the repository's own `ci-logs-handlers` branch
+and fixed, and both are recorded here because each was a real assertion about real behaviour:
+(1) the first run's emulator case wrote 1970 timestamps, which the new `push_outbox` retention row purges
+older than a day while the handler suites share one emulator — the timestamps are now the real clock;
+(2) a repeated send of the same notification re-arms the backoff from its own write time, so a sweep at
+the first attempt's backoff is correctly not due — the case now measures from the second write.
+
+`origin/main` moved while this branch was open (PR #298 from another work package). The merge conflict
+was in the shared count pins and `docs/qa/TEST_STRATEGY.md`; both were re-derived from a full local run
+of the merged tree (3306 unit / 778 callables / 317 handler) rather than picked from either side, and
+all guards were re-run green afterwards.
+
+**Not run locally:** the outbox against a real Firestore emulator or FCM — CI executes the emulator
+suite; only the module import and the deliberate emulator-host assertion were checked here. The scheduled
+function's dispatch itself is verified by the source contract in `pushOutboxFlow.test.mjs`.
+
+### 3.2 Second increment (FULL-045) — real-Firestore emulator evidence (earlier this turn)
 
 FULL-045's fake-Firestore tests prove behaviour, not the queries against the real SDK. The emulator
 harness could not run locally (no Java/Firebase emulator), so the emulator case was written for CI and is
@@ -195,7 +261,7 @@ with the exact blocker.
 | FULL-025 | Dispatch eligibility and pauses | TESTING | P0 | — | Already implemented (TESTING) | Dispatch eligibility/pause controls implemented; local dispatch tests pass. Real Firestore/Android/deploy unverified. |
 | FULL-026 | Real provider directory | NOT_STARTED | P1 | FULL-025 | External-evidence blocked | Needs real consented local cohort + live directory data; no live project queried. Stale Room-cache comment noted in audit. |
 | FULL-027 | Accurate location | NOT_STARTED | P1 | FULL-026 | Device/location-evidence blocked | Needs device GPS/accuracy/permission evidence; no device available. |
-| FULL-028 | Durable notifications | NOT_STARTED | P1 | FULL-024 | Partially implementable, not implemented | SMS queue/delivery tracking is durable and truthful; FCM push remains fire-and-forget (announcement push try/catch; sendUserPush best-effort). Full story needs durable push outbox + FCM handset evidence. |
+| FULL-028 | Durable notifications | NOT_STARTED | P1 | FULL-024 | Partially implemented this session (durable push outbox) | `functions/src/pushOutbox.ts` (new) gives push the durable, bounded, truthful state SMS already has: one server-only record per notification that no device accepted, 3 attempts / 2 min backoff / the notification's own deadline (≤60 min), deleted on delivery or expiry; `sweepPushOutbox` (every 5 min) retries due records; `sendUserPush` records the outcome instead of only logging. 11 pure + 1 source-contract tests pass. Still missing: FCM/handset evidence, operator-visible delivery truthfulness, `notifications` inbox reader (still nothing reads the collection), deployment. NOT DONE. |
 | FULL-029 | Reliable chat and pagination | IMPLEMENTING | P1 | — | Already implemented (IMPLEMENTING) | Chat coordinator/intents/pagination implemented with pure-Kotlin evidence; no Java/Android to re-run locally. |
 | FULL-030 | Executed secure recovery | NOT_STARTED | P1 | — | Security-review gated, not implemented | accountRecovery.ts produces a DECISION only; actual credential restore is a privileged Auth operation needing security review/device. |
 | FULL-031 | Incapacity operator lifecycle | NOT_STARTED | P1 | FULL-019 | Operator-decision blocked | Needs approved operator architecture/access model (D-87 direction); no operator workflow implemented. |
@@ -234,7 +300,7 @@ with the exact blocker.
 - Implemented this session (code + local verification, NOT DONE): 1 (FULL-045).
 - Already implemented, local suite passing, external verification open: FULL-010, FULL-013, FULL-021–025,
   FULL-036, FULL-037, FULL-051–061 (17).
-- Partially implemented / source present, acceptance incomplete: FULL-028, FULL-038, FULL-039, FULL-040,
+- Partially implemented / source present, acceptance incomplete: FULL-038, FULL-039, FULL-040,
   FULL-042, FULL-043, FULL-044, FULL-046 (8).
 - D-86 / owner-decision / legal / operator / device / external / infrastructure blocked: the remainder
   (FULL-006–009, FULL-011, FULL-012, FULL-014–020, FULL-026, FULL-027, FULL-030–035, FULL-041, FULL-047–050).
@@ -299,6 +365,14 @@ retention.
   included (pre-existing race, needs Emulator proof); (b) >200 posted or assigned jobs deliberately refuses
   for assisted review. The previously noted assigned-worker `.limit(200)` erasure-scope gap is now closed by
   the same bounded, fail-closed discovery.
+- FULL-028 risks, stated rather than implied: (a) a retry can re-send a notification FCM actually
+  delivered but reported as failed — bounded to 3 attempts inside the notification's own lifetime, which
+  is the tradeoff the story asks for ("truthful delivery semantics" rather than silence); (b) the outbox
+  stores notification text for at most the notification's lifetime (≤60 min) and the nightly sweep is the
+  backstop at 1 day; it is server-only, holds no token, phone or credential, and is deleted rather than
+  anonymised; (c) the sweep re-resolves devices at send time, so a deleted account or revoked token cannot
+  receive a queued push; (d) `deliver` rebuilds the envelope with `privatePushEnvelope`, which forces
+  `recipientUid` to the stored recipient, so a record cannot be redirected to another account.
 - No secret, token, credential, identity document or personal record was added to source, tests, logs or reports.
 
 ## 11. Commit / PR

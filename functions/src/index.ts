@@ -1,5 +1,9 @@
 import { startBudgetedOtp } from "./messaging/otpAccounting";
 import { privatePushEnvelope, registrationEvidence } from "./pushDelivery";
+import {
+  recordPushAttempt,
+  sweepPushOutbox as sweepPushOutboxRecords,
+} from "./pushOutbox";
 import { collectSubjectExport, assertExportResponseFits } from "./subjectExport";
 import { hasNoJobLevelMoneyMovementEvidence } from "./pricingSafety";
 import { reserveMaterialAdvanceSlot } from "./advanceReservation";
@@ -15024,6 +15028,54 @@ async function deviceRegistrationsFor(userId: string): Promise<Array<{token: str
   }
 }
 
+/**
+ * The one place a private push is handed to FCM. Returns what the provider said, never what the user
+ * saw: "accepted" means FCM took the message for a registered device, which is not proof a handset
+ * displayed it.
+ */
+async function deliverPushToDevices(
+  userId: string,
+  envelope: ReturnType<typeof privatePushEnvelope>
+): Promise<"accepted" | "no_token" | "rejected" | "failed"> {
+  if (!envelope) return "no_token";
+  try {
+    const tokens = (await deviceRegistrationsFor(userId)).map(row => row.token);
+    if (tokens.length === 0) return "no_token";
+    const response = await admin.messaging().sendEachForMulticast({
+      tokens,
+      ...envelope,
+    });
+    // Tokens the provider has retired must not keep failing forever.
+    const stale: string[] = [];
+    response.responses.forEach((result, index) => {
+      const code = result.error?.code || "";
+      if (
+        code === "messaging/registration-token-not-registered" ||
+        code === "messaging/invalid-registration-token"
+      ) {
+        stale.push(tokens[index]);
+      }
+    });
+    await Promise.all(
+      stale.map((token) =>
+        db
+          .collection("users")
+          .doc(userId)
+          .collection("push_tokens")
+          .doc(encodeURIComponent(token))
+          .delete()
+          .catch(() => undefined)
+      )
+    );
+    // A predictable topic is not a user authorization boundary. No private topic fallback.
+    if (response.successCount > 0) return "accepted";
+    return response.failureCount > 0 ? "rejected" : "no_token";
+  } catch (error: any) {
+    console.warn("User push failed", { userId, message: error?.message });
+    return "failed";
+  }
+}
+
 async function sendUserPush(
   userId: string | undefined,
   title: string,
@@ -15031,45 +15083,55 @@ async function sendUserPush(
   data: Record<string, string> = {}
 ): Promise<void> {
   if (!userId) return;
+  const now = Date.now();
+  const envelope = privatePushEnvelope({uid: userId, title, body, data, now});
+  if (!envelope) return;
+  const outcome = await deliverPushToDevices(userId, envelope);
+  if (outcome === "accepted") return;
+  console.info("No registered device accepted the private push", { userId });
+  // FULL-028: a push nobody accepted is now durable state, not a log line. The sweep retries it while
+  // the notification is still live, and the record disappears when it stops being deliverable.
   try {
-    const tokens = (await deviceRegistrationsFor(userId)).map(row => row.token);
-    const envelope = privatePushEnvelope({uid: userId, title, body, data, now: Date.now()});
-    if (!envelope) return;
-    if (tokens.length > 0) {
-      const response = await admin.messaging().sendEachForMulticast({
-        tokens,
-        ...envelope,
-      });
-      // Tokens the provider has retired must not keep failing forever.
-      const stale: string[] = [];
-      response.responses.forEach((result, index) => {
-        const code = result.error?.code || "";
-        if (
-          code === "messaging/registration-token-not-registered" ||
-          code === "messaging/invalid-registration-token"
-        ) {
-          stale.push(tokens[index]);
-        }
-      });
-      await Promise.all(
-        stale.map((token) =>
-          db
-            .collection("users")
-            .doc(userId)
-            .collection("push_tokens")
-            .doc(encodeURIComponent(token))
-            .delete()
-            .catch(() => undefined)
-        )
-      );
-      if (response.successCount > 0) return;
-    }
-    // A predictable topic is not a user authorization boundary. No private topic fallback.
-    console.info("No registered device accepted the private push", { userId });
+    await recordPushAttempt(db, { uid: userId, title, body, data, outcome, now });
   } catch (error: any) {
-    console.warn("User push failed", { userId, message: error?.message });
+    // A failed outbox write must not fail the business action that triggered the notification.
+    console.warn("Push delivery record failed", { userId, message: error?.message });
   }
 }
+
+/**
+ * FULL-028: retry the pushes that no device accepted while they are still live.
+ *
+ * Bounded on every axis: `PUSH_SWEEP_LIMIT` records per run, `PUSH_MAX_ATTEMPTS` per record, a two
+ * minute backoff, and the notification's own deadline as the absolute end. A delivered or expired
+ * record is deleted, so nothing accumulates.
+ */
+export const sweepPushOutbox = functions
+  .runWith(callable())
+  .pubsub.schedule("every 5 minutes")
+  .onRun(async () => {
+    const summary = await sweepPushOutboxRecords(db, async record => {
+      const envelope = privatePushEnvelope({
+        uid: record.uid,
+        title: record.title,
+        body: record.body,
+        data: record.data,
+        now: Date.now(),
+      });
+      if (!envelope) return null;
+      return deliverPushToDevices(record.uid, envelope);
+    }, Date.now());
+    if (summary.scanned > 0) {
+      console.info("Push outbox swept", {
+        scanned: summary.scanned,
+        retried: summary.retried,
+        delivered: summary.delivered,
+        skipped: summary.skipped,
+        expired: summary.expired,
+        transportFailures: summary.transportFailures,
+      });
+    }
+  });
 
 /**
  * R05-P2-02: register this device's FCM token for the calling user.
