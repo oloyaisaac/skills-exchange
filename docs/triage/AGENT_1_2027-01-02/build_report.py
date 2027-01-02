@@ -523,8 +523,9 @@ w("| Branch pushed | `" + ledger["branch"] + "` (the only branch touched) |")
 w("| Pull request | **none created** — no PR was opened, merged or closed by this session, and no PR was opened on behalf of another agent. |")
 w("| `git status` after the final commit | clean |")
 w("")
-w("Four substantive commits, in order, on top of `c2b893f413829c6d63adc8febaf717e8c2c9b535` "
-  "(plus documentation-only commits that record this provenance):")
+w("Four substantive commits plus the guard repair in §16, in order, on top of "
+  "`c2b893f413829c6d63adc8febaf717e8c2c9b535` (plus documentation-only commits that record this "
+  "provenance):")
 w("")
 w("| Commit | Contents |")
 w("|---|---|")
@@ -532,6 +533,7 @@ w("| `09a2380921d4dd1e7321fa710ef2d354cb41df7e` | The five documentation files i
 w("| `9753778751e62cf7d3c84b69305dd1cec55f6943` | Records this verified provenance in the report. Documentation only. |")
 w("| `97a0c78` | The first three additive test files (31 tests) and the report/ledger updates describing them. Test files only. |")
 w("| `bb9848c84790c88ce961901a0b3c833683281fd3` | The `SCN-008` defect fix in `functions/src/supportImpersonation.ts`, two more additive test files (30 tests), and the report/ledger updates. **This is the only commit containing a production change** — see §7.2. |")
+w("| `b5517a4ed4efb3c56676c332051acb3af3d80d0e` | The guard repair in §16: the `ci.yml` count pin, the `TEST_STRATEGY.md` counts and re-measured coverage table, and the `DOCUMENT_MAP.md` glob row. **Check-only configuration and documentation** — asserts changed counts, deploys and behaves as before. |")
 w("")
 w("What the commits do **not** contain, checked rather than assumed: no `prd.json` byte (SHA-256 identical "
   "before and after, `440322a6…`), no existing test file edited, no rule, no schema, no runtime or deployment "
