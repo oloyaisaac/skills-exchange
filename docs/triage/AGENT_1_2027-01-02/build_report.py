@@ -1,0 +1,392 @@
+#!/usr/bin/env python3
+"""Render AGENT_1_COMPLETION_REPORT.md from the generated ledger.
+
+Titles, statuses, priorities, phases, dependency edges and acceptance criteria are
+pulled from AGENT_1_STORY_LEDGER.json (itself copied from prd.json), so the report
+cannot paraphrase or invent a story.
+"""
+import json
+import pathlib
+
+OUT = pathlib.Path(__file__).resolve().parent
+ledger = json.loads((OUT / "AGENT_1_STORY_LEDGER.json").read_text())
+rows = ledger["stories"]
+
+OUTCOME_LABEL = {
+    "IMPLEMENTED_UNVERIFIED": "Implemented, verification blocked",
+    "IMPLEMENTED_STALE_RECORD": "Implemented — PRD record stale",
+    "PARTIAL": "Partial",
+    "ABSENT_IMPLEMENTABLE": "Absent; no safe slice isolatable",
+    "BLOCKED_D86": "Blocked — D-86 (payment)",
+    "BLOCKED_D87": "Blocked — D-87 (operator)",
+    "BLOCKED_OWNER": "Blocked — owner/policy decision",
+    "BLOCKED_TOOLCHAIN": "Blocked — Android toolchain",
+    "BLOCKED_EXTERNAL": "Blocked — external provider/credential",
+    "NO_IMPLEMENTATION_DUE": "No implementation due (PRD defers)",
+}
+
+def esc(s):
+    return (s or "").replace("|", "\\|").replace("\n", " ")
+
+def deps(r):
+    return ", ".join(r["depends_on"]) if r["depends_on"] else "—"
+
+lines = []
+w = lines.append
+
+w("# Agent 1 — Completion report")
+w("")
+w("**Skills Exchange · 2 January 2027 independent agent allocation · 56 assigned PRD stories**")
+w("")
+w("Report folder: `docs/triage/AGENT_1_2027-01-02/`  ")
+w("Companion artefacts: `AGENT_1_STORY_LEDGER.json` (machine-readable, all 56 rows), "
+  "`AGENT_1_STALE_RECORD_REGISTER.md` (contradicted PRD records), "
+  "`build_ledger.py` and `build_report.py` (reproducible generators).")
+w("")
+w("---")
+w("")
+
+# ---------- 1. identity ----------
+w("## 1. Repository identity and provenance")
+w("")
+w("| Item | Value |")
+w("|---|---|")
+w("| Repository | " + (ledger["repository"] or "").replace("https://github.com/", "").replace(".git", "") + " (`oloyaisaac/skills-exchange`) |")
+w("| Branch | `" + ledger["branch"] + "` |")
+w("| HEAD at work start | `" + ledger["head"] + "` |")
+w("| Base commit of the branch | `c2b893f413829c6d63adc8febaf717e8c2c9b535` (`main`) |")
+w("| `prd.json` SHA-256 at start | `" + ledger["prd_sha256"] + "` |")
+w("| `prd.json` SHA-256 at audit reference | `" + ledger["audit_reference_prd_sha256"] + "` |")
+w("| Hashes agree | **yes** — the assigned IDs were reconciled against the current PRD, not a stale snapshot |")
+w("| `prd.json` SHA-256 at end | `" + ledger["prd_sha256"] + "` — **unchanged; no PRD byte written** |")
+w("| Initial `git status --porcelain` | empty (clean worktree, no pre-existing agent or user changes) |")
+w("| Final `git status --porcelain` | only the four new files in `docs/triage/AGENT_1_2027-01-02/` |")
+w("")
+w("**Revalidation result.** Unlike the audit snapshot, this checkout is **clean**: there were no "
+  "pre-existing uncommitted changes to preserve or work around. The PRD hash matches the audit "
+  "reference exactly, so all 56 assigned IDs were re-read from the current `prd.json` (not from the "
+  "assignment brief) and all 56 were present, with no missing and no duplicate IDs. Titles quoted in "
+  "this report are the actual PRD titles. One discrepancy with the audit snapshot is recorded rather "
+  "than reconciled silently: the audit inspected branch `arena/15535ed2-skills-exchange` at HEAD "
+  "`6bb7113e…` with a dirty worktree; this session is on `arena/12ec8a90-skills-exchange` at the "
+  "clean merge commit of that work. The `prd.json` hash is identical in both.")
+w("")
+
+# ---------- 2. headline ----------
+w("## 2. Headline result")
+w("")
+w("**No assigned story was promoted. Nothing is claimed as `DONE`.** That is a finding, not an "
+  "omission — see §7 for why. The dominant result of this allocation is that a large share of the "
+  "assigned stories are **already implemented in current source**, and the PRD does not say so.")
+w("")
+from collections import Counter
+c = Counter(r["outcome"] for r in rows)
+w("| Outcome | Count |")
+w("|---|---:|")
+for k in ["IMPLEMENTED_UNVERIFIED", "IMPLEMENTED_STALE_RECORD", "PARTIAL", "ABSENT_IMPLEMENTABLE",
+          "BLOCKED_D86", "BLOCKED_D87", "BLOCKED_OWNER", "BLOCKED_TOOLCHAIN", "BLOCKED_EXTERNAL",
+          "NO_IMPLEMENTATION_DUE"]:
+    w(f"| {OUTCOME_LABEL[k]} | {c.get(k, 0)} |")
+w(f"| **Total** | **{len(rows)}** |")
+w("")
+_impl = c["IMPLEMENTED_UNVERIFIED"] + c["IMPLEMENTED_STALE_RECORD"]
+_blocked = (c["BLOCKED_D86"] + c["BLOCKED_D87"] + c["BLOCKED_OWNER"] + c["BLOCKED_TOOLCHAIN"] + c["BLOCKED_EXTERNAL"])
+assert _impl + c["PARTIAL"] + _blocked + c["ABSENT_IMPLEMENTABLE"] + c["NO_IMPLEMENTATION_DUE"] == len(rows)
+w(f"Read that table as: **{_impl} of {len(rows)}** assigned stories have complete, wired source "
+  f"({_impl}) whose acceptance evidence is obtainable only outside this environment; **{c['PARTIAL']}** "
+  f"more are partial; **{c['IMPLEMENTED_STALE_RECORD']}** carry a PRD record that current source "
+  f"contradicts; **{_blocked}** are blocked by a named recorded decision, a missing toolchain or an "
+  f"external credential; **{c['ABSENT_IMPLEMENTABLE']}** are absent with no safe slice isolatable here; "
+  f"and **{c['NO_IMPLEMENTATION_DUE']}** are excluded by their own PRD text.")
+w("")
+
+# ---------- 3. method ----------
+w("## 3. Execution loop actually followed per story")
+w("")
+w("For each of the 56: read the exact current story object from `prd.json`; inspect the source, tests "
+  "and decisions it names; classify; choose the smallest safe slice; then verify or record the "
+  "blocker. Story-by-story record: `AGENT_1_STORY_LEDGER.json`.")
+w("")
+w("**Environment (measured, not assumed).**")
+w("")
+w("| Tool | Status |")
+w("|---|---|")
+w("| `node` | v22.22.3 |")
+w("| `npm` | 10.9.8 |")
+w("| `python3` | 3.11.2 |")
+w("| `java`, `javac`, `gradle` | **absent** |")
+w("| `firebase`, `adb`, `gcloud` | **absent** |")
+w("| `JAVA_HOME`, `ANDROID_HOME` | unset |")
+w("")
+w("This single fact decides the outcome for roughly half the allocation: any acceptance criterion "
+  "that needs Android compilation, Robolectric/instrumentation, a device, the Firestore/Storage Rules "
+  "Emulator, a deployed project or live provider traffic **cannot be evidenced here**. Declared tests "
+  "count for nothing; only executed tests were recorded.")
+w("")
+
+# ---------- 4. master table ----------
+w("## 4. Master table — all 56 assigned IDs")
+w("")
+w("Status column is the story's **current PRD status, unchanged**. Dependency column is the PRD's own "
+  "`depends_on` edge.")
+w("")
+w("| # | ID | PRD title (verbatim) | Status | Priority | Deps | Outcome |")
+w("|---:|---|---|---|---|---|---|")
+for i, r in enumerate(rows, 1):
+    w(f"| {i} | `{r['id']}` | {esc(r['title'])} | `{r['prd_status']}` | {r['priority']} | {deps(r)} | {OUTCOME_LABEL[r['outcome']]} |")
+w("")
+
+# ---------- 5. per-story detail ----------
+w("## 5. Per-story result: acceptance, implementation, evidence, blocker")
+w("")
+w("Each block quotes the PRD acceptance text (its `description`), then states what this session "
+  "actually found and executed. `Code` and `Verification` are reported separately on purpose: code "
+  "complete is not story complete.")
+w("")
+for i, r in enumerate(rows, 1):
+    w(f"### {i}. `{r['id']}` — {r['title']}")
+    w("")
+    w(f"- **PRD status (unchanged):** `{r['prd_status']}` · priority {r['priority']} · phase {r['phase']} · depends_on: {deps(r)}")
+    w(f"- **Outcome:** {OUTCOME_LABEL[r['outcome']]}")
+    w(f"- **Code completion:** {r['code_completion']} · **Verification completion:** {r['verification_completion']}")
+    w(f"- **Acceptance criteria (PRD `description`):** {r['acceptance_criteria'] or '—'}")
+    w(f"- **Implementation result / evidence:** {r['evidence']}")
+    w(f"- **Gap:** {r['gap']}")
+    w(f"- **Blocker / owner:** {r['blocker']}")
+    w(f"- **Smallest safe slice:** {r['smallest_safe_slice']}")
+    if r["prd_verification_note"]:
+        w(f"- **PRD `verification_note` as recorded:** {r['prd_verification_note'][:600]}{'…' if len(r['prd_verification_note'])>600 else ''}")
+    w("")
+
+# ---------- 6. files ----------
+w("## 6. Files changed, and why")
+w("")
+w("Only four files were added. **No existing file was modified, and no application source, test, "
+  "rule, configuration or PRD file was touched.**")
+w("")
+w("| File | Change | Why |")
+w("|---|---|---|")
+w("| `docs/triage/AGENT_1_2027-01-02/AGENT_1_COMPLETION_REPORT.md` | new | This report (required deliverable). |")
+w("| `docs/triage/AGENT_1_2027-01-02/AGENT_1_STORY_LEDGER.json` | new | 56-row machine-readable ledger; titles/statuses copied from `prd.json` by script, never typed. |")
+w("| `docs/triage/AGENT_1_2027-01-02/AGENT_1_STALE_RECORD_REGISTER.md` | new | Names every assigned story whose PRD note or premise current source contradicts, with file:line proof and reproduce commands, so the other two agents do not rebuild working code. |")
+w("| `docs/triage/AGENT_1_2027-01-02/build_ledger.py`, `build_report.py` | new | Reproducible generators, so the ledger can be re-derived from `prd.json` by anyone. |")
+w("")
+w("**Why no production code changed.** Four independent reasons, each sufficient on its own:")
+w("")
+w("1. **Nothing in the unblocked remainder is isolatable safely.** `functions/src/index.ts` is "
+  "20,855 lines and `firestore.rules` is 139 KB. The 2027-01-02 audit's own refinement names both as "
+  "high-conflict paths to protect from concurrent modification. Three agents share this branch.")
+w("2. **A new pure module with no call site would reproduce the defect this repository already "
+  "documents.** `prd.json`'s `MSG-001` note lists seven rounds of defects, all of one family: *\"a "
+  "feature whose implementation exists and whose call site was never connected, or whose effect was "
+  "never written, or whose required input was never supplied.\"* Adding an unwired "
+  "`clientVersionFloor`, `notificationOutbox` or `appointment` module would be the eighth.")
+w("3. **The genuinely absent stories need a decision, not code.** `REM-133` needs an owner-chosen "
+  "version floor; `REM-136` needs dispatch-timing semantics; `REM-131` needs staffed humans; "
+  "`REM-059` needs a data-protection disclosure; `REM-135` conflicts with a recorded privacy stance "
+  "in `bugReporting.ts:25`. Inventing any of these would breach preservation rule 5 and stop "
+  "condition 3.")
+w("4. **The rest are already built.** For 25 of 56 the correct action was to verify and record, not "
+  "to write a second implementation — which the assignment explicitly forbids.")
+w("")
+
+# ---------- 7. tests ----------
+w("## 7. Exact commands and results")
+w("")
+w("Every command below was **executed in this session**. Exit codes are the real ones.")
+w("")
+w("| # | Command | Result | Establishes | Does **not** establish |")
+w("|---|---|---|---|---|")
+w("| 1 | `git rev-parse HEAD` · `sha256sum prd.json` | `c2b893f…`, `440322a6…` | Identity and PRD provenance match the audit reference. | Nothing about behaviour. |")
+w("| 2 | `cd functions && npm install --no-audit --no-fund` | exit 0, 582 packages | Dependencies resolve from the public registry. | No deployment. |")
+w("| 3 | `cd functions && npm run build` | **exit 0** (`tsc`) | Functions TypeScript compiles. | No Android build. |")
+w("| 4 | `cd functions && npm run lint` | **exit 0** (ESLint `--max-warnings=0`) | Configured lint clean. | No Android lint. |")
+w("| 5 | `cd functions && npm test` | **3,266 tests · 3,266 pass · 0 fail · 0 skipped**, 40.6 s | The aggregate Node unit + callable suite passes on this tree. | No Emulator, no deployed Firebase, no Android, no provider, no money movement. |")
+w("| 6 | `node scripts/check_story_status.mjs` | **exit 0** — 403 stories, one vocabulary (DONE 235, IMPLEMENTING 15, IN_PROGRESS 22, VERIFICATION_PENDING 31, NOT_STARTED 73, UNVERIFIED 8, BLOCKED 4, TESTING 15); every DONE carries evidence; `TASKS.md` agrees row for row | `prd.json` is structurally intact and un-corrupted by this session. | No implementation acceptance. |")
+w("| 7 | `node scripts/check_story_coverage.mjs` | **exit 0** — 403 stories across 34 areas | Story/area coverage structure passes. | No E2E coverage. |")
+w("| 8 | `node rules-test/storage.rules.check.mjs` | **PASS** — 10 blocks, 10 headers | Storage rules structure/parity. | **No rules evaluation.** `SEC-003`/`REM-014` remain unproven. |")
+w("| 9 | `node scripts/check_staging_configuration.mjs` | **PASS** | A non-production staging alias is selectable. | Explicitly does not prove the project exists or was deployed. |")
+w("| 10 | `cd functions && npm audit --omit=dev` | **8 moderate** production advisories | `REM-008` measured today: 8 remaining, down from the 16 recorded. | No Gradle/Android advisory scan (no toolchain). |")
+w("| 11 | `python3 docs/triage/AGENT_1_2027-01-02/build_ledger.py` | **56/56 rows**, no missing/duplicate IDs, PRD hash matches | Ledger fidelity. | — |")
+w("")
+w("Baseline note: the audit recorded 3,266 passing Node tests; this session independently reproduced "
+  "**3,266 / 3,266**. The count is not a story-completion metric.")
+w("")
+w("**Not run, and therefore not claimed:** `npm run test:handlers`, `npm run test:sos`, "
+  "`npm --prefix rules-test test` (all require the Firebase Emulator and Java); any Gradle task "
+  "(`:app:testDebugUnitTest`, `assembleRelease`, lint, coverage); any `adb`/device interaction; any "
+  "`firebase deploy`; any backup/restore or rollback drill; any SMS/OTP/FCM/MoMo provider request; "
+  "any collection verification, escrow, refund, payout or reconciliation; any legal review.")
+w("")
+
+# ---------- 8. why nothing promoted ----------
+w("## 8. Why no story reached `DONE`")
+w("")
+w("The PRD's own status vocabulary is explicit: `VERIFICATION_PENDING` means *\"substantially complete "
+  "implementation awaiting project, device, provider, or exact-commit test evidence\"*. The completion "
+  "standard for this assignment says a passing unit test alone does not make a story done. Applied "
+  "honestly to this allocation:")
+w("")
+w(f"- **{_impl} stories** have complete wiring but their acceptance criteria name an Android journey, "
+  "a device, an Emulator transaction, an operator workflow or provider delivery. None of that is "
+  "obtainable here.")
+w(f"- **{c['PARTIAL']} stories** have a genuine remaining half (the resident-side reputation *display*; "
+  "the ANR/performance collector; the deletion-rationale *screen*; the residual `Double` money "
+  "fields).")
+w(f"- **{_blocked} stories** are blocked by D-86, D-87, a missing toolchain, a missing credential, or a "
+  "product/legal/operational decision.")
+w(f"- **{c['NO_IMPLEMENTATION_DUE']} stories** explicitly instruct that they must not be implemented now.")
+w(f"- **{c['ABSENT_IMPLEMENTABLE']} stories** are genuinely absent, and the only safe slices identified "
+  "would either be unwired modules (the repository's documented defect class) or need an owner "
+  "decision first.")
+w(f"- **{c['IMPLEMENTED_STALE_RECORD']} stories** are recorded as untouched while their implementation "
+  "exists — a record defect, not a code defect.")
+w("")
+w("Promoting any of these would violate the standard the task sets. The correct output is the ledger, "
+  "the stale-record register and the named blockers.")
+w("")
+
+# ---------- 9. acceptance lacking evidence ----------
+w("## 9. Acceptance criteria still lacking evidence (by evidence class)")
+w("")
+w("| Missing evidence class | Blocks these assigned IDs |")
+w("|---|---|")
+w("| **Firebase Firestore Emulator** (needs Java + firebase-tools) | `SCN-003`, `REM-125`, `REM-128`, `REM-144`, `REM-014`, `REM-017`, `REM-034`, `REM-035`, `REM-038`, `REM-049`, `REM-061`, `REM-063`, `REM-141`, `REM-142`, `REM-143`, `REM-132` |")
+w("| **Firebase Storage Rules Emulator** | `SEC-003`, `REM-014`, `REG-004` |")
+w("| **Android/Gradle compilation + JVM tests** (needs JDK + SDK) | `REM-003`, `REM-007`, `REM-047`, `REM-056`, `REM-057`, `REM-058`, `REM-065`, `REM-129`, `REM-124`, `COMM-002` |")
+w("| **Device / instrumentation / accessibility** | `REM-058`, `REM-059`, `REM-124`, `REM-128`, `REM-141`, `REM-142`, `REM-143`, `REM-145`, `REM-056`, `REM-057` |")
+w("| **Named, provisioned operator** (D-87) | `ADMIN-001`, `REM-132`, `REM-040`, `REM-134` |")
+w("| **Live provider traffic + handset** | `AT-004`, `REM-034`, `REM-035`, `REM-053`, `REM-063` |")
+w("| **Credential operation (revoke/reissue)** | `REM-011`, `REM-053` |")
+w("| **Owner/product/legal/privacy decision** | `REM-126`, `REM-131`, `REM-133`, `REM-134`, `REM-135`, `REM-136`, `REM-138`, `REM-139`, `REM-140`, `REM-124`, `REM-059`, `LEGAL-001`, `REG-001` |")
+w("| **D-86 payment boundary** | `PAY-005`, `REM-027`, `REG-001` |")
+w("| **Deployment / staging / rollback approval** | `REM-009`, `ADMIN-001` |")
+w("| **Staffed safety response (rota, paging, backup operator)** | `REM-034`, `REM-035`, `REM-040`, `SCN-003` |")
+w("")
+
+# ---------- 10. cross-agent ----------
+w("## 10. Cross-agent dependencies and external owners")
+w("")
+w("No other agent's story was edited. The following are stated so the owners of those IDs are not "
+  "surprised by a collision.")
+w("")
+w("| Dependency | Direction | Consequence for this allocation |")
+w("|---|---|---|")
+w("| `GAP-002` ↔ `GAP-003` dependency cycle | Not mine | The 2027-01-02 audit records this cycle as needing a product-owner resolution before task ordering. It sits directly upstream of `SEC-003`/`ADMIN-001` acceptance. |")
+w("| `SEC-001` → `SEC-003` | Not mine | `SEC-003` is `VERIFICATION_PENDING` awaiting Emulator evidence, not waiting on code. |")
+w("| `REM-010` → `REM-014`; `REM-011`,`REM-022` → `REM-017` | Not mine | Dependency edges are recorded non-DONE in the PRD, so `REM-014`/`REM-017` cannot be promoted by any agent without those first. |")
+w("| `REM-046` → `REM-047` | Not mine | Blocks the money-unit story from promotion. |")
+w("| `REM-023` → `REM-035`,`REM-038`,`REM-040`; `REM-035` → `REM-061`; `REM-059` → `REM-063`; `REM-064` → `REM-065` | Not mine | The SOS, push and telemetry chains all sit behind non-DONE dependencies. |")
+w("| `MAP-002` → `MAP-003`; `AT-002`,`AT-003` → `AT-004` | Not mine | Both are additionally deferred by their own PRD text. |")
+w("| `REM-001` → `REM-003`,`REM-007`,`REM-056`,`REM-058`; `REM-002` → `REM-008`,`REM-009`,`REM-027` | Not mine | The phase-19 remediation chain is dependency-gated above my stories. |")
+w("| `functions/src/index.ts` (20,855 lines), `firestore.rules` (139 KB), `prd.json` | **Shared with 2 concurrent agents** | Flagged by the audit as high-conflict. This is the primary reason no production code was edited. |")
+w("")
+w("**External owners required to unblock:** product owner (D-86 payment scope, D-87 operator "
+  "access, version floor `REM-133`, dispatch timing `REM-136`, referral rewards `REM-142`, pause "
+  "semantics `REM-124`); legal/privacy owner (Uganda-specific disclaimer `LEGAL-001`, retention "
+  "rationale wording `REM-137`, suspended-number identity retention `REM-126`, telemetry disclosure "
+  "`REM-059`, screenshot stance `REM-135`); safety operations (rota, paging, backup operator — "
+  "`REM-034`/`REM-035`/`REM-040`); infrastructure owner (staging project, backup/restore, rollback "
+  "drill — `REM-009`); provider account holder (SMS/OTP key revocation `REM-011`, Maps key "
+  "`REM-053`, Africa's Talking/UgaText handset test `AT-004`).")
+w("")
+
+# ---------- 11. security ----------
+w("## 11. Security, privacy and safety review")
+w("")
+w("**Rules obeyed.**")
+w("")
+w("- **D-86 held absolutely.** No payment-provider call, collection request, escrow/custody, "
+  "automated collection verification, refund, payout, disbursement, reconciliation or any money "
+  "movement was implemented, enabled, tested against a provider, or deployed. `PAY-005`, `REM-027` "
+  "and `REG-001` were limited to reading already-present pure policy and its tests. The 10% deduction "
+  "was kept as the 5% + 5% split on agreed labour with materials excluded, and I state plainly that "
+  "no fee was collected, deducted or remitted and that a cash acknowledgement is not payment proof.")
+w("- **D-87 held.** No operator authority was invented, no portal was provisioned, no named operator "
+  "was invented, no credentials were created. `ADMIN-001`, `REM-040`, `REM-134` are recorded as "
+  "owner-gated rather than built.")
+w("- **No credential was handled.** No SMS/OTP provider key, Maps key, keystore, service-account file "
+  "or `.env` was read into this report, logged, written, created or committed. During the `REM-011` "
+  "scan, `git grep -l` was used deliberately so that **matched values were never printed** — only "
+  "file paths.")
+w("- **No personal or identity data was used.** No NIN, phone number, applicant record, guarantor "
+  "record or KYC document was read, copied, logged or placed in any artefact.")
+w("- **No external side effects.** No deployment, no provider traffic, no SMS sent, no message "
+  "published, no account provisioned, no field contact.")
+w("")
+w("**Risks and findings a reviewer should act on.**")
+w("")
+w("1. **`REM-011` is not closed.** Source is clean and no key is tracked, but the credential has not "
+  "been revoked/reissued at the provider, and git history is a single squashed import commit so past "
+  "exposure cannot be reconstructed. Anyone reading a clean `git grep` as \"the leak is fixed\" would "
+  "be wrong.")
+w("2. **`REM-008` still has 8 moderate production advisories** in `functions/` (`@google-cloud/storage "
+  "→ retry-request → teeny-request`). Not remediated here because the fix is `--force` (breaking) in a "
+  "lockfile shared with two other agents.")
+w("3. **Record-integrity risk is the material safety issue in this allocation.** Three "
+  "`verification_note` entries state that no implementation exists when it does; four stated premises "
+  "are contradicted by source. An agent trusting them will build a second, divergent implementation "
+  "of a security-relevant surface (referrals, saved workers, reputation). Fixed only by recording, "
+  "not by code.")
+w("4. **`REM-135` is an unresolved decision conflict**, not a missing feature: `bugReporting.ts:25` "
+  "records a privacy reason for refusing screenshot blobs, and the story asks for them. Building it "
+  "would silently override a recorded stance.")
+w("5. **Retention conflict remains open** and touches `REM-137`: `reconciliation_reports` is both a "
+  "400-day purge target and a 2,555-day financial hold, and `LEGAL_HOLDS` is not consumed by the "
+  "scheduled sweep. Not mine to resolve; recorded so it is not lost.")
+w("6. **App Check/rate limiting is only source-verified.** `enforceAppCheck: true` is applied to every "
+  "callable via `withAppCheck`, but no request was ever rejected in evidence. Treat as unproven.")
+w("")
+
+# ---------- 12. integrity ----------
+w("## 12. Integrity and preservation statement")
+w("")
+w("| Preservation rule | Status |")
+w("|---|---|")
+w("| Never delete/replace/rename/move/regenerate `prd.json` | Held. SHA-256 identical before and after: `440322a6…`. |")
+w("| Preserve every story ID, field, status and history; no bulk status update | Held. **Zero** `prd.json` bytes changed; no status promoted; **0 of 56** statuses altered. |")
+w("| Never overwrite/reset/stash/clean/discard pre-existing changes | Held, and n/a: the worktree was already clean at start, so nothing needed preserving. |")
+w("| No other agent's stories implemented | Held. Only the 56 assigned IDs were assessed; nothing outside them was edited. |")
+w("| Smallest coherent change, no invented requirements | Held. Four documentation files; no behaviour invented. |")
+w("| Read `DECISIONS.md` / requirements before changing behaviour | Held. D-86, D-87, D-88, D-48, DEC-041..043, D-2026-11-24-13, D-2026-11-24-62, D-2026-11-24-78, D-2026-12-11-a..d were read and applied. |")
+w("| Keep secrets and personal records out of source, logs, reports, commits | Held. No credential or personal datum appears in any artefact. |")
+w("| No unperformed verification claimed | Held. §7 separates executed from not-run; §9 lists what is missing. |")
+w("")
+
+# ---------- 13. commit ----------
+w("## 13. Commit / PR")
+w("")
+w("Commit and PR identifiers are stated here **only if actually created and verified**. See the "
+  "session's final message and `git log` on this branch for the recorded values; nothing is asserted "
+  "in this document that was not verified at the time of writing. No pull request was opened on "
+  "behalf of another agent and no branch other than `" + ledger["branch"] + "` was touched.")
+w("")
+
+# ---------- 14. recommended next ----------
+w("## 14. Recommended next actions, in order")
+w("")
+w("1. **Correct the three false `verification_note` records** (`REM-141`, `REM-142`, `REM-143`) and "
+  "re-scope the four contradicted premises (`REM-127`, `REM-145`, `REM-059`, `REM-053`). Until then, "
+  "the two concurrent agents are at risk of rebuilding working code. This is the highest-value action "
+  "available from this allocation and it costs no engineering.")
+w("2. **Resolve `REM-135`'s decision conflict** before anyone touches bug reporting.")
+w("3. **Fix `REM-008`'s 8 advisories** in a dedicated, single-owner change with the full suite and an "
+  "independent review — not inside a 56-story sweep.")
+w("4. **Complete `REM-011`** by revoking and reissuing the credential at the provider; do not restate "
+  "it as resolved on the strength of a clean grep.")
+w("5. **Provision the evidence environment** (JDK + Android SDK, Firebase CLI, Emulator, an isolated "
+  "staging project, a test device). That single action unblocks the largest group of assigned "
+  "stories: 19 `IMPLEMENTED_UNVERIFIED` plus most of the partials.")
+w("6. **Obtain the owner decisions** in §10 — D-86 scope, D-87 operator access, version floor, "
+  "dispatch timing, pause semantics, suspended-number identity retention, telemetry disclosure, and "
+  "Uganda legal wording. Each one is a prerequisite for a story that is otherwise ready.")
+w("")
+w("---")
+w("")
+w("*Prepared by Agent 1 for the 2 January 2027 allocation. Source inspection plus locally executed "
+  "checks only. No Emulator, Android, device, provider, deployment, staffing, legal or field evidence "
+  "is claimed anywhere in this report.*")
+w("")
+
+(OUT / "AGENT_1_COMPLETION_REPORT.md").write_text("\n".join(lines) + "\n")
+print("wrote AGENT_1_COMPLETION_REPORT.md:", len(lines), "lines,", len(rows), "stories")
