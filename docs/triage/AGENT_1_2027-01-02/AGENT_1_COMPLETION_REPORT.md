@@ -1018,7 +1018,7 @@ No other agent's story was edited. The following are stated so the owners of tho
 | Pull request | **none created** — no PR was opened, merged or closed by this session, and no PR was opened on behalf of another agent. |
 | `git status` after the final commit | clean |
 
-Three commits, in order, on top of `c2b893f413829c6d63adc8febaf717e8c2c9b535`:
+Four substantive commits, in order, on top of `c2b893f413829c6d63adc8febaf717e8c2c9b535` (plus documentation-only commits that record this provenance):
 
 | Commit | Contents |
 |---|---|
