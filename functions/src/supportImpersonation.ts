@@ -152,8 +152,21 @@ export function classifyInboundNumber(input: {
 
   // SMS sender IDs cannot be replied to and cannot be spoofed into a call in most networks; they are listed
   // so a person who received a text is reassured rather than alarmed.
+  //
+  // SCN-008 (Agent 1, 2027-01-02): compared with `sameNumber`, NOT exact string equality. This list used
+  // `senders.includes(claimed)` while the support-line check two lines below used `sameNumber`, and the
+  // asymmetry produced the one answer this module exists to prevent. A configured sender of
+  // `+256750000999` was matched only when the user typed the `+` form; typing the same line as
+  // `256750000999` or `0750000999` fell through to the support-line comparison, failed it, and answered
+  // "That is not our support number. Someone is pretending to be us" -- about our own sender. The module's
+  // own comment on `sameNumber` names this as the dangerous direction: "`not us` on our own number is what
+  // an attacker wants the tool to say."
+  //
+  // `sameNumber` is the right tolerance rather than a looser one: it refuses two differing international
+  // claims, requires at least nine national digits, and tolerates at most one 1-3 digit country code on
+  // the side that actually has one. A foreign lookalike therefore still cannot manufacture a match.
   const senders = (input.knownSmsSenders ?? []).map(normalisePhone).filter((value) => value.length > 0);
-  if (senders.includes(claimed)) {
+  if (senders.some((sender) => sameNumber(claimed, sender))) {
     return {
       verdict: "OURS",
       message: "That is one of our text message senders. We never ask you to reply to it with a code.",
