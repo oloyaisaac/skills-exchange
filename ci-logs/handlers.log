@@ -1,0 +1,2119 @@
+[33m[1m⚠  emulators:[22m[39m You are not currently authenticated so some features may not work correctly. Please run [1mfirebase login[22m to authenticate the CLI.
+[36m[1mi  emulators:[22m[39m Starting emulators: firestore
+[36m[1mi  emulators:[22m[39m Detected demo project ID "demo-skills-exchange", emulated services will use a demo configuration and attempts to access non-emulated services for this project will fail.
+[33m[1m⚠ [22m[39m It appears you are running in a CI environment. You can avoid downloading the Firestore Emulator repeatedly by caching the /home/runner/.cache/firebase/emulators directory.
+[36m[1mi  firestore:[22m[39m downloading cloud-firestore-emulator-v1.19.8.jar...
+
+[36m[1mi  firestore:[22m[39m Firestore Emulator logging to [1mfirestore-debug.log[22m
+[32m[1m✔  firestore:[22m[39m Firestore Emulator UI websocket is running on 9150.
+[36m[1mi [22m[39m Running script: [1mnpm run test:handlers[22m
+
+> test:handlers
+> npm run test:fresh && node --test --test-concurrency=1 test/handlers.emulator.mjs test/handlers/*.emulator.mjs
+
+
+> test:fresh
+> node ../scripts/check_build_freshness.mjs
+
+check_build_freshness: OK (every src/*.ts has a lib/*.js at least as new)
+TAP version 13
+# Subtest: GAP-011 provider success, escrow lock, and immutable receipt commit together with one winner
+ok 1 - GAP-011 provider success, escrow lock, and immutable receipt commit together with one winner
+  ---
+  duration_ms: 6579.013801
+  type: 'test'
+  ...
+# Subtest: verified canonical collection failure appends audit evidence without changing escrow
+ok 2 - verified canonical collection failure appends audit evidence without changing escrow
+  ---
+  duration_ms: 287.209038
+  type: 'test'
+  ...
+# Subtest: GAP-011 refund receipt transaction commits an internal test-evidence fixture on Firestore
+ok 3 - GAP-011 refund receipt transaction commits an internal test-evidence fixture on Firestore
+  ---
+  duration_ms: 259.981122
+  type: 'test'
+  ...
+# Subtest: invalid or legacy jobs retain provider success without locking escrow
+ok 4 - invalid or legacy jobs retain provider success without locking escrow
+  ---
+  duration_ms: 1935.517703
+  type: 'test'
+  ...
+# Subtest: stale success cannot lock a job after the payment record changes
+ok 5 - stale success cannot lock a job after the payment record changes
+  ---
+  duration_ms: 146.170718
+  type: 'test'
+  ...
+# Subtest: a rejected success write cannot partially lock the job
+ok 6 - a rejected success write cannot partially lock the job
+  ---
+  duration_ms: 128.195029
+  type: 'test'
+  ...
+# Subtest: concurrent nonterminal confirmation updates apply at most once to the same snapshot
+ok 7 - concurrent nonterminal confirmation updates apply at most once to the same snapshot
+  ---
+  duration_ms: 3638.933524
+  type: 'test'
+  ...
+# Subtest: confirmation rejects stale binding changes even when status is unchanged
+ok 8 - confirmation rejects stale binding changes even when status is unchanged
+  ---
+  duration_ms: 131.237381
+  type: 'test'
+  ...
+# Subtest: confirmation refuses terminal records, missing revisions and missing documents
+ok 9 - confirmation refuses terminal records, missing revisions and missing documents
+  ---
+  duration_ms: 143.49245
+  type: 'test'
+  ...
+# Subtest: concurrent collection reservations serialize on the job and preserve one record
+ok 10 - concurrent collection reservations serialize on the job and preserve one record
+  ---
+  duration_ms: 3496.750395
+  type: 'test'
+  ...
+# Subtest: collection reservation refuses stale freezes and terminal escrow without creating a claim
+ok 11 - collection reservation refuses stale freezes and terminal escrow without creating a claim
+  ---
+  duration_ms: 707.70253
+  type: 'test'
+  ...
+# Subtest: incapacity filing rechecks changed job state in the Firestore transaction
+ok 12 - incapacity filing rechecks changed job state in the Firestore transaction
+  ---
+  duration_ms: 452.365207
+  type: 'test'
+  ...
+# Subtest: closed incapacity transaction query restarts before writes and commits one report freeze audit
+ok 13 - closed incapacity transaction query restarts before writes and commits one report freeze audit
+  ---
+  duration_ms: 148.754334
+  type: 'test'
+  ...
+# Subtest: concurrent same-party incapacity filings create one report and one audit
+ok 14 - concurrent same-party incapacity filings create one report and one audit
+  ---
+  duration_ms: 7127.107289
+  type: 'test'
+  ...
+# Subtest: concurrent different-party incapacity filings preserve both reports despite old history
+ok 15 - concurrent different-party incapacity filings preserve both reports despite old history
+  ---
+  duration_ms: 3241.128945
+  type: 'test'
+  ...
+# Subtest: a paused job cannot be cancelled by either party through the callable
+ok 16 - a paused job cannot be cancelled by either party through the callable
+  ---
+  duration_ms: 443.99516
+  type: 'test'
+  ...
+# job cancelled {
+#   jobId: 'job_1',
+#   scenario: 'E',
+#   cancelledBy: 'client',
+#   refundOwedUgx: 50000,
+#   moneyLocked: true
+# }
+# Subtest: concurrent cancellation and incapacity filing cannot both succeed
+ok 17 - concurrent cancellation and incapacity filing cannot both succeed
+  ---
+  duration_ms: 2714.258731
+  type: 'test'
+  ...
+# Subtest: an incapacity report concurrent with withdrawal keeps the job frozen
+ok 18 - an incapacity report concurrent with withdrawal keeps the job frozen
+  ---
+  duration_ms: 138.067775
+  type: 'test'
+  ...
+# Subtest: concurrent payout reservations serialize on the job and exactly one wins
+ok 19 - concurrent payout reservations serialize on the job and exactly one wins
+  ---
+  duration_ms: 3575.611342
+  type: 'test'
+  ...
+# Subtest: a payout claim is refused when the job changed after validation
+ok 20 - a payout claim is refused when the job changed after validation
+  ---
+  duration_ms: 340.076118
+  type: 'test'
+  ...
+# Subtest: payout reservation fails closed on an active, missing, or malformed receive_payout aggregate
+ok 21 - payout reservation fails closed on an active, missing, or malformed receive_payout aggregate
+  ---
+  duration_ms: 133.281399
+  type: 'test'
+  ...
+# Subtest: release reservation fails closed on advance evidence without overwriting it
+ok 22 - release reservation fails closed on advance evidence without overwriting it
+  ---
+  duration_ms: 514.331155
+  type: 'test'
+  ...
+# Subtest: advance and release reservations cannot both win, and blocked release never calls the provider
+ok 23 - advance and release reservations cannot both win, and blocked release never calls the provider
+  ---
+  duration_ms: 9727.476379
+  type: 'test'
+  ...
+# Subtest: advance slot preserves historical claims and refuses stale job decisions
+ok 24 - advance slot preserves historical claims and refuses stale job decisions
+  ---
+  duration_ms: 372.065358
+  type: 'test'
+  ...
+# Subtest: advance slot and release claim race without both winning
+ok 25 - advance slot and release claim race without both winning
+  ---
+  duration_ms: 9707.4096
+  type: 'test'
+  ...
+# Subtest: end-to-end: two concurrent payouts on one job reach MTN exactly once
+ok 26 - end-to-end: two concurrent payouts on one job reach MTN exactly once
+  ---
+  duration_ms: 3025.040197
+  type: 'test'
+  ...
+# Subtest: end-to-end: the payout claim is written BEFORE the provider is contacted
+ok 27 - end-to-end: the payout claim is written BEFORE the provider is contacted
+  ---
+  duration_ms: 135.177808
+  type: 'test'
+  ...
+# Subtest: concurrent refund claims on one job: exactly one wins
+ok 28 - concurrent refund claims on one job: exactly one wins
+  ---
+  duration_ms: 125.545388
+  type: 'test'
+  ...
+# Subtest: unlike concurrent refund amounts serialize and never over-reserve a collection
+ok 29 - unlike concurrent refund amounts serialize and never over-reserve a collection
+  ---
+  duration_ms: 3255.459418
+  type: 'test'
+  ...
+# Subtest: a terminal partial refund permits only the remaining balance, and malformed history fails closed
+ok 30 - a terminal partial refund permits only the remaining balance, and malformed history fails closed
+  ---
+  duration_ms: 338.467691
+  type: 'test'
+  ...
+# Subtest: historical failed refunds require reconciliation before a new reservation
+ok 31 - historical failed refunds require reconciliation before a new reservation
+  ---
+  duration_ms: 404.201937
+  type: 'test'
+  ...
+# Subtest: concurrent refund and canonical release reservations cannot both win
+ok 32 - concurrent refund and canonical release reservations cannot both win
+  ---
+  duration_ms: 3380.724741
+  type: 'test'
+  ...
+# Subtest: concurrent refund and material advance slot cannot both win
+ok 33 - concurrent refund and material advance slot cannot both win
+  ---
+  duration_ms: 3431.182111
+  type: 'test'
+  ...
+# Subtest: refund and payout reservations hold conflicting history without changing it
+ok 34 - refund and payout reservations hold conflicting history without changing it
+  ---
+  duration_ms: 238.905666
+  type: 'test'
+  ...
+# Subtest: a post-release refund claim never modifies the worker payout
+ok 35 - a post-release refund claim never modifies the worker payout
+  ---
+  duration_ms: 128.981299
+  type: 'test'
+  ...
+# Subtest: the same refund amount cannot be claimed twice, and different amounts are different claims
+ok 36 - the same refund amount cannot be claimed twice, and different amounts are different claims
+  ---
+  duration_ms: 95.183867
+  type: 'test'
+  ...
+# Subtest: a retry after a failure is a new claim, not a collision
+ok 37 - a retry after a failure is a new claim, not a collision
+  ---
+  duration_ms: 97.111152
+  type: 'test'
+  ...
+# Subtest: a released refund claim can be retried, and a failure record never blocks it
+ok 38 - a released refund claim can be retried, and a failure record never blocks it
+  ---
+  duration_ms: 97.920057
+  type: 'test'
+  ...
+# Subtest: two failures then two retries: every attempt is claimable exactly once
+ok 39 - two failures then two retries: every attempt is claimable exactly once
+  ---
+  duration_ms: 118.59417
+  type: 'test'
+  ...
+# Subtest: the refund claim id is deterministic for a job and differs between jobs
+ok 40 - the refund claim id is deterministic for a job and differs between jobs
+  ---
+  duration_ms: 0.189979
+  type: 'test'
+  ...
+# Subtest: end-to-end: a job cancelled between validation and claim never reaches MTN
+ok 41 - end-to-end: a job cancelled between validation and claim never reaches MTN
+  ---
+  duration_ms: 105.069021
+  type: 'test'
+  ...
+# Subtest: no historical payout is automatically reclaimed from an unverified status
+ok 42 - no historical payout is automatically reclaimed from an unverified status
+  ---
+  duration_ms: 280.531563
+  type: 'test'
+  ...
+# Subtest: reservation rolls back the job marker if creating its record fails
+ok 43 - reservation rolls back the job marker if creating its record fails
+  ---
+  duration_ms: 165.300668
+  type: 'test'
+  ...
+# Subtest: any legacy collection blocks reservation and a wrong owner learns no reference
+ok 44 - any legacy collection blocks reservation and a wrong owner learns no reference
+  ---
+  duration_ms: 1455.291264
+  type: 'test'
+  ...
+# Subtest: the outbound safety gate refuses a release and nothing is marked paid
+ok 45 - the outbound safety gate refuses a release and nothing is marked paid
+  ---
+  duration_ms: 107.77743
+  type: 'test'
+  ...
+# Subtest: historical collection failure and unverified success need reconciliation without rewriting evidence
+ok 46 - historical collection failure and unverified success need reconciliation without rewriting evidence
+  ---
+  duration_ms: 113.663979
+  type: 'test'
+  ...
+# Subtest: historical payout status requires ownership and does not assert old outcomes
+ok 47 - historical payout status requires ownership and does not assert old outcomes
+  ---
+  duration_ms: 111.823593
+  type: 'test'
+  ...
+# Subtest: reconciliation intake requires fresh admin and cannot settle or alter money
+ok 48 - reconciliation intake requires fresh admin and cannot settle or alter money
+  ---
+  duration_ms: 6568.707194
+  type: 'test'
+  ...
+# Subtest: disabled payout sweep leaves pending historical payout and wallet records unchanged
+ok 49 - disabled payout sweep leaves pending historical payout and wallet records unchanged
+  ---
+  duration_ms: 100.494396
+  type: 'test'
+  ...
+# Subtest: collection is blocked before reserving or sending money while payouts are unavailable
+ok 50 - collection is blocked before reserving or sending money while payouts are unavailable
+  ---
+  duration_ms: 110.758168
+  type: 'test'
+  ...
+# Subtest: legacy admin refund is blocked without creating a refund
+ok 51 - legacy admin refund is blocked without creating a refund
+  ---
+  duration_ms: 95.679068
+  type: 'test'
+  ...
+# Subtest: historical refund status does not confuse collection success with refund success
+ok 52 - historical refund status does not confuse collection success with refund success
+  ---
+  duration_ms: 110.040395
+  type: 'test'
+  ...
+# Subtest: the read-only refund status cannot settle a refund, however often it is polled
+ok 53 - the read-only refund status cannot settle a refund, however often it is polled
+  ---
+  duration_ms: 104.110936
+  type: 'test'
+  ...
+# Subtest: the read-only refund status refuses a stranger and never reports a stored FAILED as success
+ok 54 - the read-only refund status refuses a stranger and never reports a stored FAILED as success
+  ---
+  duration_ms: 95.333911
+  type: 'test'
+  ...
+# Subtest: job refund read refuses multiple records and does not claim a historical success
+ok 55 - job refund read refuses multiple records and does not claim a historical success
+  ---
+  duration_ms: 109.621872
+  type: 'test'
+  ...
+# Subtest: disabled dispute refund leaves the dispute unmodified
+ok 56 - disabled dispute refund leaves the dispute unmodified
+  ---
+  duration_ms: 98.429272
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'owner_1' }
+# No registered device accepted the private push { userId: 'worker_1' }
+# Subtest: a dispute that suspends a worker records a suspension against that worker
+ok 57 - a dispute that suspends a worker records a suspension against that worker
+  ---
+  duration_ms: 149.056779
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'owner_1' }
+# No registered device accepted the private push { userId: 'worker_1' }
+# Subtest: a lower-case resolution type suspends the worker and reports the decision
+ok 58 - a lower-case resolution type suspends the worker and reports the decision
+  ---
+  duration_ms: 129.909086
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'owner_1' }
+# No registered device accepted the private push { userId: 'worker_1' }
+# Subtest: INT-008 legacy-shaped dispute resolves without removing its live fields
+ok 59 - INT-008 legacy-shaped dispute resolves without removing its live fields
+  ---
+  duration_ms: 115.470133
+  type: 'test'
+  ...
+# Subtest: wallet never derives an aggregate from the capped recent statement
+ok 60 - wallet never derives an aggregate from the capped recent statement
+  ---
+  duration_ms: 124.430837
+  type: 'test'
+  ...
+# Subtest: wallet rejects malformed aggregates and statement rows rather than inventing values
+ok 61 - wallet rejects malformed aggregates and statement rows rather than inventing values
+  ---
+  duration_ms: 148.242101
+  type: 'test'
+  ...
+# Subtest: disabled cashout leaves the wallet and ledger untouched
+ok 62 - disabled cashout leaves the wallet and ledger untouched
+  ---
+  duration_ms: 114.284508
+  type: 'test'
+  ...
+# Subtest: cashout errors flag only the processing withdrawal and never refund a wallet
+ok 63 - cashout errors flag only the processing withdrawal and never refund a wallet
+  ---
+  duration_ms: 124.809379
+  type: 'test'
+  ...
+# Subtest: cancelling an old processing withdrawal cannot compensate an in-flight payout
+ok 64 - cancelling an old processing withdrawal cannot compensate an in-flight payout
+  ---
+  duration_ms: 99.571497
+  type: 'test'
+  ...
+# Subtest: disabled material advance does not claim a slot or make a payout record
+ok 65 - disabled material advance does not claim a slot or make a payout record
+  ---
+  duration_ms: 95.078875
+  type: 'test'
+  ...
+# Subtest: a retried release still refuses and never creates a second record
+ok 66 - a retried release still refuses and never creates a second record
+  ---
+  duration_ms: 130.197817
+  type: 'test'
+  ...
+# Subtest: a non-owner cannot release escrow
+ok 67 - a non-owner cannot release escrow
+  ---
+  duration_ms: 104.885016
+  type: 'test'
+  ...
+# Subtest: an unfunded job cannot be released
+ok 68 - an unfunded job cannot be released
+  ---
+  duration_ms: 111.8786
+  type: 'test'
+  ...
+# Subtest: a revoked session cannot release escrow through either door
+ok 69 - a revoked session cannot release escrow through either door
+  ---
+  duration_ms: 102.075162
+  type: 'test'
+  ...
+# Subtest: createMoMoPayout is the same core: a client amount and wallet cannot buy a payout
+ok 70 - createMoMoPayout is the same core: a client amount and wallet cannot buy a payout
+  ---
+  duration_ms: 127.619543
+  type: 'test'
+  ...
+# Subtest: an account in an open dispute cannot be deleted, and nothing is destroyed
+ok 71 - an account in an open dispute cannot be deleted, and nothing is destroyed
+  ---
+  duration_ms: 139.39825
+  type: 'test'
+  ...
+# Subtest: a respondent to a dispute is blocked too, not just the reporter
+ok 72 - a respondent to a dispute is blocked too, not just the reporter
+  ---
+  duration_ms: 132.0896
+  type: 'test'
+  ...
+# Subtest: an open job blocks deletion; a finished one does not
+ok 73 - an open job blocks deletion; a finished one does not
+  ---
+  duration_ms: 835.470693
+  type: 'test'
+  ...
+# Subtest: FULL-044 current cloud and unknown job states block both participants before erasure
+ok 74 - FULL-044 current cloud and unknown job states block both participants before erasure
+  ---
+  duration_ms: 1025.96244
+  type: 'test'
+  ...
+# Subtest: FULL-044 investigation subjects and reporters cannot erase identity or held evidence
+ok 75 - FULL-044 investigation subjects and reporters cannot erase identity or held evidence
+  ---
+  duration_ms: 497.961885
+  type: 'test'
+  ...
+# Subtest: money still owed blocks deletion
+ok 76 - money still owed blocks deletion
+  ---
+  duration_ms: 119.143693
+  type: 'test'
+  ...
+# Subtest: FULL-044 deletion gate preserves financial evidence for modern, legacy and cashout ambiguity
+ok 77 - FULL-044 deletion gate preserves financial evidence for modern, legacy and cashout ambiguity
+  ---
+  duration_ms: 1601.762131
+  type: 'test'
+  ...
+# Subtest: FULL-044 orphaned payer collections and wallet ledger entries block before erasure
+ok 78 - FULL-044 orphaned payer collections and wallet ledger entries block before erasure
+  ---
+  duration_ms: 287.379878
+  type: 'test'
+  ...
+# Subtest: FULL-044 legacy job-linked collections without payer UID block canonical participants and owner fallback before erasure
+ok 79 - FULL-044 legacy job-linked collections without payer UID block canonical participants and owner fallback before erasure
+  ---
+  duration_ms: 863.116859
+  type: 'test'
+  ...
+# Subtest: FULL-044 server-discovered customer jobs protect operator refunds and orphaned reservation locks
+ok 80 - FULL-044 server-discovered customer jobs protect operator refunds and orphaned reservation locks
+  ---
+  duration_ms: 1810.720047
+  type: 'test'
+  ...
+# Subtest: several blockers are all reported, not just the first
+ok 81 - several blockers are all reported, not just the first
+  ---
+  duration_ms: 131.25466
+  type: 'test'
+  ...
+# Subtest: a resident is given their worker's position while the worker is travelling
+ok 82 - a resident is given their worker's position while the worker is travelling
+  ---
+  duration_ms: 91.941664
+  type: 'test'
+  ...
+# Subtest: nobody outside the job is told anything, not even whether a position exists
+ok 83 - nobody outside the job is told anything, not even whether a position exists
+  ---
+  duration_ms: 83.041421
+  type: 'test'
+  ...
+# Subtest: before the worker sets off the resident gets a sentence, not coordinates
+ok 84 - before the worker sets off the resident gets a sentence, not coordinates
+  ---
+  duration_ms: 92.723909
+  type: 'test'
+  ...
+# Subtest: a stale fix is reported as aged, not as a current position
+ok 85 - a stale fix is reported as aged, not as a current position
+  ---
+  duration_ms: 92.249645
+  type: 'test'
+  ...
+# Subtest: a completed job no longer publishes the worker's position
+ok 86 - a completed job no longer publishes the worker's position
+  ---
+  duration_ms: 90.763374
+  type: 'test'
+  ...
+# Subtest: the worker can see their own position, and a job with no worker assigned says so
+ok 87 - the worker can see their own position, and a job with no worker assigned says so
+  ---
+  duration_ms: 85.406218
+  type: 'test'
+  ...
+# Subtest: a party can propose terms, and the server computes the total
+ok 88 - a party can propose terms, and the server computes the total
+  ---
+  duration_ms: 92.759671
+  type: 'test'
+  ...
+# Subtest: a stranger cannot set the terms of somebody else's job
+ok 89 - a stranger cannot set the terms of somebody else's job
+  ---
+  duration_ms: 85.298212
+  type: 'test'
+  ...
+# Subtest: terms the §11 core refuses are refused here, with the core's own sentence
+ok 90 - terms the §11 core refuses are refused here, with the core's own sentence
+  ---
+  duration_ms: 106.363805
+  type: 'test'
+  ...
+# Subtest: the agreement binds only when BOTH parties accept the same version
+ok 91 - the agreement binds only when BOTH parties accept the same version
+  ---
+  duration_ms: 109.571785
+  type: 'test'
+  ...
+# Subtest: a party cannot accept on the other party's behalf
+ok 92 - a party cannot accept on the other party's behalf
+  ---
+  duration_ms: 113.735537
+  type: 'test'
+  ...
+# Subtest: an amendment supersedes, and a stale amendment is refused rather than silently losing
+ok 93 - an amendment supersedes, and a stale amendment is refused rather than silently losing
+  ---
+  duration_ms: 107.711868
+  type: 'test'
+  ...
+# Subtest: agreement writes serialize concurrent parties and amendments, and bind atomically
+ok 94 - agreement writes serialize concurrent parties and amendments, and bind atomically
+  ---
+  duration_ms: 9204.233012
+  type: 'test'
+  ...
+# Subtest: superseded agreement versions cannot receive new acceptances or become binding
+ok 95 - superseded agreement versions cannot receive new acceptances or become binding
+  ---
+  duration_ms: 147.292895
+  type: 'test'
+  ...
+# Subtest: agreement acceptance rejects parties that no longer match the current job
+ok 96 - agreement acceptance rejects parties that no longer match the current job
+  ---
+  duration_ms: 117.598553
+  type: 'test'
+  ...
+# Subtest: unpriceable historical agreement cannot bind or silently fall back to legacy payout
+ok 97 - unpriceable historical agreement cannot bind or silently fall back to legacy payout
+  ---
+  duration_ms: 116.241529
+  type: 'test'
+  ...
+# Subtest: binding an agreement preserves a matching quote snapshot and its source
+ok 98 - binding an agreement preserves a matching quote snapshot and its source
+  ---
+  duration_ms: 103.59161
+  type: 'test'
+  ...
+# Subtest: a conflicting, partial or previously bound snapshot cannot be overwritten by agreement acceptance
+ok 99 - a conflicting, partial or previously bound snapshot cannot be overwritten by agreement acceptance
+  ---
+  duration_ms: 474.819232
+  type: 'test'
+  ...
+# Subtest: concurrent quote and agreement snapshot writers retain one consistent committed price
+ok 100 - concurrent quote and agreement snapshot writers retain one consistent committed price
+  ---
+  duration_ms: 2923.038134
+  type: 'test'
+  ...
+# Subtest: an agreement cannot create its first snapshot on a job with money-movement evidence
+ok 101 - an agreement cannot create its first snapshot on a job with money-movement evidence
+  ---
+  duration_ms: 700.342407
+  type: 'test'
+  ...
+# Subtest: quote snapshot creation refuses existing movement or partial price evidence
+ok 102 - quote snapshot creation refuses existing movement or partial price evidence
+  ---
+  duration_ms: 141.207009
+  type: 'test'
+  ...
+# Subtest: concurrent quote snapshot and collection reservation cannot both commit
+ok 103 - concurrent quote snapshot and collection reservation cannot both commit
+  ---
+  duration_ms: 2805.885755
+  type: 'test'
+  ...
+# Subtest: concurrent agreement binding and collection reservation cannot both commit
+ok 104 - concurrent agreement binding and collection reservation cannot both commit
+  ---
+  duration_ms: 2762.57385
+  type: 'test'
+  ...
+# Subtest: a second original is refused, and identical amendment terms are refused
+ok 105 - a second original is refused, and identical amendment terms are refused
+  ---
+  duration_ms: 107.028287
+  type: 'test'
+  ...
+# Subtest: a party can file a dispute and the respondent is told
+ok 106 - a party can file a dispute and the respondent is told
+  ---
+  duration_ms: 104.612848
+  type: 'test'
+  ...
+# Subtest: the respondent may also file, and the roles invert from the job
+ok 107 - the respondent may also file, and the roles invert from the job
+  ---
+  duration_ms: 99.189476
+  type: 'test'
+  ...
+# Subtest: a stranger cannot dispute a job
+ok 108 - a stranger cannot dispute a job
+  ---
+  duration_ms: 82.309268
+  type: 'test'
+  ...
+# Subtest: the tested policy core is the gate, not the rules
+ok 109 - the tested policy core is the gate, not the rules
+  ---
+  duration_ms: 90.510261
+  type: 'test'
+  ...
+# Subtest: one live dispute per job per raiser, so a filing cannot freeze payment indefinitely
+ok 110 - one live dispute per job per raiser, so a filing cannot freeze payment indefinitely
+  ---
+  duration_ms: 124.328611
+  type: 'test'
+  ...
+# Subtest: concurrent callable filings for the same party produce one live dispute
+ok 111 - concurrent callable filings for the same party produce one live dispute
+  ---
+  duration_ms: 5601.529716
+  type: 'test'
+  ...
+# Subtest: filing recognizes investigated and appealed disputes and allows a resolved prior one
+ok 112 - filing recognizes investigated and appealed disputes and allows a resolved prior one
+  ---
+  duration_ms: 917.256496
+  type: 'test'
+  ...
+# Subtest: GAP-015 real appeal callable permits one party appeal and an independent overturn on Firestore
+ok 113 - GAP-015 real appeal callable permits one party appeal and an independent overturn on Firestore
+  ---
+  duration_ms: 162.213854
+  type: 'test'
+  ...
+# Subtest: GAP-015 Firestore appeal transactions serialize concurrent raises and decisions with one audit each
+ok 114 - GAP-015 Firestore appeal transactions serialize concurrent raises and decisions with one audit each
+  ---
+  duration_ms: 6188.783083
+  type: 'test'
+  ...
+# Subtest: an unauthenticated caller cannot file a dispute
+ok 115 - an unauthenticated caller cannot file a dispute
+  ---
+  duration_ms: 87.354058
+  type: 'test'
+  ...
+# Subtest: an unauthenticated caller cannot file a report
+ok 116 - an unauthenticated caller cannot file a report
+  ---
+  duration_ms: 77.680226
+  type: 'test'
+  ...
+# Subtest: REM-128: a message report records the message the SERVER read, not one the caller described
+ok 117 - REM-128: a message report records the message the SERVER read, not one the caller described
+  ---
+  duration_ms: 92.924443
+  type: 'test'
+  ...
+# Subtest: REM-128: an empty description is accepted when the message is the evidence
+ok 118 - REM-128: an empty description is accepted when the message is the evidence
+  ---
+  duration_ms: 88.872125
+  type: 'test'
+  ...
+# Subtest: REM-128: a report about a message reaches the MODERATION queue, not the safety queue
+ok 119 - REM-128: a report about a message reaches the MODERATION queue, not the safety queue
+  ---
+  duration_ms: 112.642224
+  type: 'test'
+  ...
+# Subtest: REM-128: a non-participant cannot copy a stranger's message into a report
+ok 120 - REM-128: a non-participant cannot copy a stranger's message into a report
+  ---
+  duration_ms: 86.831493
+  type: 'test'
+  ...
+# Subtest: REM-128: a stranger learns nothing about whether a message exists
+ok 121 - REM-128: a stranger learns nothing about whether a message exists
+  ---
+  duration_ms: 88.898435
+  type: 'test'
+  ...
+# Subtest: REM-128: an account cannot report its own message
+ok 122 - REM-128: an account cannot report its own message
+  ---
+  duration_ms: 89.666708
+  type: 'test'
+  ...
+# Subtest: REM-128: a message that no longer exists is refused rather than stored without evidence
+ok 123 - REM-128: a message that no longer exists is refused rather than stored without evidence
+  ---
+  duration_ms: 87.770052
+  type: 'test'
+  ...
+# Subtest: REM-128: a message reference needs BOTH the job and the message id
+ok 124 - REM-128: a message reference needs BOTH the job and the message id
+  ---
+  duration_ms: 82.186497
+  type: 'test'
+  ...
+# Subtest: REM-128: the evidence survives the message being deleted afterwards
+ok 125 - REM-128: the evidence survives the message being deleted afterwards
+  ---
+  duration_ms: 90.771962
+  type: 'test'
+  ...
+# Subtest: a SAFETY report is written with the server's priority and pages the safety desk
+ok 126 - a SAFETY report is written with the server's priority and pages the safety desk
+  ---
+  duration_ms: 103.929852
+  type: 'test'
+  ...
+# Subtest: a report about yourself is refused and nothing is stored
+ok 127 - a report about yourself is refused and nothing is stored
+  ---
+  duration_ms: 82.660472
+  type: 'test'
+  ...
+# Subtest: a report with no explanation is refused
+ok 128 - a report with no explanation is refused
+  ---
+  duration_ms: 81.231975
+  type: 'test'
+  ...
+# Subtest: the report queue is admin-only
+ok 129 - the report queue is admin-only
+  ---
+  duration_ms: 90.866079
+  type: 'test'
+  ...
+# report triaged {
+#   reportId: 'report_resident_1_1798894449423',
+#   status: 'TRIAGING',
+#   priority: 'P0',
+#   operator: 'admin_1'
+# }
+# Subtest: an operator moves a report forward and the sentence names the SLA verdict
+ok 130 - an operator moves a report forward and the sentence names the SLA verdict
+  ---
+  duration_ms: 91.400197
+  type: 'test'
+  ...
+# report triaged {
+#   reportId: 'report_resident_1_1798894449519',
+#   status: 'ACTIONED',
+#   priority: 'P1',
+#   operator: 'admin_1'
+# }
+# Subtest: a closed report cannot be reopened by another call
+ok 131 - a closed report cannot be reopened by another call
+  ---
+  duration_ms: 96.502221
+  type: 'test'
+  ...
+# Subtest: a stranger cannot rate a job they are not part of
+ok 132 - a stranger cannot rate a job they are not part of
+  ---
+  duration_ms: 92.205776
+  type: 'test'
+  ...
+# Subtest: a completed job is rated once and the aggregate is derived on the server
+ok 133 - a completed job is rated once and the aggregate is derived on the server
+  ---
+  duration_ms: 113.716981
+  type: 'test'
+  ...
+# Subtest: the mirrored rating is the rounded average, not the sum and not a client number
+ok 134 - the mirrored rating is the rounded average, not the sum and not a client number
+  ---
+  duration_ms: 95.707632
+  type: 'test'
+  ...
+# Subtest: a second rating in the same direction is refused and changes no aggregate
+ok 135 - a second rating in the same direction is refused and changes no aggregate
+  ---
+  duration_ms: 103.077224
+  type: 'test'
+  ...
+# Subtest: concurrent duplicate ratings cannot inflate the aggregate
+ok 136 - concurrent duplicate ratings cannot inflate the aggregate
+  ---
+  duration_ms: 3498.354899
+  type: 'test'
+  ...
+# Subtest: an unfinished job cannot be rated
+ok 137 - an unfinished job cannot be rated
+  ---
+  duration_ms: 91.69464
+  type: 'test'
+  ...
+# Subtest: a stranger cannot read an alert's dispatch outcome
+ok 138 - a stranger cannot read an alert's dispatch outcome
+  ---
+  duration_ms: 86.43173
+  type: 'test'
+  ...
+# Subtest: the owner is told plainly when no emergency message reached anyone
+ok 139 - the owner is told plainly when no emergency message reached anyone
+  ---
+  duration_ms: 81.859583
+  type: 'test'
+  ...
+# safety: sos=1 unacked=1 medianAck=n/as dispatchFailed=1 reportsOpen=1 breachingSla=0
+# Subtest: the safety metrics are admin-only and count what the desk must answer
+ok 140 - the safety metrics are admin-only and count what the desk must answer
+  ---
+  duration_ms: 92.708863
+  type: 'test'
+  ...
+# Subtest: a forwarded SMS link is not access to the job it names
+ok 141 - a forwarded SMS link is not access to the job it names
+  ---
+  duration_ms: 92.189206
+  type: 'test'
+  ...
+# Subtest: a link we did not mint is refused without confirming the job exists
+ok 142 - a link we did not mint is refused without confirming the job exists
+  ---
+  duration_ms: 86.144007
+  type: 'test'
+  ...
+# Subtest: a valid link to a job that has since been taken reports the job as closed
+ok 143 - a valid link to a job that has since been taken reports the job as closed
+  ---
+  duration_ms: 81.795535
+  type: 'test'
+  ...
+# Subtest: a worker who was never contacted cannot use somebody else's reference
+ok 144 - a worker who was never contacted cannot use somebody else's reference
+  ---
+  duration_ms: 84.556451
+  type: 'test'
+  ...
+# Subtest: a push token is filed under the caller, never under a uid the caller supplies
+ok 145 - a push token is filed under the caller, never under a uid the caller supplies
+  ---
+  duration_ms: 94.663467
+  type: 'test'
+  ...
+# Subtest: a guarantor review is admin-only, and leaves an attributable audit line
+ok 146 - a guarantor review is admin-only, and leaves an attributable audit line
+  ---
+  duration_ms: 97.297785
+  type: 'test'
+  ...
+# Subtest: a rejected guarantor review needs a reason, and records it
+ok 147 - a rejected guarantor review needs a reason, and records it
+  ---
+  duration_ms: 105.077475
+  type: 'test'
+  ...
+# Subtest: reading the emergency queue needs a purpose, and leaves a read record when given one
+ok 148 - reading the emergency queue needs a purpose, and leaves a read record when given one
+  ---
+  duration_ms: 112.104524
+  type: 'test'
+  ...
+# Subtest: signing out deletes only this account's tokens, and only the stated device when given one
+ok 149 - signing out deletes only this account's tokens, and only the stated device when given one
+  ---
+  duration_ms: 128.775457
+  type: 'test'
+  ...
+# Subtest: re-registering a device keeps the date it first registered
+ok 150 - re-registering a device keeps the date it first registered
+  ---
+  duration_ms: 106.498709
+  type: 'test'
+  ...
+# Subtest: a token too short to be an FCM token is refused
+ok 151 - a token too short to be an FCM token is refused
+  ---
+  duration_ms: 81.666275
+  type: 'test'
+  ...
+# safety: sos=1 unacked=0 medianAck=0s dispatchFailed=0 reportsOpen=0 breachingSla=0
+# Subtest: the SOS desk is admin-only, and acknowledging moves the incident exactly once
+ok 152 - the SOS desk is admin-only, and acknowledging moves the incident exactly once
+  ---
+  duration_ms: 116.435107
+  type: 'test'
+  ...
+# Subtest: an acknowledged incident can be resolved, and the resolve is audited too
+ok 153 - an acknowledged incident can be resolved, and the resolve is audited too
+  ---
+  duration_ms: 113.853832
+  type: 'test'
+  ...
+# Subtest: the doorstep PIN accepts the right code and starts the job once
+ok 154 - the doorstep PIN accepts the right code and starts the job once
+  ---
+  duration_ms: 96.663201
+  type: 'test'
+  ...
+# Subtest: concurrent wrong PINs cannot outrun the attempt limit
+ok 155 - concurrent wrong PINs cannot outrun the attempt limit
+  ---
+  duration_ms: 3567.916688
+  type: 'test'
+  ...
+# Subtest: a wrong PIN reports the attempts it actually consumed
+ok 156 - a wrong PIN reports the attempts it actually consumed
+  ---
+  duration_ms: 89.456367
+  type: 'test'
+  ...
+# Subtest: a worker can go available and the backend records the consent
+ok 157 - a worker can go available and the backend records the consent
+  ---
+  duration_ms: 90.265184
+  type: 'test'
+  ...
+# Subtest: a temporary availability window persists server-side, erases location, and does not record a decline
+ok 158 - a temporary availability window persists server-side, erases location, and does not record a decline
+  ---
+  duration_ms: 105.713389
+  type: 'test'
+  ...
+# Subtest: a pause and an in-flight location publish serialize so no location survives the pause
+ok 159 - a pause and an in-flight location publish serialize so no location survives the pause
+  ---
+  duration_ms: 3556.26911
+  type: 'test'
+  ...
+# Subtest: an expired temporary pause stops blocking after a fresh fix is published
+ok 160 - an expired temporary pause stops blocking after a fresh fix is published
+  ---
+  duration_ms: 88.91094
+  type: 'test'
+  ...
+# Subtest: a worker cannot create a finite pause while their availability consent is off
+ok 161 - a worker cannot create a finite pause while their availability consent is off
+  ---
+  duration_ms: 87.555134
+  type: 'test'
+  ...
+# Subtest: invalid temporary availability durations are refused without writing a pause
+ok 162 - invalid temporary availability durations are refused without writing a pause
+  ---
+  duration_ms: 84.932891
+  type: 'test'
+  ...
+# Subtest: a worker who never opted in is not dispatchable
+ok 163 - a worker who never opted in is not dispatchable
+  ---
+  duration_ms: 79.479038
+  type: 'test'
+  ...
+# Subtest: an inactive worker cannot go available
+ok 164 - an inactive worker cannot go available
+  ---
+  duration_ms: 84.884019
+  type: 'test'
+  ...
+# Subtest: availability is not a boolean coercion
+ok 165 - availability is not a boolean coercion
+  ---
+  duration_ms: 79.344932
+  type: 'test'
+  ...
+# Subtest: a location published while available is stamped with server time and indexed
+ok 166 - a location published while available is stamped with server time and indexed
+  ---
+  duration_ms: 92.331864
+  type: 'test'
+  ...
+# Subtest: a location cannot be published while unavailable
+ok 167 - a location cannot be published while unavailable
+  ---
+  duration_ms: 86.168523
+  type: 'test'
+  ...
+# Subtest: the device clock cannot make a fix look fresh
+ok 168 - the device clock cannot make a fix look fresh
+  ---
+  duration_ms: 91.872352
+  type: 'test'
+  ...
+# Subtest: going unavailable erases the stored fix
+ok 169 - going unavailable erases the stored fix
+  ---
+  duration_ms: 88.59608
+  type: 'test'
+  ...
+# Subtest: revoking permission clears availability and erases the fix
+ok 170 - revoking permission clears availability and erases the fix
+  ---
+  duration_ms: 104.384176
+  type: 'test'
+  ...
+# Subtest: an unknown failure reason is refused rather than stored
+ok 171 - an unknown failure reason is refused rather than stored
+  ---
+  duration_ms: 77.209876
+  type: 'test'
+  ...
+# Subtest: a stale fix is not dispatchable
+ok 172 - a stale fix is not dispatchable
+  ---
+  duration_ms: 81.762704
+  type: 'test'
+  ...
+# Subtest: availability is refused for an account with no worker profile
+ok 173 - availability is refused for an account with no worker profile
+  ---
+  duration_ms: 82.940401
+  type: 'test'
+  ...
+# Subtest: availability callables require authentication
+ok 174 - availability callables require authentication
+  ---
+  duration_ms: 76.079768
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'w1' }
+# No registered device accepted the private push { userId: 'w2' }
+# {"severity":"WARNING","message":"No value found for secret parameter \\"UGATEXT_CLIENT_ID\\". A function can only access a secret if you include the secret in the function's dependency array."}
+# {"severity":"WARNING","message":"No value found for secret parameter \\"UGATEXT_CLIENT_SECRET\\". A function can only access a secret if you include the secret in the function's dependency array."}
+# Job alert SMS skipped: UgaText not configured { jobId: 'job_dispatch' }
+# Dispatch sweep: 1 job(s) (1 new, 0 in flight), 1 dispatched, 0 failed.
+# Subtest: the sweep writes one attempt with a deterministic id
+ok 175 - the sweep writes one attempt with a deterministic id
+  ---
+  duration_ms: 168.571164
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'w1' }
+# No registered device accepted the private push { userId: 'w2' }
+# No registered device accepted the private push { userId: 'w3' }
+# {"severity":"WARNING","message":"No value found for secret parameter \\"UGATEXT_CLIENT_ID\\". A function can only access a secret if you include the secret in the function's dependency array."}
+# {"severity":"WARNING","message":"No value found for secret parameter \\"UGATEXT_CLIENT_SECRET\\". A function can only access a secret if you include the secret in the function's dependency array."}
+# Job alert SMS skipped: UgaText not configured { jobId: 'job_dispatch' }
+# Dispatch sweep: 1 job(s) (1 new, 0 in flight), 1 dispatched, 0 failed.
+# Dispatch sweep: 1 job(s) (1 new, 1 in flight), 0 dispatched, 0 failed.
+# Dispatch sweep: 1 job(s) (1 new, 1 in flight), 0 dispatched, 0 failed.
+# Subtest: a second sweep while the group is open does not contact anyone else
+ok 176 - a second sweep while the group is open does not contact anyone else
+  ---
+  duration_ms: 218.931739
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'w_in' }
+# {"severity":"WARNING","message":"No value found for secret parameter \\"UGATEXT_CLIENT_ID\\". A function can only access a secret if you include the secret in the function's dependency array."}
+# {"severity":"WARNING","message":"No value found for secret parameter \\"UGATEXT_CLIENT_SECRET\\". A function can only access a secret if you include the secret in the function's dependency array."}
+# Job alert SMS skipped: UgaText not configured { jobId: 'job_dispatch' }
+# Dispatch sweep: 1 job(s) (1 new, 0 in flight), 1 dispatched, 0 failed.
+# Subtest: a worker who opted out is not contacted, even inside the radius
+ok 177 - a worker who opted out is not contacted, even inside the radius
+  ---
+  duration_ms: 141.111731
+  type: 'test'
+  ...
+# Dispatch sweep: 0 job(s) (0 new, 0 in flight), 0 dispatched, 0 failed.
+# Subtest: a job with dispatch disabled is never dispatched by the sweep
+ok 178 - a job with dispatch disabled is never dispatched by the sweep
+  ---
+  duration_ms: 96.88979
+  type: 'test'
+  ...
+# Dispatch sweep: 1 job(s) (1 new, 0 in flight), 0 dispatched, 0 failed.
+# Subtest: a job with no pinned coordinates records NO_LOCATION and dispatches nobody
+ok 179 - a job with no pinned coordinates records NO_LOCATION and dispatches nobody
+  ---
+  duration_ms: 97.289407
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'w1' }
+# No registered device accepted the private push { userId: 'w2' }
+# {"severity":"WARNING","message":"No value found for secret parameter \\"UGATEXT_CLIENT_ID\\". A function can only access a secret if you include the secret in the function's dependency array."}
+# {"severity":"WARNING","message":"No value found for secret parameter \\"UGATEXT_CLIENT_SECRET\\". A function can only access a secret if you include the secret in the function's dependency array."}
+# Job alert SMS skipped: UgaText not configured { jobId: 'job_dispatch' }
+# Dispatch sweep: 1 job(s) (1 new, 0 in flight), 1 dispatched, 0 failed.
+# No registered device accepted the private push { userId: 'w1' }
+# No registered device accepted the private push { userId: 'w2' }
+# No registered device accepted the private push { userId: 'w3' }
+# {"severity":"WARNING","message":"No value found for secret parameter \\"UGATEXT_CLIENT_ID\\". A function can only access a secret if you include the secret in the function's dependency array."}
+# {"severity":"WARNING","message":"No value found for secret parameter \\"UGATEXT_CLIENT_SECRET\\". A function can only access a secret if you include the secret in the function's dependency array."}
+# Job alert SMS skipped: UgaText not configured { jobId: 'job_dispatch' }
+# Dispatch sweep: 1 job(s) (1 new, 1 in flight), 1 dispatched, 0 failed.
+# Subtest: an expired attempt is closed by the sweep and then a new group opens
+ok 180 - an expired attempt is closed by the sweep and then a new group opens
+  ---
+  duration_ms: 246.696184
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'w1' }
+# {"severity":"WARNING","message":"No value found for secret parameter \\"UGATEXT_CLIENT_ID\\". A function can only access a secret if you include the secret in the function's dependency array."}
+# {"severity":"WARNING","message":"No value found for secret parameter \\"UGATEXT_CLIENT_SECRET\\". A function can only access a secret if you include the secret in the function's dependency array."}
+# Job alert SMS skipped: UgaText not configured { jobId: 'job_dispatch' }
+# Dispatch sweep: 1 job(s) (1 new, 0 in flight), 1 dispatched, 0 failed.
+# Subtest: the attempt carries every field the design requires
+ok 181 - the attempt carries every field the design requires
+  ---
+  duration_ms: 141.591028
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'w_busy' }
+# Dispatch sweep: 1 job(s) (1 new, 1 in flight), 0 dispatched, 0 failed.
+# Subtest: a job with no eligible workers records the outcome on the job
+ok 182 - a job with no eligible workers records the outcome on the job
+  ---
+  duration_ms: 122.912612
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'w2' }
+# Subtest: a contacted worker wins and the job carries the owner-hire field set
+ok 183 - a contacted worker wins and the job carries the owner-hire field set
+  ---
+  duration_ms: 112.06626
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'w2' }
+# Subtest: two workers accepting at the same moment produce exactly one winner
+ok 184 - two workers accepting at the same moment produce exactly one winner
+  ---
+  duration_ms: 3339.890893
+  type: 'test'
+  ...
+# Subtest: the winner's retry converges instead of double-assigning
+ok 185 - the winner's retry converges instead of double-assigning
+  ---
+  duration_ms: 108.406467
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'w2' }
+# Subtest: a loser's retry stays refused
+ok 186 - a loser's retry stays refused
+  ---
+  duration_ms: 123.44106
+  type: 'test'
+  ...
+# Subtest: an acceptance after the window is refused
+ok 187 - an acceptance after the window is refused
+  ---
+  duration_ms: 94.46724
+  type: 'test'
+  ...
+# Subtest: a worker who was not contacted cannot accept
+ok 188 - a worker who was not contacted cannot accept
+  ---
+  duration_ms: 98.357842
+  type: 'test'
+  ...
+# Subtest: a cancelled job cannot be accepted
+ok 189 - a cancelled job cannot be accepted
+  ---
+  duration_ms: 88.160257
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'w1' }
+# Subtest: the client cannot name itself as the winner
+ok 190 - the client cannot name itself as the winner
+  ---
+  duration_ms: 109.232422
+  type: 'test'
+  ...
+# Subtest: acceptance requires authentication
+ok 191 - acceptance requires authentication
+  ---
+  duration_ms: 0.322958
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'w1' }
+# No registered device accepted the private push { userId: 'w2' }
+# {"severity":"WARNING","message":"No value found for secret parameter \\"UGATEXT_CLIENT_ID\\". A function can only access a secret if you include the secret in the function's dependency array."}
+# {"severity":"WARNING","message":"No value found for secret parameter \\"UGATEXT_CLIENT_SECRET\\". A function can only access a secret if you include the secret in the function's dependency array."}
+# Job alert SMS skipped: UgaText not configured { jobId: 'job_dispatch' }
+# Dispatch sweep: 1 job(s) (1 new, 0 in flight), 1 dispatched, 0 failed.
+# Subtest: the dispatch attempts table records who was contacted, which is what delivery reads
+ok 192 - the dispatch attempts table records who was contacted, which is what delivery reads
+  ---
+  duration_ms: 165.648792
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'w_in' }
+# {"severity":"WARNING","message":"No value found for secret parameter \\"UGATEXT_CLIENT_ID\\". A function can only access a secret if you include the secret in the function's dependency array."}
+# {"severity":"WARNING","message":"No value found for secret parameter \\"UGATEXT_CLIENT_SECRET\\". A function can only access a secret if you include the secret in the function's dependency array."}
+# Job alert SMS skipped: UgaText not configured { jobId: 'job_dispatch' }
+# Dispatch sweep: 1 job(s) (1 new, 0 in flight), 1 dispatched, 0 failed.
+# Subtest: a worker who opted out is never a dispatch recipient
+ok 193 - a worker who opted out is never a dispatch recipient
+  ---
+  duration_ms: 145.614505
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'w2' }
+# Subtest: accepting closes the attempt so the losers can be told
+ok 194 - accepting closes the attempt so the losers can be told
+  ---
+  duration_ms: 107.793696
+  type: 'test'
+  ...
+# Subtest: a contacted worker can decline and the attempt records it
+ok 195 - a contacted worker can decline and the attempt records it
+  ---
+  duration_ms: 105.860317
+  type: 'test'
+  ...
+# Subtest: the last decline closes the attempt as ALL_DECLINED, not as a timeout
+ok 196 - the last decline closes the attempt as ALL_DECLINED, not as a timeout
+  ---
+  duration_ms: 106.105463
+  type: 'test'
+  ...
+# Subtest: declining twice converges instead of erroring
+ok 197 - declining twice converges instead of erroring
+  ---
+  duration_ms: 106.780372
+  type: 'test'
+  ...
+# Subtest: a worker who was never contacted cannot decline
+ok 198 - a worker who was never contacted cannot decline
+  ---
+  duration_ms: 93.090853
+  type: 'test'
+  ...
+# Subtest: an expired opportunity cannot be declined
+ok 199 - an expired opportunity cannot be declined
+  ---
+  duration_ms: 98.795967
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'w2' }
+# Subtest: a decline cannot beat an acceptance, and does not reopen a filled attempt
+ok 200 - a decline cannot beat an acceptance, and does not reopen a filled attempt
+  ---
+  duration_ms: 115.170466
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'worker_1' }
+# Subtest: GAP5: reviewing an existing worker records the decision against that worker
+ok 201 - GAP5: reviewing an existing worker records the decision against that worker
+  ---
+  duration_ms: 104.550404
+  type: 'test'
+  ...
+# Subtest: GAP5: a KYC decision about a nonexistent worker is refused and writes nothing
+ok 202 - GAP5: a KYC decision about a nonexistent worker is refused and writes nothing
+  ---
+  duration_ms: 130.642893
+  type: 'test'
+  ...
+# Subtest: GAP-008: an approval is refused when the worker is under the minimum working age
+ok 203 - GAP-008: an approval is refused when the worker is under the minimum working age
+  ---
+  duration_ms: 90.092221
+  type: 'test'
+  ...
+# No registered device accepted the private push { userId: 'worker_1' }
+# Subtest: GAP-008: rejecting a minor's application is not blocked by the age gate
+ok 204 - GAP-008: rejecting a minor's application is not blocked by the age gate
+  ---
+  duration_ms: 94.120371
+  type: 'test'
+  ...
+# Subtest: GAP5: a non-admin cannot review a worker
+ok 205 - GAP5: a non-admin cannot review a worker
+  ---
+  duration_ms: 94.788838
+  type: 'test'
+  ...
+# Subtest: GAP5: activation is refused until KYC is approved and training is complete
+ok 206 - GAP5: activation is refused until KYC is approved and training is complete
+  ---
+  duration_ms: 92.91354
+  type: 'test'
+  ...
+# Subtest: GAP5: activation requires completed training even when KYC is approved
+ok 207 - GAP5: activation requires completed training even when KYC is approved
+  ---
+  duration_ms: 99.399927
+  type: 'test'
+  ...
+# Subtest: GAP5: an eligible worker is activated and the audit names the worker
+ok 208 - GAP5: an eligible worker is activated and the audit names the worker
+  ---
+  duration_ms: 96.622148
+  type: 'test'
+  ...
+# Subtest: a revoked session refuses an old ID token and lets a post-logout one through
+ok 209 - a revoked session refuses an old ID token and lets a post-logout one through
+  ---
+  duration_ms: 104.631537
+  type: 'test'
+  ...
+# Subtest: re-accepting consent does not erase the record that it was once withdrawn
+ok 210 - re-accepting consent does not erase the record that it was once withdrawn
+  ---
+  duration_ms: 85.79769
+  type: 'test'
+  ...
+# Subtest: withdrawal needs a fresh sign-in and is idempotent
+ok 211 - withdrawal needs a fresh sign-in and is idempotent
+  ---
+  duration_ms: 90.364676
+  type: 'test'
+  ...
+# Subtest: a governed data export needs a verified request, and still redacts third-party identifiers
+ok 212 - a governed data export needs a verified request, and still redacts third-party identifiers
+  ---
+  duration_ms: 273.394398
+  type: 'test'
+  ...
+# Subtest: a CRITICAL safety incident freezes the worker AND pages a safety officer
+ok 213 - a CRITICAL safety incident freezes the worker AND pages a safety officer
+  ---
+  duration_ms: 125.128337
+  type: 'test'
+  ...
+# Subtest: a LOW safety incident records the report without freezing or paging anyone
+ok 214 - a LOW safety incident records the report without freezing or paging anyone
+  ---
+  duration_ms: 106.152346
+  type: 'test'
+  ...
+# Subtest: REM-017: the rate limiter refuses the call past the limit, and a refusal is not charged twice
+ok 215 - REM-017: the rate limiter refuses the call past the limit, and a refusal is not charged twice
+  ---
+  duration_ms: 145.720027
+  type: 'test'
+  ...
+# Subtest: REM-017: one caller's budget does not spend another's
+ok 216 - REM-017: one caller's budget does not spend another's
+  ---
+  duration_ms: 131.653476
+  type: 'test'
+  ...
+# Subtest: GAP5: a non-admin cannot change a worker's activation
+ok 217 - GAP5: a non-admin cannot change a worker's activation
+  ---
+  duration_ms: 88.712959
+  type: 'test'
+  ...
+# Subtest: GAP5: completing a reconciliation record is idempotent and cannot be rewritten
+ok 218 - GAP5: completing a reconciliation record is idempotent and cannot be rewritten
+  ---
+  duration_ms: 115.771084
+  type: 'test'
+  ...
+# Subtest: GAP5: completing a reconciliation record validates its input and its caller
+ok 219 - GAP5: completing a reconciliation record validates its input and its caller
+  ---
+  duration_ms: 101.627684
+  type: 'test'
+  ...
+# Subtest: blocking a person stops them being contacted and cannot be forged or undone by them
+ok 220 - blocking a person stops them being contacted and cannot be forged or undone by them
+  ---
+  duration_ms: 107.446463
+  type: 'test'
+  ...
+# Subtest: blocking refuses the shapes a safety record must not accept
+ok 221 - blocking refuses the shapes a safety record must not accept
+  ---
+  duration_ms: 93.948188
+  type: 'test'
+  ...
+# Subtest: a person can ask for a correction, an admin can apply it, and neither can cheat the other
+ok 222 - a person can ask for a correction, an admin can apply it, and neither can cheat the other
+  ---
+  duration_ms: 112.388199
+  type: 'test'
+  ...
+# Subtest: a correction request refuses what cannot be corrected, and a rejection must say why
+ok 223 - a correction request refuses what cannot be corrected, and a rejection must say why
+  ---
+  duration_ms: 101.790903
+  type: 'test'
+  ...
+# Subtest: quote snapshot transaction preserves newer prices and serializes duplicate events
+ok 224 - quote snapshot transaction preserves newer prices and serializes duplicate events
+  ---
+  duration_ms: 2884.438212
+  type: 'test'
+  ...
+# Subtest: FULL-025: a contacted worker deactivated before acceptance cannot win
+ok 225 - FULL-025: a contacted worker deactivated before acceptance cannot win
+  ---
+  duration_ms: 102.144664
+  type: 'test'
+  ...
+# Subtest: FULL-025: frozen contacted job cannot be assigned
+ok 226 - FULL-025: frozen contacted job cannot be assigned
+  ---
+  duration_ms: 100.864719
+  type: 'test'
+  ...
+# Subtest: FULL-025: a mutual block created after contact prevents acceptance
+ok 227 - FULL-025: a mutual block created after contact prevents acceptance
+  ---
+  duration_ms: 108.054194
+  type: 'test'
+  ...
+# Subtest: FULL-025: leaving the contacted radius prevents acceptance
+ok 228 - FULL-025: leaving the contacted radius prevents acceptance
+  ---
+  duration_ms: 110.096428
+  type: 'test'
+  ...
+# Subtest: FULL-037: real KYC correction duplicate race records exactly one durable review receipt
+ok 229 - FULL-037: real KYC correction duplicate race records exactly one durable review receipt
+  ---
+  duration_ms: 2866.728907
+  type: 'test'
+  ...
+# Subtest: FULL-037: real KYC conflicting corrections cannot both replace one review revision
+ok 230 - FULL-037: real KYC conflicting corrections cannot both replace one review revision
+  ---
+  duration_ms: 3129.949367
+  type: 'test'
+  ...
+# Subtest: FULL-038: training readback observes the protected server record and never certifies modules
+ok 231 - FULL-038: training readback observes the protected server record and never certifies modules
+  ---
+  duration_ms: 102.980113
+  type: 'test'
+  ...
+# Subtest: FULL-055: activation audit/grant/notification commit together and an already-active retry is read-only
+ok 232 - FULL-055: activation audit/grant/notification commit together and an already-active retry is read-only
+  ---
+  duration_ms: 119.761602
+  type: 'test'
+  ...
+# Subtest: FULL-055: real activation/revocation races respect commit order
+ok 233 - FULL-055: real activation/revocation races respect commit order
+  ---
+  duration_ms: 121.916827
+  type: 'test'
+  ...
+# Subtest: FULL-055: real committed activation response loss retains a notification and retry is read-only
+ok 234 - FULL-055: real committed activation response loss retains a notification and retry is read-only
+  ---
+  duration_ms: 136.389246
+  type: 'test'
+  ...
+# Subtest: FULL-040: filing response loss leaves one authoritative dispute, not permission to replay a mirror
+ok 235 - FULL-040: filing response loss leaves one authoritative dispute, not permission to replay a mirror
+  ---
+  duration_ms: 109.144616
+  type: 'test'
+  ...
+# Subtest: FULL-040: request cannot inject a resolution or select another respondent
+ok 236 - FULL-040: request cannot inject a resolution or select another respondent
+  ---
+  duration_ms: 112.176487
+  type: 'test'
+  ...
+# Subtest: FULL-057: exact provider job reference, evidence and escrow commit together under competing confirmations
+ok 237 - FULL-057: exact provider job reference, evidence and escrow commit together under competing confirmations
+  ---
+  duration_ms: 3573.859828
+  type: 'test'
+  ...
+# Subtest: FULL-057: missing job reference is recoverable without an escrow effect or evidence until exact confirmation
+ok 238 - FULL-057: missing job reference is recoverable without an escrow effect or evidence until exact confirmation
+  ---
+  duration_ms: 117.548939
+  type: 'test'
+  ...
+# Subtest: FULL-058: ambiguous collection aliases and coerced payers cannot select or authorize a payment
+ok 239 - FULL-058: ambiguous collection aliases and coerced payers cannot select or authorize a payment
+  ---
+  duration_ms: 115.367615
+  type: 'test'
+  ...
+# Subtest: D-86: disabled status verification preserves malformed provider identity without a reconciliation write
+ok 240 - D-86: disabled status verification preserves malformed provider identity without a reconciliation write
+  ---
+  duration_ms: 86.277989
+  type: 'test'
+  ...
+# Subtest: FULL-060: malformed and unknown collection states cannot become success or enter automatic verification
+ok 241 - FULL-060: malformed and unknown collection states cannot become success or enter automatic verification
+  ---
+  duration_ms: 210.318487
+  type: 'test'
+  ...
+# Subtest: FULL-045: posted and assigned discovery separate the two inventories in real Firestore
+ok 242 - FULL-045: posted and assigned discovery separate the two inventories in real Firestore
+  ---
+  duration_ms: 286.482765
+  type: 'test'
+  ...
+# Subtest: FULL-045: an oversized posted inventory fails closed while the assigned inventory stays readable
+ok 243 - FULL-045: an oversized posted inventory fails closed while the assigned inventory stays readable
+  ---
+  duration_ms: 120.505726
+  type: 'test'
+  ...
+# Subtest: FULL-045: a full final page is followed to EOF instead of truncating the scope
+ok 244 - FULL-045: a full final page is followed to EOF instead of truncating the scope
+  ---
+  duration_ms: 74.688145
+  type: 'test'
+  ...
+# job cancelled {
+#   jobId: 'job1',
+#   scenario: 'E',
+#   cancelledBy: 'client',
+#   refundOwedUgx: 400000,
+#   moneyLocked: true
+# }
+# Subtest: the owner can cancel, and the job is marked CANCELLED on the server
+ok 245 - the owner can cancel, and the job is marked CANCELLED on the server
+  ---
+  duration_ms: 376.364269
+  type: 'test'
+  ...
+# job cancelled {
+#   jobId: 'job2',
+#   scenario: 'E',
+#   cancelledBy: 'client',
+#   refundOwedUgx: 250000,
+#   moneyLocked: true
+# }
+# Subtest: cancelling a funded job uses verified collection amount and does not claim it was refunded
+ok 246 - cancelling a funded job uses verified collection amount and does not claim it was refunded
+  ---
+  duration_ms: 89.822696
+  type: 'test'
+  ...
+# job cancelled {
+#   jobId: 'job3',
+#   scenario: 'C',
+#   cancelledBy: 'provider',
+#   refundOwedUgx: 400000,
+#   moneyLocked: true
+# }
+# Subtest: the assigned worker may cancel, and is recorded as the provider
+ok 247 - the assigned worker may cancel, and is recorded as the provider
+  ---
+  duration_ms: 62.855919
+  type: 'test'
+  ...
+# Subtest: a stranger is refused and the job is untouched
+ok 248 - a stranger is refused and the job is untouched
+  ---
+  duration_ms: 34.797402
+  type: 'test'
+  ...
+# Subtest: an unauthenticated caller is refused
+ok 249 - an unauthenticated caller is refused
+  ---
+  duration_ms: 27.323086
+  type: 'test'
+  ...
+# job cancelled {
+#   jobId: 'job6',
+#   scenario: 'E',
+#   cancelledBy: 'client',
+#   refundOwedUgx: 400000,
+#   moneyLocked: true
+# }
+# Subtest: cancelling twice is refused, so the refund record cannot be rewritten
+ok 250 - cancelling twice is refused, so the refund record cannot be rewritten
+  ---
+  duration_ms: 58.862847
+  type: 'test'
+  ...
+# Subtest: a completed job cannot be cancelled -- it is a dispute, not a cancellation
+ok 251 - a completed job cannot be cancelled -- it is a dispute, not a cancellation
+  ---
+  duration_ms: 28.981961
+  type: 'test'
+  ...
+# job cancelled {
+#   jobId: 'job8',
+#   scenario: 'E',
+#   cancelledBy: 'client',
+#   refundOwedUgx: 400000,
+#   moneyLocked: true
+# }
+# Subtest: a partly-completed job is parked for settlement, not described as a full refund
+ok 252 - a partly-completed job is parked for settlement, not described as a full refund
+  ---
+  duration_ms: 55.254576
+  type: 'test'
+  ...
+# job cancelled {
+#   jobId: 'job9',
+#   scenario: 'E',
+#   cancelledBy: 'client',
+#   refundOwedUgx: 400000,
+#   moneyLocked: true
+# }
+# Subtest: a cancellation never rewrites the job's prices
+ok 253 - a cancellation never rewrites the job's prices
+  ---
+  duration_ms: 51.655211
+  type: 'test'
+  ...
+# job cancelled {
+#   jobId: 'job10',
+#   scenario: 'A',
+#   cancelledBy: 'client',
+#   refundOwedUgx: 0,
+#   moneyLocked: false
+# }
+# Subtest: a job that was never funded cancels cleanly with nothing owed
+ok 254 - a job that was never funded cancels cleanly with nothing owed
+  ---
+  duration_ms: 139.44392
+  type: 'test'
+  ...
+# Subtest: cancellation refuses existing financial reservations without changing evidence
+ok 255 - cancellation refuses existing financial reservations without changing evidence
+  ---
+  duration_ms: 271.391057
+  type: 'test'
+  ...
+# job cancelled {
+#   jobId: 'job1',
+#   scenario: 'E',
+#   cancelledBy: 'client',
+#   refundOwedUgx: 400000,
+#   moneyLocked: true
+# }
+# Subtest: concurrent cancellation and payout reservation have exactly one winner
+ok 256 - concurrent cancellation and payout reservation have exactly one winner
+  ---
+  duration_ms: 2738.404469
+  type: 'test'
+  ...
+# job cancelled {
+#   jobId: 'job1',
+#   scenario: 'E',
+#   cancelledBy: 'client',
+#   refundOwedUgx: 400000,
+#   moneyLocked: true
+# }
+# Subtest: refund may be reserved after cancellation but a pre-existing reservation blocks cancellation
+ok 257 - refund may be reserved after cancellation but a pre-existing reservation blocks cancellation
+  ---
+  duration_ms: 156.977608
+  type: 'test'
+  ...
+# Subtest: FULL-003: transactional reference collision checks refuse legacy aliases and competing cross-job reuse
+ok 258 - FULL-003: transactional reference collision checks refuse legacy aliases and competing cross-job reuse
+  ---
+  duration_ms: 3412.708706
+  type: 'test'
+  ...
+# Subtest: FULL-003: real Firestore contends on a shared provider-reference claim across different jobs and payment IDs
+ok 259 - FULL-003: real Firestore contends on a shared provider-reference claim across different jobs and payment IDs
+  ---
+  duration_ms: 3548.402308
+  type: 'test'
+  ...
+# Subtest: an OPEN dispute refuses the release, and nothing is paid
+ok 260 - an OPEN dispute refuses the release, and nothing is paid
+  ---
+  duration_ms: 343.914704
+  type: 'test'
+  ...
+# Subtest: an UNDER_REVIEW dispute is live, so it blocks too
+ok 261 - an UNDER_REVIEW dispute is live, so it blocks too
+  ---
+  duration_ms: 46.687494
+  type: 'test'
+  ...
+# Subtest: an ESCALATED dispute is reported as a pending appeal, not as a fresh dispute
+ok 262 - an ESCALATED dispute is reported as a pending appeal, not as a fresh dispute
+  ---
+  duration_ms: 48.66074
+  type: 'test'
+  ...
+# Subtest: an unknown dispute status still blocks -- never read as resolved
+ok 263 - an unknown dispute status still blocks -- never read as resolved
+  ---
+  duration_ms: 46.204772
+  type: 'test'
+  ...
+# Subtest: a dispute resolved with a refund does not let the release path pay the worker instead
+ok 264 - a dispute resolved with a refund does not let the release path pay the worker instead
+  ---
+  duration_ms: 39.52927
+  type: 'test'
+  ...
+# Subtest: a REJECTED dispute permits settlement, because the claim failed
+ok 265 - a REJECTED dispute permits settlement, because the claim failed
+  ---
+  duration_ms: 40.634487
+  type: 'test'
+  ...
+# Subtest: an adjudicated RELEASE_TO_PROVIDER permits the release it decided
+ok 266 - an adjudicated RELEASE_TO_PROVIDER permits the release it decided
+  ---
+  duration_ms: 47.229092
+  type: 'test'
+  ...
+# Subtest: a WITHDRAWN dispute does not freeze the job's escrow forever
+ok 267 - a WITHDRAWN dispute does not freeze the job's escrow forever
+  ---
+  duration_ms: 40.556515
+  type: 'test'
+  ...
+# Subtest: a job with no dispute is not blocked by the gate
+ok 268 - a job with no dispute is not blocked by the gate
+  ---
+  duration_ms: 46.198705
+  type: 'test'
+  ...
+# Subtest: a dispute on a DIFFERENT job does not block this one
+ok 269 - a dispute on a DIFFERENT job does not block this one
+  ---
+  duration_ms: 39.722472
+  type: 'test'
+  ...
+# escrow sweep: checked=600 ok=300 aging=0 stuck=300 stalledRefund=0 unreadable=0 atRiskUgx=39600000
+# Subtest: the sweep scans past a single page of funded jobs
+ok 270 - the sweep scans past a single page of funded jobs
+  ---
+  duration_ms: 1027.825314
+  type: 'test'
+  ...
+# escrow sweep: checked=1 ok=0 aging=0 stuck=0 stalledRefund=0 unreadable=1 atRiskUgx=0
+# Subtest: a funded job with no escrowLockedAt is seen and counted, not ordered away
+ok 271 - a funded job with no escrowLockedAt is seen and counted, not ordered away
+  ---
+  duration_ms: 598.430509
+  type: 'test'
+  ...
+# escrow sweep: checked=0 ok=0 aging=0 stuck=0 stalledRefund=0 unreadable=0 atRiskUgx=0
+# Subtest: settled escrow is never reported or alerted
+ok 272 - settled escrow is never reported or alerted
+  ---
+  duration_ms: 35.115263
+  type: 'test'
+  ...
+# escrow sweep: checked=1 ok=1 aging=0 stuck=0 stalledRefund=0 unreadable=0 atRiskUgx=0
+# Subtest: a live dispute is left to the dispute queue
+ok 273 - a live dispute is left to the dispute queue
+  ---
+  duration_ms: 22.450766
+  type: 'test'
+  ...
+# escrow sweep: checked=1 ok=0 aging=0 stuck=0 stalledRefund=1 unreadable=0 atRiskUgx=75000
+# Subtest: a stalled refund is critical, and says it is a provider problem
+ok 274 - a stalled refund is critical, and says it is a provider problem
+  ---
+  duration_ms: 24.035322
+  type: 'test'
+  ...
+# escrow sweep: checked=1 ok=0 aging=0 stuck=1 stalledRefund=0 unreadable=0 atRiskUgx=132000
+# escrow sweep: checked=1 ok=0 aging=0 stuck=1 stalledRefund=0 unreadable=0 atRiskUgx=132000
+# Subtest: alert ids are stable within a day, so an hourly sweep does not pile up documents
+ok 275 - alert ids are stable within a day, so an hourly sweep does not pile up documents
+  ---
+  duration_ms: 28.029559
+  type: 'test'
+  ...
+# escrow sweep: checked=1 ok=0 aging=0 stuck=1 stalledRefund=0 unreadable=0 atRiskUgx=132000
+# Subtest: the sweep never mutates a job — it reports and nothing else
+ok 276 - the sweep never mutates a job — it reports and nothing else
+  ---
+  duration_ms: 29.570755
+  type: 'test'
+  ...
+# escrow sweep: checked=1 ok=1 aging=0 stuck=0 stalledRefund=0 unreadable=0 atRiskUgx=0
+# Subtest: a healthy page writes a summary and no alerts, so silence is distinguishable from death
+ok 277 - a healthy page writes a summary and no alerts, so silence is distinguishable from death
+  ---
+  duration_ms: 19.978805
+  type: 'test'
+  ...
+# Subtest: a valid report is written, attributed to the reporter, and returns a reference
+ok 278 - a valid report is written, attributed to the reporter, and returns a reference
+  ---
+  duration_ms: 345.929084
+  type: 'test'
+  ...
+# Subtest: an unauthenticated caller is refused
+ok 279 - an unauthenticated caller is refused
+  ---
+  duration_ms: 25.960077
+  type: 'test'
+  ...
+# Subtest: a report cannot name its own author, so it cannot lock the reporter out
+ok 280 - a report cannot name its own author, so it cannot lock the reporter out
+  ---
+  duration_ms: 32.517208
+  type: 'test'
+  ...
+# Subtest: a narrative shorter than the policy's minimum is refused
+ok 281 - a narrative shorter than the policy's minimum is refused
+  ---
+  duration_ms: 34.016152
+  type: 'test'
+  ...
+# Subtest: a HIGH report freezes the named account with the capability list from enforcement.ts
+ok 282 - a HIGH report freezes the named account with the capability list from enforcement.ts
+  ---
+  duration_ms: 62.536378
+  type: 'test'
+  ...
+# Subtest: a HIGH report actually stops the worker accepting work, not just records a freeze
+ok 283 - a HIGH report actually stops the worker accepting work, not just records a freeze
+  ---
+  duration_ms: 51.789186
+  type: 'test'
+  ...
+# Subtest: a HIGH report does not invent a provider record for a resident
+ok 284 - a HIGH report does not invent a provider record for a resident
+  ---
+  duration_ms: 53.042918
+  type: 'test'
+  ...
+# Subtest: a CRITICAL report also pages the safety officer
+ok 285 - a CRITICAL report also pages the safety officer
+  ---
+  duration_ms: 48.127481
+  type: 'test'
+  ...
+# Subtest: a report with no subject freezes nobody
+ok 286 - a report with no subject freezes nobody
+  ---
+  duration_ms: 44.154212
+  type: 'test'
+  ...
+# Subtest: the incident id is generated, never chosen by the caller
+ok 287 - the incident id is generated, never chosen by the caller
+  ---
+  duration_ms: 31.850144
+  type: 'test'
+  ...
+# Subtest: an unknown incident type is refused before anything is written
+ok 288 - an unknown incident type is refused before anything is written
+  ---
+  duration_ms: 33.321167
+  type: 'test'
+  ...
+# Subtest: an unknown severity is refused, so nothing can carry an unfreezable 'CRITICAL!'
+ok 289 - an unknown severity is refused, so nothing can carry an unfreezable 'CRITICAL!'
+  ---
+  duration_ms: 27.946777
+  type: 'test'
+  ...
+# Subtest: FULL-028: one undelivered push is one row, retried when due, and removed when accepted
+not ok 290 - FULL-028: one undelivered push is one row, retried when due, and removed when accepted
+  ---
+  duration_ms: 289.475911
+  type: 'test'
+  location: '/home/runner/work/skills-exchange/skills-exchange/functions/test/handlers/pushOutbox.emulator.mjs:48:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    0 !== 1
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 1
+  actual: 0
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (file:///home/runner/work/skills-exchange/skills-exchange/functions/test/handlers/pushOutbox.emulator.mjs:62:10)
+    process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+# Subtest: FULL-028: a failing retry stays durable until the notification expires, then the sweep removes it
+ok 291 - FULL-028: a failing retry stays durable until the notification expires, then the sweep removes it
+  ---
+  duration_ms: 35.732534
+  type: 'test'
+  ...
+# Subtest: FULL-021 real quotes: exact duplicate/concurrent decisions yield one shared selection and unfunded price snapshot
+ok 292 - FULL-021 real quotes: exact duplicate/concurrent decisions yield one shared selection and unfunded price snapshot
+  ---
+  duration_ms: 7028.688129
+  type: 'test'
+  ...
+# Subtest: FULL-021 real quotes: historical uncertain collection and current activation changes prevent price/assignment writes
+ok 293 - FULL-021 real quotes: historical uncertain collection and current activation changes prevent price/assignment writes
+  ---
+  duration_ms: 192.117749
+  type: 'test'
+  ...
+# Subtest: FULL-024 real lifecycle: legacy participant readback is private and does not migrate persisted state
+ok 294 - FULL-024 real lifecycle: legacy participant readback is private and does not migrate persisted state
+  ---
+  duration_ms: 91.490366
+  type: 'test'
+  ...
+# retention: purged=200 anonymised=0 categories=11
+# retention: purged=1 anonymised=1 categories=11
+# retention: purged=0 anonymised=200 categories=11
+# Subtest: retention continues past held records and a deleted boundary document in real Firestore
+ok 295 - retention continues past held records and a deleted boundary document in real Firestore
+  ---
+  duration_ms: 2420.945544
+  type: 'test'
+  ...
+# retention: purged=0 anonymised=200 categories=11
+# retention: purged=0 anonymised=1 categories=11
+# Subtest: retention collection-group continuation resolves tied timestamps by full document path
+ok 296 - retention collection-group continuation resolves tied timestamps by full document path
+  ---
+  duration_ms: 1711.104365
+  type: 'test'
+  ...
+# Subtest: the reviewed party can report a review, and gets a reference
+ok 297 - the reviewed party can report a review, and gets a reference
+  ---
+  duration_ms: 320.153062
+  type: 'test'
+  ...
+# Subtest: the review's author cannot report their own review
+ok 298 - the review's author cannot report their own review
+  ---
+  duration_ms: 33.641429
+  type: 'test'
+  ...
+# Subtest: a reason that asserts a fact needs an evidence reference
+ok 299 - a reason that asserts a fact needs an evidence reference
+  ---
+  duration_ms: 36.773469
+  type: 'test'
+  ...
+# Subtest: a review cannot be reported after the window closes
+ok 300 - a review cannot be reported after the window closes
+  ---
+  duration_ms: 27.60482
+  type: 'test'
+  ...
+# Subtest: an unauthenticated caller cannot report
+ok 301 - an unauthenticated caller cannot report
+  ---
+  duration_ms: 15.242238
+  type: 'test'
+  ...
+# Subtest: only an admin may decide a report
+ok 302 - only an admin may decide a report
+  ---
+  duration_ms: 32.02486
+  type: 'test'
+  ...
+# Subtest: HIDE hides the review AND recomputes the aggregate it inflated
+ok 303 - HIDE hides the review AND recomputes the aggregate it inflated
+  ---
+  duration_ms: 60.624495
+  type: 'test'
+  ...
+# Subtest: hiding the ONLY review leaves no rating at all, not zero stars
+ok 304 - hiding the ONLY review leaves no rating at all, not zero stars
+  ---
+  duration_ms: 45.88919
+  type: 'test'
+  ...
+# Subtest: the review's subject cannot decide the report about their own review
+ok 305 - the review's subject cannot decide the report about their own review
+  ---
+  duration_ms: 37.765703
+  type: 'test'
+  ...
+# Subtest: DISMISS leaves the review visible and the aggregate untouched
+ok 306 - DISMISS leaves the review visible and the aggregate untouched
+  ---
+  duration_ms: 53.806195
+  type: 'test'
+  ...
+# Subtest: a report cannot be decided twice
+ok 307 - a report cannot be decided twice
+  ---
+  duration_ms: 54.820496
+  type: 'test'
+  ...
+# Subtest: a decision needs a substantive rationale
+ok 308 - a decision needs a substantive rationale
+  ---
+  duration_ms: 29.307305
+  type: 'test'
+  ...
+# Subtest: Firestore transactions reserve the last SMS budget slot once across competing sends
+ok 309 - Firestore transactions reserve the last SMS budget slot once across competing sends
+  ---
+  duration_ms: 3687.560106
+  type: 'test'
+  ...
+# Subtest: Firestore transactions serialize daily, recipient, worker, client and job caps
+ok 310 - Firestore transactions serialize daily, recipient, worker, client and job caps
+  ---
+  duration_ms: 15706.67928
+  type: 'test'
+  ...
+# Subtest: Firestore retries cannot send or account for one logical SMS event twice
+ok 311 - Firestore retries cannot send or account for one logical SMS event twice
+  ---
+  duration_ms: 3057.162414
+  type: 'test'
+  ...
+# Subtest: Firestore receipt status, dedupe marker and delivery totals survive concurrent callbacks atomically
+ok 312 - Firestore receipt status, dedupe marker and delivery totals survive concurrent callbacks atomically
+  ---
+  duration_ms: 2877.453582
+  type: 'test'
+  ...
+# Subtest: Firestore price overruns open a durable circuit; alert acknowledgement cannot reset SMS or Verify reservations
+ok 313 - Firestore price overruns open a durable circuit; alert acknowledgement cannot reset SMS or Verify reservations
+  ---
+  duration_ms: 134.17036
+  type: 'test'
+  ...
+# Subtest: Firestore repairs an accepted SMS after bookkeeping failure without sending twice
+ok 314 - Firestore repairs an accepted SMS after bookkeeping failure without sending twice
+  ---
+  duration_ms: 92.180502
+  type: 'test'
+  ...
+# Subtest: Firestore preserves an unresolved timeout hold and refuses a blind retry
+ok 315 - Firestore preserves an unresolved timeout hold and refuses a blind retry
+  ---
+  duration_ms: 52.655277
+  type: 'test'
+  ...
+# Subtest: Firestore SOS claims serialize duplicate jobs without suppressing every alarm
+ok 316 - Firestore SOS claims serialize duplicate jobs without suppressing every alarm
+  ---
+  duration_ms: 2802.640418
+  type: 'test'
+  ...
+# Subtest: Firestore SOS throttles serialize different jobs sharing the same participants
+ok 317 - Firestore SOS throttles serialize different jobs sharing the same participants
+  ---
+  duration_ms: 3489.817756
+  type: 'test'
+  ...
+1..317
+# tests 317
+# suites 0
+# pass 316
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 227324.113028
+[33m[1m⚠ [22m[39m Script exited unsuccessfully (code 1)
+[36m[1mi  emulators:[22m[39m Shutting down emulators.
+[36m[1mi  firestore:[22m[39m Stopping Firestore Emulator
+[36m[1mi  hub:[22m[39m Stopping emulator hub
+[36m[1mi  logging:[22m[39m Stopping Logging Emulator
+
+[1m[31mError:[39m[22m Script "[1mnpm run test:handlers[22m" exited with code 1
