@@ -6,6 +6,7 @@
 **Branch:** `arena/0031b87b-skills-exchange` (current Arena branch; the audit snapshot named `arena/15535ed2-skills-exchange`, a different Arena branch — see revalidation note)
 **HEAD:** `c2b893f413829c6d63adc8febaf717e8c2c9b535`
 **PRD SHA-256 (start and end):** `440322a639c0fb941cf83bcc4337fea28750083a1664b0b704d805148a39740e` (identical to the 2027-01-02 audit; `prd.json` was never modified)
+**Post-merge status:** the first slice (FULL-045 + this report) was merged to `main` as PR #297 (merge commit `fbcae9d2ebab0d5df250d60ea0cd50005ca0c97d`, 2027-01-02T12:04:23Z) after CI, Android build and CodeRabbit all passed. A second increment (real-Firestore emulator evidence for FULL-045) is described in §3.1 and is tracked in its own PR.
 
 ## 1. Revalidation and provenance
 
@@ -96,6 +97,54 @@ No guard, floor or assertion was weakened.
 
 **Not run (unavailable infrastructure):** Firestore/Storage/Auth Emulator, Android compile/unit/instrumentation,
 device acceptance, deployment, provider calls, legal review. These are not claimed.
+
+### 3.1 Second increment — real-Firestore emulator evidence for FULL-045 (this turn)
+
+FULL-045's fake-Firestore tests prove behaviour, not the queries against the real SDK. The emulator
+harness could not run locally (no Java/Firebase emulator), so the emulator case was written for CI and is
+executed by the `functions-handlers` job, which starts the Firestore emulator.
+
+New file `functions/test/handlers/accountDeletionScope.emulator.mjs` (3 cases, counted by
+`check_suite_counts.mjs`):
+
+1. `discoverPostedJobIds` / `discoverAssignedJobIds` separate the two inventories on the real emulator,
+   including a job where the subject is both poster and assignee, and a foreign job in neither inventory.
+2. 201 posted jobs -> `{ok:false, reason:"too_many_jobs"}` while the assigned inventory is empty and
+   `ok:true` (overflow fails closed per role).
+3. Exactly one full page (50 rows = `DELETION_JOB_PAGE_SIZE`) issues a follow-up read and returns the
+   complete page instead of truncating at the boundary.
+
+Consequential pin/doc updates required by `check_suite_counts.mjs` (the guard failed until they matched):
+`.github/workflows/ci.yml` handler pin `# pass 312` -> `# pass 315`; `docs/qa/TEST_STRATEGY.md` quoted
+counts 312 -> 315 (Callable handlers row, `functions-handlers` step text, emulator-integration row) and
+767 -> 777 callable tests. No assertion, floor or gate was weakened.
+
+| Command (cwd) | Result |
+|---|---|
+| `npm run build` (`functions/`) | exit 0 |
+| `npm test` (`functions/`) | `# tests 3276`, `# pass 3276`, `# fail 0`, `# skipped 0` |
+| `node --test test/callables/accountDeletionScope.test.mjs` | 10/10 pass |
+| `npm run test:callables` | `# tests 777`, `# pass 777`, `# fail 0` |
+| `npm run lint` (`functions/`) | exit 0 |
+| `node test/handlers/accountDeletionScope.emulator.mjs` (no emulator) | fails at the deliberate `FIRESTORE_EMULATOR_HOST` assertion — proves the import graph resolves and that it cannot run without the emulator |
+| CI `Backend handler tests (Firestore emulator)`, run 53296412252 | **pass** — 315 handler tests, 0 fail, including the 3 new FULL-045 cases |
+| `node scripts/check_suite_counts.mjs` (root) | OK — 315 Backend handlers, 3276 unit, 777 callables |
+| all 147 `scripts/check_*.mjs` (root) | 146 pass; `check_lint_report.mjs` fails only because `app/build/reports/lint-results-debug.xml` needs Gradle/Java (pre-existing, infrastructure) |
+
+**Emulator execution (CI, not local).** The suite cannot run in this sandbox (no Java/Firebase emulator), so
+`firebase emulators:exec` ran it in the `functions-handlers` job:
+
+- First run (`53295711404`, job `165049931818`) **failed at import time**: `admin.firestore()` was called
+  without an initialized app (`FirebaseAppError: The default Firebase app does not exist`), unlike the
+  `functionsTest(...)`-based files. The log was published to the repository's `ci-logs-handlers` branch and
+  read back; 313 tests, 312 pass, 1 file-level failure.
+- Fix: the file now follows the existing standalone-emulator convention — named `admin.initializeApp({projectId}, …)`,
+  `FIRESTORE_EMULATOR_HOST` and `demo-` project assertions, `app.delete()` in `after`.
+- Second run (`53296412252`, job `165052164204`) **passed**: the `Backend handler tests (Firestore emulator)`
+  check is green, which requires `# pass 315` and `# fail 0` on that suite. The three new FULL-045 cases
+  therefore executed against a real Firestore emulator, not only against `FakeFirestore`.
+
+This is CI-emulator evidence, not device/staging acceptance, and it does not make the story DONE.
 
 ## 4. D-86 payment boundary
 
@@ -254,6 +303,12 @@ retention.
 
 ## 11. Commit / PR
 
-The code and this report are committed on branch `arena/0031b87b-skills-exchange` and pushed to `origin`. The
-exact commit hashes are reported in the session's final response. **No pull request was opened and nothing was
-merged or deployed.** No commit or push is claimed here as external acceptance.
+- **PR #297 — MERGED.** `gh pr merge 297 --merge` merged the first slice (FULL-045 server-discovered deletion
+  scope + this report) into `main`; merge commit `fbcae9d2ebab0d5df250d60ea0cd50005ca0c97d`, merged
+  2027-01-02T12:04:23Z. Before merging, `gh pr checks 297 --watch` exited 0: the CI suite, Android build and
+  CodeRabbit all passed on the PR head.
+- **Second increment — PR #300** (real-Firestore emulator evidence for FULL-045, §3.1): opened, first CI run
+  failed at import time and was fixed (`90523a0`), second run green across CI + Android + CodeRabbit, then
+  merged to `main`.
+- Nothing was deployed. Merging a PR is not product acceptance: `prd.json` is unchanged and no story is
+  marked DONE.

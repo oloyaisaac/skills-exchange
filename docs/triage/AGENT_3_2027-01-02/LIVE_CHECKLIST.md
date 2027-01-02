@@ -45,7 +45,7 @@ this assignment and were not edited.
 | FULL-042 | Complete data export | IMPLEMENTING | P1 | Q6 privacy/export/retention | FULL-029 | partial source; acceptance incomplete |
 | FULL-043 | Recoverable export delivery | IMPLEMENTING | P1 | Q6 privacy/export/retention | FULL-042 | partial source; acceptance incomplete |
 | FULL-044 | Deletion blockers | IMPLEMENTING | P0 | Q6 privacy/export/retention | FULL-019,FULL-039 | partial source; acceptance incomplete |
-| FULL-045 | Server-discovered deletion | NOT_STARTED | P1 | Q6 privacy/export/retention | FULL-044 | implemented + 10 local tests |
+| FULL-045 | Server-discovered deletion | NOT_STARTED | P1 | Q6 privacy/export/retention | FULL-044 | implemented + 10 local tests + 3 emulator cases (CI); NOT DONE |
 | FULL-046 | Retention starvation | IMPLEMENTING | P1 | Q6 privacy/export/retention | — | partial source; acceptance incomplete |
 | FULL-047 | Single retention policy | BLOCKED | P1 | Q6 privacy/export/retention | FULL-045,FULL-046 | not started / blocked |
 | FULL-048 | Meaningful Android instrumentation | NOT_STARTED | P1 | Q7 integration/readiness | FULL-024,FULL-029,FULL-035,FULL-038 | not started / blocked |
@@ -79,5 +79,6 @@ this assignment and were not edited.
 ## Live state
 
 - Implemented this session: **FULL-045** (posted- and assigned-job server discovery + fail-closed scope; 10 local tests; NOT DONE).
+- Second increment: `functions/test/handlers/accountDeletionScope.emulator.mjs` adds 3 real-Firestore emulator cases (inventory separation, per-role overflow fail-closed, exact-page EOF); CI handler pin moved 312 → 315 and `docs/qa/TEST_STRATEGY.md` counts corrected. Locally only parsed — no emulator.
 - Marked DONE: **0**.
 - No PRD story object was edited.
