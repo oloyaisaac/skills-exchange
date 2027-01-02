@@ -61,7 +61,21 @@ For each of the 56: read the exact current story object from `prd.json`; inspect
 | `firebase`, `adb`, `gcloud` | **absent** |
 | `JAVA_HOME`, `ANDROID_HOME` | unset |
 
-This single fact decides the outcome for roughly half the allocation: any acceptance criterion that needs Android compilation, Robolectric/instrumentation, a device, the Firestore/Storage Rules Emulator, a deployed project or live provider traffic **cannot be evidenced here**. Declared tests count for nothing; only executed tests were recorded.
+**Why the missing toolchain cannot simply be installed.** On 2027-01-02 this session probed the network rather than assuming, because the answer decides whether ~half the allocation can be closed:
+
+| Probe | Result | Consequence |
+|---|---|---|
+| `pip download jdk4py` | **200, 35.7 MB wheel** | A JDK *is* obtainable from the allowed PyPI host. |
+| `dl.google.com/android/...` | **000** (SSL refused) | No Android SDK → no `android.jar`, no build tools. |
+| `repo1.maven.org/maven2/` | **000** | No Maven Central → Gradle cannot resolve Android/Java deps. |
+| `services.gradle.org/distributions/` | **000** | No Gradle distribution → no `gradle`/`gradlew`. |
+| `registry.npmjs.org/firebase-tools` | **200** | `firebase-tools` itself installs. |
+| `storage.googleapis.com/firebase-preview-drop/emulator/…jar` | **000** | **The Emulator binaries cannot be downloaded**, so `firebase-tools` cannot start the Firestore/Storage Emulator. |
+| `firebase.tools/bin/linux/latest` | **000** | The standalone CLI installer is blocked too. |
+
+So a JDK alone closes nothing: the Android SDK, the Maven/Gradle distributions and the Emulator JARs are all behind hosts this environment cannot reach. This is a measured limit, not an assumption.
+
+What that means: any acceptance criterion needing Android compilation, Robolectric/instrumentation, a device, the Firestore/Storage Rules Emulator, a deployed project or live provider traffic **cannot be evidenced here by any means available to this session**. Declared tests count for nothing; only executed tests were recorded.
 
 ## 4. Master table — all 56 assigned IDs
 
@@ -1039,6 +1053,29 @@ What the commits do **not** contain, checked rather than assumed: no `prd.json` 
 4. **Complete `REM-011`** by revoking and reissuing the credential at the provider; do not restate it as resolved on the strength of a clean grep.
 5. **Provision the evidence environment** (JDK + Android SDK, Firebase CLI, Emulator, an isolated staging project, a test device). That single action unblocks the largest group of assigned stories: 19 `IMPLEMENTED_UNVERIFIED` plus most of the partials.
 6. **Obtain the owner decisions** in §10 — D-86 scope, D-87 operator access, version floor, dispatch timing, pause semantics, suspended-number identity retention, telemetry disclosure, and Uganda legal wording. Each one is a prerequisite for a story that is otherwise ready.
+
+---
+
+## 15. Completion path — what each remaining story actually needs
+
+Asked to "complete all 56", the honest answer is that **0 of the 56 can reach `DONE` in this environment**, and the reason is not missing effort — it is that not one of them is waiting only on code. The table below totals exactly 56 and states the unblock for every group, so each can be closed by whoever holds the missing capability. IDs are generated from the ledger, not typed.
+
+Why zero: the PRD defines `DONE` as *implemented and carrying a verification note beginning `evidence:`*, and the assignment adds that code plus a passing unit test is not completion. Every one of the 56 has an acceptance criterion that resolves to a device, an Emulator, a provider, a named operator, a legal text, a credential action, or an owner decision. Declaring any of them complete would be a fabricated claim, which is the one thing this report explicitly must not do.
+
+| Group | Stories | IDs | Next action | Owner of the unblock |
+|---|---:|---|---|---|
+| **Android/JVM evidence** — Android/Gradle toolchain | 3 | `REM-129`, `REM-003`, `REM-058` | Compile, run `:app:testDebugUnitTest` and lint, and attach the results. | Infrastructure: JDK + Android SDK + Maven Central + Gradle distribution. |
+| **Operator decision** — An owner-approved access model and a named, provisioned operator (D-87) | 3 | `ADMIN-001`, `REM-134`, `REM-040` | Approve the architecture/access matrix, name the operator, provision the role, then exercise it. | Product owner. Do not invent operator authority. |
+| **Provider evidence** — Live provider traffic and a handset | 2 | `AT-004`, `REM-053` | With explicit authorization: send, receive, verify, and record the provider response. | Owner authorization + provider account + handset. |
+| **Product/legal decision** — An explicit product, legal, privacy or operational decision | 4 | `REM-131`, `REM-135`, `REM-136`, `REM-138` | Record the decision in `DECISIONS.md`, then implement against it. | Product/legal/privacy owner. Inventing one would breach preservation rule 5. |
+| **D-86 payment boundary** — A new explicit owner decision superseding D-2026-11-24-86 | 2 | `PAY-005`, `REM-027` | Re-authorize the payment scope, then build and test the money path. | Owner. D-86 stays in force until then. |
+| **No implementation due** — Nothing — the PRD withholds the instruction | 4 | `REG-001`, `LEGAL-001`, `AUTH-012`, `MAP-003` | Leave as-is until the owner asks for it. | Owner. |
+| **Record correction only** — A corrected PRD record, not code | 6 | `REM-127`, `REM-141`, `REM-142`, `REM-143`, `REM-145`, `REG-004` | Apply the correction from the stale-record register, one row at a time. | Whoever owns `prd.json`. |
+| **Implemented; verification blocked** — source complete and wired | 19 | `SEC-003`, `SCN-003`, `SCN-008`, `REM-125`, `REM-128`, `REM-132`, `REM-144`, `COMM-002`, `REM-007`, `REM-009`, `REM-014`, `REM-017`, `REM-034`, `REM-035`, `REM-038`, `REM-047`, `REM-049`, `REM-061`, `REM-063` | Per-story evidence class is in §9; each needs one of the Emulator/device/operator/provider rows above. | Infrastructure or owner, per story. |
+| **Partial** — a genuine remaining half | 9 | `REM-137`, `REM-139`, `REM-140`, `REM-008`, `REM-011`, `REM-056`, `REM-057`, `REM-059`, `REM-065` | Each has a named missing half in §5 (resident-side reputation display; ANR/performance collector; deletion-rationale screen; residual `Double` money fields; catalogue governance; per-service travel limits; the unrun Kotlin half of `REM-144`). | Infrastructure, plus an owner decision for the policy-shaped ones. |
+| **Absent** — no safe slice isolatable here | 4 | `REM-124`, `REM-126`, `REM-130`, `REM-133` | Each needs an owner decision before code (§5 states it per story), or wiring through the shared 20,855-line `index.ts`. | Owner decision first. |
+
+**The 6 stories that can be closed soonest need no engineering at all** — four premises are contradicted by source and three notes are outright false (§1 and §2 of the stale-record register). Correcting those records stops the other agents rebuilding working code.
 
 ---
 

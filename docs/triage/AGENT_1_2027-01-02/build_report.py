@@ -124,10 +124,26 @@ w("| `java`, `javac`, `gradle` | **absent** |")
 w("| `firebase`, `adb`, `gcloud` | **absent** |")
 w("| `JAVA_HOME`, `ANDROID_HOME` | unset |")
 w("")
-w("This single fact decides the outcome for roughly half the allocation: any acceptance criterion "
-  "that needs Android compilation, Robolectric/instrumentation, a device, the Firestore/Storage Rules "
-  "Emulator, a deployed project or live provider traffic **cannot be evidenced here**. Declared tests "
-  "count for nothing; only executed tests were recorded.")
+w("**Why the missing toolchain cannot simply be installed.** On 2027-01-02 this session probed the "
+  "network rather than assuming, because the answer decides whether ~half the allocation can be closed:")
+w("")
+w("| Probe | Result | Consequence |")
+w("|---|---|---|")
+w("| `pip download jdk4py` | **200, 35.7 MB wheel** | A JDK *is* obtainable from the allowed PyPI host. |")
+w("| `dl.google.com/android/...` | **000** (SSL refused) | No Android SDK → no `android.jar`, no build tools. |")
+w("| `repo1.maven.org/maven2/` | **000** | No Maven Central → Gradle cannot resolve Android/Java deps. |")
+w("| `services.gradle.org/distributions/` | **000** | No Gradle distribution → no `gradle`/`gradlew`. |")
+w("| `registry.npmjs.org/firebase-tools` | **200** | `firebase-tools` itself installs. |")
+w("| `storage.googleapis.com/firebase-preview-drop/emulator/…jar` | **000** | **The Emulator binaries cannot be downloaded**, so `firebase-tools` cannot start the Firestore/Storage Emulator. |")
+w("| `firebase.tools/bin/linux/latest` | **000** | The standalone CLI installer is blocked too. |")
+w("")
+w("So a JDK alone closes nothing: the Android SDK, the Maven/Gradle distributions and the Emulator JARs "
+  "are all behind hosts this environment cannot reach. This is a measured limit, not an assumption.")
+w("")
+w("What that means: any acceptance criterion needing Android compilation, Robolectric/instrumentation, a "
+  "device, the Firestore/Storage Rules Emulator, a deployed project or live provider traffic **cannot be "
+  "evidenced here by any means available to this session**. Declared tests count for nothing; only executed "
+  "tests were recorded.")
 w("")
 
 # ---------- 4. master table ----------
@@ -545,6 +561,87 @@ w("5. **Provision the evidence environment** (JDK + Android SDK, Firebase CLI, E
 w("6. **Obtain the owner decisions** in §10 — D-86 scope, D-87 operator access, version floor, "
   "dispatch timing, pause semantics, suspended-number identity retention, telemetry disclosure, and "
   "Uganda legal wording. Each one is a prerequisite for a story that is otherwise ready.")
+w("")
+w("---")
+w("")
+w("## 15. Completion path — what each remaining story actually needs")
+w("")
+w("Asked to \"complete all 56\", the honest answer is that **0 of the 56 can reach `DONE` in this "
+  "environment**, and the reason is not missing effort — it is that not one of them is waiting only on "
+  "code. The table below totals exactly 56 and states the unblock for every group, so each can be closed "
+  "by whoever holds the missing capability. IDs are generated from the ledger, not typed.")
+w("")
+w("Why zero: the PRD defines `DONE` as *implemented and carrying a verification note beginning `evidence:`*, "
+  "and the assignment adds that code plus a passing unit test is not completion. Every one of the 56 has "
+  "an acceptance criterion that resolves to a device, an Emulator, a provider, a named operator, a legal "
+  "text, a credential action, or an owner decision. Declaring any of them complete would be a fabricated "
+  "claim, which is the one thing this report explicitly must not do.")
+w("")
+from collections import defaultdict
+_groups = [
+  ("Emulator evidence", "Firebase Firestore/Storage Rules Emulator",
+   "Run the emulator suites and the rules tests, then attach the observed allow/deny output.",
+   "Infrastructure: a runner that can reach `storage.googleapis.com` for the emulator JARs, plus a JDK."),
+  ("Android/JVM evidence", "Android/Gradle toolchain",
+   "Compile, run `:app:testDebugUnitTest` and lint, and attach the results.",
+   "Infrastructure: JDK + Android SDK + Maven Central + Gradle distribution."),
+  ("Device evidence", "A real device or instrumentation runner",
+   "Run the UI/accessibility journey and attach the recording or test report.",
+   "Infrastructure plus a named tester."),
+  ("Operator decision", "An owner-approved access model and a named, provisioned operator (D-87)",
+   "Approve the architecture/access matrix, name the operator, provision the role, then exercise it.",
+   "Product owner. Do not invent operator authority."),
+  ("Provider evidence", "Live provider traffic and a handset",
+   "With explicit authorization: send, receive, verify, and record the provider response.",
+   "Owner authorization + provider account + handset."),
+  ("Credential action", "Revoke and reissue the credential at the provider",
+   "Revoke the old key, issue a new one, confirm the old one is dead.",
+   "Provider account holder. Cannot be done or verified from source."),
+  ("Product/legal decision", "An explicit product, legal, privacy or operational decision",
+   "Record the decision in `DECISIONS.md`, then implement against it.",
+   "Product/legal/privacy owner. Inventing one would breach preservation rule 5."),
+  ("D-86 payment boundary", "A new explicit owner decision superseding D-2026-11-24-86",
+   "Re-authorize the payment scope, then build and test the money path.",
+   "Owner. D-86 stays in force until then."),
+  ("No implementation due", "Nothing — the PRD withholds the instruction",
+   "Leave as-is until the owner asks for it.",
+   "Owner."),
+  ("Record correction only", "A corrected PRD record, not code",
+   "Apply the correction from the stale-record register, one row at a time.",
+   "Whoever owns `prd.json`."),
+]
+_by_outcome = defaultdict(list)
+for _r in rows:
+    _by_outcome[_r["outcome"]].append(_r["id"])
+_outcome_to_group = {
+  "IMPLEMENTED_UNVERIFIED": None,   # mixed; listed separately below
+  "IMPLEMENTED_STALE_RECORD": "Record correction only",
+  "PARTIAL": None,
+  "ABSENT_IMPLEMENTABLE": None,
+  "BLOCKED_D86": "D-86 payment boundary",
+  "BLOCKED_D87": "Operator decision",
+  "BLOCKED_OWNER": "Product/legal decision",
+  "BLOCKED_TOOLCHAIN": "Android/JVM evidence",
+  "BLOCKED_EXTERNAL": "Provider evidence",
+  "NO_IMPLEMENTATION_DUE": "No implementation due",
+}
+w("| Group | Stories | IDs | Next action | Owner of the unblock |")
+w("|---|---:|---|---|---|")
+for _name, _label, _action, _owner in _groups:
+    _ids = [i for i, o in _outcome_to_group.items() if o == _name for i in _by_outcome.get(i, [])]
+    if not _ids:
+        continue
+    w(f"| **{_name}** — {_label} | {len(_ids)} | {', '.join('`'+i+'`' for i in _ids)} | {_action} | {_owner} |")
+_impl = _by_outcome.get("IMPLEMENTED_UNVERIFIED", [])
+w(f"| **Implemented; verification blocked** — source complete and wired | {len(_impl)} | {', '.join('`'+i+'`' for i in _impl)} | Per-story evidence class is in §9; each needs one of the Emulator/device/operator/provider rows above. | Infrastructure or owner, per story. |")
+_partial = _by_outcome.get("PARTIAL", [])
+w(f"| **Partial** — a genuine remaining half | {len(_partial)} | {', '.join('`'+i+'`' for i in _partial)} | Each has a named missing half in §5 (resident-side reputation display; ANR/performance collector; deletion-rationale screen; residual `Double` money fields; catalogue governance; per-service travel limits; the unrun Kotlin half of `REM-144`). | Infrastructure, plus an owner decision for the policy-shaped ones. |")
+_absent = _by_outcome.get("ABSENT_IMPLEMENTABLE", [])
+w(f"| **Absent** — no safe slice isolatable here | {len(_absent)} | {', '.join('`'+i+'`' for i in _absent)} | Each needs an owner decision before code (§5 states it per story), or wiring through the shared 20,855-line `index.ts`. | Owner decision first. |")
+w("")
+w("**The 6 stories that can be closed soonest need no engineering at all** — four premises are "
+  "contradicted by source and three notes are outright false (§1 and §2 of the stale-record register). "
+  "Correcting those records stops the other agents rebuilding working code.")
 w("")
 w("---")
 w("")
