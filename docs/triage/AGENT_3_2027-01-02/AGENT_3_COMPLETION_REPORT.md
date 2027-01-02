@@ -43,18 +43,23 @@ Before: `deleteMyAccount` built its erasure scope from a caller-supplied, capped
 and job document, so a client-supplied capped list could not define the erasure scope.
 
 After:
-- `functions/src/accountDeletionJobs.ts` gains `discoverPostedJobIds(db, uid)`, a read-only, bounded
-  (50-row cursor pages, 200 per role) server discovery of jobs with `postedByUid == uid`. It returns
-  `{ok: true, jobIds}` or `{ok: false, reason: "read_failed" | "too_many_jobs"}`.
-- `functions/src/index.ts` (`deleteMyAccount`) now calls `discoverPostedJobIds` **before** writing the
-  deletion lock. If discovery cannot read the complete inventory it throws `failed-precondition` with
-  `DELETION_SCOPE_UNAVAILABLE` and removes nothing. The discovered list is authoritative; the optional
-  client-supplied `jobIds` are still accepted (backwards compatible) but only merged after verifying
-  `postedByUid == uid`, so they can never shrink the scope or delete a foreign job.
-- New test file `functions/test/callables/accountDeletionScope.test.mjs` (6 tests): pure discovery
-  ordering/role filtering, overflow fail-closed, read-failure fail-closed, a callable-level test proving
-  a terminal posted job the caller never listed is purged while a caller-supplied foreign job survives,
-  page/budget constants, and a source-contract check that discovery precedes any caller-supplied ids.
+- `functions/src/accountDeletionJobs.ts` gains a shared, read-only, bounded (50-row cursor pages, 200 per
+  role) server discovery helper and two named inventories: `discoverPostedJobIds` (`postedByUid`) and
+  `discoverAssignedJobIds` (`assignedProviderUid`). Each returns `{ok: true, jobIds}` or
+  `{ok: false, reason: "read_failed" | "too_many_jobs"}`.
+- `functions/src/index.ts` (`deleteMyAccount`) resolves **both** inventories **before** writing the
+  deletion lock. If either discovery cannot read the complete inventory it throws `failed-precondition`
+  with `DELETION_SCOPE_UNAVAILABLE` and removes nothing. The posted list is authoritative and the
+  optional client-supplied `jobIds` are still accepted (backwards compatible) but only merged after
+  verifying `postedByUid == uid`, so they can never shrink the scope or delete a foreign job. The
+  assigned list replaces the old hard `.limit(200)` message-purge query: the account's own messages in
+  jobs it was assigned to are purged, while the other party's messages, job document and Storage are kept.
+- New test file `functions/test/callables/accountDeletionScope.test.mjs` (10 tests): posted/assigned discovery
+  ordering and role filtering, overflow fail-closed, read-failure fail-closed, a callable-level test proving
+  a terminal posted job the caller never listed is purged while a caller-supplied foreign job survives, a
+  callable-level test proving assigned-job own-messages are purged while the other party's messages and job
+  survive, page/budget constants, and source-contract checks that both discoveries precede the deletion lock
+  and any caller-supplied ids.
 
 This is a **bounded privacy/erasure fix**, not a financial change. It does not touch payments, provider
 calls, escrow, refunds or payouts.
@@ -69,9 +74,9 @@ Environment: Node `v22.22.3`, npm `10.9.8`; `functions/node_modules` and root `n
 | `npm ci` (`functions/`) | OK — 582 packages |
 | `npm run build` (`functions/`) | exit 0 (TypeScript `tsc`) |
 | `npm test` (`functions/`) — **before edits** | `# tests 3266`, `# pass 3266`, `# fail 0`, `# skipped 0` |
-| `npm test` (`functions/`) — **after edits** | `# tests 3272`, `# pass 3272`, `# fail 0`, `# skipped 0` (+6 new) |
-| `node --test test/callables/accountDeletionScope.test.mjs` | 6/6 pass |
-| `npm run test:callables` | `# tests 773`, `# pass 773`, `# fail 0` |
+| `npm test` (`functions/`) — **after edits** | `# tests 3276`, `# pass 3276`, `# fail 0`, `# skipped 0` (+10 new) |
+| `node --test test/callables/accountDeletionScope.test.mjs` | 10/10 pass |
+| `npm run test:callables` | `# tests 777`, `# pass 777`, `# fail 0` |
 | `npm run test:coverage` (pure-core `test/*.test.mjs`) | exit 0; all files 95.39% lines / 90.01% branches / 95.20% functions |
 | focused 27-file run (refund, collection evidence/status, dispatch, kyc, retention, FULL-051–061) | `# tests 375`, `# pass 375`, `# fail 0`, `# skipped 0` |
 | `npm run lint` (`functions/`) | exit 0 |
@@ -83,10 +88,10 @@ Guards (repo root), all exit 0: `check_build_freshness`, `check_test_registratio
 `check_orphaned_exports`, `check_traceability`, `check_readme_claims`, `check_architecture_guards`,
 `check_ci_integrity`, `check_workflow_structure`, `check_client_server_fee_parity`,
 `check_prohibited_services_parity`, `check_pinned_fields_parity`, `report_coverage_transparency`,
-`report_coverage_transparency --check-docs` (documents agree with tree: 5 docs, 18262/46815 compiled lines, 39.0%).
+`report_coverage_transparency --check-docs` (documents agree with tree: 5 docs, 18268/46836 compiled lines, 39.0%).
 
-`check_suite_counts` required updating two CI pins for the six new callable tests:
-`.github/workflows/ci.yml` `# pass 3266` → `# pass 3272` (full suite) and `# pass 767` → `# pass 773` (callable subset).
+`check_suite_counts` required updating two CI pins for the ten new callable tests:
+`.github/workflows/ci.yml` `# pass 3266` → `# pass 3276` (full suite) and `# pass 767` → `# pass 777` (callable subset).
 No guard, floor or assertion was weakened.
 
 **Not run (unavailable infrastructure):** Firestore/Storage/Auth Emulator, Android compile/unit/instrumentation,
@@ -158,7 +163,7 @@ with the exact blocker.
 | FULL-042 | Complete data export | IMPLEMENTING | P1 | FULL-029 | Partially implemented (IMPLEMENTING) | Bounded export collector + receipts; manifest lists omissions; no full-account completeness claim; CI/emulator pending. |
 | FULL-043 | Recoverable export delivery | IMPLEMENTING | P1 | FULL-042 | Partially implemented (IMPLEMENTING) | Export delivery acknowledgement implemented; recovery/device acceptance outstanding. |
 | FULL-044 | Deletion blockers | IMPLEMENTING | P0 | FULL-019,FULL-039 | Partially implemented (IMPLEMENTING) | Deletion blocker probes implemented for jobs/payments/refunds/investigations; local tests pass; emulator pending; FULL-019 dependency. |
-| FULL-045 | Server-discovered deletion | NOT_STARTED | P1 | FULL-044 | IMPLEMENTED THIS SESSION (not DONE) | Server-discovered posted-job erasure scope + fail-closed refusal added; 6 new local tests pass; FULL-044 not complete and no emulator/device/Android evidence, so NOT DONE. |
+| FULL-045 | Server-discovered deletion | NOT_STARTED | P1 | FULL-044 | IMPLEMENTED THIS SESSION (not DONE) | Server-discovered posted- and assigned-job erasure scope + fail-closed refusal added before the deletion lock; 10 new local tests pass; FULL-044 not complete and no emulator/device/Android evidence, so NOT DONE. |
 | FULL-046 | Retention starvation | IMPLEMENTING | P1 | — | Partially implemented (IMPLEMENTING) | Retention progress checkpoint implemented; emulator/scheduler/legal proof outstanding. |
 | FULL-047 | Single retention policy | BLOCKED | P1 | FULL-045,FULL-046 | BLOCKED (legal) | Legal retention periods/exceptions not approved; unify only after approved category policy. BLOCKED per PRD. |
 | FULL-048 | Meaningful Android instrumentation | NOT_STARTED | P1 | FULL-024,FULL-029,FULL-035,FULL-038 | Infrastructure blocked | Needs Android SDK/emulator instrumentation; generated package test is not evidence. |
@@ -242,9 +247,9 @@ retention.
 - No PII, uid, phone, job id or provider reference appears in the new error text or logs; the error carries only
   `DELETION_SCOPE_UNAVAILABLE` and a reason code.
 - Known risks retained: (a) a job created concurrently between discovery and the deletion-lock fence is not
-  included (pre-existing race, needs Emulator proof); (b) >200 posted jobs deliberately refuses for assisted review;
-  (c) assigned-worker job messages still use a server-side `.limit(200)` without cursor paging — a related
-  erasure-scope gap outside FULL-045's stated scope, recorded for follow-up.
+  included (pre-existing race, needs Emulator proof); (b) >200 posted or assigned jobs deliberately refuses
+  for assisted review. The previously noted assigned-worker `.limit(200)` erasure-scope gap is now closed by
+  the same bounded, fail-closed discovery.
 - No secret, token, credential, identity document or personal record was added to source, tests, logs or reports.
 
 ## 11. Commit / PR

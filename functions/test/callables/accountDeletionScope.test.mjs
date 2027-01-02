@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   discoverPostedJobIds,
+  discoverAssignedJobIds,
   DELETION_JOB_PAGE_SIZE,
   DELETION_JOB_MAX_PER_ROLE,
 } from "../../lib/accountDeletionJobs.js";
@@ -113,4 +114,84 @@ test("FULL-045: the deletion callable uses server discovery and fails closed on 
   );
   const sourceLib = readFileSync(join(here, "..", "..", "lib", "index.js"), "utf8");
   assert.ok(sourceLib.includes("discoverPostedJobIds"), "the compiled callable must use discovery");
+});
+test("FULL-045: assigned-job discovery returns only jobs this account worked on, ordered, read-only", async () => {
+  const db = new FakeFirestore({
+    jobs: {
+      [id(0)]: { postedByUid: "resident", assignedProviderUid: "worker", status: "COMPLETED" },
+      [id(1)]: { postedByUid: "someone-else", assignedProviderUid: "worker", status: "COMPLETED" },
+      [id(2)]: { postedByUid: "worker", assignedProviderUid: "someone-else", status: "COMPLETED" },
+      [id(3)]: { postedByUid: "someone-else", assignedProviderUid: "another", status: "COMPLETED" },
+    },
+  });
+  assert.deepEqual(await discoverAssignedJobIds(db, "worker"), { ok: true, jobIds: [id(0), id(1)] });
+  assert.deepEqual(db.writes, []);
+});
+
+test("FULL-045: assigned-job discovery fails closed on overflow and unreadable inventory", async () => {
+  const rows = {};
+  for (let i = 0; i < DELETION_JOB_MAX_PER_ROLE + 1; i++) rows[id(i)] = { assignedProviderUid: "worker", status: "COMPLETED" };
+  const db = new FakeFirestore({ jobs: rows });
+  assert.deepEqual(await discoverAssignedJobIds(db, "worker"), { ok: false, reason: "too_many_jobs" });
+  assert.deepEqual(db.writes, []);
+
+  const unreadable = new FakeFirestore({ jobs: { [id(0)]: { assignedProviderUid: "worker", status: "COMPLETED" } } });
+  const collection = unreadable.collection.bind(unreadable);
+  unreadable.collection = name => {
+    const ref = collection(name);
+    if (name !== "jobs") return ref;
+    const where = ref.where.bind(ref);
+    ref.where = (...args) => {
+      const query = where(...args);
+      if (args[0] !== "assignedProviderUid") return query;
+      const orderBy = query.orderBy.bind(query);
+      query.orderBy = () => {
+        throw new Error("injected assigned discovery failure");
+      };
+      return query;
+    };
+    return ref;
+  };
+  assert.deepEqual(await discoverAssignedJobIds(unreadable, "worker"), { ok: false, reason: "read_failed" });
+});
+
+test("FULL-045: assigned-job erasure removes only this account's own messages and keeps the other party's job", async () => {
+  const workerContext = () => ({ auth: { uid: "worker", token: { auth_time: Math.floor(Date.now() / 1000) } } });
+  const db = new FakeFirestore({
+    users: { worker: { fullName: "Worker" }, resident: { fullName: "Resident" } },
+    jobs: {
+      assigned_job: { postedByUid: "resident", assignedProviderUid: "worker", status: "COMPLETED" },
+      posted_job: { postedByUid: "worker", status: "COMPLETED" },
+    },
+    "jobs/assigned_job/messages": {
+      mine: { senderId: "worker", text: "my message in their job" },
+      theirs: { senderId: "resident", text: "their message" },
+    },
+    "jobs/posted_job/messages": { a: { senderId: "worker", text: "posted conversation" } },
+  });
+  const { lib, admin } = await loadBackendWithFakeFirestore(db);
+  disableStorage(admin);
+
+  await assert.rejects(lib.deleteMyAccount.run({}, workerContext()), e => {
+    assert.equal(e.code, "internal");
+    return true;
+  });
+
+  // Assigned job: own message purged, the other party's message and the job document survive.
+  assert.deepEqual([...db.rows("jobs/assigned_job/messages").keys()], ["theirs"]);
+  assert.equal(db.rows("jobs").has("assigned_job"), true, "the other party's job is never deleted");
+  // Posted job: document and all messages are purged wholesale.
+  assert.equal(db.rows("jobs").has("posted_job"), false);
+  assert.equal(db.rows("jobs/posted_job/messages").size, 0);
+});
+
+test("FULL-045: both server discoveries resolve before the deletion lock", () => {
+  const sourceTs = readFileSync(join(here, "..", "..", "src", "index.ts"), "utf8");
+  const body = sourceTs.slice(sourceTs.indexOf("deleteMyAccount"));
+  const posted = body.indexOf("discoverPostedJobIds(db, uid)");
+  const assigned = body.indexOf("discoverAssignedJobIds(db, uid)");
+  const lock = body.indexOf('const deletionLockRef = db.collection("account_deletion_locks")');
+  assert.ok(posted >= 0 && assigned >= 0, "both inventories must be discovered");
+  assert.ok(posted < lock && assigned < lock, "discovery must complete before the destructive lock is written");
+  assert.match(body, /assignedJobIds/, "the discovered assigned inventory must drive the own-message purge");
 });
