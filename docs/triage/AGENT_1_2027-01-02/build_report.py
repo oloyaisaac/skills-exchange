@@ -415,16 +415,22 @@ w("## 13. Commit / PR")
 w("")
 w("| Item | Verified value |")
 w("|---|---|")
-w("| Commit | `09a2380921d4dd1e7321fa710ef2d354cb41df7e` (`docs(triage): Agent 1 completion report and 56-story ledger for 2027-01-02 allocation`) |")
-w("| Parent | `c2b893f413829c6d63adc8febaf717e8c2c9b535` |")
 w("| Branch pushed | `" + ledger["branch"] + "` (the only branch touched) |")
-w("| Push result | `* [new branch] HEAD -> " + ledger["branch"] + "`, exit 0 |")
 w("| Pull request | **none created** — no PR was opened, merged or closed by this session, and no PR was opened on behalf of another agent. |")
-w("| Files in the commit | the five files in `docs/triage/AGENT_1_2027-01-02/` and nothing else |")
-w("| `git status` after commit | clean |")
+w("| `git status` after the final commit | clean |")
 w("")
-w("The commit is documentation-only. It contains no application source, test, rule, configuration, "
-  "schema or PRD change, so it cannot alter runtime behaviour or any acceptance result.")
+w("Three commits, in order, on top of `c2b893f413829c6d63adc8febaf717e8c2c9b535`:")
+w("")
+w("| Commit | Contents |")
+w("|---|---|")
+w("| `09a2380921d4dd1e7321fa710ef2d354cb41df7e` | The five documentation files in `docs/triage/AGENT_1_2027-01-02/`. Documentation only. |")
+w("| `9753778751e62cf7d3c84b69305dd1cec55f6943` | Records this verified provenance in the report. Documentation only. |")
+w("| `97a0c78` | The three additive test files (31 tests) and the report/ledger updates describing them. **Test files only — no production code.** |")
+w("")
+w("What the commits do **not** contain, checked rather than assumed: no `prd.json` byte (SHA-256 identical "
+  "before and after, `440322a6…`), no application source, no existing test, no rule, no schema, no "
+  "configuration, and no story-status change. The only non-documentation change in the whole allocation "
+  "is three **new** test files, so nothing here can alter runtime behaviour or any acceptance result.")
 w("")
 
 # ---------- 14. recommended next ----------

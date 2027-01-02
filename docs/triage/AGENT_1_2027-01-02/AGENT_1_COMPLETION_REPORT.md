@@ -957,15 +957,19 @@ No other agent's story was edited. The following are stated so the owners of tho
 
 | Item | Verified value |
 |---|---|
-| Commit | `09a2380921d4dd1e7321fa710ef2d354cb41df7e` (`docs(triage): Agent 1 completion report and 56-story ledger for 2027-01-02 allocation`) |
-| Parent | `c2b893f413829c6d63adc8febaf717e8c2c9b535` |
 | Branch pushed | `arena/12ec8a90-skills-exchange` (the only branch touched) |
-| Push result | `* [new branch] HEAD -> arena/12ec8a90-skills-exchange`, exit 0 |
 | Pull request | **none created** — no PR was opened, merged or closed by this session, and no PR was opened on behalf of another agent. |
-| Files in the commit | the five files in `docs/triage/AGENT_1_2027-01-02/` and nothing else |
-| `git status` after commit | clean |
+| `git status` after the final commit | clean |
 
-The commit is documentation-only. It contains no application source, test, rule, configuration, schema or PRD change, so it cannot alter runtime behaviour or any acceptance result.
+Three commits, in order, on top of `c2b893f413829c6d63adc8febaf717e8c2c9b535`:
+
+| Commit | Contents |
+|---|---|
+| `09a2380921d4dd1e7321fa710ef2d354cb41df7e` | The five documentation files in `docs/triage/AGENT_1_2027-01-02/`. Documentation only. |
+| `9753778751e62cf7d3c84b69305dd1cec55f6943` | Records this verified provenance in the report. Documentation only. |
+| `97a0c78` | The three additive test files (31 tests) and the report/ledger updates describing them. **Test files only — no production code.** |
+
+What the commits do **not** contain, checked rather than assumed: no `prd.json` byte (SHA-256 identical before and after, `440322a6…`), no application source, no existing test, no rule, no schema, no configuration, and no story-status change. The only non-documentation change in the whole allocation is three **new** test files, so nothing here can alter runtime behaviour or any acceptance result.
 
 ## 14. Recommended next actions, in order
 
