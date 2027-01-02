@@ -13,7 +13,7 @@ Companion artefacts: `AGENT_1_STORY_LEDGER.json` (machine-readable, all 56 rows)
 |---|---|
 | Repository | oloyaisaac/skills-exchange (`oloyaisaac/skills-exchange`) |
 | Branch | `arena/12ec8a90-skills-exchange` |
-| HEAD at work start | `c2b893f413829c6d63adc8febaf717e8c2c9b535` |
+| HEAD at work start | `9753778751e62cf7d3c84b69305dd1cec55f6943` |
 | Base commit of the branch | `c2b893f413829c6d63adc8febaf717e8c2c9b535` (`main`) |
 | `prd.json` SHA-256 at start | `440322a639c0fb941cf83bcc4337fea28750083a1664b0b704d805148a39740e` |
 | `prd.json` SHA-256 at audit reference | `440322a639c0fb941cf83bcc4337fea28750083a1664b0b704d805148a39740e` |
@@ -26,7 +26,9 @@ Companion artefacts: `AGENT_1_STORY_LEDGER.json` (machine-readable, all 56 rows)
 
 ## 2. Headline result
 
-**No assigned story was promoted. Nothing is claimed as `DONE`.** That is a finding, not an omission — see §7 for why. The dominant result of this allocation is that a large share of the assigned stories are **already implemented in current source**, and the PRD does not say so.
+**No assigned story was promoted. Nothing is claimed as `DONE`.** That is a finding, not an omission — see §8 for why. The dominant result of this allocation is that a large share of the assigned stories are **already implemented in current source**, and the PRD does not say so.
+
+One kind of work *was* completed and is fully verified here: additive unit tests for three stories whose pure modules had measured branch-coverage gaps (`SCN-003`, `REM-144`, `PAY-005`). They changed no production code, closed the identified branches, and took the full suite from 3,266 to **3,297 passing tests**. See §6 and §7.1. They do not promote those stories, because each still needs Emulator, device or owner evidence that this environment cannot produce.
 
 | Outcome | Count |
 |---|---:|
@@ -161,7 +163,7 @@ Each block quotes the PRD acceptance text (its `description`), then states what 
 - **Implementation result / evidence:** `functions/src/workerIncapacity.ts` (596 lines) + `incapacityTransaction.ts`, `functions/test/workerIncapacity.test.mjs` (377 lines); 27 references in `functions/src/index.ts`. Covers resident-raised, short-note, timer/money freeze and proportional settlement as pure decisions.
 - **Gap:** The freeze/settlement effect on a live job needs Emulator transaction evidence and an Android journey.
 - **Blocker / owner:** Firestore Emulator + device.
-- **Smallest safe slice:** None; evidence only.
+- **Smallest safe slice:** Agent 1 added `functions/test/workerIncapacitySurfaces.test.mjs` (14 tests) reaching the surfaces the callable and app actually bind to - `incidentQueueRow`, `reportabilityOf`, `reporterRoleFor`, `freezeFor`, `isDuplicateOf`, `statusForReporter` and two validation branches of `fileIncapacityReport` - which were unreached. Measured `workerIncapacity.js`: branch 85.48% -> 96.04%, line 77.02% -> 100.00%, funcs 60.00% -> 100.00%. No production code changed.
 - **PRD `verification_note` as recorded:** WIRED as of this round, and verified as far as this machine can verify it. BACKEND (verified: tsc clean, 2011/2011 unit tests, 124/125 guards — the one failure is the JDK-only lint report): four callables (`reportWorkerIncapacity`, `getIncapacityReport`, `withdrawIncapacityReport`, `getIncapacityQueue`); the money freeze is enforced in BOTH money paths — `performEscrowRelease` checks `jobData.moneyMovementFrozen` BEFORE the job-state decision (so a frozen job cannot report a misleading status error) and `performEscrowRefund` checks it at the top; report + job freeze + audit commit in ONE calle…
 
 ### 4. `SCN-008` — Someone impersonates customer support
@@ -429,7 +431,7 @@ AC2 (the message is preserved for moderation even if a party later deletes the c
 - **Implementation result / evidence:** `functions/src/caseReference.ts` registers `DISPUTE: { prefix: "DSP" }` in an exhaustive compile-time map (`:24`), with a phone-safe alphabet excluding 0/O/1/I/L. Wired at `functions/src/index.ts:17653`-`17667`; day-bucket and format asserted in `functions/test/disputeWorkflow.test.mjs:58`. Admin search normalises via `normalizeCaseReference(purpose, "DSP")`.
 - **Gap:** The PRD note records that the added Kotlin receipt tests are written but NOT RUN because `JAVA_HOME` is unset and `java` is absent - the same condition holds in this environment.
 - **Blocker / owner:** Android/JVM toolchain for the Kotlin assertions; Emulator for the handler assertions.
-- **Smallest safe slice:** None to implement on the server side; the outstanding work is the unrun Kotlin half and Emulator evidence.
+- **Smallest safe slice:** Agent 1 added `functions/test/caseReference.test.mjs` (8 tests) - the module had no dedicated test file, and two throw branches plus most of the normaliser were unreached. Measured `caseReference.js`: line 95.24% -> 100.00%, branch 65.22% -> 100.00%. No production code changed.
 - **PRD `verification_note` as recorded:** IN_PROGRESS (2026-11-24). Functions TypeScript build and lint pass; full Node unit/callable suite passes 2,954/2,954 and the focused dispute/reference suites pass 63/63. Added explicit Android receipt tests for valid, malformed, missing, inconsistent and legacy id-only payloads, plus an admin callable-contract assertion that transports the optional reference exactly; these Kotlin tests are WRITTEN, NOT RUN; `./gradlew :app:testDebugUnitTest` stopped before test execution because JAVA_HOME is unset and `java` is absent from PATH. Strengthened the fake-Firestore admin search test to assert one e…
 
 ### 26. `REM-145` — Operator entries in the drawer are gated by a host boolean, not by a capability check
@@ -453,7 +455,7 @@ AC2 (the message is preserved for moderation even if a party later deletes the c
 - **Implementation result / evidence:** The 5% + 5% = 10% split on agreed labour, materials excluded, is implemented and executed at import time: `functions/src/workerDeductedQuote.ts` (`WORKER_COMMISSION_BPS = 500`, `WORKER_MAINTENANCE_BPS = 500`, total defined as their sum, `assertPolicyRatesReconcile()` runs on load). `functions/test/workerDeductedQuote.test.mjs` has 12 tests including the owner's worked example (100,000 labour -> 5,000 + 5,000, 90,000 net), materials exclusion, half-up-on-total rounding, and "the quote carries no field a caller could use to claim a customer fee". All four disclosure values PAY-005 asks for are returned as distinct fields.
 - **Gap:** The money-moving half (collection, deduction from an actual settlement) is correctly disabled. D-86 states cash-fee administration is UNRESOLVED and that acknowledgement is not proof of payment.
 - **Blocker / owner:** D-2026-11-24-86 hard hold. Requires a new explicit owner decision plus a lawful manual process, disclosure, evidence and dispute handling.
-- **Smallest safe slice:** The permitted slice is already present: local contract review and tests that preserve disabled behaviour. Nothing further is safe without the owner decision.
+- **Smallest safe slice:** Agent 1 took the one slice D-86 explicitly permits - local tests that preserve disabled/fail-closed behaviour: `functions/test/workerDeductedQuoteFailClosed.test.mjs` (9 tests) closing the fail-closed paths of `workerDeductionAtBps`, including the >100% refusal and the record-vs-policy arithmetic agreement. Measured `workerDeductedQuote.js`: branch 77.27% -> 89.29%, line 93.94% -> 96.36%. The three remaining uncovered branches are the throw branches inside `assertPolicyRatesReconcile`, reachable only by editing the shipped constants. No production code changed, no provider called, no money moved.
 - **PRD `verification_note` as recorded:** none: still a SHAPE mismatch, re-confirmed after finding several 'absent' claims wrong this round. `pricing.ts:6` has ONE `PLATFORM_FEE_RATE = 0.1`, and `feeLedger.ts` carries a single `platformFeeUgx` field (:21, :32, :61, :79). There is no `workerCommission` and no `appFee` split anywhere in the ledger entry. The story requires two 5% charges kept distinct because the two halves settle to DIFFERENT PARTIES — a single 10% line cannot be reconciled against either payee. The total matching is not the requirement. Deferred by title and correctly undecided.
 
 ### 28. `REG-001` — First-Time Worker Registration Fee (Future)
@@ -817,6 +819,11 @@ Only four files were added. **No existing file was modified, and no application 
 | `docs/triage/AGENT_1_2027-01-02/AGENT_1_STORY_LEDGER.json` | new | 56-row machine-readable ledger; titles/statuses copied from `prd.json` by script, never typed. |
 | `docs/triage/AGENT_1_2027-01-02/AGENT_1_STALE_RECORD_REGISTER.md` | new | Names every assigned story whose PRD note or premise current source contradicts, with file:line proof and reproduce commands, so the other two agents do not rebuild working code. |
 | `docs/triage/AGENT_1_2027-01-02/build_ledger.py`, `build_report.py` | new | Reproducible generators, so the ledger can be re-derived from `prd.json` by anyone. |
+| `functions/test/workerIncapacitySurfaces.test.mjs` | new (14 tests) | `SCN-003`. Covers the pure surfaces the callable and app actually bind to, which the existing suite never reached. |
+| `functions/test/caseReference.test.mjs` | new (8 tests) | `REM-144`. The case-reference module had **no dedicated test file**; two throw branches and most of the normaliser were unreached. |
+| `functions/test/workerDeductedQuoteFailClosed.test.mjs` | new (9 tests) | `PAY-005`. The one slice D-86 permits: tests that preserve disabled/fail-closed behaviour. |
+
+The three test files are **additive**: new files only, no existing test edited, and **no production code changed**. They assert behaviour that already exists; they do not alter a threshold, a rate, a message, a policy or a rule.
 
 **Why no production code changed.** Four independent reasons, each sufficient on its own:
 
@@ -842,8 +849,29 @@ Every command below was **executed in this session**. Exit codes are the real on
 | 9 | `node scripts/check_staging_configuration.mjs` | **PASS** | A non-production staging alias is selectable. | Explicitly does not prove the project exists or was deployed. |
 | 10 | `cd functions && npm audit --omit=dev` | **8 moderate** production advisories | `REM-008` measured today: 8 remaining, down from the 16 recorded. | No Gradle/Android advisory scan (no toolchain). |
 | 11 | `python3 docs/triage/AGENT_1_2027-01-02/build_ledger.py` | **56/56 rows**, no missing/duplicate IDs, PRD hash matches | Ledger fidelity. | — |
+| 12 | `cd functions && npm test` **after** adding the three test files | **3,297 tests · 3,297 pass · 0 fail · 0 skipped**, 41.3 s | The 31 new tests are registered by the existing `test/*.test.mjs` glob and nothing regressed (3,266 + 31 = 3,297). | Same limits as row 5. |
+| 13 | `node --test --experimental-test-coverage --test-coverage-include='lib/workerIncapacity.js' …` | see §7.1 | Measured branch coverage before/after for the three modules behind `SCN-003`, `REM-144`, `PAY-005`. | Unit coverage only; no behavioural or device claim. |
+| 14 | `cd functions && npm run build` && `npm run lint` (after changes) | **exit 0 / exit 0** | No production source changed, and the tree still compiles and lints clean. | — |
 
-Baseline note: the audit recorded 3,266 passing Node tests; this session independently reproduced **3,266 / 3,266**. The count is not a story-completion metric.
+Baseline note: the audit recorded 3,266 passing Node tests. This session independently reproduced **3,266 / 3,266** before any change, then **3,297 / 3,297** after adding 31 tests. The count is not a story-completion metric.
+
+### 7.1 Coverage work completed (three assigned stories)
+
+A targeted branch-coverage run across the pure modules behind this allocation found three weak spots. Only assertions were added; no production code was touched.
+
+| Module | Story | Line % (before → after) | Branch % (before → after) | Funcs % (before → after) |
+|---|---|---|---|---|
+| `caseReference.js` | `REM-144` | 95.24 → **100.00** | 65.22 → **100.00** | 100.00 → 100.00 |
+| `workerIncapacity.js` | `SCN-003` | 77.02 → **100.00** | 85.48 → **96.04** | 60.00 → **100.00** |
+| `workerDeductedQuote.js` | `PAY-005` | 93.94 → **96.36** | 77.27 → **89.29** | 100.00 → 100.00 |
+
+What the new tests actually pin down, in the stories' own terms:
+
+- **`SCN-003`** — criterion (a) the *resident* can raise it: `reporterRoleFor` derives the role from the job and returns null for a stranger rather than defaulting to RESIDENT; the legacy worker aliases are honoured only when the canonical field is absent. Criterion (b) a one-word note is accepted: the floor is asserted to be `<= 10` characters and the boundary is inclusive, with over-long notes refused rather than truncated. Criterion (c) freeze without blame: `freezeFor` starts uncleared and its two flags are asserted equal to `handlingFor`'s, so the freeze cannot drift from the notice the person was shown; the support queue row's exact key set is asserted so a clinical field cannot be added quietly. Criterion (d) proportional settlement: a report raised before the due start with no work evidence produces the plain-cancellation/refund signal, and stops producing it once work evidence exists.
+- **`REM-144`** — a dispute reference is dictatable: the alphabet provably excludes `0/O/1/I/L`, the day bucket is UTC and zero-padded (asserted across a midnight boundary), an unusable clock throws instead of minting "NaNNaNNaN", the prefix is validated, and base-31 rollover and the maximum suffix length are exercised. The normaliser is exact rather than forgiving: a SUP reference is not accepted as a dispute, an excluded character is a refusal and not a near-match, and a malformed expected prefix cannot widen the match.
+- **`PAY-005`** — the fail-closed record path: labour that is zero, negative, fractional, non-finite or non-numeric is refused with a message, never clamped; a malformed rate is refused **by parameter name**; a record claiming to deduct more than 100% of labour is refused rather than capped; and the stored-record rate path is required to reproduce the approved 5% + 5% split and to agree with `calculateWorkerDeductedQuote` to the shilling, with the odd shilling to maintenance, across 400 values.
+
+**Remaining uncovered branches, stated rather than hidden.** The three branches left in `workerDeductedQuote.js` (lines 146-147, 149-150, 160-161) are the throw branches inside `assertPolicyRatesReconcile`. They fire only if the shipped constants are wrong, so reaching them requires editing production constants, which is a policy change and out of scope. They are a load-time safety net, and `assertPolicyRatesReconcile` is separately asserted to run without throwing on the shipped rates. No percentage or rate was invented anywhere in this work.
 
 **Not run, and therefore not claimed:** `npm run test:handlers`, `npm run test:sos`, `npm --prefix rules-test test` (all require the Firebase Emulator and Java); any Gradle task (`:app:testDebugUnitTest`, `assembleRelease`, lint, coverage); any `adb`/device interaction; any `firebase deploy`; any backup/restore or rollback drill; any SMS/OTP/FCM/MoMo provider request; any collection verification, escrow, refund, payout or reconciliation; any legal review.
 

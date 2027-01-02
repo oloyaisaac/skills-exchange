@@ -76,8 +76,14 @@ w("")
 w("## 2. Headline result")
 w("")
 w("**No assigned story was promoted. Nothing is claimed as `DONE`.** That is a finding, not an "
-  "omission — see §7 for why. The dominant result of this allocation is that a large share of the "
+  "omission — see §8 for why. The dominant result of this allocation is that a large share of the "
   "assigned stories are **already implemented in current source**, and the PRD does not say so.")
+w("")
+w("One kind of work *was* completed and is fully verified here: additive unit tests for three stories "
+  "whose pure modules had measured branch-coverage gaps (`SCN-003`, `REM-144`, `PAY-005`). They changed "
+  "no production code, closed the identified branches, and took the full suite from 3,266 to "
+  "**3,297 passing tests**. See §6 and §7.1. They do not promote those stories, because each still needs "
+  "Emulator, device or owner evidence that this environment cannot produce.")
 w("")
 from collections import Counter
 c = Counter(r["outcome"] for r in rows)
@@ -170,6 +176,12 @@ w("| `docs/triage/AGENT_1_2027-01-02/AGENT_1_COMPLETION_REPORT.md` | new | This 
 w("| `docs/triage/AGENT_1_2027-01-02/AGENT_1_STORY_LEDGER.json` | new | 56-row machine-readable ledger; titles/statuses copied from `prd.json` by script, never typed. |")
 w("| `docs/triage/AGENT_1_2027-01-02/AGENT_1_STALE_RECORD_REGISTER.md` | new | Names every assigned story whose PRD note or premise current source contradicts, with file:line proof and reproduce commands, so the other two agents do not rebuild working code. |")
 w("| `docs/triage/AGENT_1_2027-01-02/build_ledger.py`, `build_report.py` | new | Reproducible generators, so the ledger can be re-derived from `prd.json` by anyone. |")
+w("| `functions/test/workerIncapacitySurfaces.test.mjs` | new (14 tests) | `SCN-003`. Covers the pure surfaces the callable and app actually bind to, which the existing suite never reached. |")
+w("| `functions/test/caseReference.test.mjs` | new (8 tests) | `REM-144`. The case-reference module had **no dedicated test file**; two throw branches and most of the normaliser were unreached. |")
+w("| `functions/test/workerDeductedQuoteFailClosed.test.mjs` | new (9 tests) | `PAY-005`. The one slice D-86 permits: tests that preserve disabled/fail-closed behaviour. |")
+w("")
+w("The three test files are **additive**: new files only, no existing test edited, and **no production code changed**. "
+  "They assert behaviour that already exists; they do not alter a threshold, a rate, a message, a policy or a rule.")
 w("")
 w("**Why no production code changed.** Four independent reasons, each sufficient on its own:")
 w("")
@@ -208,9 +220,54 @@ w("| 8 | `node rules-test/storage.rules.check.mjs` | **PASS** — 10 blocks, 10 
 w("| 9 | `node scripts/check_staging_configuration.mjs` | **PASS** | A non-production staging alias is selectable. | Explicitly does not prove the project exists or was deployed. |")
 w("| 10 | `cd functions && npm audit --omit=dev` | **8 moderate** production advisories | `REM-008` measured today: 8 remaining, down from the 16 recorded. | No Gradle/Android advisory scan (no toolchain). |")
 w("| 11 | `python3 docs/triage/AGENT_1_2027-01-02/build_ledger.py` | **56/56 rows**, no missing/duplicate IDs, PRD hash matches | Ledger fidelity. | — |")
+w("| 12 | `cd functions && npm test` **after** adding the three test files | **3,297 tests · 3,297 pass · 0 fail · 0 skipped**, 41.3 s | The 31 new tests are registered by the existing `test/*.test.mjs` glob and nothing regressed (3,266 + 31 = 3,297). | Same limits as row 5. |")
+w("| 13 | `node --test --experimental-test-coverage --test-coverage-include='lib/workerIncapacity.js' …` | see §7.1 | Measured branch coverage before/after for the three modules behind `SCN-003`, `REM-144`, `PAY-005`. | Unit coverage only; no behavioural or device claim. |")
+w("| 14 | `cd functions && npm run build` && `npm run lint` (after changes) | **exit 0 / exit 0** | No production source changed, and the tree still compiles and lints clean. | — |")
 w("")
-w("Baseline note: the audit recorded 3,266 passing Node tests; this session independently reproduced "
-  "**3,266 / 3,266**. The count is not a story-completion metric.")
+w("Baseline note: the audit recorded 3,266 passing Node tests. This session independently reproduced "
+  "**3,266 / 3,266** before any change, then **3,297 / 3,297** after adding 31 tests. The count is not a "
+  "story-completion metric.")
+w("")
+w("### 7.1 Coverage work completed (three assigned stories)")
+w("")
+w("A targeted branch-coverage run across the pure modules behind this allocation found three weak spots. "
+  "Only assertions were added; no production code was touched.")
+w("")
+w("| Module | Story | Line % (before → after) | Branch % (before → after) | Funcs % (before → after) |")
+w("|---|---|---|---|---|")
+w("| `caseReference.js` | `REM-144` | 95.24 → **100.00** | 65.22 → **100.00** | 100.00 → 100.00 |")
+w("| `workerIncapacity.js` | `SCN-003` | 77.02 → **100.00** | 85.48 → **96.04** | 60.00 → **100.00** |")
+w("| `workerDeductedQuote.js` | `PAY-005` | 93.94 → **96.36** | 77.27 → **89.29** | 100.00 → 100.00 |")
+w("")
+w("What the new tests actually pin down, in the stories' own terms:")
+w("")
+w("- **`SCN-003`** — criterion (a) the *resident* can raise it: `reporterRoleFor` derives the role from "
+  "the job and returns null for a stranger rather than defaulting to RESIDENT; the legacy worker aliases "
+  "are honoured only when the canonical field is absent. Criterion (b) a one-word note is accepted: the "
+  "floor is asserted to be `<= 10` characters and the boundary is inclusive, with over-long notes refused "
+  "rather than truncated. Criterion (c) freeze without blame: `freezeFor` starts uncleared and its two "
+  "flags are asserted equal to `handlingFor`'s, so the freeze cannot drift from the notice the person was "
+  "shown; the support queue row's exact key set is asserted so a clinical field cannot be added quietly. "
+  "Criterion (d) proportional settlement: a report raised before the due start with no work evidence "
+  "produces the plain-cancellation/refund signal, and stops producing it once work evidence exists.")
+w("- **`REM-144`** — a dispute reference is dictatable: the alphabet provably excludes `0/O/1/I/L`, the "
+  "day bucket is UTC and zero-padded (asserted across a midnight boundary), an unusable clock throws "
+  "instead of minting \"NaNNaNNaN\", the prefix is validated, and base-31 rollover and the maximum suffix "
+  "length are exercised. The normaliser is exact rather than forgiving: a SUP reference is not accepted "
+  "as a dispute, an excluded character is a refusal and not a near-match, and a malformed expected prefix "
+  "cannot widen the match.")
+w("- **`PAY-005`** — the fail-closed record path: labour that is zero, negative, fractional, non-finite or "
+  "non-numeric is refused with a message, never clamped; a malformed rate is refused **by parameter name**; "
+  "a record claiming to deduct more than 100% of labour is refused rather than capped; and the stored-record "
+  "rate path is required to reproduce the approved 5% + 5% split and to agree with "
+  "`calculateWorkerDeductedQuote` to the shilling, with the odd shilling to maintenance, across 400 values.")
+w("")
+w("**Remaining uncovered branches, stated rather than hidden.** The three branches left in "
+  "`workerDeductedQuote.js` (lines 146-147, 149-150, 160-161) are the throw branches inside "
+  "`assertPolicyRatesReconcile`. They fire only if the shipped constants are wrong, so reaching them "
+  "requires editing production constants, which is a policy change and out of scope. They are a load-time "
+  "safety net, and `assertPolicyRatesReconcile` is separately asserted to run without throwing on the "
+  "shipped rates. No percentage or rate was invented anywhere in this work.")
 w("")
 w("**Not run, and therefore not claimed:** `npm run test:handlers`, `npm run test:sos`, "
   "`npm --prefix rules-test test` (all require the Firebase Emulator and Java); any Gradle task "

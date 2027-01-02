@@ -57,7 +57,7 @@ ASSESS = {
   evidence="`functions/src/workerIncapacity.ts` (596 lines) + `incapacityTransaction.ts`, `functions/test/workerIncapacity.test.mjs` (377 lines); 27 references in `functions/src/index.ts`. Covers resident-raised, short-note, timer/money freeze and proportional settlement as pure decisions.",
   gap="The freeze/settlement effect on a live job needs Emulator transaction evidence and an Android journey.",
   blocker="Firestore Emulator + device.",
-  slice="None; evidence only."),
+  slice="Agent 1 added `functions/test/workerIncapacitySurfaces.test.mjs` (14 tests) reaching the surfaces the callable and app actually bind to - `incidentQueueRow`, `reportabilityOf`, `reporterRoleFor`, `freezeFor`, `isDuplicateOf`, `statusForReporter` and two validation branches of `fileIncapacityReport` - which were unreached. Measured `workerIncapacity.js`: branch 85.48% -> 96.04%, line 77.02% -> 100.00%, funcs 60.00% -> 100.00%. No production code changed."),
 "SCN-008": dict(
   outcome="IMPLEMENTED_UNVERIFIED",
   code="complete", verification="not achieved",
@@ -211,7 +211,7 @@ ASSESS = {
   evidence="`functions/src/caseReference.ts` registers `DISPUTE: { prefix: \"DSP\" }` in an exhaustive compile-time map (`:24`), with a phone-safe alphabet excluding 0/O/1/I/L. Wired at `functions/src/index.ts:17653`-`17667`; day-bucket and format asserted in `functions/test/disputeWorkflow.test.mjs:58`. Admin search normalises via `normalizeCaseReference(purpose, \"DSP\")`.",
   gap="The PRD note records that the added Kotlin receipt tests are written but NOT RUN because `JAVA_HOME` is unset and `java` is absent - the same condition holds in this environment.",
   blocker="Android/JVM toolchain for the Kotlin assertions; Emulator for the handler assertions.",
-  slice="None to implement on the server side; the outstanding work is the unrun Kotlin half and Emulator evidence."),
+  slice="Agent 1 added `functions/test/caseReference.test.mjs` (8 tests) - the module had no dedicated test file, and two throw branches plus most of the normaliser were unreached. Measured `caseReference.js`: line 95.24% -> 100.00%, branch 65.22% -> 100.00%. No production code changed."),
 "REM-145": dict(
   outcome="IMPLEMENTED_STALE_RECORD",
   code="complete", verification="partial",
@@ -225,7 +225,7 @@ ASSESS = {
   evidence="The 5% + 5% = 10% split on agreed labour, materials excluded, is implemented and executed at import time: `functions/src/workerDeductedQuote.ts` (`WORKER_COMMISSION_BPS = 500`, `WORKER_MAINTENANCE_BPS = 500`, total defined as their sum, `assertPolicyRatesReconcile()` runs on load). `functions/test/workerDeductedQuote.test.mjs` has 12 tests including the owner's worked example (100,000 labour -> 5,000 + 5,000, 90,000 net), materials exclusion, half-up-on-total rounding, and \"the quote carries no field a caller could use to claim a customer fee\". All four disclosure values PAY-005 asks for are returned as distinct fields.",
   gap="The money-moving half (collection, deduction from an actual settlement) is correctly disabled. D-86 states cash-fee administration is UNRESOLVED and that acknowledgement is not proof of payment.",
   blocker="D-2026-11-24-86 hard hold. Requires a new explicit owner decision plus a lawful manual process, disclosure, evidence and dispute handling.",
-  slice="The permitted slice is already present: local contract review and tests that preserve disabled behaviour. Nothing further is safe without the owner decision."),
+  slice="Agent 1 took the one slice D-86 explicitly permits - local tests that preserve disabled/fail-closed behaviour: `functions/test/workerDeductedQuoteFailClosed.test.mjs` (9 tests) closing the fail-closed paths of `workerDeductionAtBps`, including the >100% refusal and the record-vs-policy arithmetic agreement. Measured `workerDeductedQuote.js`: branch 77.27% -> 89.29%, line 93.94% -> 96.36%. The three remaining uncovered branches are the throw branches inside `assertPolicyRatesReconcile`, reachable only by editing the shipped constants. No production code changed, no provider called, no money moved."),
 "REG-001": dict(
   outcome="NO_IMPLEMENTATION_DUE",
   code="none", verification="n/a",
