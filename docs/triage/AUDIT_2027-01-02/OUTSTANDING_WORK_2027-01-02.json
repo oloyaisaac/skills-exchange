@@ -1,0 +1,961 @@
+{
+  "document": "OUTSTANDING_WORK_2027-01-02.json",
+  "audit_date": "2027-01-02",
+  "audit_timezone": "UTC",
+  "repository_branch": "arena/15535ed2-skills-exchange",
+  "inspected_commit": "6bb7113e4ca913b5566c9ad837cf9b29ce271a33",
+  "prd_sha256": "440322a639c0fb941cf83bcc4337fea28750083a1664b0b704d805148a39740e",
+  "source": "Current prd.json story-object statuses; source PRD not modified.",
+  "summary": {
+    "story_objects": 403,
+    "unique_story_ids": 403,
+    "done_story_objects": 235,
+    "non_done_story_objects": 168,
+    "non_done_status_breakdown": {
+      "VERIFICATION_PENDING": 31,
+      "UNVERIFIED": 8,
+      "IN_PROGRESS": 22,
+      "NOT_STARTED": 73,
+      "IMPLEMENTING": 15,
+      "BLOCKED": 4,
+      "TESTING": 15
+    },
+    "blocked_story_ids": [
+      "FULL-007",
+      "FULL-013",
+      "FULL-018",
+      "FULL-047"
+    ],
+    "deduplicated_work_package_count": 14,
+    "open_story_primary_mapping_count": 168,
+    "open_story_coverage_complete": true,
+    "open_stories_mapped_once_each": true,
+    "status_changes_made": 0,
+    "development_assignments_dispatched": 0,
+    "owner_authorization_for_execution": "Not granted by this audit; wait for further instructions."
+  },
+  "mapping_definition": "A work package groups related open story objects into a deduplicated future workstream. It is not an issue-tracker task, completion claim, implementation commitment or assignment. Every non-DONE story appears exactly once in source_story_ids; each story retains its own status and criteria in the CSV.",
+  "required_execution_fields": [
+    "task_id",
+    "title",
+    "workstream",
+    "source_story_ids",
+    "source_story_count",
+    "recorded_prd_status_breakdown",
+    "raw_prd_priority_labels",
+    "required_outcome",
+    "required_acceptance_evidence",
+    "prerequisites",
+    "external_dependencies",
+    "scope_guard",
+    "execution_status",
+    "authorized_to_start",
+    "agent_or_person_assigned",
+    "effort_estimate",
+    "status_change_authorized"
+  ],
+  "tasks": [
+    {
+      "task_id": "WP-01",
+      "title": "Close the worker identity, private-document, trusted-training, and activation evidence chain",
+      "workstream": "worker_identity_and_training",
+      "source_story_ids": [
+        "FULL-036",
+        "FULL-037",
+        "FULL-038",
+        "FULL-054",
+        "FULL-055",
+        "GAP-002",
+        "GAP-003",
+        "SEC-003"
+      ],
+      "source_story_count": 8,
+      "recorded_prd_status_breakdown": {
+        "TESTING": 4,
+        "IMPLEMENTING": 1,
+        "VERIFICATION_PENDING": 3
+      },
+      "raw_prd_priority_labels": [
+        "P0",
+        "P1"
+      ],
+      "required_outcome": "A safely reviewable intake path from applicant submission through private evidence handling, correction, trusted training evidence, and explicit activation.",
+      "required_acceptance_evidence": [
+        "Firestore and Storage Rules Emulator behavior for owner, stranger, reviewer, malformed role, path, file type/size, and denied writes.",
+        "Android compile and device/emulator applicant→upload→review→correction→status readback.",
+        "Owner-approved trusted course/attendance model and auditable server completion writer; activation only after exact KYC APPROVED and training COMPLETED.",
+        "Connected activation transaction evidence for grant, audit and notification atomicity, including failure/concurrency recovery."
+      ],
+      "prerequisites": [
+        "Resolve the PRD GAP-002 ↔ GAP-003 dependency cycle without changing either status in this audit.",
+        "Owner-approved training programme, trusted course/attendance source, reviewer authority and retention/consent policy."
+      ],
+      "external_dependencies": [
+        "Firebase Rules Emulator; Android SDK/JDK/device; authorized reviewer and test account; trusted training source."
+      ],
+      "scope_guard": "No identity uploads, records, reviewer decisions, activation or status promotion in this audit; study notes are not completion evidence.",
+      "proposed_future_lane": "Identity/privacy and training reviewer (proposed only; no assignee).",
+      "execution_status": "PLANNING_ONLY_NOT_DISPATCHED",
+      "authorized_to_start": false,
+      "agent_or_person_assigned": null,
+      "effort_estimate": "Not estimated",
+      "status_change_authorized": false,
+      "payment_hold_D86": false
+    },
+    {
+      "task_id": "WP-02",
+      "title": "Approve the operator access model and reconcile the read-only web foundation with required operator workflows",
+      "workstream": "operator_authorization_and_portal",
+      "source_story_ids": [
+        "ADMIN-001",
+        "FULL-034",
+        "FULL-035",
+        "GAP-004",
+        "GAP-005",
+        "GAP-006",
+        "GAP-016",
+        "INT-015",
+        "INT-016",
+        "REM-145",
+        "SAFETY-002",
+        "SAFETY-013",
+        "SAFETY-014"
+      ],
+      "source_story_count": 13,
+      "recorded_prd_status_breakdown": {
+        "UNVERIFIED": 1,
+        "NOT_STARTED": 7,
+        "VERIFICATION_PENDING": 4,
+        "IN_PROGRESS": 1
+      },
+      "raw_prd_priority_labels": [
+        "HIGH",
+        "P0",
+        "P1",
+        "P2"
+      ],
+      "required_outcome": "An approved web operator architecture, named/provisioned operator authorization, least-privilege role and sensitive-read/action audit model, and deliberate disposition of native-operator stories under D-87.",
+      "required_acceptance_evidence": [
+        "Owner-approved specification/access matrix naming roles, capabilities, purposes, independent review, environment and provisioning authority.",
+        "Server callable authorization and Firestore/Storage boundary tests with Emulator evidence.",
+        "Approved operational portal integration and real authorized-role workflow; read-only prototype/build is not acceptance.",
+        "Preserve Android customer/worker-only direction unless a new owner decision changes it."
+      ],
+      "prerequisites": [
+        "Owner approval of architecture, named operators, role scope, purpose codes and dual-control policy.",
+        "Reconcile Android-specific story requirements with D-87 before any implementation."
+      ],
+      "external_dependencies": [
+        "Authorized owner/operator decisions; Firebase Emulator and controlled staging; MFA-capable test operator."
+      ],
+      "scope_guard": "No operator provisioning, credentials, production access, Vercel deployment or operator decisions were performed.",
+      "proposed_future_lane": "Operator security/architecture reviewer (proposed only; no assignee).",
+      "execution_status": "PLANNING_ONLY_NOT_DISPATCHED",
+      "authorized_to_start": false,
+      "agent_or_person_assigned": null,
+      "effort_estimate": "Not estimated",
+      "status_change_authorized": false,
+      "payment_hold_D86": false
+    },
+    {
+      "task_id": "WP-03",
+      "title": "Validate the public provider directory against consented and accurate local supply",
+      "workstream": "public_directory_and_supply",
+      "source_story_ids": [
+        "FULL-026",
+        "FULL-027",
+        "MAP-003"
+      ],
+      "source_story_count": 3,
+      "recorded_prd_status_breakdown": {
+        "NOT_STARTED": 2,
+        "UNVERIFIED": 1
+      },
+      "raw_prd_priority_labels": [
+        "P1",
+        "P2"
+      ],
+      "required_outcome": "A current opt-in public directory with real local workers, correct location/privacy projection, availability and honest empty/unavailable states.",
+      "required_acceptance_evidence": [
+        "Android compile/device test for authenticated directory, pagination, empty/unavailable state, profile detail and location consent.",
+        "Connected server evidence that only published/currently eligible workers appear, with consent, freshness and withdrawal checks.",
+        "Verify legacy Room cache/synthetic IDs cannot stand in for shared supply or current authorization."
+      ],
+      "prerequisites": [
+        "Consented Kira/Kampala provider cohort and approved data/location visibility policy."
+      ],
+      "external_dependencies": [
+        "Real providers and consent; Firebase deployment/data; Android device and location-permission testing."
+      ],
+      "scope_guard": "Current source wiring is not evidence of a live cohort; no synthetic provider data may be used as pilot supply.",
+      "proposed_future_lane": "Marketplace supply/location reviewer (proposed only; no assignee).",
+      "execution_status": "PLANNING_ONLY_NOT_DISPATCHED",
+      "authorized_to_start": false,
+      "agent_or_person_assigned": null,
+      "effort_estimate": "Not estimated",
+      "status_change_authorized": false,
+      "payment_hold_D86": false
+    },
+    {
+      "task_id": "WP-04",
+      "title": "Prove the non-money job lifecycle across posting, dispatch opt-in, quotes, acceptance, agreement, and status vocabulary",
+      "workstream": "job_dispatch_quote_and_agreement_lifecycle",
+      "source_story_ids": [
+        "FULL-021",
+        "FULL-022",
+        "FULL-023",
+        "FULL-024",
+        "FULL-025",
+        "FULL-049",
+        "GAP-025",
+        "GAP-026",
+        "INT-001",
+        "INT-002",
+        "INT-003",
+        "INT-004",
+        "INT-005",
+        "INT-006",
+        "INT-007",
+        "INT-010"
+      ],
+      "source_story_count": 16,
+      "recorded_prd_status_breakdown": {
+        "IMPLEMENTING": 4,
+        "TESTING": 1,
+        "NOT_STARTED": 9,
+        "IN_PROGRESS": 2
+      },
+      "raw_prd_priority_labels": [
+        "P0",
+        "P1"
+      ],
+      "required_outcome": "A connected non-money customer-to-worker flow with canonical status/dispatch opt-in, correct no-GPS behavior, policy-versioned terms, quote/acceptance readback and resilient sync.",
+      "required_acceptance_evidence": [
+        "Firestore handler/Rules Emulator tests for creation, dispatch eligibility, quote submit/accept races, restrictions, readback, retries and state transitions.",
+        "Android build and two-device/device-emulator flow from resident post to worker discovery, quote, customer acceptance, chat/status and retry.",
+        "Capture remote server acknowledgement separately from Room/outbox persistence and notification/provider delivery.",
+        "Verify pricing policy use in the actual quote/acceptance path without enabling collection, custody, refund or payout."
+      ],
+      "prerequisites": [
+        "Resolve current PRD requirements against existing decisions; keep payment actions outside this package."
+      ],
+      "external_dependencies": [
+        "Firebase Emulator/staging, Android SDK/device pair, real location permission/no-GPS test."
+      ],
+      "scope_guard": "Only non-money marketplace evidence; D-86 payment restrictions remain unchanged.",
+      "proposed_future_lane": "Marketplace integration reviewer (proposed only; no assignee).",
+      "execution_status": "PLANNING_ONLY_NOT_DISPATCHED",
+      "authorized_to_start": false,
+      "agent_or_person_assigned": null,
+      "effort_estimate": "Not estimated",
+      "status_change_authorized": false,
+      "payment_hold_D86": false
+    },
+    {
+      "task_id": "WP-05",
+      "title": "Validate enforcement restrictions, appeals, expiry, review separation, and incident/dispute case boundaries",
+      "workstream": "safety_enforcement_appeals_and_casework",
+      "source_story_ids": [
+        "FULL-030",
+        "FULL-040",
+        "GAP-015",
+        "INT-013",
+        "INT-014",
+        "REM-126",
+        "REM-128",
+        "REM-144",
+        "SAFETY-001",
+        "SAFETY-003",
+        "SAFETY-004",
+        "SAFETY-005",
+        "SAFETY-006",
+        "SAFETY-007",
+        "SAFETY-008",
+        "SAFETY-010",
+        "SAFETY-011",
+        "SCN-003",
+        "SCN-008"
+      ],
+      "source_story_count": 19,
+      "recorded_prd_status_breakdown": {
+        "NOT_STARTED": 4,
+        "IMPLEMENTING": 1,
+        "VERIFICATION_PENDING": 13,
+        "IN_PROGRESS": 1
+      },
+      "raw_prd_priority_labels": [
+        "HIGH",
+        "P0",
+        "P1"
+      ],
+      "required_outcome": "An approved end-to-end enforcement/appeal lifecycle that preserves decision evidence, refuses self-review, applies expiry only to scoped capability and separates appeal lift from explicit reactivation.",
+      "required_acceptance_evidence": [
+        "Owner-approved capability/duration/appealability/expiry/appeal/reactivation policy; do not invent statutory periods or penalties.",
+        "Emulator tests for canonical/legacy/malformed state, appeal query including legacy missing outcome, decision conflicts, expiry and outcomes.",
+        "Device appeal submit/status readback and independent operator review; prove expiry/overturn does not silently activate a worker.",
+        "Review dispatch, directory, saved/referral and district-SMS boundaries; do not generalize D-88 beyond its written scope."
+      ],
+      "prerequisites": [
+        "Owner decisions where policy remains open; reconcile legacy records without inventing canonical actions."
+      ],
+      "external_dependencies": [
+        "Legal/product decisions, Firebase Emulator/staging, independent operators, Android/device run."
+      ],
+      "scope_guard": "No enforcement record, appeal, restriction, account reactivation or dispute decision was created.",
+      "proposed_future_lane": "Trust-and-safety policy/security reviewer (proposed only; no assignee).",
+      "execution_status": "PLANNING_ONLY_NOT_DISPATCHED",
+      "authorized_to_start": false,
+      "agent_or_person_assigned": null,
+      "effort_estimate": "Not estimated",
+      "status_change_authorized": false,
+      "payment_hold_D86": false
+    },
+    {
+      "task_id": "WP-06",
+      "title": "Prove incident/SOS escalation and establish real support staffing, response ownership, and fallback operations",
+      "workstream": "sos_support_and_operator_operations",
+      "source_story_ids": [
+        "FULL-031",
+        "FULL-032",
+        "FULL-033",
+        "REM-034",
+        "REM-035",
+        "REM-038",
+        "REM-040",
+        "REM-082",
+        "REM-131",
+        "REM-132"
+      ],
+      "source_story_count": 10,
+      "recorded_prd_status_breakdown": {
+        "NOT_STARTED": 4,
+        "VERIFICATION_PENDING": 4,
+        "IN_PROGRESS": 2
+      },
+      "raw_prd_priority_labels": [
+        "CRITICAL",
+        "LOW",
+        "MEDIUM",
+        "P1"
+      ],
+      "required_outcome": "A staffed incident/support path with named accountable operators, response/escalation coverage and accurate SOS limitations, supported by connected technical evidence.",
+      "required_acceptance_evidence": [
+        "Named/trained rota and backups, response targets, coverage windows, escalation owner and no-response fallback.",
+        "Connected SOS/report/support test for queue visibility, attribution, delivery state, ack/resolve, process-death recovery and audit.",
+        "Distinguish provider acceptance from handset delivery and human response; user copy must say SOS is not emergency-service dispatch.",
+        "Reconcile Android/web operator surface with D-87; prototype is not an operational desk."
+      ],
+      "prerequisites": [
+        "Owner/operator staffing commitment and approved support runbook."
+      ],
+      "external_dependencies": [
+        "Named people, real network/device, separately authorized SMS/push test, deployed controlled environment."
+      ],
+      "scope_guard": "No SOS, support incident, real delivery or on-call response was initiated or tested.",
+      "proposed_future_lane": "Safety operations/support readiness reviewer (proposed only; no assignee).",
+      "execution_status": "PLANNING_ONLY_NOT_DISPATCHED",
+      "authorized_to_start": false,
+      "agent_or_person_assigned": null,
+      "effort_estimate": "Not estimated",
+      "status_change_authorized": false,
+      "payment_hold_D86": false
+    },
+    {
+      "task_id": "WP-07",
+      "title": "Resolve the retention-policy conflict and verify data-rights/hold behavior against approved policy",
+      "workstream": "retention_data_rights_and_legal_holds",
+      "source_story_ids": [
+        "FULL-042",
+        "FULL-043",
+        "FULL-044",
+        "FULL-045",
+        "FULL-046",
+        "FULL-047",
+        "INT-011",
+        "INT-012",
+        "REM-137",
+        "SAFETY-012"
+      ],
+      "source_story_count": 10,
+      "recorded_prd_status_breakdown": {
+        "IMPLEMENTING": 4,
+        "NOT_STARTED": 4,
+        "BLOCKED": 1,
+        "VERIFICATION_PENDING": 1
+      },
+      "raw_prd_priority_labels": [
+        "LOW",
+        "P0",
+        "P1"
+      ],
+      "required_outcome": "One approved retention model with holds enforced by the sweep, no contradictory expiry for financial reconciliation evidence, and connected export/correction/deletion behavior.",
+      "required_acceptance_evidence": [
+        "Owner/legal-approved periods, categories, storage/backup treatment and exceptions.",
+        "Sweep tests proving each applicable hold outranks expiry, including reconciliation_reports and concurrent hold changes.",
+        "Connected emulator/restore tests for export, protected delivery, correction rights, deletion blockers, discovery and partial failure.",
+        "Documentation for backups, Storage, hold release and evidence; code defaults are not legal approval."
+      ],
+      "prerequisites": [
+        "Legal/privacy owner decision; determine authoritative duration and exception treatment before changing policy."
+      ],
+      "external_dependencies": [
+        "Uganda legal/privacy review, emulator/staging, export/backup environment and authorized operator."
+      ],
+      "scope_guard": "No records were swept, deleted, anonymized, exported, corrected or restored.",
+      "proposed_future_lane": "Privacy/data-rights reviewer (proposed only; no assignee).",
+      "execution_status": "PLANNING_ONLY_NOT_DISPATCHED",
+      "authorized_to_start": false,
+      "agent_or_person_assigned": null,
+      "effort_estimate": "Not estimated",
+      "status_change_authorized": false,
+      "payment_hold_D86": false
+    },
+    {
+      "task_id": "WP-08",
+      "title": "Keep payment-related backlog gated; do not execute provider, collection, custody, refund, payout, or money work",
+      "workstream": "payments_future_scope_blocked_by_D86",
+      "source_story_ids": [
+        "FULL-001",
+        "FULL-002",
+        "FULL-003",
+        "FULL-004",
+        "FULL-005",
+        "FULL-006",
+        "FULL-007",
+        "FULL-008",
+        "FULL-009",
+        "FULL-010",
+        "FULL-011",
+        "FULL-012",
+        "FULL-013",
+        "FULL-014",
+        "FULL-015",
+        "FULL-016",
+        "FULL-017",
+        "FULL-018",
+        "FULL-019",
+        "FULL-020",
+        "FULL-051",
+        "FULL-056",
+        "FULL-057",
+        "FULL-058",
+        "FULL-059",
+        "FULL-060",
+        "FULL-061",
+        "GAP-009",
+        "GAP-011",
+        "GAP-021",
+        "GAP-022",
+        "INT-009",
+        "PAY-005",
+        "REG-001",
+        "REM-027",
+        "REM-047"
+      ],
+      "source_story_count": 36,
+      "recorded_prd_status_breakdown": {
+        "IMPLEMENTING": 3,
+        "NOT_STARTED": 17,
+        "BLOCKED": 3,
+        "TESTING": 8,
+        "IN_PROGRESS": 3,
+        "UNVERIFIED": 1,
+        "VERIFICATION_PENDING": 1
+      },
+      "raw_prd_priority_labels": [
+        "CRITICAL",
+        "HIGH",
+        "P0",
+        "P1",
+        "P2"
+      ],
+      "required_outcome": "Inventory future payment requirements and preserve D-86. Any later payment work remains unstarted until a new explicit owner decision and independent legal/provider readiness.",
+      "required_acceptance_evidence": [
+        "For this audit: inspect hard-coded fail-closed provider/refund/payout/status-query gates and D-86; no request is made.",
+        "For any future change only: explicit owner authorization, legal/provider contract review, non-production sandbox approval, real evidence/recovery plan and independent verification.",
+        "Do not infer payment capability or movement from unit tests, fakes, module/callable presence or a cash-agreement event."
+      ],
+      "prerequisites": [
+        "New explicit owner instruction is required before any provider-facing or money-moving action; D-86 controls.",
+        "Manual handling of the retained 10% worker deduction on cash jobs remains unresolved; no process or waiver inferred."
+      ],
+      "external_dependencies": [
+        "Owner authorization, legal characterization, separately approved provider sandbox/credentials, and independent end-to-end evidence."
+      ],
+      "scope_guard": "HARD HOLD: no provider calls, collection verification, escrow/fund holding, refunds, payouts, reconciliation, deployment or money movement.",
+      "proposed_future_lane": "No execution lane while D-86 holds; policy/finance owner review only (not assigned).",
+      "execution_status": "PLANNING_ONLY_NOT_DISPATCHED",
+      "authorized_to_start": false,
+      "agent_or_person_assigned": null,
+      "effort_estimate": "Not estimated",
+      "status_change_authorized": false,
+      "payment_hold_D86": true
+    },
+    {
+      "task_id": "WP-09",
+      "title": "Verify staged deployment isolation, backup/export provision, targeted restore and rollback drills before release",
+      "workstream": "staging_release_backup_and_rollback",
+      "source_story_ids": [
+        "GAP-001",
+        "GAP-018",
+        "REM-007",
+        "REM-009"
+      ],
+      "source_story_count": 4,
+      "recorded_prd_status_breakdown": {
+        "NOT_STARTED": 2,
+        "IN_PROGRESS": 2
+      },
+      "raw_prd_priority_labels": [
+        "HIGH",
+        "MEDIUM",
+        "P0"
+      ],
+      "required_outcome": "A separately provisioned staging project, owner-authorized manual deployment process, reproducible export/scratch restore and rollback evidence for code/rules/indexes/data.",
+      "required_acceptance_evidence": [
+        "Confirm staging Firebase project exists, is isolated, configured and reachable only by intended alias.",
+        "Authorized staging deploy record and live verification of functions/rules/indexes/storage; no production deploy in this audit.",
+        "Real scheduled export/retention policy and scratch targeted restore with counts, IDs, integrity and timings.",
+        "Executed staging rollback drill across functions/rules/indexes, with recorded result."
+      ],
+      "prerequisites": [
+        "Project owner provisioning and explicit deploy authorization; exact commit/environment approval."
+      ],
+      "external_dependencies": [
+        "Firebase project, billing, IAM/secrets, backup destination, scheduler, staging Android config, owner/operator."
+      ],
+      "scope_guard": "No project creation, live query, deploy, backup, restore or rollback was performed.",
+      "proposed_future_lane": "Release/recovery engineer and independent operator verifier (proposed only; no assignee).",
+      "execution_status": "PLANNING_ONLY_NOT_DISPATCHED",
+      "authorized_to_start": false,
+      "agent_or_person_assigned": null,
+      "effort_estimate": "Not estimated",
+      "status_change_authorized": false,
+      "payment_hold_D86": false
+    },
+    {
+      "task_id": "WP-10",
+      "title": "Run Android/device accessibility and supervised pilot acceptance only after upstream gates pass",
+      "workstream": "android_accessibility_and_supervised_pilot",
+      "source_story_ids": [
+        "FULL-048",
+        "FULL-050",
+        "GAP-019",
+        "GAP-020"
+      ],
+      "source_story_count": 4,
+      "recorded_prd_status_breakdown": {
+        "NOT_STARTED": 4
+      },
+      "raw_prd_priority_labels": [
+        "P0",
+        "P1",
+        "P2"
+      ],
+      "required_outcome": "A supervised consented pilot on an exact candidate build/device/network set, with Android instrumentation and accessibility findings resolved or explicitly accepted.",
+      "required_acceptance_evidence": [
+        "Android compilation, unit/instrumentation tests, release signing/artifact verification and device matrix.",
+        "Screen-reader/accessibility pass with issues and disposition.",
+        "Complete non-money customer/worker flow including location/no-GPS, offline/retry, support/SOS and notification recovery.",
+        "Written go/no-go and accountable owner approval after identity, supply, deployment, legal, safety and payment gates."
+      ],
+      "prerequisites": [
+        "WP-01 through WP-09 evidenced; D-86 honored; approved cohort, operator cover and consent."
+      ],
+      "external_dependencies": [
+        "Android SDK/JDK, physical devices, consenting participants, staging backend and operations/legal approval."
+      ],
+      "scope_guard": "No Android build, device journey, field trial, user contact or pilot activity occurred.",
+      "proposed_future_lane": "QA/device accessibility lead and independent observer (proposed only; no assignee).",
+      "execution_status": "PLANNING_ONLY_NOT_DISPATCHED",
+      "authorized_to_start": false,
+      "agent_or_person_assigned": null,
+      "effort_estimate": "Not estimated",
+      "status_change_authorized": false,
+      "payment_hold_D86": false
+    },
+    {
+      "task_id": "WP-11",
+      "title": "Close cross-cutting security, release-hardening, dependency, data-integrity, telemetry and reliability evidence",
+      "workstream": "platform_security_reliability_and_maintenance",
+      "source_story_ids": [
+        "FULL-039",
+        "FULL-041",
+        "GAP-017",
+        "REM-003",
+        "REM-008",
+        "REM-011",
+        "REM-014",
+        "REM-017",
+        "REM-049",
+        "REM-053",
+        "REM-056",
+        "REM-057",
+        "REM-058",
+        "REM-059",
+        "REM-063",
+        "REM-065",
+        "REM-129",
+        "REM-133"
+      ],
+      "source_story_count": 18,
+      "recorded_prd_status_breakdown": {
+        "IMPLEMENTING": 1,
+        "NOT_STARTED": 4,
+        "IN_PROGRESS": 11,
+        "VERIFICATION_PENDING": 2
+      },
+      "raw_prd_priority_labels": [
+        "HIGH",
+        "MEDIUM",
+        "P0",
+        "P2"
+      ],
+      "required_outcome": "A scoped, independently reviewed set of security/reliability controls for source integrity, secret rotation, read bounds, dependencies/contracts, telemetry, testability, version floor and critical-path tests.",
+      "required_acceptance_evidence": [
+        "Current source and CI evidence for each linked criterion; historical CI is not current proof.",
+        "Security tests for client writes, App Check/rate limits and job ownership using Rules/handler Emulators.",
+        "Android/device evidence for UI, telemetry, localization and Room/Firestore conflict paths.",
+        "Key rotation and release-signing proof from approved secret management, without exposing values."
+      ],
+      "prerequisites": [
+        "Owner-approved key rotation and release process; controlled Emulator/device environment."
+      ],
+      "external_dependencies": [
+        "CI artifacts, Android/JDK, Firebase Emulator, approved provider contract/key only where separately authorized."
+      ],
+      "scope_guard": "No credentials read/changed, no keys rotated, no deployment or provider request.",
+      "proposed_future_lane": "Platform security/reliability reviewer (proposed only; no assignee).",
+      "execution_status": "PLANNING_ONLY_NOT_DISPATCHED",
+      "authorized_to_start": false,
+      "agent_or_person_assigned": null,
+      "effort_estimate": "Not estimated",
+      "status_change_authorized": false,
+      "payment_hold_D86": false
+    },
+    {
+      "task_id": "WP-12",
+      "title": "Validate authentication messaging, notifications, chat and dispatch-window delivery on real devices",
+      "workstream": "messaging_otp_chat_and_delivery",
+      "source_story_ids": [
+        "AT-004",
+        "FULL-028",
+        "FULL-029",
+        "FULL-052",
+        "FULL-053",
+        "MSG-001",
+        "REM-061",
+        "REM-130"
+      ],
+      "source_story_count": 8,
+      "recorded_prd_status_breakdown": {
+        "UNVERIFIED": 1,
+        "NOT_STARTED": 2,
+        "IMPLEMENTING": 1,
+        "TESTING": 2,
+        "VERIFICATION_PENDING": 2
+      },
+      "raw_prd_priority_labels": [
+        "MEDIUM",
+        "P0",
+        "P1"
+      ],
+      "required_outcome": "A connected messaging/OTP/notification path with truthful acceptance-vs-delivery semantics, durable retry/history and dispatch fallback within authoritative time windows.",
+      "required_acceptance_evidence": [
+        "Android/device OTP onboarding and receipt using separately approved provider setup.",
+        "Backend-to-device push/SMS acceptance and delivery records for duplicate, timeout, outage, opt-out and retry.",
+        "Chat pagination and notification history/readback across Room/Firestore.",
+        "Do not send actual provider traffic without separate authorization."
+      ],
+      "prerequisites": [
+        "Approved provider config, sender identity, consent, test numbers and explicit authorization for real messaging."
+      ],
+      "external_dependencies": [
+        "Provider test environment, carrier/network, FCM, Android devices and Firebase staging."
+      ],
+      "scope_guard": "No SMS/OTP/provider call or handset delivery test was run.",
+      "proposed_future_lane": "Messaging integration/device reviewer (proposed only; no assignee).",
+      "execution_status": "PLANNING_ONLY_NOT_DISPATCHED",
+      "authorized_to_start": false,
+      "agent_or_person_assigned": null,
+      "effort_estimate": "Not estimated",
+      "status_change_authorized": false,
+      "payment_hold_D86": false
+    },
+    {
+      "task_id": "WP-13",
+      "title": "Review and prioritize the remaining customer/worker product backlog separately from pilot acceptance",
+      "workstream": "future_product_and_customer_experience_backlog",
+      "source_story_ids": [
+        "GAP-013",
+        "REM-124",
+        "REM-125",
+        "REM-127",
+        "REM-134",
+        "REM-135",
+        "REM-136",
+        "REM-138",
+        "REM-139",
+        "REM-140",
+        "REM-141",
+        "REM-142",
+        "REM-143"
+      ],
+      "source_story_count": 13,
+      "recorded_prd_status_breakdown": {
+        "NOT_STARTED": 12,
+        "VERIFICATION_PENDING": 1
+      },
+      "raw_prd_priority_labels": [
+        "HIGH",
+        "MEDIUM",
+        "P2"
+      ],
+      "required_outcome": "Product-owner-approved scope for pause/unavailability, reciprocal reviews, analytics, bug reporting, scheduling, service catalogue/area, repeat work/referrals/performance and provider review response.",
+      "required_acceptance_evidence": [
+        "For each story, confirm owner intent, privacy/data use, source of truth, Android UX, acceptance criteria and test plan before implementation.",
+        "Record explicit prioritization; do not infer future backlog is required or authorized for this pilot."
+      ],
+      "prerequisites": [
+        "Product owner triage against separately approved pilot scope."
+      ],
+      "external_dependencies": [
+        "Owner decisions; any third-party service/data collection requires separate approval."
+      ],
+      "scope_guard": "Planning only; no feature work, priority or status change.",
+      "proposed_future_lane": "Product/UX review lane (proposed only; no assignee).",
+      "execution_status": "PLANNING_ONLY_NOT_DISPATCHED",
+      "authorized_to_start": false,
+      "agent_or_person_assigned": null,
+      "effort_estimate": "Not estimated",
+      "status_change_authorized": false,
+      "payment_hold_D86": false
+    },
+    {
+      "task_id": "WP-14",
+      "title": "Resolve future registration, community, identity-note and Uganda legal/privacy decisions before implementation",
+      "workstream": "legal_privacy_and_future_registration_scope",
+      "source_story_ids": [
+        "AUTH-012",
+        "COMM-002",
+        "GAP-023",
+        "GAP-024",
+        "LEGAL-001",
+        "REG-004"
+      ],
+      "source_story_count": 6,
+      "recorded_prd_status_breakdown": {
+        "UNVERIFIED": 4,
+        "NOT_STARTED": 2
+      },
+      "raw_prd_priority_labels": [
+        "P0",
+        "P2",
+        "P3"
+      ],
+      "required_outcome": "Documented product/legal decisions for future registration/profile/community/auth requirements, DPIA/data-collector duties and reviewed Terms/Privacy Notice.",
+      "required_acceptance_evidence": [
+        "Qualified Uganda legal/privacy review with approved policy text and compliance evidence.",
+        "Product owner decides which FUTURE notes remain deferred, superseded or in scope; preserve PRD statuses until separately authorized.",
+        "Link consent and data-collection requirements to actual data flows and screens."
+      ],
+      "prerequisites": [
+        "Owner and qualified Uganda legal/privacy review; no legal conclusion inferred by audit."
+      ],
+      "external_dependencies": [
+        "Qualified counsel/regulator/owner decisions."
+      ],
+      "scope_guard": "No legal advice, filing, publication, consent collection or PRD/status update performed.",
+      "proposed_future_lane": "Uganda legal/privacy and product-owner review (proposed only; no assignee).",
+      "execution_status": "PLANNING_ONLY_NOT_DISPATCHED",
+      "authorized_to_start": false,
+      "agent_or_person_assigned": null,
+      "effort_estimate": "Not estimated",
+      "status_change_authorized": false,
+      "payment_hold_D86": false
+    }
+  ],
+  "story_to_primary_work_package": {
+    "ADMIN-001": "WP-02",
+    "AT-004": "WP-12",
+    "AUTH-012": "WP-14",
+    "COMM-002": "WP-14",
+    "FULL-001": "WP-08",
+    "FULL-002": "WP-08",
+    "FULL-003": "WP-08",
+    "FULL-004": "WP-08",
+    "FULL-005": "WP-08",
+    "FULL-006": "WP-08",
+    "FULL-007": "WP-08",
+    "FULL-008": "WP-08",
+    "FULL-009": "WP-08",
+    "FULL-010": "WP-08",
+    "FULL-011": "WP-08",
+    "FULL-012": "WP-08",
+    "FULL-013": "WP-08",
+    "FULL-014": "WP-08",
+    "FULL-015": "WP-08",
+    "FULL-016": "WP-08",
+    "FULL-017": "WP-08",
+    "FULL-018": "WP-08",
+    "FULL-019": "WP-08",
+    "FULL-020": "WP-08",
+    "FULL-021": "WP-04",
+    "FULL-022": "WP-04",
+    "FULL-023": "WP-04",
+    "FULL-024": "WP-04",
+    "FULL-025": "WP-04",
+    "FULL-026": "WP-03",
+    "FULL-027": "WP-03",
+    "FULL-028": "WP-12",
+    "FULL-029": "WP-12",
+    "FULL-030": "WP-05",
+    "FULL-031": "WP-06",
+    "FULL-032": "WP-06",
+    "FULL-033": "WP-06",
+    "FULL-034": "WP-02",
+    "FULL-035": "WP-02",
+    "FULL-036": "WP-01",
+    "FULL-037": "WP-01",
+    "FULL-038": "WP-01",
+    "FULL-039": "WP-11",
+    "FULL-040": "WP-05",
+    "FULL-041": "WP-11",
+    "FULL-042": "WP-07",
+    "FULL-043": "WP-07",
+    "FULL-044": "WP-07",
+    "FULL-045": "WP-07",
+    "FULL-046": "WP-07",
+    "FULL-047": "WP-07",
+    "FULL-048": "WP-10",
+    "FULL-049": "WP-04",
+    "FULL-050": "WP-10",
+    "FULL-051": "WP-08",
+    "FULL-052": "WP-12",
+    "FULL-053": "WP-12",
+    "FULL-054": "WP-01",
+    "FULL-055": "WP-01",
+    "FULL-056": "WP-08",
+    "FULL-057": "WP-08",
+    "FULL-058": "WP-08",
+    "FULL-059": "WP-08",
+    "FULL-060": "WP-08",
+    "FULL-061": "WP-08",
+    "GAP-001": "WP-09",
+    "GAP-002": "WP-01",
+    "GAP-003": "WP-01",
+    "GAP-004": "WP-02",
+    "GAP-005": "WP-02",
+    "GAP-006": "WP-02",
+    "GAP-009": "WP-08",
+    "GAP-011": "WP-08",
+    "GAP-013": "WP-13",
+    "GAP-015": "WP-05",
+    "GAP-016": "WP-02",
+    "GAP-017": "WP-11",
+    "GAP-018": "WP-09",
+    "GAP-019": "WP-10",
+    "GAP-020": "WP-10",
+    "GAP-021": "WP-08",
+    "GAP-022": "WP-08",
+    "GAP-023": "WP-14",
+    "GAP-024": "WP-14",
+    "GAP-025": "WP-04",
+    "GAP-026": "WP-04",
+    "INT-001": "WP-04",
+    "INT-002": "WP-04",
+    "INT-003": "WP-04",
+    "INT-004": "WP-04",
+    "INT-005": "WP-04",
+    "INT-006": "WP-04",
+    "INT-007": "WP-04",
+    "INT-009": "WP-08",
+    "INT-010": "WP-04",
+    "INT-011": "WP-07",
+    "INT-012": "WP-07",
+    "INT-013": "WP-05",
+    "INT-014": "WP-05",
+    "INT-015": "WP-02",
+    "INT-016": "WP-02",
+    "LEGAL-001": "WP-14",
+    "MAP-003": "WP-03",
+    "MSG-001": "WP-12",
+    "PAY-005": "WP-08",
+    "REG-001": "WP-08",
+    "REG-004": "WP-14",
+    "REM-003": "WP-11",
+    "REM-007": "WP-09",
+    "REM-008": "WP-11",
+    "REM-009": "WP-09",
+    "REM-011": "WP-11",
+    "REM-014": "WP-11",
+    "REM-017": "WP-11",
+    "REM-027": "WP-08",
+    "REM-034": "WP-06",
+    "REM-035": "WP-06",
+    "REM-038": "WP-06",
+    "REM-040": "WP-06",
+    "REM-047": "WP-08",
+    "REM-049": "WP-11",
+    "REM-053": "WP-11",
+    "REM-056": "WP-11",
+    "REM-057": "WP-11",
+    "REM-058": "WP-11",
+    "REM-059": "WP-11",
+    "REM-061": "WP-12",
+    "REM-063": "WP-11",
+    "REM-065": "WP-11",
+    "REM-082": "WP-06",
+    "REM-124": "WP-13",
+    "REM-125": "WP-13",
+    "REM-126": "WP-05",
+    "REM-127": "WP-13",
+    "REM-128": "WP-05",
+    "REM-129": "WP-11",
+    "REM-130": "WP-12",
+    "REM-131": "WP-06",
+    "REM-132": "WP-06",
+    "REM-133": "WP-11",
+    "REM-134": "WP-13",
+    "REM-135": "WP-13",
+    "REM-136": "WP-13",
+    "REM-137": "WP-07",
+    "REM-138": "WP-13",
+    "REM-139": "WP-13",
+    "REM-140": "WP-13",
+    "REM-141": "WP-13",
+    "REM-142": "WP-13",
+    "REM-143": "WP-13",
+    "REM-144": "WP-05",
+    "REM-145": "WP-02",
+    "SAFETY-001": "WP-05",
+    "SAFETY-002": "WP-02",
+    "SAFETY-003": "WP-05",
+    "SAFETY-004": "WP-05",
+    "SAFETY-005": "WP-05",
+    "SAFETY-006": "WP-05",
+    "SAFETY-007": "WP-05",
+    "SAFETY-008": "WP-05",
+    "SAFETY-010": "WP-05",
+    "SAFETY-011": "WP-05",
+    "SAFETY-012": "WP-07",
+    "SAFETY-013": "WP-02",
+    "SAFETY-014": "WP-02",
+    "SCN-003": "WP-05",
+    "SCN-008": "WP-05",
+    "SEC-003": "WP-01"
+  },
+  "prohibited_actions_for_this_audit": [
+    "Provider API calls",
+    "collection verification",
+    "escrow or fund holding",
+    "refunds",
+    "payouts",
+    "deployment",
+    "money movement",
+    "financial reconciliation",
+    "PRD/story-status/decision/historical-audit edits",
+    "application source edits",
+    "development-task dispatch"
+  ]
+}

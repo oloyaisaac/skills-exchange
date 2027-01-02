@@ -1,0 +1,12 @@
+{
+  "_comment": "SHAPE ONLY. Illustrative counts, NOT a real export manifest. Replace with the manifest produced by the documented export step.",
+  "exportedCounts": {
+    "users": 1800,
+    "jobs": 4200,
+    "wallets": 1600,
+    "worker_kyc": 310,
+    "admin_audit": 9100
+  },
+  "sampledIds": { "users": ["sample_user_1", "sample_user_2"], "jobs": ["sample_job_1"] },
+  "exportedAt": 1700000000000
+}

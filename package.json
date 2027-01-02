@@ -1,0 +1,18 @@
+{
+  "name": "skills-exchange-guards",
+  "private": true,
+  "description": "Repository guards under scripts/ run from this root. The single runtime dependency is the YAML parser the CI-integrity guards share; see the decision note in scripts/lib/workflow_structure.mjs.",
+  "type": "module",
+  "scripts": {
+    "guard": "node scripts/check_ci_integrity.mjs",
+    "guard:workflow": "node scripts/check_workflow_structure.mjs",
+    "catalog:generate": "node catalog/generate.mjs",
+    "catalog:check": "node catalog/generate.mjs --check",
+    "catalog:check-evolution": "node catalog/check-evolution.mjs",
+    "catalog:test": "node --test catalog/test/service-catalog.test.mjs",
+    "catalog:verify": "npm run catalog:test && npm run catalog:check"
+  },
+  "dependencies": {
+    "yaml": "^2.9.1"
+  }
+}
