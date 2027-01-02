@@ -520,7 +520,7 @@ w("")
 w("| Item | Verified value |")
 w("|---|---|")
 w("| Branch pushed | `" + ledger["branch"] + "` (the only branch touched) |")
-w("| Pull request | **#299 opened** — https://github.com/oloyaisaac/skills-exchange/pull/299, base `main`, head `" + ledger["branch"] + "`, state `OPEN`, `mergeable: MERGEABLE`, 14 files, 10 commits, **12 of 12 checks passing** (§17). Verified through `gh pr view 299` and `gh pr checks 299`, not assumed from the push. **No PR was merged, closed or approved by this session**, and none was opened on behalf of another agent. |")
+w("| Pull request | **#299 opened** — https://github.com/oloyaisaac/skills-exchange/pull/299, base `main`, head `" + ledger["branch"] + "`, state `OPEN`, 14 files, 12 commits (**12 of 12 checks passing** on the pre-merge head, §17; re-running after the §18 merge). Verified through `gh pr view 299` and `gh pr checks 299`, not assumed from the push. **No PR was merged, closed or approved by this session**, and none was opened on behalf of another agent. |")
 w("| Review requirement | The `SCN-008` change in §7.2 is production code in a fraud-prevention module and needs an independent reviewer. CI green is not a review. |")
 w("| `git status` after the final commit | clean |")
 w("")
@@ -793,6 +793,51 @@ w("Nothing above touches the criteria that actually keep the remaining stories o
   "**The count of stories that can reach `DONE` from this sandbox is still zero** \u2014 what changed "
   "is that roughly the emulator and JVM slices of the evidence can now be obtained by a reviewer "
   "using pull-request CI instead of a provisioned toolchain.")
+w("")
+
+# ---------- 18. merge with main ----------
+w("## 18. Merging `main` \u2014 two conflicting count pins, neither of them right")
+w("")
+w("The pull request went `CONFLICTING` while it was open: Agent 3's PR #297 had merged to `main` and "
+  "edited **the same two files** this allocation had edited. Both commits did the same thing for the "
+  "same reason \u2014 each added tests, so each re-pinned a count \u2014 which is exactly the shape of "
+  "conflict where taking either side is wrong.")
+w("")
+w("| | Before merge: Agent 1 | Before merge: `main` (Agent 3) | After merge (measured) |")
+w("|---|---:|---:|---:|")
+w("| `npm test` pin | 3327 | 3276 | **3337** |")
+w("| callable pin | 767 | 777 | **777** |")
+w("| pure-core count | 2560 | 2560 | **2560** |")
+w("")
+w("Both pins were re-measured on the merged tree rather than added together: "
+  "`npm test` reports `# tests 3337`, `# pass 3337`, `# fail 0`, `# skipped 0`, and "
+  "`npm run test:callables` reports `# tests 777`, `# pass 777`, `# fail 0`. The arithmetic and the "
+  "measurement agree \u2014 2560 + 777 = 3337, and pure-core is unchanged, which independently "
+  "confirms that all ten of `main`'s new tests are callables.")
+w("")
+w("**Conflict resolution.** `.github/workflows/ci.yml` had one conflicting line (the total pin); it "
+  "now carries the measured `3337`, and the callable pin merged cleanly from `main` at `777`. "
+  "`docs/DOCUMENT_MAP.md` had both sides inserting a row at the same point; both rows are kept "
+  "(`AGENT_1_2027-01-02` before `AGENT_3_2027-01-02`), because two dated-evidence glob rows are not "
+  "in competition and dropping either would have failed `check_document_map.mjs` for that agent's "
+  "files.")
+w("")
+w("Coverage re-measured after the merge, because 10 more callable tests move the whole-codebase "
+  "figure: A **95.82 / 90.48 / 95.76** at 2560 (unchanged), B `index.js` alone **63.99 / 68.45 / "
+  "68.16**, D **84.51 / 85.20 / 89.19** at 3337. `TEST_STRATEGY.md` was updated to all three, and "
+  "`--check-docs` still reports OK \u2014 `main` had already updated the five documents that quote "
+  "the `lib/index.js` split to 18268 of 46849.")
+w("")
+w("While doing this, three **comma-formatted** numbers on line 13 of `TEST_STRATEGY.md` turned out "
+  "to be stale and were corrected to 3,337 / 2,560 / 777. They are worth naming: no guard reads "
+  "them, so they had drifted unnoticed through this allocation and the earlier edit that fixed the "
+  "digit-formatted copies. A guard covering one spelling of a number does not cover the document.")
+w("")
+w("**After the merge: 146 of 147 guards pass** (the same `check_lint_report` failure from §16, "
+  "which passes on CI), `--check-docs` OK, `prd.json` still `440322a6…`, and no PRD story object "
+  "touched by either side. The §16 and §17 figures are left as measured at their own commits \u2014 "
+  "3327 and 767 were the correct pins before `main` moved, and rewriting them would misrepresent what "
+  "CI actually verified at those commits.")
 w("")
 w("---")
 w("")
