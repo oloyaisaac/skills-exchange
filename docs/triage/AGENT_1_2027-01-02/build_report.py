@@ -534,8 +534,11 @@ w("| `97a0c78` | The first three additive test files (31 tests) and the report/l
 w("| `bb9848c84790c88ce961901a0b3c833683281fd3` | The `SCN-008` defect fix in `functions/src/supportImpersonation.ts`, two more additive test files (30 tests), and the report/ledger updates. **This is the only commit containing a production change** — see §7.2. |")
 w("")
 w("What the commits do **not** contain, checked rather than assumed: no `prd.json` byte (SHA-256 identical "
-  "before and after, `440322a6…`), no existing test file edited, no rule, no schema, no configuration, and "
-  "no story-status change. Every test file is **new**, so no existing assertion was weakened or removed.")
+  "before and after, `440322a6…`), no existing test file edited, no rule, no schema, no runtime or deployment "
+  "configuration, and no story-status change. Every test file is **new**, so no existing assertion was "
+  "weakened or removed. The single workflow byte changed anywhere in this allocation is the test-count "
+  "assertion repaired in §16; it changes what CI *asserts* about a count, not what CI deploys or how the "
+  "application behaves.")
 w("")
 w("**The one production change, stated plainly.** `functions/src/supportImpersonation.ts` is the only "
   "application source file touched in the whole allocation. It fixes a confirmed defect (§7.2) in a "
@@ -642,6 +645,72 @@ w("")
 w("**The 6 stories that can be closed soonest need no engineering at all** — four premises are "
   "contradicted by source and three notes are outright false (§1 and §2 of the stale-record register). "
   "Correcting those records stops the other agents rebuilding working code.")
+w("")
+
+# ---------- 16. guard-suite repair ----------
+w("## 16. Guard-suite repair \u2014 9 failures found, 8 fixed, 1 deliberately left failing")
+w("")
+w("After the per-story loop closed, every repository guard was executed as one final integrity "
+  "sweep: `for f in scripts/check_*.mjs scripts/check_*.cjs; do node \"$f\"; done` \u2014 147 scripts. "
+  "The first run failed **9**. None of those failures had been noticed by the per-story work, and two "
+  "of them were **regressions this session created**. Recording them here rather than quietly fixing "
+  "them is the point: a guard that was green before this allocation and red after it is a defect in "
+  "this allocation's work, not noise.")
+w("")
+w("| Guard | Cause on first run | Action taken | Final result |")
+w("|---|---|---|---|")
+w("| `check_ci_integrity`, `check_deploy_configuration`, `check_deploy_runbook`, `check_guard_wiring`, "
+  "`check_test_registration`, `check_workflow_structure` | `Cannot find module 'yaml'` \u2014 the root "
+  "`node_modules` was absent in this sandbox, so six guards could not parse any workflow YAML at all | "
+  "`npm ci --no-audit --no-fund` at the repository root (reports `added 1 package`; no `package.json` or "
+  "lockfile byte changed) | **pass** |")
+w("| `check_suite_counts` | Two stale pins, both falsified by the 61 tests this session added: "
+  "`.github/workflows/ci.yml` asserted `# pass 3266` while the suite now executes **3327**, and "
+  "`docs/qa/TEST_STRATEGY.md` quoted **2499** pure-core tests while the pure-core suite now holds **2560** | "
+  "`ci.yml` pin `3266 \u2192 3327`; `TEST_STRATEGY.md` counts `2499 \u2192 2560` and `3266 \u2192 3327` "
+  "in all six occurrences, and the four-measurement table re-measured rather than left stale (see below) | **pass** |")
+w("| `check_document_map` | The two Markdown files this allocation created in "
+  "`docs/triage/AGENT_1_2027-01-02/` matched no table row and no declared glob | Added a dated-evidence "
+  "glob row to `docs/DOCUMENT_MAP.md`, beside the existing `docs/triage/AUDIT_2027-01-02/*.md` row | "
+  "**pass** (283 Markdown files classified: 144 by exact row, 139 by 21 declared globs) |")
+w("| `check_lint_report` | Needs `app/build/reports/lint-results-debug.xml`, which only "
+  "`./gradlew :app:lintDebug` produces. No JDK, no Gradle wrapper distribution and no Android/Google "
+  "Maven reachability in this sandbox (`services.gradle.org`, `dl.google.com` and `repo1.maven.org` all "
+  "refused connection) | **No action taken, deliberately.** The only way to make this guard pass here "
+  "would be to hand-write a lint report | **still failing, correctly** |")
+w("")
+w("**Final state: 146 of 147 guards pass; the single failure is the Android lint report, which is "
+  "infrastructure this environment does not have.** The counts now pinned are counts actually observed "
+  "in this tree, not numbers copied from the old table: `npm test` reports `# tests 3327`, `# pass 3327`, "
+  "`# fail 0`, `# skipped 0`.")
+w("")
+w("The coverage table in `TEST_STRATEGY.md` was regenerated rather than half-corrected, because "
+  "`node scripts/report_coverage_transparency.mjs` measures all four figures from the code in front of "
+  "it. Re-measured 2027-01-02 (Node 22.22.3, this working tree \u2014 not CI, not Emulator):")
+w("")
+w("| | Measurement | Tests | Line | Branch | Function |")
+w("|---|---|---:|---|---|---|")
+w("| **A** | Pure-core gate over `lib/**/*.js` \u2014 the only enforced floor (90/80/90) | **2560** | **95.82 %** | 90.48 % | 95.76 % |")
+w("| **B** | Callable suite, `lib/index.js` alone | 767 | 62.67 % | 68.75 % | 66.73 % |")
+w("| **C** | Emulator integration | 312 + 7 | not collected \u2014 none claimed | \u2014 | \u2014 |")
+w("| **D** | Whole codebase, all suites, no floor | **3327** | **83.99 %** | 85.31 % | 88.75 % |")
+w("")
+w("`npm run test:coverage` exits 0 against the enforced floors, and "
+  "`node scripts/report_coverage_transparency.mjs --check-docs` reports OK (the five documents that "
+  "quote the `lib/index.js` split \u2014 18249 of 46773 compiled lines \u2014 still agree). The branch "
+  "figure moved from 90.00 % to 90.48 % and the callable-suite figure from 62.42 % to 62.67 %; neither "
+  "is a claim about production quality, and neither is evidence for any acceptance criterion in this "
+  "allocation.")
+w("")
+w("**What was deliberately not touched.** `docs/verification/CONTINUOUS_EXECUTION_REGISTER.json` "
+  "contains twelve lines (nineteen occurrences) quoting `3266` as the pin of the run they record. Those statements "
+  "were true when written; rewriting another agent's execution history to match today's suite would "
+  "destroy the audit trail and is outside this allocation. The same applies to `AGENT_STATE.md`, "
+  "`TASKS.md`, `CHANGELOG.md`, `DECISIONS.md` and the `audit/REVIEWER_*.md` files, which quote the old "
+  "coverage percentages as records of past measurements.")
+w("")
+w("No guard was disabled, weakened, skipped or given an exemption to reach this state. The one "
+  "remaining failure was left failing and is reported as failing.")
 w("")
 w("---")
 w("")
