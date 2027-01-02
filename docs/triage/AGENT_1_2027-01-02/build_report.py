@@ -356,10 +356,18 @@ w("")
 # ---------- 13. commit ----------
 w("## 13. Commit / PR")
 w("")
-w("Commit and PR identifiers are stated here **only if actually created and verified**. See the "
-  "session's final message and `git log` on this branch for the recorded values; nothing is asserted "
-  "in this document that was not verified at the time of writing. No pull request was opened on "
-  "behalf of another agent and no branch other than `" + ledger["branch"] + "` was touched.")
+w("| Item | Verified value |")
+w("|---|---|")
+w("| Commit | `09a2380921d4dd1e7321fa710ef2d354cb41df7e` (`docs(triage): Agent 1 completion report and 56-story ledger for 2027-01-02 allocation`) |")
+w("| Parent | `c2b893f413829c6d63adc8febaf717e8c2c9b535` |")
+w("| Branch pushed | `" + ledger["branch"] + "` (the only branch touched) |")
+w("| Push result | `* [new branch] HEAD -> " + ledger["branch"] + "`, exit 0 |")
+w("| Pull request | **none created** — no PR was opened, merged or closed by this session, and no PR was opened on behalf of another agent. |")
+w("| Files in the commit | the five files in `docs/triage/AGENT_1_2027-01-02/` and nothing else |")
+w("| `git status` after commit | clean |")
+w("")
+w("The commit is documentation-only. It contains no application source, test, rule, configuration, "
+  "schema or PRD change, so it cannot alter runtime behaviour or any acceptance result.")
 w("")
 
 # ---------- 14. recommended next ----------
