@@ -419,7 +419,7 @@ import {
 import type { DeletionProgress } from "./accountDeletion";
 import { hasDeletionPaymentBlocker } from "./accountDeletionPayments";
 import { hasDeletionRefundBlocker } from "./accountDeletionRefunds";
-import { hasDeletionJobBlocker } from "./accountDeletionJobs";
+import { hasDeletionJobBlocker, discoverPostedJobIds } from "./accountDeletionJobs";
 import { hasDeletionInvestigationBlocker } from "./accountDeletionInvestigations";
 import { runIncapacityTransaction, restartClosedIncapacityQuery } from "./incapacityTransaction";
 import {
@@ -18606,13 +18606,29 @@ export const deleteMyAccount = functions.runWith(callable()).https.onCall(async 
     );
   }
 
+  // FULL-045: the SERVER discovers the jobs this account posted. A caller-supplied, capped `jobIds`
+  // list cannot define erasure scope: a posted job the caller omitted kept its Storage photos, chat
+  // messages and job document, and a caller that supplied more than the cap lost the tail. Discovery
+  // is bounded and fails closed — if it cannot read the complete inventory it refuses before any
+  // destructive cleanup, so a partial scope is never purged as if complete.
+  const discoveredJobs = await discoverPostedJobIds(db, uid);
+  if (!discoveredJobs.ok) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "We could not confirm every job this account posted, so no account data was removed. Please try again.",
+      { code: "DELETION_SCOPE_UNAVAILABLE", reason: discoveredJobs.reason }
+    );
+  }
+
+  // Only jobs this account really posted are touched, so a caller cannot delete somebody else's job.
+  // The discovered list is authoritative; the optional client-supplied ids are still verified and
+  // merged, but can only ever add jobs the server already knows about and can never shrink the scope.
+  const jobIds: string[] = [...discoveredJobs.jobIds];
   const requestedJobIds: string[] = Array.isArray(data?.jobIds)
     ? data.jobIds.filter((id: unknown): id is string => typeof id === "string" && id.trim().length > 0)
     : [];
-
-  // Only jobs this account really posted are touched, so a caller cannot delete somebody else's job.
-  const jobIds: string[] = [];
   for (const jobId of requestedJobIds.slice(0, 200)) {
+    if (jobIds.includes(jobId)) continue;
     try {
       const jobDoc = await db.collection("jobs").doc(jobId).get();
       if (jobDoc.exists && jobDoc.data()?.["postedByUid"] === uid) jobIds.push(jobId);
