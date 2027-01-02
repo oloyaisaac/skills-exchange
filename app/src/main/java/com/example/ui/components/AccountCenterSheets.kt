@@ -1107,7 +1107,12 @@ fun ProfileSettingsSheet(
         mutableStateOf(userProfile?.backupContactPhone ?: "")
     }
 
-    LaunchedEffect(isOpen) { if (isOpen) viewModel.clearProfileSettingsMessages() }
+    LaunchedEffect(isOpen) {
+        if (isOpen) {
+            viewModel.clearProfileSettingsMessages()
+            viewModel.resetDataCorrectionState()
+        }
+    }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -1287,6 +1292,123 @@ fun ProfileSettingsSheet(
                 colors = ButtonDefaults.buttonColors(containerColor = Slate900)
             ) {
                 Text(stringResource(R.string.accountcente_save_backup_contact), fontWeight = FontWeight.Bold)
+            }
+
+            // --- INT-012: correct my details (a request, decided by an operator) ---
+            SheetSectionLabel("CORRECT MY DETAILS")
+            SheetInfoBox(
+                "If a detail on your record is wrong, send a correction request here. " +
+                    "Your record is not changed by this form: an operator checks the current " +
+                    "value and applies the correction. Identity documents, verification status " +
+                    "and account roles cannot be changed this way."
+            )
+            val correctionState by viewModel.dataCorrectionState.collectAsStateWithLifecycle()
+            var correctionField by remember(userProfile?.id, isOpen) { mutableStateOf("fullName") }
+            var correctedValue by remember(userProfile?.id, isOpen, correctionField) { mutableStateOf("") }
+            var correctionExplanation by remember(userProfile?.id, isOpen) { mutableStateOf("") }
+            val correctionFields = listOf(
+                "fullName" to "Full name",
+                "phoneNumber" to "Phone number",
+                "email" to "Email",
+                "district" to "District",
+                "neighborhood" to "Neighbourhood"
+            )
+            val correctionCurrentValue = when (correctionField) {
+                "fullName" -> userProfile?.fullName.orEmpty()
+                "phoneNumber" -> userProfile?.phoneNumber.orEmpty()
+                "district" -> userProfile?.district.orEmpty()
+                else -> ""
+            }
+            val isCorrectionSubmitting = correctionState is com.example.ui.viewmodel.DataCorrectionUiState.Submitting
+            correctionFields.forEach { (field, label) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !isCorrectionSubmitting) { correctionField = field },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(
+                        selected = correctionField == field,
+                        onClick = { correctionField = field },
+                        enabled = !isCorrectionSubmitting
+                    )
+                    Text(label, fontSize = 12.sp, color = Slate700)
+                }
+            }
+            OutlinedTextField(
+                value = correctedValue,
+                onValueChange = { if (it.length <= 200) correctedValue = it },
+                label = { Text("Correct value") },
+                supportingText = {
+                    Text(
+                        text = if (correctionCurrentValue.isNotBlank()) {
+                            "Currently on your record: $correctionCurrentValue"
+                        } else {
+                            "The server reads the current value from your record."
+                        },
+                        fontSize = 11.sp,
+                        color = Slate600
+                    )
+                },
+                singleLine = true,
+                enabled = !isCorrectionSubmitting,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = correctionExplanation,
+                onValueChange = { correctionExplanation = it },
+                label = { Text("Why is the current value wrong?") },
+                minLines = 2,
+                enabled = !isCorrectionSubmitting,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                onClick = {
+                    viewModel.requestDataCorrection(
+                        correctionField,
+                        correctedValue.trim(),
+                        correctionExplanation.trim()
+                    )
+                },
+                enabled = !isCorrectionSubmitting && correctedValue.isNotBlank() && correctionExplanation.isNotBlank(),
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Slate900)
+            ) {
+                Text(
+                    if (isCorrectionSubmitting) "Sending request..." else "Send correction request",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            when (val correction = correctionState) {
+                is com.example.ui.viewmodel.DataCorrectionUiState.Requested -> {
+                    Text(
+                        text = "Correction request recorded. An operator will check it against your record.",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = IndustrialEmeraldDark
+                    )
+                    OutlinedButton(
+                        onClick = { viewModel.withdrawDataCorrection(correction.requestId) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text("Withdraw this request", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                is com.example.ui.viewmodel.DataCorrectionUiState.Withdrawn -> {
+                    Text(
+                        text = "Correction request withdrawn.",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = IndustrialEmeraldDark
+                    )
+                }
+                is com.example.ui.viewmodel.DataCorrectionUiState.Failed -> {
+                    Text(correction.message, fontSize = 11.5.sp, color = RedDanger)
+                }
+                else -> Unit
             }
 
             // --- H5 (SKILL-003 wiring): Trade skills ---

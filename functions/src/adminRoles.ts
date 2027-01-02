@@ -330,7 +330,9 @@ export type SensitiveRecord =
   | "admin_dashboard_kyc_queue"
   | "admin_dashboard_training_queue"
   | "admin_dashboard_dispute_queue"
-  | "admin_dashboard_support_queue";
+  | "admin_dashboard_support_queue"
+  // REM-082: live-incident SUMMARY feed (state/timing only); precise location stays on getSosQueue.
+  | "admin_dashboard_sos_queue";
 
 const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   kyc_document: "kyc.document.read",
@@ -373,6 +375,7 @@ const RECORD_CAPABILITY: Readonly<Record<SensitiveRecord, AdminCapability>> = {
   admin_dashboard_training_queue: "verification.review",
   admin_dashboard_dispute_queue: "dispute.read",
   admin_dashboard_support_queue: "support.ticket.manage",
+  admin_dashboard_sos_queue: "incident.read",
   // NOTE: the invoice view reuses `payment_record` rather than adding a type. An invoice IS a payment
   // record, and a second type for the same fact would split the trail an auditor reads.
 

@@ -25,7 +25,7 @@ export interface ModuleDefinition {
   label: string;
   description: string;
   capability: OperatorCapability | null;
-  icon: "overview" | "workers" | "verification" | "training" | "jobs" | "disputes" | "support" | "audit";
+  icon: "overview" | "workers" | "verification" | "training" | "jobs" | "disputes" | "support" | "audit" | "sos";
   backend: "available" | "not-implemented";
 }
 
@@ -88,6 +88,14 @@ export const DASHBOARD_MODULES: readonly ModuleDefinition[] = [
     description: "Support ticket queue summaries",
     capability: "support.ticket.manage",
     icon: "support",
+    backend: "available",
+  },
+  {
+    id: "sos",
+    label: "SOS incidents",
+    description: "Live emergency incidents as a summary feed; precise location stays on the audited desk callable",
+    capability: "incident.read",
+    icon: "sos",
     backend: "available",
   },
   {

@@ -505,6 +505,9 @@ export interface PublicReviewInput {
   stars: unknown;
   text: unknown;
   createdAt: unknown;
+  /** GAP-013: the subject provider's single response, when one was recorded. */
+  providerResponse?: unknown;
+  providerResponseAt?: unknown;
 }
 
 export interface PublicReviewProjection {
@@ -512,6 +515,9 @@ export interface PublicReviewProjection {
   stars: number;
   text: string;
   createdAt: number;
+  /** Present only when a valid provider response exists; absent (not null) otherwise. */
+  providerResponse?: string;
+  providerResponseAt?: number;
   provenance: {
     source: "ratings.publiclySharedReview";
     sourceUpdatedAt: number;
@@ -535,11 +541,20 @@ export function projectPublicReviews(rows: readonly PublicReviewInput[], limit =
     if (typeof row.text !== "string" || !row.text.trim()) continue;
     if (!Number.isSafeInteger(row.createdAt) || Number(row.createdAt) <= 0) continue;
     const createdAt = Number(row.createdAt);
+    // GAP-013: surface the provider's one response only when it is well-formed AND cannot predate
+    // the review it answers. A malformed stored response is omitted, never repaired into view.
+    const providerResponseText = typeof row.providerResponse === "string" ? row.providerResponse.trim() : "";
+    const providerResponseAt = Number(row.providerResponseAt);
+    const validProviderResponse = providerResponseText.length > 0
+      && providerResponseText.length <= 1_000
+      && Number.isSafeInteger(providerResponseAt)
+      && providerResponseAt >= createdAt;
     result.push({
       publicReviewId: row.publicReviewId,
       stars: row.stars,
       text: row.text.trim().slice(0, 1_000),
       createdAt,
+      ...(validProviderResponse ? { providerResponse: providerResponseText, providerResponseAt } : {}),
       provenance: {
         source: "ratings.publiclySharedReview",
         sourceUpdatedAt: createdAt,

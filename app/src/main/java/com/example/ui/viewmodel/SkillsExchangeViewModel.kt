@@ -74,6 +74,8 @@ import com.example.data.remote.IdentityLinkRules
 import com.example.data.remote.IncidentSubmissionOutcome
 import com.example.data.remote.ReviewModerationOutcome
 import com.example.data.remote.ReviewReportOutcome
+import com.example.data.remote.ReviewResponseOutcome
+import com.example.data.remote.DataCorrectionOutcome
 import com.example.data.remote.GeminiAudioTranscriptionService
 import com.example.data.remote.GeminiMapsGroundingService
 import com.example.data.remote.MapsGroundingResult
@@ -318,6 +320,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     val profilePhotoError = MutableStateFlow<String?>(null)
     val backupContactError = MutableStateFlow<String?>(null)
     val profileSettingsSuccess = MutableStateFlow<String?>(null)
+    val dataCorrectionState = MutableStateFlow<DataCorrectionUiState>(DataCorrectionUiState.Idle)
+    private var dataCorrectionGeneration = 0L
 
     val filterState = MutableStateFlow(FilterState())
     val gpsLocationState = MutableStateFlow(GpsLocationState())
@@ -336,6 +340,8 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     private var publicProviderContactMessagesJob: kotlinx.coroutines.Job? = null
     val reviewReportState = MutableStateFlow<ReviewReportUiState>(ReviewReportUiState.Idle)
     private var reviewReportGeneration = 0L
+    val reviewResponseState = MutableStateFlow<ReviewResponseUiState>(ReviewResponseUiState.Idle)
+    private var reviewResponseGeneration = 0L
     private val publicDirectoryMutex = Mutex()
     private var publicDirectoryGeneration = 0L
     private var publicProfileGeneration = 0L
@@ -4600,6 +4606,66 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     /**
+     * INT-012: request a correction to one correctable field of the caller's own record.
+     *
+     * A request, not an edit: the server reads the current value itself, validates the field, and
+     * an operator decides. The UI therefore never writes a corrected value locally -- [Requested]
+     * carries the request id so the person can withdraw it while it is still open.
+     */
+    fun requestDataCorrection(field: String, requestedValue: String, explanation: String) {
+        if (dataCorrectionState.value is DataCorrectionUiState.Submitting) return
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            dataCorrectionState.value = DataCorrectionUiState.Failed("Sign in to request a correction.")
+            return
+        }
+        val generation = ++dataCorrectionGeneration
+        viewModelScope.launch {
+            dataCorrectionState.value = DataCorrectionUiState.Submitting
+            val outcome = repository.requestDataCorrection(field, requestedValue, explanation)
+            if (generation != dataCorrectionGeneration || currentAuthenticatedUid() != actorUid) return@launch
+            dataCorrectionState.value = when (outcome) {
+                is DataCorrectionOutcome.Requested ->
+                    DataCorrectionUiState.Requested(outcome.requestId, outcome.dueAtMillis)
+                is DataCorrectionOutcome.Withdrawn ->
+                    DataCorrectionUiState.Withdrawn(outcome.requestId)
+                is DataCorrectionOutcome.Rejected ->
+                    DataCorrectionUiState.Failed(outcome.message)
+            }
+        }
+    }
+
+    /** INT-012: withdraw your own still-open correction request. */
+    fun withdrawDataCorrection(requestId: String) {
+        if (dataCorrectionState.value is DataCorrectionUiState.Submitting) return
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            dataCorrectionState.value = DataCorrectionUiState.Failed("Sign in to withdraw a correction request.")
+            return
+        }
+        val generation = ++dataCorrectionGeneration
+        viewModelScope.launch {
+            dataCorrectionState.value = DataCorrectionUiState.Submitting
+            val outcome = repository.withdrawDataCorrection(requestId)
+            if (generation != dataCorrectionGeneration || currentAuthenticatedUid() != actorUid) return@launch
+            dataCorrectionState.value = when (outcome) {
+                is DataCorrectionOutcome.Requested ->
+                    DataCorrectionUiState.Requested(outcome.requestId, outcome.dueAtMillis)
+                is DataCorrectionOutcome.Withdrawn ->
+                    DataCorrectionUiState.Withdrawn(outcome.requestId)
+                is DataCorrectionOutcome.Rejected ->
+                    DataCorrectionUiState.Failed(outcome.message)
+            }
+        }
+    }
+
+    /** INT-012: clear a correction outcome once it has been read or the sheet closes. */
+    fun resetDataCorrectionState() {
+        dataCorrectionGeneration++
+        dataCorrectionState.value = DataCorrectionUiState.Idle
+    }
+
+    /**
      * Uploads the pending gallery selection to Firebase Storage `avatars/{uid}/`
      * (owner-only write, public read) and stores the returned download URL on the user's
      * own profile in Room + Firestore. Replaces any previous photo by overwriting the
@@ -7114,6 +7180,35 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     }
 
     /**
+     * GAP-013: respond to a review about the caller, who must be its subject.
+     *
+     * Mirrors [reportReviewForModeration]: a generation counter so a stale result from a previous
+     * profile visit cannot land on the current one, and a `Responding` guard so a fast double tap
+     * cannot fire two calls (the server would refuse the second, but the user should not have to
+     * learn that from an error).
+     */
+    fun respondToReview(reviewId: String, response: String) {
+        if (reviewResponseState.value is ReviewResponseUiState.Responding) return
+        val actorUid = currentAuthenticatedUid()
+        if (actorUid == null) {
+            reviewResponseState.value = ReviewResponseUiState.Failed("Sign in to respond to a review.")
+            return
+        }
+        val generation = ++reviewResponseGeneration
+        viewModelScope.launch {
+            reviewResponseState.value = ReviewResponseUiState.Responding
+            val outcome = repository.respondToReview(reviewId, response)
+            if (generation != reviewResponseGeneration || currentAuthenticatedUid() != actorUid) return@launch
+            when (outcome) {
+                is ReviewResponseOutcome.Responded ->
+                    reviewResponseState.value = ReviewResponseUiState.Responded(outcome.message)
+                is ReviewResponseOutcome.Rejected ->
+                    reviewResponseState.value = ReviewResponseUiState.Failed(outcome.message)
+            }
+        }
+    }
+
+    /**
      * REM-128: report a specific message inside a job.
      *
      * Returns immediately while a report is in flight. That guard is the duplicate-submission
@@ -7176,6 +7271,12 @@ class SkillsExchangeViewModel(application: Application) : AndroidViewModel(appli
     fun resetReviewReportState() {
         reviewReportGeneration++
         reviewReportState.value = ReviewReportUiState.Idle
+    }
+
+    /** GAP-013: clear a review-response outcome once the user has read it. */
+    fun resetReviewResponseState() {
+        reviewResponseGeneration++
+        reviewResponseState.value = ReviewResponseUiState.Idle
     }
 
     /**
@@ -7798,6 +7899,23 @@ sealed interface ReviewReportUiState {
     data object Filing : ReviewReportUiState
     data class Filed(val message: String) : ReviewReportUiState
     data class Failed(val message: String) : ReviewReportUiState
+}
+
+/** INT-012: where a data-correction request has got to. [Requested] never claims the record changed. */
+sealed interface DataCorrectionUiState {
+    data object Idle : DataCorrectionUiState
+    data object Submitting : DataCorrectionUiState
+    data class Requested(val requestId: String, val dueAtMillis: Long?) : DataCorrectionUiState
+    data class Withdrawn(val requestId: String) : DataCorrectionUiState
+    data class Failed(val message: String) : DataCorrectionUiState
+}
+
+/** GAP-013: where posting the provider's one response to a review has got to. */
+sealed interface ReviewResponseUiState {
+    data object Idle : ReviewResponseUiState
+    data object Responding : ReviewResponseUiState
+    data class Responded(val message: String) : ReviewResponseUiState
+    data class Failed(val message: String) : ReviewResponseUiState
 }
 
 /**

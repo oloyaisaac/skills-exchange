@@ -1157,6 +1157,18 @@
     <string name="review_report_reason_personal_information">Personal information</string>
     <string name="review_report_reason_spam">Spam or advertising</string>
     <string name="review_report_reason_off_topic">Off topic</string>
+    <!-- GAP-013: the provider a review is about posts one response. The server enforces one-per-review and refuses over-length text rather than truncating it. -->
+    <string name="review_response_action">Respond to this review</string>
+    <string name="review_response_yours">Your response</string>
+    <string name="review_response_sheet_title">RESPOND TO REVIEW</string>
+    <string name="review_response_hint">You get one response per review, and it cannot be edited afterwards. It appears under the review on your profile.</string>
+    <string name="review_response_label">Your response</string>
+    <string name="review_response_length">%1$d / 1000</string>
+    <string name="review_response_send">Post response</string>
+    <string name="review_response_cancel">Cancel</string>
+    <string name="review_response_ok">Response posted</string>
+    <string name="review_response_failed">Response not posted</string>
+    <string name="review_response_dismiss">Dismiss</string>
     <string name="public_provider_cached_reviews_withheld">Written reviews are hidden on this older cached profile because it cannot confirm the author’s public-sharing consent. Use a current public provider profile for reviews shared with consent.</string>
 
     <!--

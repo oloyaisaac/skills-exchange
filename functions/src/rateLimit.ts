@@ -157,6 +157,9 @@ export const RATE_POLICIES: Record<string, RatePolicy> = {
   // Review and safety reports create human-triage work; bounded while allowing a person to report
   // several genuine issues without making an emergency report impossible to file.
   reportReview: { limit: 10, windowMs: 60_000 },
+  // GAP-013: one response per review is enforced by the write itself; this bounds retry loops and
+  // probing of other people's review ids, at the same rate as reporting.
+  respondToReview: { limit: 10, windowMs: 60_000 },
   reportIncident: { limit: 10, windowMs: 60_000 },
   getMySafetyRestrictions: { limit: 30, windowMs: 60_000 },
   // SMS has a per-message cost; the OTP path has its own stricter model and is not listed here.

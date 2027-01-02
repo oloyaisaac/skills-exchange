@@ -8,6 +8,9 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   RETENTION_POLICY,
@@ -232,4 +235,61 @@ test("retention: the job is found from the path when the document carries no job
 test("retention: an explicit jobId wins over the path", () => {
   // A document that names its job is authoritative; guessing from the path would be a second answer.
   assert.equal(jobIdOf({ id: "d1", path: "jobs/other/messages/d1", data: { jobId: "job_real" } }), "job_real");
+});
+
+// INT-011: the sweep planner itself honours the hold, before the clock. Until this slice the hold
+// was applied only by execution-loop glue in `index.ts` -- correct, but not unit-testable, and a
+// refactor there could silently drop it. The planner is the pure core every category flows through.
+test("INT-011: a held record survives an expired period in an ANONYMISE category", () => {
+  const docs = [
+    { id: "held", path: "jobs/job_open/messages/held", data: { timestamp: NOW - 900 * DAY } },
+    { id: "free", path: "jobs/job_closed/messages/free", data: { timestamp: NOW - 900 * DAY } },
+  ];
+  const plan = planRetentionSweep({
+    categoryId: "chat_messages",
+    now: NOW,
+    docs,
+    heldPaths: new Set(["jobs/job_open/messages/held"]),
+  });
+  assert.deepEqual(plan.anonymiseIds, ["free"], "only the unheld expired record is planned");
+  assert.equal(plan.retained, 1, "the held record counts as retained, not skipped silently");
+
+  // Control: without the hold both expired records are planned -- the hold, not the clock, saved one.
+  const control = planRetentionSweep({ categoryId: "chat_messages", now: NOW, docs });
+  assert.deepEqual(control.anonymiseIds, ["held", "free"]);
+  assert.equal(control.retained, 0);
+});
+
+test("INT-011: a held record survives an expired period in a PURGE category", () => {
+  const docs = [{ id: "n1", data: { createdAt: NOW - 400 * DAY } }];
+  const held = planRetentionSweep({ categoryId: "notifications", now: NOW, docs, heldIds: new Set(["n1"]) });
+  assert.deepEqual(held.purgeIds, [], "a held notification is never planned for purge, however old");
+  assert.equal(held.retained, 1);
+  const control = planRetentionSweep({ categoryId: "notifications", now: NOW, docs });
+  assert.deepEqual(control.purgeIds, ["n1"], "unheld, the same record is purged on schedule");
+});
+
+test("INT-011: a hold is scoped by path, so a same-id sibling in another job still sweeps", () => {
+  // Collection-group sweep: both jobs hold a message with id "abc". Holding job_open's must not
+  // retain job_closed's, and the plan may carry the bare id once for the free sibling -- the
+  // execution loop's per-path check is what then skips the held ref (index.ts pin below).
+  const docs = [
+    { id: "abc", path: "jobs/job_open/messages/abc", data: { timestamp: NOW - 900 * DAY } },
+    { id: "abc", path: "jobs/job_closed/messages/abc", data: { timestamp: NOW - 900 * DAY } },
+  ];
+  const plan = planRetentionSweep({
+    categoryId: "chat_messages",
+    now: NOW,
+    docs,
+    heldPaths: new Set(["jobs/job_open/messages/abc"]),
+  });
+  assert.deepEqual(plan.anonymiseIds, ["abc"], "the free sibling is planned exactly once");
+  assert.equal(plan.retained, 1, "the held sibling is retained by the planner");
+});
+
+test("INT-011: the scheduled sweep passes dispute holds into the planner", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  const index = fs.readFileSync(path.join(root, "functions/src/index.ts"), "utf8");
+  assert.match(index, /heldPaths: heldIds/, "applyRetentionPolicy must feed idsUnderActiveDispute into planRetentionSweep");
+  assert.match(index, /path: candidate\.ref\.path/, "candidates must carry their path so holds scope per document");
 });

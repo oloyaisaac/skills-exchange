@@ -133,6 +133,15 @@ object CallableContracts {
             ),
             optional = mapOf("evidenceRef" to CallableValueType.STRING)
         ),
+        // GAP-013: the provider a review is about posts one response. Subject-only and
+        // one-per-review are enforced by the server in a transaction; the contract only bounds shape.
+        CallableContract(
+            name = "respondToReview",
+            required = mapOf(
+                "reviewId" to CallableValueType.STRING,
+                "response" to CallableValueType.STRING
+            )
+        ),
         CallableContract(
             name = "decideReviewReport",
             required = mapOf(
@@ -689,6 +698,20 @@ object CallableContracts {
         // Before this it took no argument at all, which is the shape of a button rather than a control.
         CallableContract(
             name = "exportMyData",
+            required = mapOf("requestId" to CallableValueType.STRING)
+        ),
+        // INT-012: rectification as a request. The server reads the current value itself and
+        // validates the field against its allowlist, so the contract carries no currentValue.
+        CallableContract(
+            name = "requestDataCorrection",
+            required = mapOf(
+                "field" to CallableValueType.STRING,
+                "requestedValue" to CallableValueType.STRING,
+                "explanation" to CallableValueType.STRING
+            )
+        ),
+        CallableContract(
+            name = "withdrawDataCorrection",
             required = mapOf("requestId" to CallableValueType.STRING)
         ),
         // Requirement 38: referral foundation. No reward amounts are configured, and nothing here pays.

@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   ADMIN_CAPABILITIES,
@@ -221,4 +224,29 @@ test("revoking the last role leaves the actor with nothing", () => {
   const s = actor(["super_admin"]);
   assert.equal(canChangeRoles(s, "other", []).ok, true);
   assert.equal(can({ uid: "other", roles: [] }, "audit.read"), false);
+});
+
+// SAFETY-013: deciding a safety appeal belongs to appeal.decide (dispute_investigator), not to
+// incident.investigate (safety_officer). The capability core refuses the safety officer; the
+// callable's refusal message names the missing capability; the enforcement guard pins the call site.
+test("SAFETY-013: a safety_officer is refused appeal.decide, a dispute_investigator is allowed", () => {
+  assert.deepEqual(
+    authorize(actor(["safety_officer"]), "appeal.decide"),
+    { ok: false, reason: "NOT_GRANTED" },
+  );
+  assert.deepEqual(
+    authorize(actor(["dispute_investigator"]), "appeal.decide"),
+    { ok: true, capability: "appeal.decide" },
+  );
+  assert.equal(capabilitiesFor(["safety_officer"]).has("incident.investigate"), true,
+    "control: the safety officer still holds the investigation capability this was confused with");
+});
+
+test("SAFETY-013: decideSafetyAppeal authorizes on appeal.decide and the refusal names it", () => {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+  const index = fs.readFileSync(path.join(root, "functions/src/index.ts"), "utf8");
+  const segment = index.slice(index.indexOf("export const decideSafetyAppeal"));
+  assert.match(segment, /requireCapability\(context, "appeal\.decide"\)/);
+  assert.match(index, /This action needs the "\$\{capability\}" capability\. You hold:/,
+    "the refusal message names the capability that is missing");
 });

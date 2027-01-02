@@ -203,6 +203,33 @@ sealed interface ReviewReportOutcome {
 }
 
 /**
+ * GAP-013: what happened to a provider's response to a review about them.
+ *
+ * One response per review, enforced server-side: a second attempt is [Rejected], never an
+ * overwrite, so this type deliberately has no "updated" variant.
+ */
+sealed interface ReviewResponseOutcome {
+    data class Responded(val message: String) : ReviewResponseOutcome
+
+    data class Rejected(val message: String) : ReviewResponseOutcome
+}
+
+/**
+ * INT-012: what happened to a data-correction request.
+ *
+ * A correction is a REQUEST, not a write: the server validates the field against its allowlist,
+ * reads the current value itself, and an operator decides. [Requested] therefore carries only the
+ * request id and its due date -- never a claim that the record has changed.
+ */
+sealed interface DataCorrectionOutcome {
+    data class Requested(val requestId: String, val dueAtMillis: Long?) : DataCorrectionOutcome
+
+    data class Withdrawn(val requestId: String) : DataCorrectionOutcome
+
+    data class Rejected(val message: String) : DataCorrectionOutcome
+}
+
+/**
  * REVIEW-MOD: the result of moderating a review. Admin-only, and the only call that can change what a
  * profile shows.
  *
