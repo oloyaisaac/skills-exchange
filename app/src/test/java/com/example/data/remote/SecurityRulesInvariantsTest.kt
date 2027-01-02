@@ -119,7 +119,8 @@ class SecurityRulesInvariantsTest {
     @Test
     fun `profile erasure stays fresh-auth while decision records require server erasure`() {
         val users = block(firestore, "match /users/{userId}")
-        assertTrue(users.contains("allow delete: if isDocOwner(userId) && hasFreshAuth()"))
+        assertTrue(users.contains("allow delete: if isDocOwner(userId) && !accountDeletionLocked(userId) && hasFreshAuth()"))
+        assertTrue(users.contains("hasNoLegacyEnforcementHoldOnProfileDelete()"))
         for (name in listOf("worker_kyc", "worker_training")) {
             val record = block(firestore, "match /$name/{userId}")
             assertTrue("$name erasure is a server workflow", record.contains("allow delete: if false;"))

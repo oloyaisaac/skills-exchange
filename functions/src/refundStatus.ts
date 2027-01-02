@@ -9,6 +9,7 @@
 // provider-confirmed refund, which is what the release, the advance and the ledger must work from.
 
 import { hasEscrowApplicationTimestamp, hasRecordedEscrowApplication, type CollectionEvidenceView } from "./collectionEvidence";
+import { summariseRefundHistory } from "./refund";
 
 export type RefundFundingFailure =
   | "invalid_job_binding"
@@ -25,6 +26,67 @@ export type RefundFundingFailure =
 export type RefundFundingResolution =
   | { kind: "VERIFIED"; collectionId: string; fundedUgx: number }
   | { kind: "RECONCILIATION_REQUIRED"; reason: RefundFundingFailure };
+
+export interface RefundEffectHistoryRow {
+  id: unknown;
+  amount?: unknown;
+  status?: unknown;
+}
+
+export type RefundEffectHistoryResolution =
+  | { kind: "VERIFIED"; previouslyRefundedUgx: number }
+  | {
+      kind: "RECONCILIATION_REQUIRED";
+      reason: "invalid_refund_reference" | "invalid_history" | "failed_history_requires_reconciliation";
+    };
+
+function isSafeRefundDocumentId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.trim() === value && !value.includes("/");
+}
+
+/**
+ * Resolve the prior refund amount used by the escrow-effect reader.
+ *
+ * Every refund state other than FAILED is conservatively counted against the remaining balance,
+ * including RESERVED, PENDING, NEEDS_RECONCILIATION, and previously unknown states. FAILED is not
+ * proof that no money moved, so any prior positive FAILED row requires reconciliation rather than a
+ * guessed payable balance. Malformed rows and unsafe totals also remain review-only. The current
+ * provider-confirmed operation is excluded by its immutable document id and is added exactly once by
+ * `applyRefundToEscrow`, even when another status writer has left that same row with a conflicting label.
+ */
+export function resolveRefundEffectHistory(
+  rows: unknown,
+  currentRefundRef: unknown,
+): RefundEffectHistoryResolution {
+  if (!isSafeRefundDocumentId(currentRefundRef)) {
+    return { kind: "RECONCILIATION_REQUIRED", reason: "invalid_refund_reference" };
+  }
+  if (!Array.isArray(rows)) {
+    return { kind: "RECONCILIATION_REQUIRED", reason: "invalid_history" };
+  }
+
+  const seen = new Set<string>();
+  const priorRows: Array<{ amount: unknown; status: unknown }> = [];
+  for (const row of rows) {
+    if (row === null || typeof row !== "object" || Array.isArray(row) ||
+        !isSafeRefundDocumentId(row.id) || seen.has(row.id)) {
+      return { kind: "RECONCILIATION_REQUIRED", reason: "invalid_history" };
+    }
+    seen.add(row.id);
+    if (row.id !== currentRefundRef) priorRows.push({ amount: row.amount, status: row.status });
+  }
+
+  let summary: ReturnType<typeof summariseRefundHistory>;
+  try {
+    summary = summariseRefundHistory(priorRows);
+  } catch {
+    return { kind: "RECONCILIATION_REQUIRED", reason: "invalid_history" };
+  }
+  if (summary.failedUgx > 0) {
+    return { kind: "RECONCILIATION_REQUIRED", reason: "failed_history_requires_reconciliation" };
+  }
+  return { kind: "VERIFIED", previouslyRefundedUgx: summary.settledOrInFlightUgx };
+}
 
 /**
  * Reconcile the funded-amount reader used after a provider-confirmed refund.

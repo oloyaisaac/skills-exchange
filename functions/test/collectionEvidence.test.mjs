@@ -31,12 +31,14 @@ test("FULL-001: historical SUCCESS and unversioned SUCCESSFUL are never silently
 });
 
 test("FULL-010: a truthy escrow marker is not an application timestamp", () => {
-  for (const escrowLockedAt of [0, -1, Infinity, NaN, true, "1234", {}, { toMillis: () => "1234" }, { toMillis: () => { throw Error("bad timestamp"); } }]) {
+  for (const escrowLockedAt of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, Infinity, NaN, true, "1234", {}, { toMillis: () => "1234" }, { toMillis: () => { throw Error("bad timestamp"); } }]) {
     const row = { ...verified, escrowLockedAt };
     assert.equal(hasRecordedEscrowApplication(row), false);
     assert.equal(decideRefund(row, 10000).kind, "REJECT");
   }
   assert.equal(hasRecordedEscrowApplication({ ...verified, escrowLockedAt: { toMillis: () => 1234 } }), true);
+  assert.equal(hasRecordedEscrowApplication({ ...verified, escrowLockedAt: { toMillis: () => 1234.5 } }), true,
+    "a Firestore Timestamp's valid sub-millisecond precision is not rounded away");
 });
 
 test("FULL-010: refund inputs cannot coerce currency or fractional/string monetary values", () => {
@@ -116,6 +118,8 @@ test("FULL-001: fee link rejects missing, mismatched, legacy, and unverified col
     { name: "unsupported evidence version", row: { ...canonical, successEvidenceVersion: 2 } },
     { name: "missing escrow application", row: { ...canonical, escrowLockedAt: null } },
     { name: "invalid escrow timestamp", row: { ...canonical, escrowLockedAt: true } },
+    { name: "fractional numeric escrow timestamp", row: { ...canonical, escrowLockedAt: 1.5 } },
+    { name: "unsafe numeric escrow timestamp", row: { ...canonical, escrowLockedAt: Number.MAX_SAFE_INTEGER + 1 } },
     { name: "invalid Timestamp value", row: { ...canonical, escrowLockedAt: { toMillis: () => 0 } } },
   ];
 

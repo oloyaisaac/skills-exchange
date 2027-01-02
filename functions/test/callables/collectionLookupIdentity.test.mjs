@@ -65,17 +65,15 @@ test("FULL-058: lookup errors propagate rather than falling back to an unverifie
   assert.equal(store.writes.length, 0);
 });
 
-test("FULL-058: actual mapper and confirmation hold malformed provider identities without config or provider contact", async () => {
+test("FULL-058: D-86 refuses unresolved rows with malformed provider identities without changing them", async () => {
   for (const providerReferenceId of [42, true, ["ref"], null, "", " ref"]) {
-    const { store, poll } = await fixture({ payment: row({ status: "PENDING", providerReferenceId }) });
-    const out = await poll("payment");
-    assert.equal(out.status, "NEEDS_RECONCILIATION");
-    assert.equal(out.escrowLocked, false);
-    assert.match(out.message, /Do not retry payment/);
-    const payment = store.rows("momo_transactions").get("payment");
-    assert.equal(payment.lastStatusCheckReason, "invalid_stored_provider_reference");
-    assert.equal(payment.successEvidenceVersion, undefined);
-    assert.deepEqual(payment.providerReferenceId, providerReferenceId, "hold must not rewrite the original identity evidence");
+    const original = row({ status: "PENDING", providerReferenceId });
+    const { store, poll } = await fixture({ payment: original });
+    await assert.rejects(poll("payment"), e => e.code === "failed-precondition" &&
+      /automated collection status verification is unavailable/i.test(e.message));
+    assert.deepEqual(store.rows("momo_transactions").get("payment"), original,
+      "disabled verification must preserve malformed identity evidence read-only");
+    assert.equal(store.writes.length, 0);
     assert.equal(store.rows("jobs").size, 0);
   }
 });

@@ -141,6 +141,66 @@ test("GAP-011 context snapshots exact server price and party bindings without re
     .pricingStatus, "REQUIRES_RECONCILIATION");
   assert.equal(buildCollectionReceiptContext(pricingJob({ pricingSnapshotSource: undefined }), PAYER_UID, JOB_ID, AMOUNT)
     .pricingStatus, "REQUIRES_RECONCILIATION");
+
+  const canonical = buildCollectionReceiptContext(pricingJob({
+    assignedProviderUid: WORKER_UID,
+    assignedProviderId: "provider_catalogue_42",
+    assignedWorkerId: "stale_worker_alias",
+    assignedProvider: "another_legacy_alias",
+  }), PAYER_UID, JOB_ID, AMOUNT);
+  assert.equal(canonical.workerUid, WORKER_UID,
+    "the canonical assigned worker UID is authoritative even when legacy/catalogue aliases differ");
+  const receipt = buildCollectionPaymentReceipt({
+    ...verifiedPayment(),
+    receiptContext: canonical,
+  }, { confirmedAtMillis: NOW, escrowLocked: true, escrowLockReason: "locked" });
+  assert.equal(receipt?.parties.workerUid, WORKER_UID,
+    "the committed receipt carries the same canonical worker party as the context");
+
+  const malformedCanonical = buildCollectionReceiptContext(pricingJob({
+    assignedProviderUid: "invalid/worker-path",
+    assignedProviderId: WORKER_UID,
+    assignedWorkerId: WORKER_UID,
+  }), PAYER_UID, JOB_ID, AMOUNT);
+  assert.equal(malformedCanonical.workerUid, null,
+    "a malformed present canonical UID must not fall back to stale legacy identity");
+
+  const legacyAliases = {
+    assignedProviderId: WORKER_UID,
+    assignedWorkerId: WORKER_UID,
+    assignedProvider: WORKER_UID,
+  };
+  const legacy = buildCollectionReceiptContext(pricingJob({
+    ...legacyAliases,
+    assignedProviderUid: undefined,
+  }), PAYER_UID, JOB_ID, AMOUNT);
+  assert.equal(legacy.workerUid, WORKER_UID,
+    "safe unanimous legacy aliases remain supported when the canonical UID is absent");
+
+  const emptyCanonical = buildCollectionReceiptContext(pricingJob({
+    ...legacyAliases,
+    assignedProviderUid: "",
+  }), PAYER_UID, JOB_ID, AMOUNT);
+  assert.equal(emptyCanonical.workerUid, WORKER_UID,
+    "an empty canonical UID uses safe unanimous legacy aliases");
+
+  for (const malformedCanonicalUid of [false, 0]) {
+    const malformedFalsyCanonical = buildCollectionReceiptContext(pricingJob({
+      ...legacyAliases,
+      assignedProviderUid: malformedCanonicalUid,
+    }), PAYER_UID, JOB_ID, AMOUNT);
+    assert.equal(malformedFalsyCanonical.workerUid, null,
+      `malformed canonical UID ${String(malformedCanonicalUid)} must not be treated as absent`);
+  }
+
+  const conflictingLegacy = buildCollectionReceiptContext(pricingJob({
+    assignedProviderUid: "",
+    assignedProviderId: WORKER_UID,
+    assignedWorkerId: "stale_worker_alias",
+    assignedProvider: WORKER_UID,
+  }), PAYER_UID, JOB_ID, AMOUNT);
+  assert.equal(conflictingLegacy.workerUid, null,
+    "conflicting legacy aliases do not guess a worker when the canonical UID is empty");
 });
 
 test("GAP-011 receipt pricing requires a known server-writer source", () => {

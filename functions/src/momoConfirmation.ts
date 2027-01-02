@@ -406,6 +406,11 @@ export interface ConfirmationDeps {
   loadConfig(env: Record<string, string | undefined>): MomoConfigLike | { error: string };
   /** Load the durable transaction record by platform reference (doc id or providerReferenceId). */
   loadStoredTransaction(ref: string): Promise<StoredCollectionRecord | null>;
+  /**
+   * Explicit server-composition gate. Must be true before this pure core may request provider status;
+   * omission or false keeps collection verification unavailable.
+   */
+  providerStatusQueryEnabled: boolean;
   /** Exchange API user credentials for a short-lived bearer token (server-side only). */
   acquireToken(config: MomoConfigLike): Promise<{ ok: true; token: string } | { ok: false; error: string }>;
   /** Authenticated provider status query for the stored provider reference id. */
@@ -442,7 +447,7 @@ export type ConfirmationOutcome =
     }
   | {
       ok: false;
-      error: { code: "unknown_reference" | "config_error" | "token_error" | "internal_error"; message: string };
+      error: { code: "unknown_reference" | "config_error" | "token_error" | "internal_error" | "provider_verification_disabled"; message: string };
     };
 
 /**
@@ -519,6 +524,18 @@ export async function verifyAndConfirmCollection(
           : "Payment confirmed by the provider, but escrow locking is not recorded. This payment needs attention. Do not retry."
         : confirmationMessageFor(storedStatus as ConfirmationStatus),
     };
+  }
+
+  // A provider status lookup can create success/failure evidence and commit an escrow effect. Keep the
+  // entire unresolved path read-only unless the server composition explicitly authorizes verification:
+  // even local reconciliation writes must not bypass the D-86 production gate. Tests of this pure core
+  // inject `true` with a synthetic provider and do not enable any deployed capability. Authenticated
+  // terminal reads above remain available and read-only when the gate is off.
+  if (deps.providerStatusQueryEnabled !== true) {
+    return { ok: false, error: {
+      code: "provider_verification_disabled",
+      message: "Automated collection status verification is unavailable; do not retry payment.",
+    } };
   }
 
   // FULL-058: malformed durable identity is not a provider outcome. Hold the exact snapshot

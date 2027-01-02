@@ -50,21 +50,18 @@ service cloud.firestore {
     }
 
     function enforcementDeadlinesAreValid(uid) {
+      // Use request.time as the default so an omitted capability key remains unrestricted, while an
+      // explicit null or any other malformed stored value fails the timestamp type check. The pure
+      // enforcement reader rejects explicit null too; Rules must not treat it as an absent deadline.
       return get(enforcementStatePath(uid)).data.restrictionUntil.keys().hasOnly([
           'sign_in', 'post_job', 'accept_job', 'send_message', 'receive_payout', 'submit_review'
         ]) &&
-        (get(enforcementStatePath(uid)).data.restrictionUntil.get('sign_in', null) == null ||
-          get(enforcementStatePath(uid)).data.restrictionUntil.get('sign_in', null) is timestamp) &&
-        (get(enforcementStatePath(uid)).data.restrictionUntil.get('post_job', null) == null ||
-          get(enforcementStatePath(uid)).data.restrictionUntil.get('post_job', null) is timestamp) &&
-        (get(enforcementStatePath(uid)).data.restrictionUntil.get('accept_job', null) == null ||
-          get(enforcementStatePath(uid)).data.restrictionUntil.get('accept_job', null) is timestamp) &&
-        (get(enforcementStatePath(uid)).data.restrictionUntil.get('send_message', null) == null ||
-          get(enforcementStatePath(uid)).data.restrictionUntil.get('send_message', null) is timestamp) &&
-        (get(enforcementStatePath(uid)).data.restrictionUntil.get('receive_payout', null) == null ||
-          get(enforcementStatePath(uid)).data.restrictionUntil.get('receive_payout', null) is timestamp) &&
-        (get(enforcementStatePath(uid)).data.restrictionUntil.get('submit_review', null) == null ||
-          get(enforcementStatePath(uid)).data.restrictionUntil.get('submit_review', null) is timestamp);
+        get(enforcementStatePath(uid)).data.restrictionUntil.get('sign_in', request.time) is timestamp &&
+        get(enforcementStatePath(uid)).data.restrictionUntil.get('post_job', request.time) is timestamp &&
+        get(enforcementStatePath(uid)).data.restrictionUntil.get('accept_job', request.time) is timestamp &&
+        get(enforcementStatePath(uid)).data.restrictionUntil.get('send_message', request.time) is timestamp &&
+        get(enforcementStatePath(uid)).data.restrictionUntil.get('receive_payout', request.time) is timestamp &&
+        get(enforcementStatePath(uid)).data.restrictionUntil.get('submit_review', request.time) is timestamp;
     }
 
     function enforcementAllows(uid, capability) {
@@ -725,6 +722,15 @@ service cloud.firestore {
       // verification just as effectively as an update would.
       return request.resource.data.keys()
         .hasAny(['workerKycStatus', 'isWorkerActivated', 'isProviderActivated', 'admin', 'trainingCompleted', 'phoneVerified', 'momoNumberVerified', 'momoNumber', 'momoNumberUpdatedAt', 'phoneNumberVerifiedAt', 'suspended', 'isSuspended', 'isRestricted']);
+    }
+
+    // Profile deletion is not a way to erase a server-owned legacy restriction and recreate an empty
+    // account. Missing fields are clear; literal false is clear; true, null, or any malformed present
+    // value remains a hold until an authorized server workflow handles the account.
+    function hasNoLegacyEnforcementHoldOnProfileDelete() {
+      return resource.data.get('suspended', false) == false &&
+        resource.data.get('isSuspended', false) == false &&
+        resource.data.get('isRestricted', false) == false;
     }
 
     // GAP-008 AC2: the age confirmation is SERVER-WRITTEN, so it is protected separately from the
@@ -1449,10 +1455,13 @@ service cloud.firestore {
       //
       // TASK-19: NOT while the identity is verified. Deleting the profile and recreating it was a way
       // to shed a verified legal name -- the create rule refuses a recreated document for a verified
-      // account, and this refuses the delete it would need. Account ERASURE is unaffected: it runs
-      // through `deleteMyAccount`, which writes with the Admin SDK and erases the `worker_kyc` record
-      // too, so a person can still leave the platform entirely.
-      allow delete: if isDocOwner(userId) && hasFreshAuth() && !isVerifiedIdentity(userId);
+      // account, and this refuses the delete it would need. It also refuses profile deletion while any
+      // legacy enforcement marker is true or malformed; otherwise a delete/recreate cycle could erase
+      // the only fail-closed hold before canonical reconciliation. Account ERASURE is unaffected: it runs
+      // through `deleteMyAccount`, which writes with the Admin SDK, erases the `worker_kyc` record too,
+      // and retains a deletion lock so the same UID cannot recreate a fresh profile.
+      allow delete: if isDocOwner(userId) && !accountDeletionLocked(userId) && hasFreshAuth() &&
+        !isVerifiedIdentity(userId) && hasNoLegacyEnforcementHoldOnProfileDelete();
 
       // REM-044: consent receipts are written only by the recordConsent callable (Admin SDK);
       // the account owner may read their history, nobody may edit or delete it from a client.

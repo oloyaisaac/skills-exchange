@@ -239,15 +239,38 @@ test("readJobRefundStatus: role scope and MFA both gate the admin refund path", 
   assert.match(errorCodeAndDetails(error).code, /permission-denied/);
 });
 
-test("read-only refund views do not assert unverified historical outcomes", async () => {
+test("refund status views do not coerce malformed amounts or assert unverified outcomes", async () => {
   for (const status of ["RESERVED", "PENDING", "SUCCESS", "FAILED", "NEEDS_RECONCILIATION", "UNKNOWN"]) {
     const seed = { jobs: { "JOB-1": { postedByUid: "owner_1" } }, refunds: {
       "REFUND-1": { jobId: "JOB-1", requestedBy: "owner_1", amount: 20000, status },
     } };
-    for (const [name, data] of [["readJobRefundStatus", { jobId: "JOB-1" }], ["readRefundStatus", { refundRef: "REFUND-1" }]]) {
+    for (const [name, data] of [
+      ["getRefundStatus", { refundRef: "REFUND-1" }],
+      ["readRefundStatus", { refundRef: "REFUND-1" }],
+      ["readJobRefundStatus", { jobId: "JOB-1" }],
+    ]) {
       const result = await runOn(seed, name, JOB_OWNER, data);
       assert.equal(result.status, "NEEDS_RECONCILIATION", `${name}: ${status}`);
+      assert.equal(result.amount, 20000, `${name} preserves the exact stored numeric amount`);
       assert.match(result.message, /do not assume/i);
+    }
+  }
+
+  // Persisted legacy rows are untrusted too: strings, booleans, null, nonpositive, fractional and
+  // unsafe amounts must not be converted into a plausible financial display value.
+  for (const amount of ["20000", true, null, 0, -1, 20000.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const seed = { jobs: { "JOB-1": { postedByUid: "owner_1" } }, refunds: {
+      "REFUND-1": { jobId: "JOB-1", requestedBy: "owner_1", amount, status: "PENDING" },
+    } };
+    for (const [name, data] of [
+      ["getRefundStatus", { refundRef: "REFUND-1" }],
+      ["readRefundStatus", { refundRef: "REFUND-1" }],
+      ["readJobRefundStatus", { jobId: "JOB-1" }],
+    ]) {
+      const error = await refused(runOn(seed, name, JOB_OWNER, data));
+      assert.ok(error, `${name} must reject stored amount ${String(amount)}`);
+      assert.match(errorCodeAndDetails(error).code, /failed-precondition/);
+      assert.match(error.message, /amount.*reconciliation/i);
     }
   }
 });

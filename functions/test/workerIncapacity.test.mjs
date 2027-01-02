@@ -13,6 +13,7 @@ import {
   recommendSettlement,
   resolve,
   withdraw,
+  participantUidsOf,
 } from "../lib/workerIncapacity.js";
 
 const NOW = 1_700_000_000_000;
@@ -89,6 +90,26 @@ test("someone who is not a party to the job cannot report on it", () => {
   });
   assert.equal(result.ok, false);
   assert.match(result.problems.join(" "), /not a party to this job/i);
+
+  assert.deepEqual(participantUidsOf({
+    postedByUid: "uid_resident",
+    assignedProviderUid: "uid_worker",
+    assignedProviderId: "stale_catalogue_alias",
+  }), ["uid_resident", "uid_worker"], "a valid canonical worker UID outranks legacy aliases");
+  for (const missingCanonicalUid of [undefined, null, ""]) {
+    assert.deepEqual(participantUidsOf({
+      postedByUid: "uid_resident",
+      assignedProviderUid: missingCanonicalUid,
+      assignedProviderId: "uid_worker",
+    }), ["uid_resident", "uid_worker"], "explicit legacy-missing markers retain alias compatibility");
+  }
+  for (const malformedCanonicalUid of [false, 0, " "]) {
+    assert.deepEqual(participantUidsOf({
+      postedByUid: "uid_resident",
+      assignedProviderUid: malformedCanonicalUid,
+      assignedProviderId: "uid_worker",
+    }), ["uid_resident"], "a malformed present canonical value cannot authorize a legacy participant alias");
+  }
 });
 
 test("a report must be bound to a job and an author", () => {

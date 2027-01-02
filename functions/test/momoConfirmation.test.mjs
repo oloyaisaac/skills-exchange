@@ -81,6 +81,7 @@ function makeDeps({ stored = storedTx(), provider = { kind: "ok", status: "PENDI
   const deps = {
     now: () => 1_700_000_000_500,
     loadConfig: (env) => loadMomoConfig(env),
+    providerStatusQueryEnabled: true,
     async loadStoredTransaction() {
       calls.load += 1;
       return current ? { ...current } : null;
@@ -760,4 +761,48 @@ test("FULL-060: recognized string status compatibility and historical terminal e
     const out = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, deps);
     assert.equal(out.status, expected);assert.equal(calls.query, 0);assert.deepEqual(calls.updates, []);
   }
+});
+
+test("D-86: disabled provider verification refuses unresolved rows before config/token/query/writes but preserves terminal reads", async () => {
+  const pending = makeDeps();
+  pending.deps.providerStatusQueryEnabled = false;
+  pending.deps.loadConfig = () => assert.fail("disabled verification must not load provider config");
+  const refused = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, pending.deps);
+  assert.deepEqual(refused, { ok: false, error: {
+    code: "provider_verification_disabled",
+    message: "Automated collection status verification is unavailable; do not retry payment.",
+  } });
+  assert.equal(pending.calls.load, 1);
+  assert.equal(pending.calls.token, 0);
+  assert.equal(pending.calls.query, 0);
+  assert.deepEqual(pending.calls.updates, []);
+  assert.deepEqual(pending.calls.locks, []);
+  assert.deepEqual(pending.calls.failures, []);
+  assert.equal(pending.getCurrent().status, "PENDING");
+
+  // A malformed reference used to take a local reconciliation-write branch before the feature gate.
+  // D-86 requires every unresolved row to stop read-only while provider verification is disabled.
+  const malformedReferenceRow = storedTx({ providerReferenceId: " " });
+  const malformedReference = makeDeps({ stored: malformedReferenceRow });
+  malformedReference.deps.providerStatusQueryEnabled = false;
+  malformedReference.deps.loadConfig = () => assert.fail("disabled verification must not load provider config");
+  const malformedRefused = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, malformedReference.deps);
+  assert.deepEqual(malformedRefused, refused);
+  assert.equal(malformedReference.calls.token, 0);
+  assert.equal(malformedReference.calls.query, 0);
+  assert.deepEqual(malformedReference.calls.updates, []);
+  assert.deepEqual(malformedReference.calls.locks, []);
+  assert.deepEqual(malformedReference.calls.failures, []);
+  assert.deepEqual(malformedReference.getCurrent(), malformedReferenceRow);
+
+  const terminal = makeDeps({ stored: storedTx({ status: "SUCCESSFUL", successEvidenceVersion: 1,
+    jobReferenceEvidenceVersion: 1, providerExternalId: JOB_ID, escrowLockedAt: 1234 }) });
+  terminal.deps.providerStatusQueryEnabled = false;
+  const readOnly = await verifyAndConfirmCollection({ transactionRef: TX_ID, env: SANDBOX_ENV }, terminal.deps);
+  assert.equal(readOnly.ok, true);
+  assert.equal(readOnly.status, "SUCCESSFUL");
+  assert.equal(readOnly.escrowLocked, true);
+  assert.equal(terminal.calls.token, 0);
+  assert.equal(terminal.calls.query, 0);
+  assert.deepEqual(terminal.calls.updates, []);
 });

@@ -348,12 +348,21 @@ test("the alias cannot bypass the freeze either", async () => {
   assert.match(refused.message, /medical emergency|paused|frozen/i);
 });
 
-test("a frozen job cannot be refunded either, so nobody settles it against an absent worker", async () => {
+test("refund callable refuses coercible amounts before the frozen-job guard", async () => {
   const { load } = withBackend(seeded({
     jobs: { job_1: job({ moneyMovementFrozen: true, incapacityReportId: "report_1" }) },
     momo_transactions: { tx_1: { jobId: "job_1", status: "SUCCESS", amount: 50_000 } },
   }));
   const { lib } = await load();
+  for (const amount of ["50000", true, null, 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const invalid = await refusal(
+      lib.refundEscrow.run({ jobId: "job_1", amount, reason: "resident asked" }, PAYMENTS)
+    );
+    assert.equal(invalid.code, "invalid-argument", `amount ${String(amount)} must not be coerced or accepted`);
+  }
+
+  // A valid typed amount still reaches the independent job-safety gate. No provider request or refund
+  // record is produced by this FakeFirestore-only fixture.
   const refused = await refusal(
     lib.refundEscrow.run({ jobId: "job_1", amount: 50_000, reason: "resident asked" }, PAYMENTS)
   );

@@ -90,6 +90,18 @@ test("an expired receive_payout deadline allows a new payout and advance reserva
   const advanceStore = storeWith({ restrictionUntil: { receive_payout: Date.now() - 60_000 } });
   assert.equal(await reserveMaterialAdvanceSlot(advanceStore, advanceInput, () => 1234), "reserved");
   assert.equal(advanceStore.rows("materialAdvances").has("job_1"), true);
+
+  // The transaction repeats the pure decision against fresh job data. A malformed present canonical
+  // UID must therefore refuse before creating an advance slot, even when legacy aliases name the
+  // expected worker.
+  for (const malformedCanonicalUid of [false, 0, " "]) {
+    const malformedStore = storeWith();
+    await malformedStore.collection("jobs").doc("job_1").update({
+      assignedProviderUid: malformedCanonicalUid,
+    });
+    assert.equal(await reserveMaterialAdvanceSlot(malformedStore, advanceInput, () => 1234), "job_changed");
+    assert.equal(malformedStore.rows("materialAdvances").has("job_1"), false);
+  }
 });
 
 test("missing, stale-schema, and UID-mismatched aggregate documents fail closed", async () => {

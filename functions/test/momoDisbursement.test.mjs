@@ -23,6 +23,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import {
   initiatePayout,
@@ -236,6 +237,19 @@ test("validate: canonical assigned worker and freeze outrank legacy payout field
   assert.equal(validatePayoutInput({ ...input, payeeWorkerId: "canonical-worker" }).ok, true);
   assert.equal(validatePayoutInput({ ...input, payeeWorkerId: WORKER_ID }).error.code, "worker_mismatch");
   assert.equal(validatePayoutInput({ ...input, payeeWorkerId: "canonical-worker", job: { ...job, moneyMovementFrozen: true } }).error.code, "invalid_job_state");
+
+  // A present but malformed canonical value must not be normalized into the legacy-alias branch.
+  // These fixtures deliberately keep the old aliases pointing at WORKER_ID, which the previous
+  // type/truthiness fallback accepted despite the canonical field being invalid.
+  for (const malformedCanonicalUid of [false, 0, " "]) {
+    const malformed = validatePayoutInput({
+      ...input,
+      job: { ...job, assignedProviderUid: malformedCanonicalUid },
+      payeeWorkerId: WORKER_ID,
+    });
+    assert.equal(malformed.ok, false, `canonical UID ${String(malformedCanonicalUid)} must fail closed`);
+    assert.equal(malformed.error.code, "worker_mismatch");
+  }
 });
 
 test("validate: job not in a payout-eligible status is rejected", () => {
@@ -439,9 +453,40 @@ function storedPayout(overrides = {}) {
   };
 }
 
-test("decide: provider PENDING stays PAYOUT_PENDING", () => {
+test("decide: provider PENDING stays pending only for the reserved reference", () => {
   const { newStatus } = decidePayoutStatus({ stored: storedPayout(), provider: { kind: "ok", status: "PENDING" } });
   assert.equal(newStatus, "PAYOUT_PENDING");
+
+  const mismatchedReference = decidePayoutStatus({
+    stored: storedPayout(),
+    provider: { kind: "ok", status: "PENDING", referenceId: "another-payout-reference" },
+  });
+  assert.deepEqual(mismatchedReference, {
+    newStatus: "NEEDS_RECONCILIATION",
+    reason: "reference_mismatch_provider_vs_stored",
+  });
+
+  for (const referenceId of [null, 42, true, {}, ["reference"]]) {
+    const malformedReference = decidePayoutStatus({
+      stored: storedPayout(),
+      provider: { kind: "ok", status: "PENDING", referenceId },
+    });
+    assert.deepEqual(malformedReference, {
+      newStatus: "NEEDS_RECONCILIATION",
+      reason: "reference_mismatch_provider_vs_stored",
+    }, `present malformed reference ${String(referenceId)} must not disappear as absent evidence`);
+  }
+
+  // The live adapter must preserve the raw optional field; type-filtering it to undefined would
+  // turn malformed provider evidence into an apparently omitted field before this decision runs.
+  const indexSource = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  const adapterStart = indexSource.indexOf("async queryProviderPayoutStatus(");
+  assert.notEqual(adapterStart, -1, "the provider status adapter must remain discoverable");
+  const adapterEnd = indexSource.indexOf("    /** Reserve once;", adapterStart);
+  assert.notEqual(adapterEnd, -1, "the provider status adapter boundary must remain explicit");
+  const adapterSource = indexSource.slice(adapterStart, adapterEnd);
+  assert.match(adapterSource, /referenceId:\s*resp\.data\.referenceId\s*,/,
+    "the adapter must pass through a present reference value without converting malformed values to undefined");
 });
 
 test("decide: provider SUCCESSFUL (+ consistent amount) -> PAYOUT_SUCCESSFUL", () => {
@@ -452,9 +497,97 @@ test("decide: provider SUCCESSFUL (+ consistent amount) -> PAYOUT_SUCCESSFUL", (
   assert.equal(newStatus, "PAYOUT_SUCCESSFUL");
 });
 
-test("decide: provider FAILED -> PAYOUT_FAILED", () => {
+test("decide: provider SUCCESSFUL without explicit amount or currency requires reconciliation", () => {
+  for (const provider of [
+    { kind: "ok", status: "SUCCESSFUL" },
+    { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT },
+    { kind: "ok", status: "SUCCESSFUL", currency: "UGX" },
+    { kind: "ok", status: "SUCCESSFUL", amount: null, currency: "UGX" },
+    { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT, currency: "" },
+  ]) {
+    const result = decidePayoutStatus({ stored: storedPayout(), provider });
+    assert.equal(result.newStatus, "NEEDS_RECONCILIATION");
+    assert.equal(result.reason, "incomplete_provider_success_evidence");
+  }
+});
+
+test("decide: provider SUCCESSFUL accepts only a positive whole-UGX amount", () => {
+  const exactDecimalString = decidePayoutStatus({
+    stored: storedPayout(),
+    provider: { kind: "ok", status: "SUCCESSFUL", amount: `${AMOUNT}.00`, currency: "UGX" },
+  });
+  assert.equal(exactDecimalString.newStatus, "PAYOUT_SUCCESSFUL");
+
+  for (const amount of [
+    true, [], {}, " 120000", "1e3", "0x1d4c0", "120000.000000000001",
+    "", 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, NaN, Infinity,
+  ]) {
+    const result = decidePayoutStatus({
+      stored: storedPayout(),
+      provider: { kind: "ok", status: "SUCCESSFUL", amount, currency: "UGX" },
+    });
+    assert.equal(result.newStatus, "NEEDS_RECONCILIATION", `amount ${String(amount)} must not establish success`);
+    assert.equal(result.reason, "invalid_provider_amount", `amount ${String(amount)} must fail closed`);
+  }
+});
+
+test("decide: provider and stored payout money must match as exact UGX amounts", () => {
+  const amountMismatch = decidePayoutStatus({
+    stored: storedPayout(),
+    provider: { kind: "ok", status: "SUCCESSFUL", amount: String(AMOUNT + 1), currency: "UGX" },
+  });
+  assert.equal(amountMismatch.newStatus, "NEEDS_RECONCILIATION");
+  assert.equal(amountMismatch.reason, "amount_mismatch_provider_vs_stored");
+
+  const currencyMismatch = decidePayoutStatus({
+    stored: storedPayout(),
+    provider: { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT, currency: "USD" },
+  });
+  assert.equal(currencyMismatch.newStatus, "NEEDS_RECONCILIATION");
+  assert.equal(currencyMismatch.reason, "currency_mismatch_provider_vs_stored");
+});
+
+test("decide: malformed stored payout amount, currency, or reference requires reconciliation", () => {
+  for (const amount of [undefined, null, true, "120000", 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, NaN, Infinity]) {
+    const result = decidePayoutStatus({
+      stored: storedPayout({ amount }),
+      provider: { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT, currency: "UGX" },
+    });
+    assert.equal(result.newStatus, "NEEDS_RECONCILIATION", `stored amount ${String(amount)} must fail closed`);
+    assert.equal(result.reason, "invalid_stored_amount_or_currency");
+  }
+  for (const currency of [undefined, null, "", "UGX ", "USD"]) {
+    const result = decidePayoutStatus({
+      stored: storedPayout({ currency }),
+      provider: { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT, currency: "UGX" },
+    });
+    assert.equal(result.newStatus, "NEEDS_RECONCILIATION", `stored currency ${String(currency)} must fail closed`);
+    assert.equal(result.reason, "invalid_stored_amount_or_currency");
+  }
+  for (const providerReferenceId of [undefined, null, false, 0, {}, [], "", " ", " ref", "ref "]) {
+    const result = decidePayoutStatus({
+      stored: storedPayout({ providerReferenceId }),
+      // A missing returned reference is still a supported response shape; invalid stored identity
+      // must fail independently instead of passing solely because provider amount/currency agree.
+      provider: { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT, currency: "UGX" },
+    });
+    assert.equal(result.newStatus, "NEEDS_RECONCILIATION", `stored reference ${String(providerReferenceId)} must fail closed`);
+    assert.equal(result.reason, "invalid_stored_provider_reference");
+  }
+});
+
+test("decide: provider FAILED applies only to the reserved reference", () => {
   const { newStatus } = decidePayoutStatus({ stored: storedPayout(), provider: { kind: "ok", status: "FAILED" } });
   assert.equal(newStatus, "PAYOUT_FAILED");
+
+  const mismatchedReference = decidePayoutStatus({
+    stored: storedPayout(),
+    provider: { kind: "ok", status: "FAILED", referenceId: "another-payout-reference" },
+  });
+  assert.deepEqual(mismatchedReference, {
+    newStatus: "NEEDS_RECONCILIATION",
+    reason: "reference_mismatch_provider_vs_stored",
+  });
 });
 
 test("decide: provider timeout requires reconciliation", () => {
@@ -474,7 +607,7 @@ test("decide: unreachable or unknown provider responses never establish payout f
 test("decide: provider SUCCESSFUL with manipulated amount -> NEEDS_RECONCILIATION", () => {
   const { newStatus, reason } = decidePayoutStatus({
     stored: storedPayout(),
-    provider: { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT + 1000 },
+    provider: { kind: "ok", status: "SUCCESSFUL", amount: AMOUNT + 1000, currency: "UGX" },
   });
   assert.equal(newStatus, "NEEDS_RECONCILIATION");
   assert.match(reason, /amount_mismatch/);

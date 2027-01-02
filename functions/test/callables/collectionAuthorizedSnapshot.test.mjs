@@ -57,22 +57,22 @@ test("FULL-059: a retargeted provider alias cannot switch confirmation to anothe
   assert.equal(store.reads.filter(r => r.collection === "momo_transactions").length, 1);
 });
 
-test("FULL-059: a stale authorized pending snapshot cannot hold a replacement record", async () => {
+test("FULL-059: disabled status verification cannot apply a stale reference hold to a replacement", async () => {
   const replacement = payment({ clientUid: "other", status: "PENDING", providerReferenceId: "replacement-reference" });
   const { store, poll } = await fixture({ payment: payment({ status: "PENDING", providerReferenceId: "" }) }, async db => {
     await db.doc("momo_transactions/payment").set(replacement);
   });
-  await assert.rejects(poll("payment"), e => e.code === "internal" && /changed.*Do not retry payment/s.test(e.message));
+  await assert.rejects(poll("payment"), e => e.code === "failed-precondition" && /automated collection status verification is unavailable/i.test(e.message));
   assert.deepEqual(store.rows("momo_transactions").get("payment"), replacement);
   assert.equal(store.writes.filter(w => w.update === true).length, 0);
   assert.equal(store.writes.length, 1, "only the simulated external replacement may write");
 });
 
-test("FULL-059: interrupted deletion after authorization cannot recreate or adopt a payment", async () => {
+test("FULL-059: disabled status verification cannot recreate or adopt a payment deleted after authorization", async () => {
   const { store, poll } = await fixture({ payment: payment({ status: "PENDING", providerReferenceId: "" }) }, async db => {
     await db.doc("momo_transactions/payment").delete();
   });
-  await assert.rejects(poll("payment"), e => e.code === "internal" && /Do not retry payment/.test(e.message));
+  await assert.rejects(poll("payment"), e => e.code === "failed-precondition" && /Do not retry payment/i.test(e.message));
   assert.equal(store.rows("momo_transactions").size, 0);
   assert.equal(store.rows("jobs").size, 0);
 });

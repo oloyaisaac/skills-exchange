@@ -37,6 +37,9 @@ export const IDENTITY_FIELDS = ["fullName", "phoneNumber"];
  */
 export const NEVER_WRITABLE_FIELDS = ["phoneVerified", "momoNumberVerified", "momoNumber", "momoNumberUpdatedAt"];
 
+/** Legacy restriction markers remain protected across profile sync and delete/recreate attempts. */
+export const LEGACY_HOLD_FIELDS = ["suspended", "isSuspended", "isRestricted"];
+
 /** The body of a rules helper, from its `function` line to the closing brace at the same indentation. */
 function helperBody(source, name) {
   const start = source.indexOf(`function ${name}()`);
@@ -107,6 +110,26 @@ export function checkIdentityFields(rulesSource) {
     problems.push("allow delete does not consult isVerifiedIdentity, so a verified profile can be shed");
   }
 
+  // A protected legacy hold must survive the parent-profile delete path too. The ordinary update guard
+  // is not enough: deleting an unverified user document and recreating it would erase the old marker,
+  // after which the creation trigger could initialize an empty canonical projection.
+  const holdDeleteHelper = helperBody(rulesSource, "hasNoLegacyEnforcementHoldOnProfileDelete");
+  if (holdDeleteHelper === null) {
+    problems.push("firestore.rules has no hasNoLegacyEnforcementHoldOnProfileDelete() helper");
+  } else {
+    for (const field of LEGACY_HOLD_FIELDS) {
+      if (!holdDeleteHelper.includes(`resource.data.get('${field}', false) == false`)) {
+        problems.push(`profile deletion does not preserve the legacy '${field}' hold marker`);
+      }
+    }
+  }
+  if (!/allow delete: if isDocOwner\(userId\)[^;]*hasNoLegacyEnforcementHoldOnProfileDelete\(\)/.test(rulesSource)) {
+    problems.push("user-profile delete does not apply the fail-closed legacy enforcement-hold guard");
+  }
+  if (!/allow delete: if isDocOwner\(userId\)[^;]*!accountDeletionLocked\(userId\)/.test(rulesSource)) {
+    problems.push("user-profile delete does not respect the server erasure lock");
+  }
+
   // And the predicate has to read BOTH places verification is recorded.
   //
   // This is not hypothetical. `isVerifiedIdentity` read only `worker_kyc`, while the admin review also
@@ -172,15 +195,48 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 
   // Selftest 4: the delete loophole.
   const deletable = rules.replace(
-    "allow delete: if isDocOwner(userId) && hasFreshAuth() && !isVerifiedIdentity(userId);",
-    "allow delete: if isDocOwner(userId) && hasFreshAuth();"
+    /(allow delete: if [^;]*&&\s*)!isVerifiedIdentity\(userId\)/,
+    "$1true"
   );
   check(
     checkIdentityFields(deletable).some((p) => p.includes("allow delete")),
     "the guard did not refuse a verified profile that can be deleted"
   );
 
-  // Selftest 5: a faithful tree passes, so the guard cannot be satisfied only by failing.
+  // Selftest 5: dropping just one legacy hold from the delete predicate is detected.
+  const userHoldDeleteBypass = rules.replace(
+    "resource.data.get('suspended', false) == false &&",
+    "true &&"
+  );
+  check(
+    userHoldDeleteBypass !== rules &&
+      checkIdentityFields(userHoldDeleteBypass).some((p) => p.includes("legacy 'suspended' hold marker")),
+    "the guard did not refuse a profile-delete predicate that drops the suspended hold"
+  );
+
+  // Selftest 6: defining the hold check is not enough; profile deletion must call it.
+  const unusedHoldDelete = rules.replace(
+    /\s*&&\s*hasNoLegacyEnforcementHoldOnProfileDelete\(\);/,
+    ";"
+  );
+  check(
+    unusedHoldDelete !== rules &&
+      checkIdentityFields(unusedHoldDelete).some((p) => p.includes("does not apply the fail-closed legacy enforcement-hold guard")),
+    "the guard did not refuse a legacy-hold helper that is not applied to profile deletion"
+  );
+
+  // Selftest 7: a profile delete cannot run around an active server erasure lock.
+  const deleteIgnoresLock = rules.replace(
+    /(allow delete: if isDocOwner\(userId\) && )!accountDeletionLocked\(userId\) &&/,
+    "$1true &&"
+  );
+  check(
+    deleteIgnoresLock !== rules &&
+      checkIdentityFields(deleteIgnoresLock).some((p) => p.includes("does not respect the server erasure lock")),
+    "the guard did not refuse a profile-delete rule that bypasses the server erasure lock"
+  );
+
+  // Selftest 8: a faithful tree passes, so the guard cannot be satisfied only by failing.
   check(checkIdentityFields(rules).length === 0, "a faithful tree was refused");
 
   if (failures.length > 0) {
@@ -188,7 +244,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     process.exit(1);
   }
   console.log(
-    `check_identity_fields_protected: OK (${IDENTITY_FIELDS.length} identity field(s) are refused to clients ` +
-      "on both the create and update paths; the correction callable still writes them under the Admin SDK)"
+    `check_identity_fields_protected: OK (${IDENTITY_FIELDS.length} identity field(s) are frozen after verification; ` +
+      `${LEGACY_HOLD_FIELDS.length} legacy hold field(s) cannot be changed or erased through profile writes; ` +
+      "profile deletion respects the server erasure lock; identity correction remains Admin-SDK-only)"
   );
 }

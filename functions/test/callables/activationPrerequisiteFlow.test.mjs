@@ -75,7 +75,7 @@ test("FULL-055: account-deletion locks refuse worker activation", async () => {
   }
 });
 
-test("SAFETY-003 / INT-013: retained legacy hold markers block activation without creating canonical history", async () => {
+test("SAFETY-003 / INT-013: legacy hold markers block activation and cannot become empty canonical grants", async () => {
   const cases = [
     { label: "user suspended", users: { worker: { suspended: true } } },
     { label: "user malformed restriction", users: { worker: { isRestricted: "false" } } },
@@ -92,7 +92,41 @@ test("SAFETY-003 / INT-013: retained legacy hold markers block activation withou
     assert.equal(store.rows("notifications").size, 0, `${label}: no activation notice`);
     assert.equal(store.rows("enforcement_records").size, 0, `${label}: no inferred canonical decision`);
     assert.equal(store.writes.length, writesBefore, `${label}: no protected write`);
+
+    const initializationStore = new FakeFirestore({
+      users: { worker: state.users?.worker ?? {} },
+      providers: { worker: state.providers?.worker ?? {} },
+    });
+    const { lib: initializationLib } = await loadBackendWithFakeFirestore(initializationStore);
+    const eventSnapshot = await initializationStore.collection("users").doc("worker").get();
+    const initializationWritesBefore = initializationStore.writes.length;
+    await initializationLib.initializeUserEnforcementState.run(eventSnapshot, { params: { uid: "worker" } });
+    assert.equal(initializationStore.rows("users/worker/enforcement").has("current"), false,
+      `${label}: profile creation must not materialize an unrestricted projection`);
+    assert.equal(initializationStore.writes.length, initializationWritesBefore,
+      `${label}: ambiguous legacy state stays review-only and causes no write`);
   }
+
+  // A hold can be written after the Firestore onCreate event was captured. The initializer's current
+  // transaction read must conflict/retry instead of trusting that stale event image.
+  const racedStore = new FakeFirestore({ users: { worker: {} } });
+  const { lib: racedLib } = await loadBackendWithFakeFirestore(racedStore);
+  const staleEventSnapshot = await racedStore.collection("users").doc("worker").get();
+  const injected = mutateBeforeCommit(racedStore, () => racedStore.collection("users").doc("worker")
+    .update({ isSuspended: true }));
+  await racedLib.initializeUserEnforcementState.run(staleEventSnapshot, { params: { uid: "worker" } });
+  assert.equal(injected(), true);
+  assert.equal(racedStore.rows("users").get("worker").isSuspended, true);
+  assert.equal(racedStore.rows("users/worker/enforcement").has("current"), false,
+    "a concurrent hold cannot be laundered into an empty canonical grant");
+
+  const cleanStore = new FakeFirestore({ users: { clean_user: {} } });
+  const { lib: cleanLib } = await loadBackendWithFakeFirestore(cleanStore);
+  const cleanSnapshot = await cleanStore.collection("users").doc("clean_user").get();
+  await cleanLib.initializeUserEnforcementState.run(cleanSnapshot, { params: { uid: "clean_user" } });
+  assert.equal(cleanStore.rows("users/clean_user/enforcement").has("current"), true,
+    "an unmarked new profile still receives its empty canonical state");
+  assert.deepEqual(cleanStore.rows("users/clean_user/enforcement").get("current").permanentCapabilities, []);
 });
 
 test("SAFETY-003 / INT-013: a user-side legacy hold arriving during activation forces a safe retry", async () => {
@@ -234,6 +268,16 @@ test("SAFETY-003 / INT-013: missing or malformed canonical state refuses reactiv
         restrictionUntil: {},
       }),
     },
+    {
+      label: "projection with malformed expiry",
+      prepare: store => store.doc(path).set({
+        schemaVersion: 1,
+        targetUid: "worker",
+        revision: 1,
+        permanentCapabilities: [],
+        restrictionUntil: { accept_job: "tomorrow" },
+      }),
+    },
   ];
 
   for (const scenario of cases) {
@@ -243,7 +287,7 @@ test("SAFETY-003 / INT-013: missing or malformed canonical state refuses reactiv
 
     await assert.rejects(
       activate(),
-      error => error.code === "failed-precondition" && /active account restriction/i.test(error.message),
+      error => error.code === "failed-precondition" && /restriction state could not be confirmed/i.test(error.message),
       scenario.label,
     );
     assert.equal(store.rows("providers").get("worker").isActivated, false, `${scenario.label}: no activation`);
