@@ -1,0 +1,4 @@
+APK: app/build/outputs/apk/release/app-release.apk
+APK size: 7.3M (7638011 bytes)
+R8 mapping: 642700 lines
+Uncompressed resources: 758.4 KB
