@@ -297,11 +297,11 @@ with the exact blocker.
 | FULL-061 | Stored currency coercion cannot manufacture monetary success evidence | TESTING | P0 | FULL-001 | Already implemented (TESTING) | Stored currency type preserved; collectionCurrencyMapping tests pass. Real provider/Firestore/Android open. |
 
 ### Summary counts
-- Implemented this session (code + local verification, NOT DONE): 1 (FULL-045).
+- Implemented this session (code + local verification, NOT DONE): 2 (FULL-045, FULL-028).
 - Already implemented, local suite passing, external verification open: FULL-010, FULL-013, FULL-021–025,
   FULL-036, FULL-037, FULL-051–061 (17).
 - Partially implemented / source present, acceptance incomplete: FULL-038, FULL-039, FULL-040,
-  FULL-042, FULL-043, FULL-044, FULL-046 (8).
+  FULL-042, FULL-043, FULL-044, FULL-046 (7).
 - D-86 / owner-decision / legal / operator / device / external / infrastructure blocked: the remainder
   (FULL-006–009, FULL-011, FULL-012, FULL-014–020, FULL-026, FULL-027, FULL-030–035, FULL-041, FULL-047–050).
 - **Marked DONE: 0.** No story met its full acceptance criteria with the required evidence.
@@ -381,8 +381,13 @@ retention.
   scope + this report) into `main`; merge commit `fbcae9d2ebab0d5df250d60ea0cd50005ca0c97d`, merged
   2027-01-02T12:04:23Z. Before merging, `gh pr checks 297 --watch` exited 0: the CI suite, Android build and
   CodeRabbit all passed on the PR head.
-- **Second increment — PR #300** (real-Firestore emulator evidence for FULL-045, §3.1): opened, first CI run
-  failed at import time and was fixed (`90523a0`), second run green across CI + Android + CodeRabbit, then
-  merged to `main`.
+- **PR #300 — MERGED** (real-Firestore emulator evidence for FULL-045, §3.1): the first CI run failed at
+  import time and was fixed (`90523a0`); the second run was green across CI, Android and CodeRabbit, and
+  the PR merged into `main` (`31d617aa7d72cb16e201954bf9c2d506477cb189`, 2027-01-02T12:28:58Z).
+- **PR #301 — MERGED** (FULL-028 durable push outbox + two real-Firestore outbox cases, §2.1/§3.1): two CI
+  emulator failures were diagnosed from the repository's own `ci-logs-handlers` branch and fixed
+  (`39a5627`, `77120e4`); the merged head was re-verified against a moved `origin/main` (PR #298) with the
+  count pins re-derived from a full local run; final CI green across CI, Android and CodeRabbit; merged
+  into `main` as `dfc1d6bbb530bf63bbafdf4696a801a2ce07e09b`, 2027-01-02T13:10:03Z.
 - Nothing was deployed. Merging a PR is not product acceptance: `prd.json` is unchanged and no story is
   marked DONE.
