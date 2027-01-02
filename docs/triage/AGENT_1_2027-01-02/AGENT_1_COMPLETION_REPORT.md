@@ -13,7 +13,7 @@ Companion artefacts: `AGENT_1_STORY_LEDGER.json` (machine-readable, all 56 rows)
 |---|---|
 | Repository | oloyaisaac/skills-exchange (`oloyaisaac/skills-exchange`) |
 | Branch | `arena/12ec8a90-skills-exchange` |
-| HEAD at work start | `785bcefe1338313ea35db21fb6341dee135d9c77` |
+| HEAD at work start | `4adcd9d59be7e13420347077f40396fd96ed6cac` |
 | Base commit of the branch | `c2b893f413829c6d63adc8febaf717e8c2c9b535` (`main`) |
 | `prd.json` SHA-256 at start | `440322a639c0fb941cf83bcc4337fea28750083a1664b0b704d805148a39740e` |
 | `prd.json` SHA-256 at audit reference | `440322a639c0fb941cf83bcc4337fea28750083a1664b0b704d805148a39740e` |
@@ -1029,7 +1029,7 @@ No other agent's story was edited. The following are stated so the owners of tho
 | Item | Verified value |
 |---|---|
 | Branch pushed | `arena/12ec8a90-skills-exchange` (the only branch touched) |
-| Pull request | **#299 opened** — https://github.com/oloyaisaac/skills-exchange/pull/299, base `main`, head `arena/12ec8a90-skills-exchange`, state `OPEN`, 14 files, 12 commits (**12 of 12 checks passing** on the pre-merge head, §17; re-running after the §18 merge). Verified through `gh pr view 299` and `gh pr checks 299`, not assumed from the push. **No PR was merged, closed or approved by this session**, and none was opened on behalf of another agent. |
+| Pull request | **#299 opened** — https://github.com/oloyaisaac/skills-exchange/pull/299, base `main`, head `arena/12ec8a90-skills-exchange`, state `OPEN`, 14 files, 15 commits (**12 of 12 checks passing** on the head before each re-merge; §17 and §18). Verified through `gh pr view 299` and `gh pr checks 299`, not assumed from the push. **No PR was merged, closed or approved by this session**, and none was opened on behalf of another agent. |
 | Review requirement | The `SCN-008` change in §7.2 is production code in a fraud-prevention module and needs an independent reviewer. CI green is not a review. |
 | `git status` after the final commit | clean |
 
@@ -1155,7 +1155,11 @@ Coverage re-measured after the merge, because 10 more callable tests move the wh
 
 While doing this, three **comma-formatted** numbers on line 13 of `TEST_STRATEGY.md` turned out to be stale and were corrected to 3,337 / 2,560 / 777. They are worth naming: no guard reads them, so they had drifted unnoticed through this allocation and the earlier edit that fixed the digit-formatted copies. A guard covering one spelling of a number does not cover the document.
 
-**After the merge: 146 of 147 guards pass** (the same `check_lint_report` failure from §16, which passes on CI), `--check-docs` OK, `prd.json` still `440322a6…`, and no PRD story object touched by either side. The §16 and §17 figures are left as measured at their own commits — 3327 and 767 were the correct pins before `main` moved, and rewriting them would misrepresent what CI actually verified at those commits.
+**`main` moved a second time while this PR was open.** Agent 3's PR #300 added three real-Firestore handler cases and pinned the handler suite at **315** (from 312), again touching `ci.yml` and `TEST_STRATEGY.md`. That merge hit one conflict, in `TEST_STRATEGY.md`, and it was resolved on the same principle: **this branch's re-measured figures, plus `main`'s handler count.** The unit, pure-core and callable numbers are unaffected by that change because handler emulator tests are a separate suite that `npm test` does not run. One live claim outside the conflict hunks also still said "`# pass 312` in the current suite" and was corrected to 315; `check_suite_counts` now reports 233 rules / 315 handlers / 7 SOS / 3337 unit / 777 callables and passes.
+
+A pattern worth stating for whoever merges this: **two agents editing a pinned count is the default**, not an accident. Any branch that adds tests makes every other branch's pin wrong, and neither side can see the other. The only resolution that survives is to re-measure on the merged tree, which is why every number in this section is a command output rather than a sum.
+
+**After the merges: 146 of 147 guards pass** (the same `check_lint_report` failure from §16, which passes on CI), `--check-docs` OK, `prd.json` still `440322a6…`, and no PRD story object touched by either side. The §16 and §17 figures are left as measured at their own commits — 3327 and 767 were the correct pins before `main` moved, and rewriting them would misrepresent what CI actually verified at those commits.
 
 ---
 
