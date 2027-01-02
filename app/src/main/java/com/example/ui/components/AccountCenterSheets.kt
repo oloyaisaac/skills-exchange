@@ -1295,23 +1295,18 @@ fun ProfileSettingsSheet(
             }
 
             // --- INT-012: correct my details (a request, decided by an operator) ---
-            SheetSectionLabel("CORRECT MY DETAILS")
-            SheetInfoBox(
-                "If a detail on your record is wrong, send a correction request here. " +
-                    "Your record is not changed by this form: an operator checks the current " +
-                    "value and applies the correction. Identity documents, verification status " +
-                    "and account roles cannot be changed this way."
-            )
+            SheetSectionLabel(stringResource(R.string.account_correction_heading))
+            SheetInfoBox(stringResource(R.string.account_correction_info))
             val correctionState by viewModel.dataCorrectionState.collectAsStateWithLifecycle()
             var correctionField by remember(userProfile?.id, isOpen) { mutableStateOf("fullName") }
             var correctedValue by remember(userProfile?.id, isOpen, correctionField) { mutableStateOf("") }
             var correctionExplanation by remember(userProfile?.id, isOpen) { mutableStateOf("") }
             val correctionFields = listOf(
-                "fullName" to "Full name",
-                "phoneNumber" to "Phone number",
-                "email" to "Email",
-                "district" to "District",
-                "neighborhood" to "Neighbourhood"
+                "fullName" to stringResource(R.string.account_correction_field_full_name),
+                "phoneNumber" to stringResource(R.string.account_correction_field_phone_number),
+                "email" to stringResource(R.string.account_correction_field_email),
+                "district" to stringResource(R.string.account_correction_field_district),
+                "neighborhood" to stringResource(R.string.account_correction_field_neighborhood)
             )
             val correctionCurrentValue = when (correctionField) {
                 "fullName" -> userProfile?.fullName.orEmpty()
@@ -1338,13 +1333,13 @@ fun ProfileSettingsSheet(
             OutlinedTextField(
                 value = correctedValue,
                 onValueChange = { if (it.length <= 200) correctedValue = it },
-                label = { Text("Correct value") },
+                label = { Text(stringResource(R.string.account_correction_value_label)) },
                 supportingText = {
                     Text(
                         text = if (correctionCurrentValue.isNotBlank()) {
-                            "Currently on your record: $correctionCurrentValue"
+                            stringResource(R.string.account_correction_current_value, correctionCurrentValue)
                         } else {
-                            "The server reads the current value from your record."
+                            stringResource(R.string.account_correction_current_unknown)
                         },
                         fontSize = 11.sp,
                         color = Slate600
@@ -1357,7 +1352,7 @@ fun ProfileSettingsSheet(
             OutlinedTextField(
                 value = correctionExplanation,
                 onValueChange = { correctionExplanation = it },
-                label = { Text("Why is the current value wrong?") },
+                label = { Text(stringResource(R.string.account_correction_reason_label)) },
                 minLines = 2,
                 enabled = !isCorrectionSubmitting,
                 modifier = Modifier.fillMaxWidth()
@@ -1376,14 +1371,18 @@ fun ProfileSettingsSheet(
                 colors = ButtonDefaults.buttonColors(containerColor = Slate900)
             ) {
                 Text(
-                    if (isCorrectionSubmitting) "Sending request..." else "Send correction request",
+                    if (isCorrectionSubmitting) {
+                        stringResource(R.string.account_correction_sending)
+                    } else {
+                        stringResource(R.string.account_correction_send)
+                    },
                     fontWeight = FontWeight.Bold
                 )
             }
             when (val correction = correctionState) {
                 is com.example.ui.viewmodel.DataCorrectionUiState.Requested -> {
                     Text(
-                        text = "Correction request recorded. An operator will check it against your record.",
+                        text = stringResource(R.string.account_correction_recorded),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = IndustrialEmeraldDark
@@ -1394,12 +1393,12 @@ fun ProfileSettingsSheet(
                         shape = RoundedCornerShape(8.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        Text("Withdraw this request", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.account_correction_withdraw), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 is com.example.ui.viewmodel.DataCorrectionUiState.Withdrawn -> {
                     Text(
-                        text = "Correction request withdrawn.",
+                        text = stringResource(R.string.account_correction_withdrawn),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = IndustrialEmeraldDark

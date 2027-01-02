@@ -33,6 +33,7 @@ import com.example.data.remote.IncidentSubmissionOutcome
 import com.example.data.remote.ReviewModerationOutcome
 import com.example.data.remote.ReviewReportOutcome
 import com.example.data.remote.ReviewResponseOutcome
+import com.example.data.remote.DataCorrectionOutcome
 import com.example.data.remote.AgreementAcceptanceResult
 import com.example.data.remote.AgreementProposalResult
 import com.example.data.remote.DisputeFiledResult
