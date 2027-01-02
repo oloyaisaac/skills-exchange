@@ -192,7 +192,7 @@ test("amount: an advance is validated against its own amount, not the labour tot
 
 test("core: malformed amounts and payees never reach the provider", async () => {
   const { deps, calls } = makeDeps();
-  for (const amount of [0, -100, 10.5, Number.NaN]) {
+  for (const amount of [0, -100, 10.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
     const result = await submitDisbursement(
       { payoutId: "P-1", jobId: "job-1", externalId: "job-1", workerId: WORKER_ID, workerMomoNumber: WORKER_MSISDN, clientUid: OWNER_UID, amountUgx: amount, env: SANDBOX_ENV },
       deps
