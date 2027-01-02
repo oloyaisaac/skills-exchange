@@ -410,7 +410,8 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   const callLines = source
     .split("\n")
     .map((line, index) => ({ line: line.trim(), number: index + 1 }))
-    .filter((entry) => entry.line.startsWith("await recordAdminDecision("));
+    .filter((entry) => entry.line.startsWith("await recordAdminDecision(") ||
+      entry.line.startsWith("const auditId = await recordAdminDecision("));
 
   // Re-verified after MSG-017 (secret mounting fixes and the corrected credential comment), +4 uniform
   // -- again a comment block above every call site, adding no call site.
@@ -550,6 +551,9 @@ test("C2: no production caller catches a mandatory audit failure", () => {
       // PROPAGATES -- there is no try/catch around it, so a failed audit write fails the decision
       // rather than approving a licence on the strength of an unrecorded act.
     // the grant stands. Walked with `enclosingTry`; the exemption is checked by compensation marker.
+    // Current follow-up: recovery now commits status, RECOVERY_DECIDE, the audit receipt, and the
+    // sensitive-read chain together. The historical STANDS/marker description above is superseded;
+    // this call is assigned to auditId and a failed transaction leaves the request undecided.
       // FULL-042/043 adds preparation and explicit acknowledgement inside the request transaction.
       // Both propagate; subjectExportFlow injects each audit commit failure and proves rollback/retry.
       28, // GAP-015 replaced its three post-mutation sites with one transaction-bound helper; REM-132 adds its transaction-bound ticket audit.
@@ -558,7 +562,7 @@ test("C2: no production caller catches a mandatory audit failure", () => {
   );
 
   for (const { line, number } of callLines) {
-    assert.equal(line, "await recordAdminDecision({", `line ${number} must await the audit write`);
+    assert.match(line, /^(?:const auditId = )?await recordAdminDecision\(\{$/, `line ${number} must await the audit write`);
   }
 
   // The failure must be able to escape. Walk each call site outwards to the enclosing callable and

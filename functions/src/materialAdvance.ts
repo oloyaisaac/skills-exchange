@@ -79,9 +79,32 @@ export function decideMaterialAdvance(
       message: `The advance needs funded escrow (status: ${escrow || "none"}).`,
     };
   }
-  const workerUid = String(job.assignedProviderUid || job.assignedProviderId || job.assignedWorkerId || "").trim();
+  // Match the other payout identity readers: the canonical UID is authoritative when present, and
+  // legacy aliases are consulted only for the explicit legacy-missing markers. Truthiness or String()
+  // coercion would let malformed false/0/object values discard the canonical field and select a stale
+  // payee; trimming a present canonical value would silently repair identity evidence.
+  const canonicalWorkerUid = job.assignedProviderUid;
+  const canonicalWorkerUidMissing = canonicalWorkerUid === undefined ||
+    canonicalWorkerUid === null || canonicalWorkerUid === "";
+  let workerUid = "";
+  if (canonicalWorkerUidMissing) {
+    const legacyWorkerUid = job.assignedProviderId || job.assignedWorkerId || "";
+    if (typeof legacyWorkerUid === "string" && legacyWorkerUid.length > 0 &&
+        legacyWorkerUid.trim() === legacyWorkerUid) {
+      workerUid = legacyWorkerUid;
+    }
+  } else if (typeof canonicalWorkerUid === "string" && canonicalWorkerUid.length > 0 &&
+      canonicalWorkerUid.trim() === canonicalWorkerUid) {
+    workerUid = canonicalWorkerUid;
+  }
   if (!workerUid) {
-    return { kind: "REJECT", code: "failed-precondition", message: "No worker is assigned to this job yet." };
+    return {
+      kind: "REJECT",
+      code: "failed-precondition",
+      message: canonicalWorkerUidMissing
+        ? "No worker is assigned to this job yet."
+        : "The canonical assigned worker identity is malformed; review the job before requesting an advance.",
+    };
   }
   // The caller passes a status only when a server advance row exists. Old FAILED or malformed rows
   // can hide an ambiguous payout, so never treat them as a free slot or overwrite their history.

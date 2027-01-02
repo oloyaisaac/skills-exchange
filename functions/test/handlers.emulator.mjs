@@ -6281,7 +6281,7 @@ const { verifyAndConfirmCollection: verifyJobBoundCollection, parseProviderStatu
 const { loadMomoConfig: jobBoundCollectionConfig } = await import("../lib/momoCollection.js");
 function jobBoundCollectionDeps(ref, query) {
   return {
-    now: () => Date.now(), loadConfig: jobBoundCollectionConfig,
+    now: () => Date.now(), loadConfig: jobBoundCollectionConfig, providerStatusQueryEnabled: true,
     loadStoredTransaction: async () => {
       const snap = await ref.get();
       return { transactionId: snap.id, ...snap.data(), revision: confirmationRevision(snap.updateTime) };
@@ -6369,19 +6369,18 @@ test("FULL-058: ambiguous collection aliases and coerced payers cannot select or
   }
 });
 
-test("FULL-058: malformed stored provider identity is held without rewriting evidence or funding escrow", async () => {
+test("D-86: disabled status verification preserves malformed provider identity without a reconciliation write", async () => {
   await reset();
-  await db.collection("momo_transactions").doc("invalid-provider-identity").set({
+  const original = {
     jobId: "job_1", status: "PENDING", clientUid: "owner_1", amount: 50000, currency: "UGX", providerReferenceId: 42,
-  });
-  const out = await callable.collectionStatus({ transactionRef: "invalid-provider-identity" }, { auth: { uid: "owner_1" } });
-  assert.equal(out.status, "NEEDS_RECONCILIATION");
-  assert.equal(out.escrowLocked, false);
-  const record = (await db.collection("momo_transactions").doc("invalid-provider-identity").get()).data();
-  assert.equal(record.providerReferenceId, 42);
-  assert.equal(record.lastStatusCheckReason, "invalid_stored_provider_reference");
-  assert.equal(record.successEvidenceVersion, undefined);
-  assert.equal(record.escrowLockedAt, undefined);
+  };
+  const ref = db.collection("momo_transactions").doc("invalid-provider-identity");
+  await ref.set(original);
+  await assert.rejects(
+    callable.collectionStatus({ transactionRef: "invalid-provider-identity" }, { auth: { uid: "owner_1" } }),
+    error => error.code === "failed-precondition" && /automated collection status verification is unavailable/i.test(error.message),
+  );
+  assert.deepEqual((await ref.get()).data(), original);
   assert.equal((await db.collection("jobs").doc("job_1").get()).exists, false);
 });
 

@@ -308,7 +308,8 @@ import type { ReportRecord, ReportStatus } from "./reports";
 import { applyRating, displayRating, ratingDocumentId, reviewRating } from "./ratingsCore";
 import { describeSosDispatch, dispatchChatMessage } from "./sosStatus";
 import { executeRefundProviderStage } from "./refundProviderOutcome";
-import { decideRefundStatus, applyRefundToEscrow, customerPaidUgx, refundPendingEscrowStatus, cancellationCollectedUgx, resolveRefundFunding } from "./refundStatus";
+import { decideRefundStatus, customerPaidUgx, refundPendingEscrowStatus, cancellationCollectedUgx, resolveRefundFunding } from "./refundStatus";
+import { applyRefundEscrowEffect } from "./refundEscrowEffect";
 import type { ProviderRefundView } from "./refundStatus";
 import { commitConfirmedRefundReceipt } from "./refundReceiptCommit";
 import type { VerifiedRefundProviderEvidence } from "./paymentReceipt";
@@ -777,16 +778,19 @@ export const initializeUserEnforcementState = functions.firestore
   .onCreate(async (_snapshot, context) => {
     const uid = String(context.params.uid ?? "");
     if (!uid || uid.includes("/")) return;
+    const userRef = db.collection("users").doc(uid);
+    const providerRef = db.collection("providers").doc(uid);
     const stateRef = enforcementStateDocument(uid);
     const historyQuery = db.collection("enforcement_records").where("targetUid", "==", uid);
     const deletionLockRef = db.collection("account_deletion_locks").doc(uid);
     await db.runTransaction(async (transaction) => {
-      const [stateSnapshot, historySnapshot, deletionLock] = await Promise.all([
+      const [userSnapshot, providerSnapshot, stateSnapshot, deletionLock] = await Promise.all([
+        transaction.get(userRef),
+        transaction.get(providerRef),
         transaction.get(stateRef),
-        transaction.get(historyQuery),
         transaction.get(deletionLockRef),
       ]);
-      if (deletionLock.exists) return;
+      if (!userSnapshot.exists || deletionLock.exists) return;
       if (stateSnapshot.exists) {
         if (!isWellFormedEnforcementState(stateSnapshot.data(), uid)) {
           throw new functions.https.HttpsError(
@@ -796,6 +800,13 @@ export const initializeUserEnforcementState = functions.firestore
         }
         return;
       }
+      // Do not turn a retained flag-only hold into an empty canonical grant just because a user
+      // profile is being (re)created. The legacy marker's capabilities/expiry/appeal semantics are
+      // unresolved; leave the projection missing so existing isRestrictedAt gates fail closed until
+      // the bounded, review-only reconciliation process can assess the account.
+      if (hasLegacyEnforcementHold(userSnapshot.data() ?? {}) ||
+          hasLegacyEnforcementHold(providerSnapshot.data() ?? {})) return;
+      const historySnapshot = await transaction.get(historyQuery);
       const state = buildEnforcementState(enforcementRecordsFromQuery(historySnapshot), uid, 1);
       transaction.create(stateRef, {
         ...firestoreEnforcementState(state),
@@ -915,12 +926,11 @@ async function requireOperationalCapability(capability: string, uid: string | un
  * Admin SDK, because an applicant supplying their own evidence is the applicant marking their own exam.
  */
 /**
- * T7: the operator's view of one recovery request, with the decision the pure core reaches.
+ * T7: the operator's view of one recovery request, with the recommendation the pure core reaches.
  *
- * The callable does NOT decide; it asks `decideRecovery`. That keeps the judgement in one testable place
- * and makes the callable a reader of the workflow rather than a second, drifting copy of it. A reviewer
- * looking at a request sees the score, the bar, and WHY it is waiting -- the same three things the test
- * suite pins.
+ * `decideRecovery` remains the single testable judgement. This callable records the authenticated
+ * reviewer's provenance and a hash-chained sensitive-read event atomically with the disclosure, but it
+ * does not grant/refuse the request. The final, capability-gated decision remains a separate callable.
  */
 export const reviewAccountRecovery = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
@@ -931,8 +941,9 @@ export const reviewAccountRecovery = functions.runWith(callable()).https.onCall(
   // A REFUSAL is recorded too. "Support tried to open a recovery and was not allowed" is the more
   // interesting event of the two -- it is what an insider probing outside their role produces -- and a
   // ledger that only records grants cannot answer whether anyone tried.
+  let actorUid: string;
   try {
-    await requireCapability(context, "recovery.review");
+    actorUid = await requireCapability(context, "recovery.review");
   } catch (denied) {
     await recordSensitiveRead({
       actorUid: context.auth.uid,
@@ -948,45 +959,70 @@ export const reviewAccountRecovery = functions.runWith(callable()).https.onCall(
   const requestId = typeof data?.requestId === "string" ? data.requestId.trim() : "";
   if (!requestId) throw new functions.https.HttpsError("invalid-argument", "requestId is required.");
 
-  const snap = await db.collection("account_recovery_requests").doc(requestId).get();
-  if (!snap.exists) throw new functions.https.HttpsError("not-found", "That request does not exist.");
-  const request = snap.data() as Record<string, unknown>;
+  const requestRef = db.collection("account_recovery_requests").doc(requestId);
+  return db.runTransaction(async (transaction) => {
+    const snap = await transaction.get(requestRef);
+    if (!snap.exists) throw new functions.https.HttpsError("not-found", "That request does not exist.");
+    const request = snap.data() as Record<string, unknown>;
+    const status = String(request.status ?? "");
+    const now = Date.now();
+    const reviewers = recoveryReviewers(request);
 
-  const decision = decideRecovery(
-    {
-      kind: String(request.kind) as never,
-      status: String(request.status) as never,
-      evidence: Array.isArray(request.evidence) ? (request.evidence as never) : [],
-      submittedAt: Number(request.submittedAt) || 0,
-    },
-    Date.now()
-  );
-
-  // T7: the read is recorded. A recovery request carries a claimant's phone number, their account of
-  // what happened, and the evidence collected -- reading it is a disclosure of someone else's account
-  // history, and "which agent looked at whose recovery" is the question an investigation asks.
-  await recordSensitiveRead({
-    actorUid: context.auth.uid,
-    recordType: "account_recovery",
-    outcome: "GRANTED",
-    purposeRef: `recovery_review:${requestId}`,
-    resultCount: 1,
-  });
-
-  return {
-    requestId,
-    decision,
-    overdue: isOverdue(
+    const decision = decideRecovery(
       {
         kind: String(request.kind) as never,
-        status: String(request.status) as never,
-        evidence: [],
+        status: status as never,
+        evidence: Array.isArray(request.evidence) ? (request.evidence as never) : [],
         submittedAt: Number(request.submittedAt) || 0,
       },
-      Date.now(),
-      24
-    ),
-  };
+      now
+    );
+
+    // Persist provenance from the authenticated actor, never from the callable payload. The request
+    // update and hash-chained disclosure record share one Firestore transaction: an audit failure cannot
+    // return the recovery details or leave an apparently completed review that was not auditable. A
+    // reviewer is stored only once per request; every actual read still receives its own ledger event.
+    const reviewUpdate = RECOVERY_DECIDABLE.includes(status) && !reviewers.has(actorUid)
+      ? {
+          ...(reviewers.size === 0 ? { reviewedBy: actorUid, reviewedAt: now } : {}),
+          reviewLog: [
+            ...(Array.isArray(request.reviewLog) ? request.reviewLog : []),
+            { reviewedBy: actorUid, reviewedAt: now },
+          ],
+        }
+      : undefined;
+
+    // A recovery request carries a claimant's phone number, their account of what happened, and the
+    // evidence collected. Fail closed: neither the recommendation nor reviewer provenance is committed
+    // unless the hash-chained disclosure record commits with it. This helper reads the ledger, so it must
+    // run before the transaction stages the request write (Firestore transactions require reads first).
+    await recordSensitiveRead({
+      actorUid,
+      recordType: "account_recovery",
+      outcome: "GRANTED",
+      purposeRef: `recovery_review:${requestId}`,
+      resultCount: 1,
+      failClosed: true,
+      failClosedMessage: "The recovery review could not be audited. No review result was returned.",
+      transaction,
+    });
+    if (reviewUpdate) transaction.set(requestRef, reviewUpdate, { merge: true });
+
+    return {
+      requestId,
+      decision,
+      overdue: isOverdue(
+        {
+          kind: String(request.kind) as never,
+          status: status as never,
+          evidence: [],
+          submittedAt: Number(request.submittedAt) || 0,
+        },
+        now,
+        24
+      ),
+    };
+  });
 });
 
 /**
@@ -999,10 +1035,10 @@ export const reviewAccountRecovery = functions.runWith(callable()).https.onCall(
 /**
  * SAFETY-014: the final decision on an account recovery, with separation of duties.
  *
- * `reviewAccountRecovery` above is a READER: it reports what `decideRecovery` would conclude and records
- * who read the request. Nothing wrote a decision, so `recovery.decide` -- declared in the grant matrix and
- * granted to `safety_officer` -- was enforced at zero call sites, and the two-person rule the matrix
- * documents (support_officer opens, safety_officer decides) did not exist in code at all.
+ * `reviewAccountRecovery` above records the authenticated reviewer on the request and reports what
+ * `decideRecovery` would conclude. This writer requires `recovery.decide`, declared in the grant matrix
+ * and granted to `safety_officer`; the two-person rule checks every persisted reviewer before the
+ * decision transaction can commit.
  *
  * Three properties this callable is responsible for, none of which the pure core can enforce because it
  * has no view of who is asking or of concurrent writers:
@@ -1022,15 +1058,36 @@ export const reviewAccountRecovery = functions.runWith(callable()).https.onCall(
 /** Statuses a decision may act on. A request already GRANTED/REFUSED/WITHDRAWN is not decidable. */
 const RECOVERY_DECIDABLE: readonly string[] = ["SUBMITTED", "AWAITING_EVIDENCE", "UNDER_REVIEW"];
 
-/** The recorded reviewers on a request, whoever wrote them. Tolerates both shapes the code has used. */
+/** The recorded reviewers on a request, under either supported persisted shape. */
 function recoveryReviewers(request: Record<string, unknown>): Set<string> {
   const out = new Set<string>();
-  if (typeof request.reviewedBy === "string" && request.reviewedBy !== "") out.add(request.reviewedBy);
+  const addReviewer = (value: unknown): void => {
+    if (typeof value !== "string" || !value.trim() || value !== value.trim()) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "The recovery review history is malformed and must be reconciled before it can be decided."
+      );
+    }
+    out.add(value);
+  };
+
+  if (request.reviewedBy !== undefined) addReviewer(request.reviewedBy);
   const log = request.reviewLog;
-  if (Array.isArray(log)) {
+  if (log !== undefined) {
+    if (!Array.isArray(log)) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "The recovery review history is malformed and must be reconciled before it can be decided."
+      );
+    }
     for (const entry of log) {
-      const uid = (entry as Record<string, unknown>)?.reviewedBy;
-      if (typeof uid === "string" && uid !== "") out.add(uid);
+      if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+        throw new functions.https.HttpsError(
+          "failed-precondition",
+          "The recovery review history is malformed and must be reconciled before it can be decided."
+        );
+      }
+      addReviewer((entry as Record<string, unknown>).reviewedBy);
     }
   }
   return out;
@@ -1094,15 +1151,31 @@ export const decideAccountRecovery = functions.runWith(callable()).https.onCall(
     const request = snap.data() as Record<string, unknown>;
     const status = String(request.status ?? "");
 
-    // Idempotency: a replayed decision reports what was already recorded rather than overwriting it.
+    // A replay is only acknowledged when the saved decision is linked to the exact audit row that
+    // records it. Older rows may have a separate audit but no receipt; verify one bounded candidate and
+    // attach its id. A missing or ambiguous audit is not silently called an audited success.
     if (status === "GRANTED" || status === "REFUSED") {
-      if (String(request.decidedBy ?? "") === actorUid) {
-        return { alreadyDecided: true, status, decidedBy: actorUid };
+      if (String(request.decidedBy ?? "") !== actorUid) {
+        throw new functions.https.HttpsError(
+          "failed-precondition",
+          `This request was already ${status.toLowerCase()} by another operator.`
+        );
       }
-      throw new functions.https.HttpsError(
-        "failed-precondition",
-        `This request was already ${status.toLowerCase()} by another operator.`
-      );
+      const priorAudit = await verifiedRecoveryDecisionAudit(tx, request, requestId, actorUid, status);
+      await recordSensitiveRead({
+        actorUid,
+        recordType: "account_recovery",
+        outcome: "GRANTED",
+        purposeRef: `recovery_decide:${requestId.slice(0, 64)}`,
+        resultCount: 1,
+        failClosed: true,
+        failClosedMessage: "The recovery decision replay could not be audited. No result was returned.",
+        transaction: tx,
+      });
+      if (priorAudit.linkReceipt) {
+        tx.set(requestRef, { decisionAuditId: priorAudit.auditId }, { merge: true });
+      }
+      return { alreadyDecided: true, status, decidedBy: actorUid };
     }
     if (!RECOVERY_DECIDABLE.includes(status)) {
       throw new functions.https.HttpsError("failed-precondition", `A ${status.toLowerCase()} request cannot be decided.`);
@@ -1156,6 +1229,30 @@ export const decideAccountRecovery = functions.runWith(callable()).https.onCall(
       );
     }
 
+    // All decision evidence is staged in this transaction. The decision, admin audit, and hash-chained
+    // disclosure event either commit together or remain absent together; there is no post-commit grant
+    // that can stand without its required audit. This sensitive-read helper performs its last read before
+    // staging any of the three writes, as Firestore transactions require.
+    await recordSensitiveRead({
+      actorUid,
+      recordType: "account_recovery",
+      outcome: "GRANTED",
+      purposeRef: `recovery_decide:${requestId.slice(0, 64)}`,
+      resultCount: 1,
+      failClosed: true,
+      failClosedMessage: "The recovery decision could not be audited. No decision was committed.",
+      transaction: tx,
+    });
+    const auditId = await recordAdminDecision({
+      action: "RECOVERY_DECIDE",
+      targetUid: recoveryAuditTarget(applicant, requestId),
+      actor: actorUid,
+      capability: "recovery.decide",
+      reason,
+      before: { status },
+      after: { requestId, status: "GRANTED", requiresDualApproval: decision.requiresDualApproval },
+      transaction: tx,
+    });
     tx.set(
       requestRef,
       {
@@ -1165,6 +1262,7 @@ export const decideAccountRecovery = functions.runWith(callable()).https.onCall(
         decisionReason: reason,
         decisionScore: decision.score,
         requiresDualApproval: decision.requiresDualApproval,
+        decisionAuditId: auditId,
       },
       { merge: true }
     );
@@ -1177,60 +1275,18 @@ export const decideAccountRecovery = functions.runWith(callable()).https.onCall(
       score: decision.score,
       requiresDualApproval: decision.requiresDualApproval,
     };
-  });
-
-  // The durable record, written AFTER the transaction that granted the recovery.
-  //
-  // The ordering makes this a STANDS case, not a ROLLBACK one: the status write is already committed and
-  // the applicant is about to be told, so the decision cannot be silently un-made. But it must not be
-  // silently UN-RECORDED either -- the first version of this code used `.catch(() => undefined)` and the
-  // admin-audit guard caught it, correctly. A grant of control over someone's account that nobody can be
-  // shown to have made is the exact record an insider would want missing.
-  //
-  // So: on failure, write the attempt to the reconciliation queue and tell the operator, in those words,
-  // that the grant STANDS. `recovery.decide` is a sensitive operation and pretending it failed would be
-  // worse than either outcome -- the operator would retry against a request that is already granted.
-  if (!outcome.alreadyDecided) {
-    try {
-      await recordAdminDecision({
-        action: "RECOVERY_DECIDE",
-        targetUid: recoveryAuditTarget(outcome.applicant, requestId),
-        actor: actorUid,
-        capability: "recovery.decide",
-        reason,
-        after: { requestId, status: "GRANTED", requiresDualApproval: outcome.requiresDualApproval },
-      });
-    } catch (error) {
-      await recordAuditReconciliation({
-        operation: "RECOVERY_DECIDE",
-        entityType: "account_recovery_requests",
-        entityId: requestId,
-        actor: actorUid,
-        targetUid: recoveryAuditTarget(outcome.applicant, requestId),
-        before: { status: outcome.status === "GRANTED" ? "UNDER_REVIEW" : outcome.status },
-        after: { status: "GRANTED", requiresDualApproval: outcome.requiresDualApproval },
-        // The grant cannot be undone -- the applicant is being told they have their account back, and
-        // re-adding evidence to a request does not re-close an objection window that has already passed.
-        // Recorded honestly as "no compensation attempted" rather than as a failed rollback.
-        compensation: "not_required",
-        externalEffectPossible: true,
-        auditError: error,
-      });
-      throw new functions.https.HttpsError(
-        "internal",
-        "The recovery was GRANTED, but the decision could not be recorded in the audit trail. The grant " +
-          "stands -- do not retry it. An operator must reconcile the audit record.",
-        { code: "AUDIT_WRITE_FAILED" }
-      );
-    }
-    await recordSensitiveRead({
+  }).catch((error: unknown) => {
+    if (error instanceof functions.https.HttpsError) throw error;
+    console.error("RECOVERY DECISION TRANSACTION UNCONFIRMED", {
+      requestId,
       actorUid,
-      recordType: "account_recovery",
-      outcome: "GRANTED",
-      purposeRef: `recovery_decide:${requestId.slice(0, 64)}`,
-      resultCount: 1,
+      error: error instanceof Error ? scrubForLog(error.message) : "unknown transaction failure",
     });
-  }
+    throw new functions.https.HttpsError(
+      "internal",
+      "The recovery decision could not be confirmed. Check the request status before retrying."
+    );
+  });
 
   return outcome;
 });
@@ -1244,12 +1300,83 @@ export const decideAccountRecovery = functions.runWith(callable()).https.onCall(
  * request id stands in as a stable synthetic subject, prefixed and sanitised into the same shape.
  */
 function recoveryAuditTarget(applicant: string | undefined, requestId: string): string {
-  // A replay carries no applicant; only a fresh grant reaches here, but the type is honest about both.
   if (applicant !== undefined && /^[A-Za-z0-9_-]{6,128}$/.test(applicant)) return applicant;
   const sanitised = requestId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 100);
   // The builder requires at least six characters; a short id is padded rather than rejected, because
   // losing the decision is worse than a synthetic subject the reconciliation queue can resolve.
   return `rec_${sanitised}`.padEnd(8, "0");
+}
+
+function recoveryDecisionAuditMatches(
+  audit: Record<string, unknown>,
+  request: Record<string, unknown>,
+  requestId: string,
+  actorUid: string,
+  status: string,
+): boolean {
+  const after = audit.after;
+  if (after === null || typeof after !== "object" || Array.isArray(after)) return false;
+  const afterRecord = after as Record<string, unknown>;
+  return audit.action === "RECOVERY_DECIDE" &&
+    audit.actor === actorUid &&
+    audit.capability === "recovery.decide" &&
+    audit.targetUid === recoveryAuditTarget(recoveryApplicant(request), requestId) &&
+    audit.reason === request.decisionReason &&
+    afterRecord.requestId === requestId &&
+    afterRecord.status === status &&
+    typeof request.requiresDualApproval === "boolean" &&
+    afterRecord.requiresDualApproval === request.requiresDualApproval;
+}
+
+async function verifiedRecoveryDecisionAudit(
+  transaction: FirebaseFirestore.Transaction,
+  request: Record<string, unknown>,
+  requestId: string,
+  actorUid: string,
+  status: string,
+): Promise<{ auditId: string; linkReceipt: boolean }> {
+  const receipt = request.decisionAuditId;
+  if (receipt !== undefined) {
+    if (typeof receipt !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(receipt)) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "The recovery decision audit receipt is malformed and requires operator reconciliation."
+      );
+    }
+    const auditSnapshot = await transaction.get(db.collection("admin_audit").doc(receipt));
+    if (!auditSnapshot.exists || !recoveryDecisionAuditMatches(
+      auditSnapshot.data() as Record<string, unknown>, request, requestId, actorUid, status
+    )) {
+      throw new functions.https.HttpsError(
+        "failed-precondition",
+        "The prior recovery decision audit is missing or inconsistent and requires operator reconciliation."
+      );
+    }
+    return { auditId: receipt, linkReceipt: false };
+  }
+
+  // Compatibility for grants committed by the earlier two-write implementation. The query is bounded;
+  // if more than one candidate exists, or the sole row does not prove the same actor/decision, stop for
+  // operator reconciliation rather than guessing which audit belongs to this request.
+  const candidates = await transaction.get(
+    db.collection("admin_audit").where("after.requestId", "==", requestId).limit(2)
+  );
+  if (candidates.size !== 1) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "The prior recovery decision audit is missing or ambiguous and requires operator reconciliation."
+    );
+  }
+  const [candidate] = candidates.docs;
+  if (!recoveryDecisionAuditMatches(
+    candidate.data() as Record<string, unknown>, request, requestId, actorUid, status
+  )) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "The prior recovery decision audit is inconsistent and requires operator reconciliation."
+    );
+  }
+  return { auditId: candidate.id, linkReceipt: true };
 }
 
 export const proposeRevision = functions.runWith(callable()).https.onCall(async (data, context) => {
@@ -2274,16 +2401,19 @@ export const createMoMoCollection = functions.runWith(providerCallable()).https.
     );
   }
 
-  // T46: the runtime switch, in ADDITION to the compile-time one below. The constants refuse
-  // collections whenever the build says payouts are unsafe; this refuses them when an OPERATOR says so,
-  // which is the case a build-time flag cannot cover -- an incident at 02:00 should not need a deploy.
-  // Neither replaces the other: the constants are the floor, this is the switch above it.
+  // T46: the runtime operational switch adds an operator-controlled pause to the separate hard-coded
+  // collection gate below. Runtime configuration may close this path, but cannot open it while the
+  // reviewed-code gate remains false.
   await requireOperationalCapability("payments.momo_collection", callerUid);
 
-  // Do not collect new money while ordinary payout and refund paths are unavailable.
-  // Existing confirmation/status handlers remain available to inspect earlier attempts.
-  if (!OUTBOUND_PAYOUTS_ENABLED || !REFUNDS_ENABLED) {
-    throw new functions.https.HttpsError("failed-precondition", "New escrow collections are temporarily unavailable pending payment safety review.");
+  // D-2026-11-24-86 keeps provider requests and automated collection verification deferred.
+  // Collection requests have their own hard-coded gate: enabling unrelated payout or refund paths must
+  // not implicitly authorize a new collection-provider request.
+  if (!COLLECTION_REQUESTS_ENABLED) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "New escrow collections are temporarily unavailable pending payment safety review."
+    );
   }
 
   const requestedAmountUgx =
@@ -2553,6 +2683,7 @@ function buildConfirmationDeps(stored: StoredCollectionRecord | null): Confirmat
   return {
     now: () => Date.now(),
     loadConfig: (env: Record<string, string | undefined>) => loadMomoConfig(env),
+    providerStatusQueryEnabled: COLLECTION_PROVIDER_STATUS_QUERIES_ENABLED,
     // FULL-059: confirm exactly the server snapshot selected/authorized by the entry point.
     // Reloading an alias here could adopt a different row or payer after the ownership check.
     // Existing revision-CAS commit/update helpers still reject every stale mutation.
@@ -2626,9 +2757,9 @@ async function sendCollectionSettlementPush(input: {
  *
  * Callable-only (authenticated). The caller may pass just the transaction reference
  * they received from `createMoMoCollection`; the STORED `clientUid` binding decides
- * whether they are allowed to see it — a caller can never query or mutate another
- * user's transaction. The status returned always comes from the provider re-query
- * (or the stored terminal state), never from the client.
+ * whether they may read it. The current pilot decision disables provider status queries:
+ * already-terminal evidence may be returned read-only, while unresolved attempts fail
+ * closed instead of contacting MTN or changing settlement state.
  */
 export const getMoMoCollectionStatus = functions.runWith(callable()).https.onCall(async (data, context) => {
   if (!context.auth) {
@@ -2664,7 +2795,7 @@ export const getMoMoCollectionStatus = functions.runWith(callable()).https.onCal
   if (!outcome.ok) {
     const code =
       outcome.error.code === "unknown_reference" ? "not-found"
-        : outcome.error.code === "config_error" ? "failed-precondition"
+        : outcome.error.code === "config_error" || outcome.error.code === "provider_verification_disabled" ? "failed-precondition"
           : outcome.error.code === "token_error" ? "unavailable"
             : "internal";
     throw new functions.https.HttpsError(
@@ -4093,9 +4224,15 @@ export const refundEscrow = functions.runWith(providerCallable()).https.onCall(
   // handler used to raise by hand.
   await requireCapability(context, "payment.refund");
   const { jobId, amount, reason } = data || {};
+  // The canonical financial contract accepts an exact positive whole-UGX JSON number only. Coercing
+  // before validation lets values such as true or "1" become a plausible money amount, so refuse them
+  // before any job read or refund workflow. This does not alter refund eligibility or enable the gate.
+  if (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount <= 0) {
+    throw new functions.https.HttpsError("invalid-argument", "Refund amount must be a positive whole number of UGX.");
+  }
   const result = await performEscrowRefund(
     jobId,
-    Number(amount),
+    amount,
     String(reason || "Admin refund"),
     context.auth!.uid
   );
@@ -4324,118 +4461,25 @@ async function refreshRefundStatus(refundRef: string): Promise<{ status: string;
  * which the rules and the payout validator already treat as unpayable).
  */
 async function applyRefundEffect(refundRef: string, refund: Record<string, unknown>): Promise<void> {
-  const jobId = String(refund.jobId || "");
-  if (!jobId) return;
-  const refundedThisTime = Math.round(Number(refund.amount) || 0);
+  await applyRefundEscrowEffect(
+    db,
+    refundRef,
+    refund,
+    () => admin.firestore.FieldValue.serverTimestamp(),
+    (code, message, details) => new functions.https.HttpsError(code, message, details),
+  );
+}
 
-  // R15c: this was `.limit(20)` with no `orderBy`, and the truncation is not cosmetic. `previouslyRefunded`
-  // is the sum of every OTHER settled refund on this job, and it is subtracted from the escrow to decide
-  // what remains payable. Stopping at 20 rows UNDER-counts the money already returned and therefore
-  // OVER-states the escrow: twenty-one refunds leaves 1500 payable where 1100 is right, and thirty
-  // leaves 3500 where 500 is right. Over-stated escrow is money a worker can be paid twice.
-  //
-  // A cap remains, because an unbounded read is its own hazard, but it is now high enough to be a
-  // backstop rather than an accounting limit, and reaching it is a REFUSAL: a capped result cannot
-  // establish that the complete refund history was read, which is exactly where guessing is worst.
-  const MAX_REFUND_HISTORY = 500;
-  const jobRef = db.collection("jobs").doc(jobId);
-
-  // Read the current job and its exact applied collection in the same transaction that writes the
-  // escrow effect. A quote/job total is not proof of money received, and a legacy unordered
-  // `momo_transactions.status == SUCCESS` scan can select another attempt (or miss current
-  // `SUCCESSFUL` records). Missing, mismatched, or unverified collection evidence parks the job for
-  // reconciliation and writes a null remaining balance, which fails closed at the payout gate.
-  let escrow: { remainingEscrowUgx: number | null; refundedTotalUgx: number; fullyRefunded: boolean; notificationUserId: string };
-  try {
-    // Include history reads and the cap refusal in the protected scope: after provider-confirmed
-    // success, even an unavailable/oversized history must park payout rather than leave the old
-    // remaining balance eligible.
-    const previousSnap = await db.collection("refunds")
-      .where("jobId", "==", jobId)
-      .where("status", "==", "SUCCESS")
-      .orderBy("createdAt", "asc")
-      .limit(MAX_REFUND_HISTORY)
-      .get();
-    if (previousSnap.size >= MAX_REFUND_HISTORY) {
-      throw new functions.https.HttpsError(
-        "failed-precondition",
-        "This job has too many refunds to reconcile automatically. Flag it for manual reconciliation.",
-      );
-    }
-    const previouslyRefunded = previousSnap.docs
-      .filter((doc) => doc.id !== refundRef)
-      .reduce((total, doc) => total + (Math.round(Number(doc.get("amount")) || 0)), 0);
-
-    escrow = await db.runTransaction(async (tx) => {
-      const fresh = await tx.get(jobRef);
-      if (!fresh.exists) throw new functions.https.HttpsError("not-found", "Refund settled but job no longer exists; reconcile manually.");
-      const current = fresh.data() || {};
-      const collectionId = current.escrowLockedByTransactionId;
-      let payment: Record<string, unknown> | null = null;
-      if (typeof collectionId === "string" && collectionId && collectionId.trim() === collectionId && !collectionId.includes("/")) {
-        const paymentSnap = await tx.get(db.collection("momo_transactions").doc(collectionId));
-        if (paymentSnap.exists) payment = paymentSnap.data() || null;
-      }
-      const funding = resolveRefundFunding(jobId, current, collectionId, payment);
-      const notificationUserId = typeof current.postedByUid === "string" ? current.postedByUid : "";
-      if (funding.kind !== "VERIFIED") {
-        tx.update(jobRef, {
-          remainingEscrowUgx: null,
-          refundEscrowReconciliationRequired: true,
-          lastRefundRef: refundRef,
-          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-        return { remainingEscrowUgx: null, refundedTotalUgx: 0, fullyRefunded: false, notificationUserId };
-      }
-
-      const result = applyRefundToEscrow({
-        fundedUgx: funding.fundedUgx,
-        previouslyRefundedUgx: previouslyRefunded,
-        refundAmountUgx: refundedThisTime,
-        currentEscrowStatus: current.escrowStatus,
-        releasePayoutRef: current.releasePayoutRef,
-      });
-      tx.update(jobRef, {
-        escrowStatus: result.escrowStatus,
-        refundedUgx: result.refundedTotalUgx,
-        remainingEscrowUgx: result.remainingEscrowUgx,
-        ...(result.remainingEscrowUgx === null || result.refundedTotalUgx > funding.fundedUgx
-          ? { refundEscrowReconciliationRequired: true } : {}),
-        lastRefundRef: refundRef,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-      return { ...result, notificationUserId };
-    });
-  } catch (error) {
-    // The provider outcome is already confirmed, so a refund-history read/cap failure or effect
-    // transaction error must not leave the previous escrow balance payable. Null is invalid at payout.
-    try {
-      await jobRef.update({
-        remainingEscrowUgx: null,
-        refundEscrowReconciliationRequired: true,
-        lastRefundRef: refundRef,
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-    } catch {
-      throw new functions.https.HttpsError("failed-precondition",
-        "A provider-confirmed refund could not be applied or safely blocked; manual reconciliation is required before any payout.",
-        { refundRef });
-    }
-    throw error;
+/** Never coerce an untrusted persisted refund amount into a plausible status-display value. */
+function requireRefundStatusAmount(refund: Record<string, unknown>): number {
+  const amount = refund.amount;
+  if (typeof amount !== "number" || !Number.isSafeInteger(amount) || amount <= 0) {
+    throw new functions.https.HttpsError(
+      "failed-precondition",
+      "The refund amount is invalid; manual reconciliation is required before showing it."
+    );
   }
-
-  await db.collection("notifications").add({
-    userId: escrow.notificationUserId,
-    type: escrow.fullyRefunded ? "REFUND_COMPLETED" : "REFUND_PARTIAL",
-    jobId,
-    message: escrow.remainingEscrowUgx === null
-      ? `UGX ${refundedThisTime} was refunded. The remaining escrow balance requires reconciliation.`
-      : escrow.fullyRefunded
-        ? `Your escrow for this job was refunded (UGX ${escrow.refundedTotalUgx}).`
-        : `UGX ${refundedThisTime} of your escrow was refunded; UGX ${escrow.remainingEscrowUgx} is still held for the job.`,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
-    read: false,
-  }).catch(() => undefined);
+  return amount;
 }
 
 /** Read a refund without provider calls or writes. Historical stored statuses are not
@@ -4465,11 +4509,12 @@ export const readRefundStatus = functions.runWith(callable()).https.onCall(async
   if (!allowed) {
     throw new functions.https.HttpsError("permission-denied", "You may not view this refund.");
   }
+  const amount = requireRefundStatusAmount(refund);
 
   return {
     refundRef,
     status: "NEEDS_RECONCILIATION",
-    amount: Number(refund.amount || 0),
+    amount,
     currency: String(refund.currency || "UGX"),
     jobId: refund.jobId || null,
     message: "The refund record needs manual reconciliation; do not assume it succeeded or failed.",
@@ -4709,10 +4754,11 @@ export const readJobRefundStatus = functions.runWith(callable()).https.onCall(as
     throw new functions.https.HttpsError("failed-precondition", "Multiple refund records need manual reconciliation; do not assume an outcome.");
   }
   const refund = snap.docs[0].data();
+  const amount = requireRefundStatusAmount(refund);
   return {
     refundRef: snap.docs[0].id,
     status: "NEEDS_RECONCILIATION",
-    amount: Number(refund.amount || 0),
+    amount,
     currency: String(refund.currency || "UGX"),
     jobId: String(jobId),
     message: "The refund record needs manual reconciliation; do not assume it succeeded or failed.",
@@ -4749,12 +4795,14 @@ export const getRefundStatus = functions.runWith(callable()).https.onCall(async 
   if (!allowed) {
     throw new functions.https.HttpsError("permission-denied", "You may not view this refund.");
   }
-
+  // Validate before refresh: if future owner-approved gates enable provider polling, a malformed
+  // persisted amount must not reach status mutation or be presented as a coerced display value.
+  const amount = requireRefundStatusAmount(refund);
   const result = await refreshRefundStatus(refundRef);
   return {
     refundRef,
     status: result?.status || String(refund.status || "PENDING"),
-    amount: Number(refund.amount || 0),
+    amount,
     currency: String(refund.currency || "UGX"),
     jobId: refund.jobId || null,
     message: result?.status === "NEEDS_RECONCILIATION"
@@ -5890,21 +5938,16 @@ export const reconcileRefunds = functions.pubsub.schedule("every 60 minutes").on
 });
 
 /**
- * MODULE 3: PAY-002 — provider callback endpoint (pull-to-verify trigger).
+ * MODULE 3: PAY-002 — provider callback endpoint (pull-to-verify trigger when authorized).
  *
- * MTN delivers the asynchronous result of a collection to the `X-Callback-Url` that
- * accompanied the RequestToPay. Per the provider's documentation the callback carries
- * NO authentication (no HMAC, no signature header, no shared secret, no mTLS), so this
- * endpoint treats the entire body as UNTRUSTED:
- *   - the only field read is a reference hint (`referenceId`, or the legacy
- *     `transactionRef` alias) used to locate an already-stored transaction;
- *   - an unknown reference is rejected with 404 and no state is created;
- *   - status, amount, jobId and any user value in the body are IGNORED — the stored
- *     `momo_transactions` record is the only authority for them;
- *   - the actual confirmation is performed by re-querying the provider's authenticated
- *     status endpoint, exactly like the `getMoMoCollectionStatus` callable. A forged
- *     callback can therefore do nothing except cause a legitimate re-check.
- * Processing is idempotent and terminal states are immutable (replays are no-ops).
+ * D-2026-11-24-86 currently defers provider APIs and automated collection verification. After webhook
+ * authentication this handler returns 503 before parsing/looking up a reference, writing rate-limit state,
+ * exchanging credentials, or touching settlement. The retained verification implementation is not
+ * reachable through this endpoint while COLLECTION_PROVIDER_STATUS_QUERIES_ENABLED is false.
+ *
+ * If a later owner-approved code change enables it, the callback body must remain UNTRUSTED: only a
+ * reference hint may locate an existing transaction; status, amount, jobId and user values in the body
+ * must never become payment evidence, and provider confirmation must still use authenticated status.
  */
 export const processMoMoWebhook = functions.https.onRequest(
   async (req: functions.https.Request, res) => {
@@ -5924,6 +5967,16 @@ export const processMoMoWebhook = functions.https.onRequest(
     if (!auth.ok) {
       // SEC-002: the mapping is a tested function, not an inline ternary. See webhookAuth.ts.
       res.status(webhookRejectionStatus(auth.reason)).send({ error: "Unauthorized webhook.", code: auth.reason });
+      return;
+    }
+
+    // D-2026-11-24-86: authenticated callbacks are not status evidence, and provider verification is
+    // deferred. Refuse before rate-limit writes, transaction lookup, token exchange, or escrow work.
+    if (!COLLECTION_PROVIDER_STATUS_QUERIES_ENABLED) {
+      res.status(503).send({
+        error: "Automated collection status verification is unavailable.",
+        code: "provider_verification_disabled",
+      });
       return;
     }
 
@@ -5963,9 +6016,12 @@ export const processMoMoWebhook = functions.https.onRequest(
     );
 
     if (!outcome.ok) {
-      // Fail closed with an error status so the provider may retry; nothing was
-      // fabricated and escrow was not touched.
-      res.status(502).send({ error: "Confirmation unavailable.", code: outcome.error.code });
+      // Fail closed with an error status; no callback body can manufacture an outcome or escrow write.
+      const disabled = outcome.error.code === "provider_verification_disabled";
+      res.status(disabled ? 503 : 502).send({
+        error: disabled ? "Automated collection status verification is unavailable." : "Confirmation unavailable.",
+        code: outcome.error.code,
+      });
       return;
     }
 
@@ -6535,6 +6591,8 @@ async function recordSensitiveRead(input: {
   failClosed?: boolean;
   /** Optional caller-specific safe message; the historical queue message remains the default. */
   failClosedMessage?: string;
+  /** A caller may atomically append the read while committing its own related state change. */
+  transaction?: FirebaseFirestore.Transaction;
 }): Promise<void> {
   const now = Date.now();
   try {
@@ -6546,7 +6604,7 @@ async function recordSensitiveRead(input: {
     const day = new Date(now).toISOString().slice(0, 10);
     const ledgerId = `${input.actorUid}_${day}`;
     const ledgerRef = db.collection("sensitive_access_ledger").doc(ledgerId);
-    await db.runTransaction(async (tx) => {
+    const append = async (tx: FirebaseFirestore.Transaction): Promise<void> => {
       const snap = await tx.get(ledgerRef);
       const existing = (snap.exists ? (snap.get("entries") as AuditEntry[] | undefined) : undefined) ?? [];
       const ledger = appendAudit(existing, {
@@ -6576,7 +6634,9 @@ async function recordSensitiveRead(input: {
         },
         { merge: true }
       );
-    });
+    };
+    if (input.transaction) await append(input.transaction);
+    else await db.runTransaction(append);
   } catch (error) {
     console.error("AUDIT_WRITE_FAILED sensitive read", {
       actorUid: input.actorUid,
@@ -7864,7 +7924,14 @@ export const setWorkerActivationStatus = functions.runWith(callable()).https.onC
               "A retained account hold prevents activation until it is reviewed."
             );
           }
-          if (isRestrictedAt(enforcementState.exists ? enforcementState.data() : undefined, userId, "accept_job", Date.now())) {
+          const currentEnforcementState = enforcementState.exists ? enforcementState.data() : undefined;
+          if (!isWellFormedEnforcementState(currentEnforcementState, userId)) {
+            throw new functions.https.HttpsError(
+              "failed-precondition",
+              "The worker's restriction state could not be confirmed. Reconcile it before activation."
+            );
+          }
+          if (isRestrictedAt(currentEnforcementState, userId, "accept_job", Date.now())) {
             throw new functions.https.HttpsError(
               "failed-precondition",
               "The worker has an active account restriction and cannot be activated."
@@ -12518,6 +12585,12 @@ function toPayoutRecord(data: Record<string, unknown>): PayoutRecord {
 const OUTBOUND_PAYOUTS_ENABLED = false;
 // Refunds also remain disabled pending provider verification and cross-operation reconciliation.
 const REFUNDS_ENABLED = false;
+// D-2026-11-24-86 postpones collection-provider requests for the pilot. This independent, hard-coded
+// gate is not coupled to payout/refund enablement and cannot be opened through environment configuration.
+const COLLECTION_REQUESTS_ENABLED = false;
+// Automated collection verification is a separate capability from requesting a collection. It is also
+// hard-coded off and requires its own reviewed code change and explicit owner authorization.
+const COLLECTION_PROVIDER_STATUS_QUERIES_ENABLED = false;
 // A separate provider-verification gate: requests being enabled would not prove the status API.
 const VERIFIED_REFUND_STATUS_SUPPORTED = false;
 function requireRefundsEnabled(): void {
@@ -12647,10 +12720,15 @@ function buildPayoutDeps(): PayoutDeps {
         return {
           kind: "ok",
           status: resp.data.status,
-          amount: typeof resp.data.amount === "number" ? resp.data.amount : undefined,
+          // Preserve exact numeric-string provider amounts for the pure decision core to validate;
+          // dropping them here would make an omitted field indistinguishable from valid evidence.
+          amount: typeof resp.data.amount === "number" || typeof resp.data.amount === "string"
+            ? resp.data.amount : undefined,
           currency: typeof resp.data.currency === "string" ? resp.data.currency : undefined,
           financialTransactionId: typeof resp.data.financialTransactionId === "string" ? resp.data.financialTransactionId : undefined,
-          referenceId: typeof resp.data.referenceId === "string" ? resp.data.referenceId : undefined,
+          // Preserve malformed present values so the pure decision core can refuse them instead of
+          // turning bad evidence into a missing optional field.
+          referenceId: resp.data.referenceId,
           statusCode: 200,
         };
       } catch (e: any) {

@@ -166,13 +166,26 @@ export function buildCollectionReceiptContext(
   const job = jobValue !== null && typeof jobValue === "object" && !Array.isArray(jobValue)
     ? jobValue as Record<string, unknown>
     : {};
-  const workerAliases = [job.assignedProviderUid, job.assignedProviderId, job.assignedWorkerId]
-    .filter(value => value !== undefined && value !== null && value !== "");
-  const validWorkerAliases = workerAliases.filter(isSafeIdentifier);
-  const workerUid = workerAliases.length > 0 && validWorkerAliases.length === workerAliases.length &&
-    new Set(validWorkerAliases).size === 1
-    ? validWorkerAliases[0]
-    : null;
+  // Match escrowRelease's assignment contract: an available canonical Firebase UID is authoritative,
+  // even when older catalogue/provider aliases differ. Any malformed present canonical value (including
+  // false/0) stays unresolved rather than falling back to an alias. Only undefined, null, and the
+  // explicit empty-string legacy marker permit alias lookup. Because a receipt has one worker slot,
+  // conflicting legacy aliases remain null instead of guessing which assignment the payout path accepts.
+  const canonicalWorkerUid = job.assignedProviderUid;
+  const canonicalWorkerUidMissing = canonicalWorkerUid === undefined ||
+    canonicalWorkerUid === null || canonicalWorkerUid === "";
+  let workerUid: string | null = null;
+  if (!canonicalWorkerUidMissing) {
+    workerUid = isSafeIdentifier(canonicalWorkerUid) ? canonicalWorkerUid : null;
+  } else {
+    const workerAliases = [job.assignedProvider, job.assignedWorkerId, job.assignedProviderId]
+      .filter(value => value !== undefined && value !== null && value !== "");
+    const validWorkerAliases = workerAliases.filter(isSafeIdentifier);
+    workerUid = workerAliases.length > 0 && validWorkerAliases.length === workerAliases.length &&
+      new Set(validWorkerAliases).size === 1
+      ? validWorkerAliases[0]
+      : null;
+  }
   const pricingSnapshot = pricingSnapshotFromJob(job);
   return {
     version: 1,

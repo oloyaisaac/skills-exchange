@@ -27,13 +27,18 @@ export function hasVerifiedCollectionSuccess(row: CollectionEvidenceView): boole
     isEvidenceReference(row.providerReferenceId) && isEvidenceReference(row.providerExternalId);
 }
 
-/** Persisted Firestore Timestamp or positive epoch milliseconds; not truthiness of any object. */
+/** Persisted Firestore Timestamp or positive safe-integer epoch milliseconds; not truthiness of any object. */
 export function hasEscrowApplicationTimestamp(value: unknown): boolean {
-  if (typeof value === "number") return Number.isFinite(value) && value > 0;
+  // Server-written numeric epochs use integer milliseconds. Do not treat a fractional or unsafe number
+  // as proof that an escrow effect was applied; callers use this marker to resolve refund funding.
+  if (typeof value === "number") return Number.isSafeInteger(value) && value > 0;
   if (value === null || typeof value !== "object" || !("toMillis" in value) || typeof value.toMillis !== "function") return false;
   try {
     const milliseconds: unknown = value.toMillis();
-    return typeof milliseconds === "number" && Number.isFinite(milliseconds) && milliseconds > 0;
+    // Firestore Timestamps can carry sub-millisecond precision, so keep a valid positive fraction while
+    // still rejecting non-finite or out-of-safe-range values.
+    return typeof milliseconds === "number" && Number.isFinite(milliseconds) && milliseconds > 0 &&
+      Number.isSafeInteger(Math.floor(milliseconds));
   } catch {
     return false;
   }

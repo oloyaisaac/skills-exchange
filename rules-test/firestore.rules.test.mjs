@@ -248,6 +248,11 @@ test("post_job Rules gate uses the canonical aggregate, fails closed, and honors
 
   await seedEnforcementState(OWNER, { restrictionUntil: { post_job: 1 } });
   await assertFails(create("job_post_job_malformed_state"));
+
+  // A present null is not an omitted expiry. It is malformed canonical state and must not fall
+  // through the Rules reader as though the capability had no deadline.
+  await seedEnforcementState(OWNER, { restrictionUntil: { post_job: null } });
+  await assertFails(create("job_post_job_null_deadline"));
 });
 
 test("send_message Rules gate the direct job-chat write on canonical state", async () => {
@@ -265,6 +270,9 @@ test("send_message Rules gate the direct job-chat write on canonical state", asy
 
   await seedEnforcementState(OWNER, { restrictionUntil: { send_message: "not-a-timestamp" } });
   await assertFails(create("message_malformed_state"));
+
+  await seedEnforcementState(OWNER, { restrictionUntil: { send_message: null } });
+  await assertFails(create("message_null_deadline"));
 });
 
 test("accept_job Rules gate blocks direct quote creation from a restricted worker", async () => {
@@ -285,6 +293,9 @@ test("accept_job Rules gate blocks direct quote creation from a restricted worke
 
   await seedEnforcementState(WORKER, { permanentCapabilities: ["accept_job"] });
   await assertFails(quote("quote_accept_job_permanent"));
+
+  await seedEnforcementState(WORKER, { restrictionUntil: { accept_job: null } });
+  await assertFails(quote("quote_accept_job_null_deadline"));
 });
 
 test("reconciliation cases require fresh admin reads and are client-immutable", async () => {
@@ -958,6 +969,57 @@ test("unverified profile deletion requires fresh auth while decision records req
   // And the half that matters for a verified worker: the profile is NOT self-erasable, because deleting
   // and recreating it would shed the name the KYC was approved against.
   await assertFails(deleteDoc(doc(as(OWNER, freshAuth()), "users", OWNER)));
+});
+
+test("an unverified owner cannot erase a legacy enforcement hold by deleting their profile", async () => {
+  const cases = [
+    { uid: "hold_delete_suspended", marker: { suspended: true } },
+    { uid: "hold_delete_is_suspended", marker: { isSuspended: true } },
+    { uid: "hold_delete_is_restricted", marker: { isRestricted: true } },
+    // Null and malformed markers are holds; deletion must not turn them into absent/clear fields.
+    { uid: "hold_delete_null", marker: { suspended: null } },
+    { uid: "hold_delete_malformed", marker: { isSuspended: "false" } },
+  ];
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    for (const entry of cases) {
+      await setDoc(doc(db, "users", entry.uid), {
+        fullName: "Unverified account",
+        phoneNumber: "+256700000010",
+        ...entry.marker,
+      });
+    }
+  });
+
+  for (const entry of cases) {
+    await assertFails(deleteDoc(doc(as(entry.uid, freshAuth()), "users", entry.uid)));
+  }
+
+  // An active server erasure lock also refuses a client-side partial profile deletion.
+  await env.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await setDoc(doc(db, "users", "hold_delete_locked"), {
+      fullName: "Unverified account",
+      phoneNumber: "+256700000012",
+    });
+    await setDoc(doc(db, "account_deletion_locks", "hold_delete_locked"), {
+      uid: "hold_delete_locked",
+      status: "PURGING",
+    });
+  });
+  await assertFails(deleteDoc(doc(as("hold_delete_locked", freshAuth()), "users", "hold_delete_locked")));
+
+  // Missing fields and literal false are both clear; the new guard must not block ordinary erasure.
+  await env.withSecurityRulesDisabled(async (context) => {
+    await setDoc(doc(context.firestore(), "users", "hold_delete_clear"), {
+      fullName: "Unverified account",
+      phoneNumber: "+256700000011",
+      suspended: false,
+      isSuspended: false,
+      isRestricted: false,
+    });
+  });
+  await assertSucceeds(deleteDoc(doc(as("hold_delete_clear", freshAuth()), "users", "hold_delete_clear")));
 });
 
 test("nobody can grant or clear a privileged or legacy suspension flag", async () => {

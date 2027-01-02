@@ -460,13 +460,16 @@ export function participantUidsOf(jobData: Record<string, unknown> | undefined):
   const owner = jobData["postedByUid"];
   if (typeof owner === "string" && owner.trim()) uids.push(owner);
   const canonical = jobData["assignedProviderUid"];
-  if (typeof canonical === "string" && canonical.trim()) {
-    uids.push(canonical);
-  } else {
+  const canonicalMissing = canonical === undefined || canonical === null || canonical === "";
+  if (canonicalMissing) {
     for (const legacy of ["assignedProvider", "assignedWorkerId", "assignedProviderId"]) {
       const value = jobData[legacy];
       if (typeof value === "string" && value.trim()) uids.push(value);
     }
+  } else if (typeof canonical === "string" && canonical.trim()) {
+    // A malformed present canonical UID is not a missing-field marker. In particular false/0 and
+    // whitespace must not expose stale aliases as authority to report on or name a job participant.
+    uids.push(canonical);
   }
   return [...new Set(uids)];
 }

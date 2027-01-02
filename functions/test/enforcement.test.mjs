@@ -105,6 +105,7 @@ test("missing or malformed canonical state fails closed", () => {
     { ...valid, revision: -1 },
     { ...valid, permanentCapabilities: ["unknown"] },
     { ...valid, restrictionUntil: { accept_job: "tomorrow" } },
+    { ...valid, restrictionUntil: { accept_job: null } },
     { ...valid, restrictionUntil: { unknown_capability: T0 + DAY } },
   ];
   for (const state of malformed) {

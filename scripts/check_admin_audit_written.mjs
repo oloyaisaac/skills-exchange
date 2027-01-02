@@ -65,8 +65,8 @@ const MUST_AUDIT = [
   "decideSafetyAppeal",
   // SAFETY-014: the recovery DECISION writer. It changes who controls an account, and it was added
   // precisely because the previous surface could only READ a recovery -- there was no decider to audit.
-  // It writes RECOVERY_DECIDE with before/after state, and when that write fails it records the attempt
-  // to the reconciliation queue and tells the operator the grant STANDS rather than pretending it failed.
+  // Its status, RECOVERY_DECIDE audit row and hash-chained read event commit together, with an audit
+  // receipt on the request; a failed transaction must not leave a grant standing without that record.
   "decideAccountRecovery",
   "reviewWorkerApplication",
   // FULL-038: changing a pending training review to CHANGES_REQUIRED writes a decision audit in-transaction.
@@ -584,6 +584,9 @@ for (const name of READ_ONLY) {
 // trail would claim a resolution that never took place. The helper's own contract says it records
 // "post-mutation"; this makes that a checked property rather than a comment.
 for (const name of MUST_AUDIT) {
+  // Account recovery is the specific transaction-bound exception checked below: its audit is staged
+  // before the request's buffered write, but both are part of one Firestore commit.
+  if (name === "decideAccountRecovery") continue;
   const body = callableBody(index, name);
   if (!body) continue;
   const auditAt = body.search(/\brecordAdminDecision\(/);
@@ -614,6 +617,61 @@ for (const name of MUST_AUDIT) {
         `\`${name}\` records its audit entry before it mutates anything. If a later write fails, the ` +
           `trail claims a decision that never took effect. Record it after the mutation.`
       );
+    }
+  }
+}
+
+// SAFETY-014: recovery outcome, decision audit, audit receipt, and sensitive-read chain are one commit.
+// This guard pins the transaction boundary because a source-only unit test can otherwise keep passing
+// after an audit write is accidentally moved back outside the grant transaction.
+const recoveryDecisionBody = callableBody(index, "decideAccountRecovery");
+if (!recoveryDecisionBody) {
+  errors.push("could not locate decideAccountRecovery -- its decision/audit atomicity would be unguarded");
+} else {
+  const transactionAt = recoveryDecisionBody.indexOf("db.runTransaction(async (tx)");
+  if (transactionAt === -1) {
+    errors.push("decideAccountRecovery must commit the decision and audit through one Firestore transaction");
+  } else {
+    const callbackMarker = recoveryDecisionBody.indexOf("}> => {", transactionAt);
+    const transactionOpen = callbackMarker === -1 ? -1 : callbackMarker + 6;
+    const transactionBody = braceBlock(recoveryDecisionBody, transactionOpen);
+    if (!/await tx\.get\(requestRef\)/.test(transactionBody)) {
+      errors.push("decideAccountRecovery must re-read the recovery request inside the decision transaction");
+    }
+    if (!/verifiedRecoveryDecisionAudit\(tx,\s*request,\s*requestId,\s*actorUid,\s*status\)/.test(transactionBody)) {
+      errors.push("decideAccountRecovery must verify a prior audit receipt before acknowledging a replay");
+    }
+    const auditAt = transactionBody.indexOf("await recordAdminDecision({");
+    const auditOpen = transactionBody.indexOf("{", auditAt);
+    const auditInput = auditAt === -1 ? "" : braceBlock(transactionBody, auditOpen);
+    if (!auditInput || !/\btransaction:\s*tx\b/.test(auditInput)) {
+      errors.push("decideAccountRecovery must stage RECOVERY_DECIDE through its decision transaction");
+    }
+    const receiptAt = transactionBody.indexOf("decisionAuditId: auditId");
+    const requestWriteAt = receiptAt === -1 ? -1 : transactionBody.lastIndexOf("tx.set(", receiptAt);
+    if (requestWriteAt === -1 || (auditAt !== -1 && auditAt > requestWriteAt)) {
+      errors.push("decideAccountRecovery must stage the request transition after building its transaction audit");
+    }
+    if (receiptAt === -1 || requestWriteAt === -1 || receiptAt < requestWriteAt) {
+      errors.push("decideAccountRecovery must store the audit document id with the decision it certifies");
+    }
+    const transactionalReadAudits = [...transactionBody.matchAll(/recordSensitiveRead\(\{/g)]
+      .filter((match) => {
+        const open = transactionBody.indexOf("{", match.index);
+        return /\btransaction:\s*tx\b/.test(braceBlock(transactionBody, open));
+      });
+    if (transactionalReadAudits.length < 2) {
+      errors.push("decideAccountRecovery must append granted decision/replay reads inside the same transaction");
+    }
+    if (transactionalReadAudits.some((match) => {
+      const open = transactionBody.indexOf("{", match.index);
+      return !/\bfailClosed:\s*true\b/.test(braceBlock(transactionBody, open));
+    })) {
+      errors.push("decideAccountRecovery must fail closed if either transactional sensitive-read append fails");
+    }
+    if ((recoveryDecisionBody.match(/\brecordAdminDecision\(/g) ?? []).length !== 1 ||
+        /recordAuditReconciliation\(/.test(recoveryDecisionBody)) {
+      errors.push("decideAccountRecovery must not split its audit or create a post-commit reconciliation marker");
     }
   }
 }

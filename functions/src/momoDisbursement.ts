@@ -164,10 +164,12 @@ export interface PayoutRecord {
 export interface ProviderPayoutStatusResult {
   kind: "ok" | "networkError" | "providerError" | "providerTimeout";
   status?: string | null;
-  amount?: number | null;
+  /** Provider wire values are untrusted; exact decimal strings are validated without coercion. */
+  amount?: number | string | null;
   currency?: string | null;
   financialTransactionId?: string | null;
-  referenceId?: string | null;
+  /** Provider wire evidence is untrusted; preserve malformed present values for fail-closed validation. */
+  referenceId?: unknown;
   statusCode?: number;
   error?: string | null;
 }
@@ -598,16 +600,29 @@ export async function initiateWithdrawalPayout(
  * function: the stored record is authoritative for jobId, clientUid, amount,
  * currency and worker binding; nothing a caller supplies can override it.
  *
- * - `ok` + `kind: "ok"` (provider 200) with a matching status determines the
- *   next state;
- * - a provider 200 with status SUCCESSFUL also cross-references
- *   `financialTransactionId`;
+ * - `SUCCESSFUL` requires an explicit positive whole-UGX amount and currency matching a valid
+ *   stored payout; a returned reference id must also match the reserved provider reference;
  * - a provider 200 with status FAILED records the provider's reported failure; historical
  *   or conflicting observations still require reconciliation before reversing a reservation;
  * - a provider 404 means the reference is unknown (no record, no transition);
  * - network errors/timeouts/malformed bodies never become SUCCESSFUL;
  * - the stored terminal state re-entry is a no-op (caller guards before calling).
  */
+/** The server-minted reference is required to bind any nonterminal provider observation. */
+function hasValidProviderReferenceId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.trim() === value;
+}
+
+/** Read exact positive whole-UGX provider evidence without rounding or coercing other types. */
+function exactProviderPayoutAmount(value: unknown): number | null {
+  if (typeof value !== "number" &&
+      (typeof value !== "string" || !/^[0-9]+(?:\.0+)?$/.test(value))) {
+    return null;
+  }
+  const amount = Number(value);
+  return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+}
+
 export function decidePayoutStatus({
   stored,
   provider,
@@ -626,17 +641,38 @@ export function decidePayoutStatus({
   if (provider.kind !== "ok") {
     return { newStatus: "NEEDS_RECONCILIATION", reason: `provider_status_unavailable_${provider.kind}` };
   }
+  // Firestore rows are untrusted at runtime despite the TypeScript interface. A legacy or malformed
+  // payout without its server-minted reservation reference cannot be associated with any response.
+  if (!hasValidProviderReferenceId(stored.providerReferenceId)) {
+    return { newStatus: "NEEDS_RECONCILIATION", reason: "invalid_stored_provider_reference" };
+  }
+  // A returned reference binds every status observation, not only SUCCESSFUL. A FAILED or PENDING
+  // response for a different transfer must not change this reservation's state either.
+  if (provider.referenceId !== undefined && provider.referenceId !== stored.providerReferenceId) {
+    return { newStatus: "NEEDS_RECONCILIATION", reason: "reference_mismatch_provider_vs_stored" };
+  }
 
   const providerStatus = (provider.status || "").trim().toUpperCase();
   if (providerStatus === "SUCCESSFUL") {
-    if (provider.amount !== undefined && provider.amount !== stored.amount) {
+    // A status label alone is not financial evidence. Bind the provider's exact positive whole-UGX
+    // amount and explicit currency to a well-formed stored payout before emitting a terminal success.
+    if (typeof stored.amount !== "number" || !Number.isSafeInteger(stored.amount) || stored.amount <= 0 ||
+        stored.currency !== PAYOUT_CURRENCY) {
+      return { newStatus: "NEEDS_RECONCILIATION", reason: "invalid_stored_amount_or_currency" };
+    }
+    if (provider.amount === undefined || provider.amount === null ||
+        provider.currency === undefined || provider.currency === null || provider.currency === "") {
+      return { newStatus: "NEEDS_RECONCILIATION", reason: "incomplete_provider_success_evidence" };
+    }
+    const providerAmount = exactProviderPayoutAmount(provider.amount);
+    if (providerAmount === null) {
+      return { newStatus: "NEEDS_RECONCILIATION", reason: "invalid_provider_amount" };
+    }
+    if (providerAmount !== stored.amount) {
       return { newStatus: "NEEDS_RECONCILIATION", reason: "amount_mismatch_provider_vs_stored" };
     }
-    if (provider.currency !== undefined && provider.currency !== stored.currency) {
+    if (provider.currency !== stored.currency) {
       return { newStatus: "NEEDS_RECONCILIATION", reason: "currency_mismatch_provider_vs_stored" };
-    }
-    if (provider.referenceId !== undefined && provider.referenceId !== stored.providerReferenceId) {
-      return { newStatus: "NEEDS_RECONCILIATION", reason: "reference_mismatch_provider_vs_stored" };
     }
     return {
       newStatus: "PAYOUT_SUCCESSFUL",
@@ -749,13 +785,21 @@ export function validatePayoutInput(input: {
   }
 
   // Worker must be the assigned worker of the job; the client may not pick
-  // an arbitrary worker phone.
-  const canonicalUid = typeof input.job.assignedProviderUid === "string" ? input.job.assignedProviderUid.trim() : "";
-  const assignedWorkers = (canonicalUid ? [canonicalUid] : [
+  // an arbitrary worker phone. Only absent/null/empty-string means a legacy row without a mirrored
+  // UID. A malformed present value (including false/0 or whitespace) is not permission to consult
+  // older aliases.
+  const canonicalUidValue: unknown = input.job.assignedProviderUid;
+  const canonicalUidMissing = canonicalUidValue === undefined || canonicalUidValue === null || canonicalUidValue === "";
+  if (!canonicalUidMissing &&
+      (typeof canonicalUidValue !== "string" || canonicalUidValue.trim() !== canonicalUidValue)) {
+    return { ok: false, error: { code: "worker_mismatch", message: "The job's canonical assigned worker is malformed." } };
+  }
+  const canonicalUid = canonicalUidMissing ? "" : canonicalUidValue as string;
+  const assignedWorkers = canonicalUidMissing ? [
     input.job.assignedWorkerId,
     input.job.assignedProviderId,
     input.job.assignedProvider,
-  ]).filter((value): value is string => typeof value === "string" && value.trim().length > 0);
+  ].filter((value): value is string => typeof value === "string" && value.trim().length > 0) : [canonicalUid];
   const workerId = (input.payeeWorkerId && String(input.payeeWorkerId).trim()) || canonicalUid || input.job.assignedWorkerId;
   if (!workerId) {
     return { ok: false, error: { code: "worker_mismatch", message: "Job has no assigned worker." } };

@@ -52,6 +52,17 @@ test("the client field name assignedProviderId authorizes the assigned worker", 
   const decision = decideEscrowRelease(job, "worker_1", "+256700000000");
   assert.equal(decision.kind, "RELEASE");
   assert.equal(decision.amount, 50_000);
+
+  // Explicitly empty still denotes a legacy row. Falsy values of another type do not: the old
+  // truthiness fallback let false/0 discard malformed canonical identity and release via this alias.
+  assert.equal(decideEscrowRelease({ ...job, assignedProviderUid: "" }, "worker_1", "+256700000000").kind, "RELEASE");
+  for (const malformedCanonicalUid of [false, 0]) {
+    assert.equal(
+      decideEscrowRelease({ ...job, assignedProviderUid: malformedCanonicalUid }, "worker_1", "+256700000000").kind,
+      "REJECT",
+      `malformed canonical UID ${String(malformedCanonicalUid)} must not authorize a legacy alias`,
+    );
+  }
 });
 
 

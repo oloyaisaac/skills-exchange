@@ -1,14 +1,11 @@
 /**
- * SAFETY-014: an account recovery is decided by `recovery.decide`, by a SECOND operator.
+ * SAFETY-014: an account recovery is decided by `recovery.decide`, by a different operator from every
+ * persisted reviewer. The callables now write reviewer provenance from the authenticated actor and the
+ * sensitive-read ledger in one transaction, then enforce separation in the decision transaction.
  *
- * `reviewAccountRecovery` only reads and reports. Nothing in the backend wrote a decision, so
- * `recovery.decide` was enforced at zero call sites: the capability was declared, granted to
- * `safety_officer`, and never asked for. The two-person rule the grant matrix documents -- a support
- * officer opens the request, a safety officer decides it -- existed only in prose.
- *
- * These tests exercise the callable, because the pure `decideRecovery` core was already correct: the
- * defects were (a) no writer at all, and (b) nothing that could see WHO was asking, which is where
- * separation of duties lives.
+ * Historical fixtures seeded `reviewedBy`/`reviewLog` directly and therefore did not prove that the
+ * production review path could establish the separation data. The tests below exercise review -> stored
+ * provenance -> decision, including atomic audit failure and concurrent review/decision behavior.
  */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -64,6 +61,10 @@ const REASON = "Evidence verified against the original KYC record and the provid
 async function decide(caller, data = { requestId: "REQ-1", reason: REASON }, store = seeded()) {
   const { lib } = await loadBackendWithFakeFirestore(new FakeFirestore(store));
   return lib.decideAccountRecovery.run(data, caller);
+}
+
+function sensitiveEntries(store) {
+  return [...store.rows("sensitive_access_ledger").values()].flatMap((doc) => doc.entries ?? []);
 }
 
 /* ---------------------------------------------------------------- capability */
@@ -126,6 +127,113 @@ test("an unauthenticated caller is refused before any capability is consulted", 
 });
 
 /* ---------------------------------------------------- separation of duties */
+
+test("the review callable persists authenticated provenance consumed by a different decider", async () => {
+  const store = new FakeFirestore(seeded({ kind: "NUMBER_CHANGE", reviewers: [] }));
+  const { lib } = await loadBackendWithFakeFirestore(store);
+
+  const reviewed = await lib.reviewAccountRecovery.run({
+    requestId: "REQ-1",
+    // Neither field is trusted from the caller; reviewer identity comes from the signed admin context.
+    reviewedBy: "safety_a",
+    reviewLog: [{ reviewedBy: "safety_a", reviewedAt: Date.now() }],
+  }, SUPPORT);
+  assert.equal(reviewed.decision.kind, "GRANT");
+  assert.equal(reviewed.decision.requiresDualApproval, true);
+
+  const request = store.rows("account_recovery_requests").get("REQ-1");
+  assert.equal(request.reviewedBy, "support_1");
+  assert.ok(Number.isFinite(request.reviewedAt));
+  assert.deepEqual(request.reviewLog, [{ reviewedBy: "support_1", reviewedAt: request.reviewedAt }]);
+  const reviewAudit = sensitiveEntries(store).find(entry => entry.purposeRef === "recovery_review:REQ-1");
+  assert.equal(reviewAudit.actorUid, "support_1");
+  assert.equal(reviewAudit.outcome, "GRANTED");
+  assert.equal(reviewAudit.recordType, "account_recovery");
+
+  const decision = await lib.decideAccountRecovery.run({ requestId: "REQ-1", reason: REASON }, SAFETY_A);
+  assert.equal(decision.status, "GRANTED");
+  assert.equal(decision.requiresDualApproval, true);
+});
+
+test("a dual-capability operator who reviews cannot decide using that same persisted identity", async () => {
+  const store = new FakeFirestore(seeded({ kind: "NUMBER_CHANGE", reviewers: [] }));
+  const { lib } = await loadBackendWithFakeFirestore(store);
+  await lib.reviewAccountRecovery.run({ requestId: "REQ-1" }, SUPER);
+
+  const error = await lib.decideAccountRecovery
+    .run({ requestId: "REQ-1", reason: REASON }, SUPER)
+    .then(() => null, (e) => e);
+  assert.ok(error);
+  assert.match(errorCodeAndDetails(error).code, /permission-denied/);
+  assert.match(error.message, /second operator/i);
+  assert.equal(store.rows("account_recovery_requests").get("REQ-1").status, "UNDER_REVIEW");
+  assert.ok(sensitiveEntries(store).some(entry =>
+    entry.actorUid === "super_1" && entry.outcome === "DENIED" && /SELF_REVIEW/.test(entry.denialReason ?? "")));
+});
+
+test("review provenance and its sensitive-read audit roll back together when the ledger is unavailable", async () => {
+  const store = new FakeFirestore(seeded({ kind: "NUMBER_CHANGE", reviewers: [] }));
+  const { lib } = await loadBackendWithFakeFirestore(store);
+  const runTransaction = store.runTransaction.bind(store);
+  store.runTransaction = (callback, ...args) => runTransaction((transaction) => callback({
+    ...transaction,
+    get: async (reference) => {
+      if (reference.collectionPath === "sensitive_access_ledger") {
+        throw new Error("injected recovery review audit outage");
+      }
+      return transaction.get(reference);
+    },
+  }), ...args);
+
+  await assert.rejects(
+    () => lib.reviewAccountRecovery.run({ requestId: "REQ-1" }, SUPPORT),
+    (error) => {
+      assert.match(errorCodeAndDetails(error).code, /internal/);
+      assert.match(error.message, /could not be audited/);
+      assert.match(error.message, /no review result was returned/i);
+      return true;
+    }
+  );
+  const request = store.rows("account_recovery_requests").get("REQ-1");
+  assert.equal(request.reviewedBy, undefined);
+  assert.equal(request.reviewLog.length, 0);
+  assert.equal(store.rows("sensitive_access_ledger").size, 0);
+});
+
+test("malformed persisted review provenance fails closed before a recovery decision", async () => {
+  const seed = seeded({ kind: "NUMBER_CHANGE", reviewers: [] });
+  seed.account_recovery_requests["REQ-1"].reviewLog = [{ reviewedBy: null, reviewedAt: Date.now() }];
+  const store = new FakeFirestore(seed);
+  const { lib } = await loadBackendWithFakeFirestore(store);
+  const error = await lib.decideAccountRecovery
+    .run({ requestId: "REQ-1", reason: REASON }, SAFETY_A)
+    .then(() => null, (e) => e);
+
+  assert.ok(error);
+  assert.match(errorCodeAndDetails(error).code, /failed-precondition/);
+  assert.match(error.message, /review history is malformed/i);
+  assert.equal(store.rows("account_recovery_requests").get("REQ-1").status, "UNDER_REVIEW");
+});
+
+test("a concurrent review cannot commit reviewer data after that same operator's decision", async () => {
+  const store = new FakeFirestore(seeded({ kind: "NUMBER_CHANGE", reviewers: [] }));
+  const { lib } = await loadBackendWithFakeFirestore(store);
+  const results = await Promise.allSettled([
+    lib.reviewAccountRecovery.run({ requestId: "REQ-1" }, SUPER),
+    lib.decideAccountRecovery.run({ requestId: "REQ-1", reason: REASON }, SUPER),
+  ]);
+  assert.equal(results[0].status, "fulfilled", "the review either commits first or retries after the decision");
+
+  const request = store.rows("account_recovery_requests").get("REQ-1");
+  if (results[1].status === "fulfilled") {
+    assert.equal(request.status, "GRANTED");
+    assert.notEqual(request.reviewedBy, "super_1", "a grant cannot commit after the same actor's review");
+    assert.equal(request.reviewLog?.some(entry => entry.reviewedBy === "super_1"), false);
+  } else {
+    assert.equal(request.status, "UNDER_REVIEW", "a refused same-operator decision leaves the request open");
+    assert.equal(request.reviewedBy, "super_1");
+  }
+});
 
 test("the REVIEWER cannot also decide, even holding recovery.decide", async () => {
   // The collusion case the two-person rule exists for. safety_a both reviewed and decides -> refused,
@@ -199,13 +307,168 @@ test("a grant is refused when the evidence does not clear the threshold", async 
 
 /* ------------------------------------------- concurrency, replay, lifecycle */
 
-test("deciding twice returns the recorded outcome instead of writing a second decision", async () => {
-  const { lib } = await loadBackendWithFakeFirestore(new FakeFirestore(seeded()));
+test("deciding twice confirms the linked audit and never writes a second decision", async () => {
+  const store = new FakeFirestore(seeded());
+  const { lib } = await loadBackendWithFakeFirestore(store);
   const first = await lib.decideAccountRecovery.run({ requestId: "REQ-1", reason: REASON }, SAFETY_A);
   const second = await lib.decideAccountRecovery.run({ requestId: "REQ-1", reason: REASON }, SAFETY_A);
   assert.equal(first.alreadyDecided, false);
   assert.equal(second.alreadyDecided, true, "a replay must be reported as a replay, not as a fresh grant");
   assert.equal(second.status, "GRANTED");
+
+  const request = store.rows("account_recovery_requests").get("REQ-1");
+  assert.equal(typeof request.decisionAuditId, "string", "the grant must retain its atomic audit receipt");
+  assert.equal(store.rows("admin_audit").size, 1, "a replay must not duplicate the decision audit");
+  const audit = store.rows("admin_audit").get(request.decisionAuditId);
+  assert.equal(audit.action, "RECOVERY_DECIDE");
+  assert.equal(audit.actor, "safety_a");
+  assert.equal(audit.after.requestId, "REQ-1");
+  assert.equal(sensitiveEntries(store).filter(entry => entry.purposeRef === "recovery_decide:REQ-1").length, 2,
+    "each successful disclosure, including a replay, must append one sensitive-read entry");
+});
+
+test("an admin-audit or sensitive-read write failure rolls back the grant and permits one audited retry", async () => {
+  for (const failCollection of ["admin_audit", "sensitive_access_ledger"]) {
+    const store = new FakeFirestore(seeded());
+    const runTransaction = store.runTransaction.bind(store);
+    let injectedFailure = true;
+    store.runTransaction = (callback, ...args) => runTransaction((transaction) => callback({
+      ...transaction,
+      set(ref, value, options) {
+        if (injectedFailure && ref.collectionPath === failCollection) {
+          throw new Error(`injected recovery ${failCollection} write failure`);
+        }
+        return transaction.set(ref, value, options);
+      },
+    }), ...args);
+    const { lib } = await loadBackendWithFakeFirestore(store);
+
+    await assert.rejects(
+      () => lib.decideAccountRecovery.run({ requestId: "REQ-1", reason: REASON }, SAFETY_A),
+      error => {
+        assert.equal(error.code, "internal", `${failCollection} failure must be client-safe`);
+        assert.match(error.message, /decision could not be (?:confirmed|audited)/i);
+        return true;
+      },
+    );
+    assert.equal(store.rows("account_recovery_requests").get("REQ-1").status, "UNDER_REVIEW",
+      `${failCollection} failure must not leave a grant without its required evidence`);
+    assert.equal(store.rows("admin_audit").size, 0, "a failed transaction must not leave a partial admin audit");
+    assert.equal(store.rows("sensitive_access_ledger").size, 0,
+      "a failed transaction must not leave a partial sensitive-read chain");
+    assert.equal(store.rows("admin_audit_reconciliation").size, 0,
+      "an uncommitted decision does not need a post-commit reconciliation marker");
+
+    injectedFailure = false;
+    const retry = await lib.decideAccountRecovery.run({ requestId: "REQ-1", reason: REASON }, SAFETY_A);
+    assert.equal(retry.alreadyDecided, false);
+    assert.equal(store.rows("account_recovery_requests").get("REQ-1").status, "GRANTED");
+    assert.equal(store.rows("admin_audit").size, 1);
+    assert.equal(sensitiveEntries(store).filter(entry => entry.purposeRef === "recovery_decide:REQ-1").length, 1);
+  }
+});
+
+test("a lost commit response is recovered from the atomic grant-and-audit receipt", async () => {
+  const store = new FakeFirestore(seeded());
+  const runTransaction = store.runTransaction.bind(store);
+  let loseDecisionResponse = true;
+  store.runTransaction = async (callback, ...args) => {
+    const result = await runTransaction(callback, ...args);
+    if (loseDecisionResponse && result?.status === "GRANTED" && result?.alreadyDecided === false) {
+      loseDecisionResponse = false;
+      const error = new Error("injected committed transaction response loss");
+      error.code = "unavailable";
+      throw error;
+    }
+    return result;
+  };
+  const { lib } = await loadBackendWithFakeFirestore(store);
+
+  await assert.rejects(
+    () => lib.decideAccountRecovery.run({ requestId: "REQ-1", reason: REASON }, SAFETY_A),
+    error => {
+      assert.equal(error.code, "internal");
+      assert.match(error.message, /decision could not be confirmed/i);
+      return true;
+    },
+  );
+  const committed = store.rows("account_recovery_requests").get("REQ-1");
+  assert.equal(committed.status, "GRANTED");
+  assert.equal(typeof committed.decisionAuditId, "string");
+  assert.equal(store.rows("admin_audit").size, 1,
+    "a lost response must not split the committed grant from its audit");
+
+  store.runTransaction = runTransaction;
+  const replay = await lib.decideAccountRecovery.run({ requestId: "REQ-1", reason: REASON }, SAFETY_A);
+  assert.equal(replay.alreadyDecided, true);
+  assert.equal(replay.status, "GRANTED");
+  assert.equal(store.rows("admin_audit").size, 1, "the replay must verify, not duplicate, the decision audit");
+  assert.equal(sensitiveEntries(store).filter(entry => entry.purposeRef === "recovery_decide:REQ-1").length, 2);
+});
+
+test("a legacy GRANTED request links its unique matching audit before acknowledging a replay", async () => {
+  const data = seeded({ status: "GRANTED" });
+  const request = data.account_recovery_requests["REQ-1"];
+  request.decidedBy = "safety_a";
+  request.decisionReason = REASON;
+  request.requiresDualApproval = false;
+  data.admin_audit = {
+    "legacy-recovery-audit": {
+      action: "RECOVERY_DECIDE",
+      targetUid: "worker-9",
+      actor: "safety_a",
+      capability: "recovery.decide",
+      reason: REASON,
+      after: { requestId: "REQ-1", status: "GRANTED", requiresDualApproval: false },
+    },
+  };
+  const store = new FakeFirestore(data);
+  const { lib } = await loadBackendWithFakeFirestore(store);
+
+  const replay = await lib.decideAccountRecovery.run({ requestId: "REQ-1", reason: REASON }, SAFETY_A);
+  assert.equal(replay.alreadyDecided, true);
+  assert.equal(store.rows("account_recovery_requests").get("REQ-1").decisionAuditId, "legacy-recovery-audit");
+  assert.equal(store.rows("admin_audit").size, 1, "linking a historical audit must not write a duplicate");
+  assert.equal(sensitiveEntries(store).filter(entry => entry.purposeRef === "recovery_decide:REQ-1").length, 1);
+});
+
+test("a legacy GRANTED request with missing, mismatched, or ambiguous audits is not an audited replay", async () => {
+  const matchingAudit = {
+    action: "RECOVERY_DECIDE",
+    targetUid: "worker-9",
+    actor: "safety_a",
+    capability: "recovery.decide",
+    reason: REASON,
+    after: { requestId: "REQ-1", status: "GRANTED", requiresDualApproval: false },
+  };
+  const cases = [
+    { label: "missing", audits: {} },
+    { label: "mismatched actor", audits: { "wrong-actor": { ...matchingAudit, actor: "safety_b" } } },
+    { label: "ambiguous", audits: { "candidate-a": matchingAudit, "candidate-b": matchingAudit } },
+  ];
+
+  for (const { label, audits } of cases) {
+    const data = seeded({ status: "GRANTED" });
+    data.account_recovery_requests["REQ-1"].decidedBy = "safety_a";
+    data.account_recovery_requests["REQ-1"].decisionReason = REASON;
+    data.account_recovery_requests["REQ-1"].requiresDualApproval = false;
+    data.admin_audit = audits;
+    const store = new FakeFirestore(data);
+    const { lib } = await loadBackendWithFakeFirestore(store);
+
+    const error = await lib.decideAccountRecovery.run({ requestId: "REQ-1", reason: REASON }, SAFETY_A)
+      .then(() => null, e => e);
+    assert.ok(error, `${label} legacy audit must stop the replay`);
+    assert.match(errorCodeAndDetails(error).code, /failed-precondition/);
+    assert.match(error.message, /decision audit.*reconcil/i);
+    assert.equal(store.rows("account_recovery_requests").get("REQ-1").decisionAuditId, undefined,
+      `${label} legacy evidence must not be linked as a receipt`);
+    assert.equal(sensitiveEntries(store).length, 0,
+      `${label} legacy evidence must fail before acknowledging/logging a replay`);
+    assert.equal(store.rows("admin_audit").size, Object.keys(audits).length,
+      `${label} candidate evidence must not be rewritten or duplicated`);
+    assert.equal(store.rows("account_recovery_requests").get("REQ-1").status, "GRANTED");
+  }
 });
 
 test("a second operator deciding an already-decided request is refused", async () => {

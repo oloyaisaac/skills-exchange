@@ -32,7 +32,7 @@ function fixture(body = evidence) {
     const result = await fn(wrapped); batches.push(writes); return result;
   });
   const deps = {
-    now: () => 1700000000000, loadConfig: loadMomoConfig,
+    now: () => 1700000000000, loadConfig: loadMomoConfig, providerStatusQueryEnabled: true,
     loadStoredTransaction: async () => {
       const snap = await store.collection("momo_transactions").doc("payment").get();
       return { transactionId: snap.id, ...snap.data(), revision: confirmationRevision(snap.updateTime) };

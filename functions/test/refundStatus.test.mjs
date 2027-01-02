@@ -9,7 +9,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { decideRefundStatus, applyRefundToEscrow, advanceStillFunded, customerPaidUgx, resolveRefundFunding } from "../lib/refundStatus.js";
+import { decideRefundStatus, applyRefundToEscrow, advanceStillFunded, customerPaidUgx, resolveRefundFunding, resolveRefundEffectHistory } from "../lib/refundStatus.js";
 import { cancelJob as cancelJobDecision } from "../lib/cancellation.js";
 
 const refund = (overrides = {}) => ({
@@ -425,6 +425,8 @@ test("FULL-001: refund escrow uses only the exact applied collection and parks u
     ["wrong provider external job id", "job", job, "payment", { ...payment, providerExternalId: "other-job" }, "collection_job_reference_unverified"],
     ["legacy collection status alias", "job", job, "payment", { ...payment, status: "SUCCESS" }, "collection_success_unverified"],
     ["unapplied success", "job", job, "payment", { ...payment, escrowLockedAt: null }, "collection_success_unverified"],
+    ["fractional collection escrow marker", "job", job, "payment", { ...payment, escrowLockedAt: 1.5 }, "collection_success_unverified"],
+    ["fractional job escrow marker", "job", { ...job, escrowLockedAt: 1.5 }, "payment", payment, "job_escrow_application_missing"],
     ["wrong currency", "job", job, "payment", { ...payment, currency: "USD" }, "collection_currency_invalid"],
     ["malformed amount", "job", job, "payment", { ...payment, amount: "150000" }, "collection_amount_invalid"],
   ];
@@ -434,23 +436,71 @@ test("FULL-001: refund escrow uses only the exact applied collection and parks u
     }, label);
   }
 
-  const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
-  const start = source.indexOf("async function applyRefundEffect(");
-  const end = source.indexOf("/** Read a refund without provider calls", start);
-  assert.ok(start >= 0 && end > start, "the refund effect source section is present");
-  const effectSource = source.slice(start, end);
+  const indexSource = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+  const start = indexSource.indexOf("async function applyRefundEffect(");
+  const end = indexSource.indexOf("/** Read a refund without provider calls", start);
+  assert.ok(start >= 0 && end > start, "the refund effect callable wiring is present");
+  const effectWrapper = indexSource.slice(start, end);
+  assert.match(effectWrapper, /applyRefundEscrowEffect\(\s*db/,
+    "the status/reconciliation callable must delegate to the tested production transaction helper");
+  assert.match(indexSource, /await applyRefundEffect\(refundRef, refund\)/,
+    "provider-confirmed status results must route through the same effect helper");
+  const effectSource = readFileSync(new URL("../src/refundEscrowEffect.ts", import.meta.url), "utf8");
   assert.match(effectSource, /resolveRefundFunding\(jobId, current, collectionId, payment\)/);
   assert.match(effectSource, /tx\.get\(db\.collection\("momo_transactions"\)\.doc\(collectionId\)\)/);
   assert.match(effectSource, /remainingEscrowUgx: null/,
     "unverifiable funding must block payout rather than assume a job-price fallback");
-  const historyRead = effectSource.indexOf('const previousSnap = await db.collection("refunds")');
+  const historyRead = effectSource.indexOf('const previousSnap = await tx.get(db.collection("refunds")');
   const historyGuard = effectSource.lastIndexOf("try {", historyRead);
   const protectedFailure = effectSource.indexOf("} catch (error) {", historyRead);
   const failClosedWrite = effectSource.indexOf("remainingEscrowUgx: null", protectedFailure);
   assert.ok(historyRead >= 0 && historyGuard >= 0 && historyGuard < historyRead &&
     protectedFailure > historyRead && failClosedWrite > protectedFailure,
-  "history query/cap failures must enter the same null-balance reconciliation path");
+  "transactional history query/cap failures must enter the same null-balance reconciliation path");
+  assert.match(effectSource, /tx\.get\(db\.collection\("refund_reservation_locks"\)\.doc\(jobId\)\)/,
+    "the escrow-effect transaction must serialize with concurrent per-job refund reservations");
+  assert.match(effectSource, /resolveRefundEffectHistory\(/,
+    "the effect must account for every non-current refund state and refuse unsafe history");
+  assert.doesNotMatch(effectSource, /\.where\("status",\s*"==",\s*"SUCCESS"\)/,
+    "filtering to SUCCESS would silently treat in-flight and failed history as zero");
   assert.doesNotMatch(effectSource, /customerPaidUgx\(/);
   assert.doesNotMatch(effectSource, /db\.collection\("momo_transactions"\)[\s\S]{0,180}\.where\(/,
     "refund funding must not select an unordered legacy SUCCESS row");
+});
+
+test("FULL-001 / D-2026-11-24-80: refund escrow history counts unresolved rows and parks failures", () => {
+  const resolved = resolveRefundEffectHistory([
+    { id: "older-success", amount: 20_000, status: "SUCCESS" },
+    { id: "older-pending", amount: 10_000, status: "PENDING" },
+    { id: "older-reserved", amount: 3_000, status: "RESERVED" },
+    { id: "older-unknown", amount: 5_000, status: "FUTURE_STATUS" },
+    // The exact current provider-confirmed operation is added by applyRefundToEscrow even if its
+    // stored row has a conflicting status, so it must not be counted twice or block its own effect.
+    { id: "current-refund", amount: 12_000, status: "FAILED" },
+  ], "current-refund");
+  assert.deepEqual(resolved, { kind: "VERIFIED", previouslyRefundedUgx: 38_000 });
+
+  assert.deepEqual(resolveRefundEffectHistory([
+    { id: "older-success", amount: 20_000, status: "SUCCESS" },
+    { id: "older-failed", amount: 1_000, status: "FAILED" },
+  ], "current-refund"), {
+    kind: "RECONCILIATION_REQUIRED", reason: "failed_history_requires_reconciliation",
+  });
+
+  for (const amount of ["20,000", 0, -1, 1.5, undefined, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.deepEqual(resolveRefundEffectHistory([
+      { id: "malformed", amount, status: "SUCCESS" },
+    ], "current-refund"), {
+      kind: "RECONCILIATION_REQUIRED", reason: "invalid_history",
+    }, `malformed history amount ${String(amount)} must not become zero`);
+  }
+  assert.deepEqual(resolveRefundEffectHistory([
+    { id: "large", amount: Number.MAX_SAFE_INTEGER, status: "SUCCESS" },
+    { id: "overflow", amount: 1, status: "PENDING" },
+  ], "current-refund"), {
+    kind: "RECONCILIATION_REQUIRED", reason: "invalid_history",
+  });
+  assert.deepEqual(resolveRefundEffectHistory([], "bad/ref"), {
+    kind: "RECONCILIATION_REQUIRED", reason: "invalid_refund_reference",
+  });
 });

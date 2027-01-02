@@ -100,4 +100,35 @@ test("advance: the allowed amount and payee come from the job document", () => {
   assert.equal(decision.materialsSubtotal, 50000);
   // The labour total is a different bucket and must not influence the advance.
   assert.notEqual(decision.amountUgx, 120000);
+
+  const canonicalWins = decideMaterialAdvance(job({
+    assignedProviderUid: WORKER,
+    assignedProviderId: "stale_catalogue_alias",
+    assignedWorkerId: "stale_worker_alias",
+  }), OWNER);
+  assert.equal(canonicalWins.kind, "ALLOW");
+  assert.equal(canonicalWins.workerUid, WORKER, "the canonical Firebase UID outranks stale aliases");
+
+  for (const missingCanonicalUid of [undefined, null, ""]) {
+    const legacy = decideMaterialAdvance(job({
+      assignedProviderUid: missingCanonicalUid,
+      assignedProviderId: WORKER,
+      assignedWorkerId: undefined,
+    }), OWNER);
+    assert.equal(legacy.kind, "ALLOW", `explicit legacy marker ${String(missingCanonicalUid)} retains alias compatibility`);
+    assert.equal(legacy.workerUid, WORKER);
+  }
+
+  // A malformed present canonical value is not a missing-field marker. The old truthiness/String
+  // fallback accepted false/0 via assignedProviderId and even coerced true to a user id.
+  for (const malformedCanonicalUid of [false, 0, true, " ", " worker-uid-1 ", []]) {
+    const malformed = decideMaterialAdvance(job({
+      assignedProviderUid: malformedCanonicalUid,
+      assignedProviderId: WORKER,
+      assignedWorkerId: WORKER,
+    }), OWNER);
+    assert.equal(malformed.kind, "REJECT", `canonical UID ${String(malformedCanonicalUid)} must fail closed`);
+    assert.equal(malformed.code, "failed-precondition");
+    assert.match(malformed.message, /canonical assigned worker identity is malformed/i);
+  }
 });

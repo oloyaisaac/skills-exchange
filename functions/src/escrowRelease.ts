@@ -276,10 +276,13 @@ export function decideEscrowRelease(
   // ignored. A plain OR across all four fields let a catalogue id (`prov_1`, seed data with no
   // `users/{id}` document) satisfy the worker gate, so the owner could mark escrow RELEASED without
   // the assigned worker ever being paid. The legacy fields are only consulted for rows written
-  // before the uid was mirrored.
-  const assignees = job.assignedProviderUid
-    ? [job.assignedProviderUid]
-    : [job.assignedProvider, job.assignedWorkerId, job.assignedProviderId];
+  // before the uid was mirrored. Only absent/null/empty-string values mean "not mirrored": false, 0,
+  // and other malformed present values must not open the legacy fallback.
+  const canonicalUid = job.assignedProviderUid;
+  const canonicalUidMissing = canonicalUid === undefined || canonicalUid === null || canonicalUid === "";
+  const assignees = canonicalUidMissing
+    ? [job.assignedProvider, job.assignedWorkerId, job.assignedProviderId]
+    : [canonicalUid];
   if (!assignees.some((assigned) => assigned === workerId)) {
     return {
       kind: "REJECT",

@@ -67,7 +67,7 @@ test("a caller cannot attach an unrelated job or name a non-participant", async 
 
   await t.test("the named subject is not a participant in the reporter's job", async () => {
     const { store, report } = await fixture({
-      jobs: { job_1: JOB },
+      jobs: { job_1: { ...JOB, assignedProviderId: "unrelated_worker" } },
       providers: {
         worker_1: { isActivated: true },
         unrelated_worker: { isActivated: true },
@@ -84,12 +84,32 @@ test("a caller cannot attach an unrelated job or name a non-participant", async 
     );
     assertNoSafetyEffects(store);
     assert.equal(store.rows("providers").get("unrelated_worker")?.isActivated, true);
+
+    // A malformed present canonical UID cannot be treated as absence and replaced by a caller-chosen
+    // legacy alias when the resident names the subject of an automatic safety action.
+    for (const malformedCanonicalUid of [false, 0, " "]) {
+      const malformed = await fixture({
+        jobs: { job_1: { ...JOB, assignedProviderUid: malformedCanonicalUid, assignedProviderId: "worker_1" } },
+        providers: { worker_1: { isActivated: true } },
+      });
+      await assert.rejects(
+        malformed.report({
+          type: "assault_or_threat",
+          severity: "CRITICAL",
+          narrative: NARRATIVE,
+          subjectUid: "worker_1",
+          jobId: "job_1",
+        }),
+        (error) => error.code === "permission-denied" && /another participant/i.test(error.message),
+      );
+      assertNoSafetyEffects(malformed.store);
+    }
   });
 });
 
 test("the server binds reporter identity and permits a named freeze only for the verified counterpart", async () => {
   const { store, report } = await fixture({
-    jobs: { job_1: JOB },
+    jobs: { job_1: { ...JOB, assignedProviderId: "stale_catalogue_alias" } },
     providers: { worker_1: { isActivated: true, category: "plumbing" } },
   });
   const batches = [];
