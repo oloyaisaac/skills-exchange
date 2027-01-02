@@ -57,8 +57,9 @@ test("FULL-028: one undelivered push is one row, retried when due, and removed w
   assert.equal((await sweepPushOutbox(db, async () => { attempts += 1; return "accepted"; }, NOW + 1000)).scanned, 0);
   assert.equal(attempts, 0);
 
-  // Due: one attempt, accepted, and the queue is empty again.
-  const swept = await sweepPushOutbox(db, async () => "accepted", NOW + PUSH_RETRY_BACKOFF_MS);
+  // Due: one attempt, accepted, and the queue is empty again. The repeat send re-armed the backoff
+  // from its own timestamp, so "due" is measured from the second write.
+  const swept = await sweepPushOutbox(db, async () => "accepted", NOW + PUSH_RETRY_BACKOFF_MS + 5000);
   assert.equal(swept.scanned, 1);
   assert.equal(swept.delivered, 1);
   assert.equal((await db.collection(PUSH_OUTBOX_COLLECTION).get()).size, 0);
